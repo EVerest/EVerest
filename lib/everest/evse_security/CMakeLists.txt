@@ -1,8 +1,7 @@
 project(everest-evse_security VERSION 0.10.1
         DESCRIPTION "Implementation of EVSE related security operations"
-		LANGUAGES CXX C
+        LANGUAGES CXX C
 )
-
 # options
 option(USING_TPM2 "Include code for using OpenSSL 3 and the tpm2 provider" OFF)
 option(USING_CUSTOM_PROVIDER "Include code for using OpenSSL 3 and the custom provider" OFF)
@@ -11,39 +10,44 @@ if(BUILD_TESTING AND EVEREST_ENABLE_COVERAGE)
     evc_include(CodeCoverage)
     append_coverage_compiler_flags()
 endif()
-
 if(USING_TPM2 AND USING_CUSTOM_PROVIDER)
     message(FATAL_ERROR, "TPM2 provider and custom provider are incompatible")
 endif()
-
 if(USING_TPM2)
     set(CUSTOM_PROVIDER_NAME "tpm2")
 endif()
-
 if(USING_CUSTOM_PROVIDER)
     set(CUSTOM_PROVIDER_NAME "custom_provider")
 endif()
-
 if(USING_TPM2 OR USING_CUSTOM_PROVIDER)
-# OpenSSL property string when using the default provider
-    set(PROPQUERY_PROVIDER_DEFAULT "?provider=default")
-    # OpenSSL property string when using the tpm2/custom provider
-    set(PROPQUERY_PROVIDER_CUSTOM "?provider=${CUSTOM_PROVIDER_NAME}")
+    set(PROPQUERY_PROVIDER_DEFAULT "provider!=${CUSTOM_PROVIDER_NAME}")
+    set(PROPQUERY_PROVIDER_CUSTOM "?provider=${CUSTOM_PROVIDER_NAME},${CUSTOM_PROVIDER_NAME}.digest!=yes,${CUSTOM_PROVIDER_NAME}.cipher!=yes")
 endif()
-
 # dependencies
 if (DISABLE_EDM)
     find_package(date REQUIRED)
+    find_package(everest-log REQUIRED)
+    find_package(everest-timer REQUIRED)
 endif()
-
 option(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL "Default OpenSSL cryptography supplier" ON)
-
-# dependencies
 if (LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
     find_package(OpenSSL 3 REQUIRED)
 endif()
-
 add_subdirectory(lib)
+
+if(NOT DISABLE_EDM)
+    install(
+        DIRECTORY CTL/
+        DESTINATION share/everest/CTL
+    )
+    target_compile_definitions(evse_security PRIVATE
+        CTL_DIR="${CMAKE_INSTALL_PREFIX}/share/everest/CTL"
+    )
+else()
+    target_compile_definitions(evse_security PRIVATE
+        CTL_DIR="${CMAKE_INSTALL_PREFIX}/CTL"
+    )
+endif()
 
 # packaging
 install(
