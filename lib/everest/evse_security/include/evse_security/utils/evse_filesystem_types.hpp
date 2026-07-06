@@ -7,6 +7,7 @@
 =======
 #else
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/fstream.hpp>
 #endif
 >>>>>>> 97b6623c0 (Add evse_security changes from CTL-verification)
 

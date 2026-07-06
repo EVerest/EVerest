@@ -1,4 +1,4 @@
-set(TEST_TARGET_NAME ${PROJECT_NAME}_tests)
+set(TEST_TARGET_NAME ${PROJECT_NAME}_evse_security_tests)
 add_executable(${TEST_TARGET_NAME})
 
 target_sources(${TEST_TARGET_NAME} PRIVATE
@@ -38,23 +38,12 @@ if (BUILD_TESTING)
 endif()
 add_test(${TEST_TARGET_NAME} ${TEST_TARGET_NAME})
 
-setup_target_for_coverage_gcovr_html(
-    NAME ${PROJECT_NAME}_gcovr_coverage
-    EXECUTABLE ctest
-    DEPENDENCIES ${TEST_TARGET_NAME}
-    EXCLUDE "tests/*"
+add_test(
+    NAME ${TEST_TARGET_NAME}
+    COMMAND ${TEST_TARGET_NAME}
+    WORKING_DIRECTORY "${LIBEVSE_SECURITY_TEST_DIR}/tests"
 )
 
-setup_target_for_coverage_gcovr_xml(
-    NAME ${PROJECT_NAME}_gcovr_coverage_xml
-    EXECUTABLE ctest
-    DEPENDENCIES ${TEST_TARGET_NAME}
-    EXCLUDE "tests/*"
-)
-
-target_compile_definitions(${TEST_TARGET_NAME} PRIVATE
-    CTL_DIR="${CMAKE_SOURCE_DIR}/CTL"
-)
 file(COPY
     "${CMAKE_CURRENT_SOURCE_DIR}/generate_test_certs.sh"
     "${CMAKE_CURRENT_SOURCE_DIR}/generate_test_certs_root_multi.sh"
@@ -65,40 +54,40 @@ file(COPY
 
 file(COPY
     "${CMAKE_CURRENT_SOURCE_DIR}/configs"
-    DESTINATION "${CMAKE_BINARY_DIR}/tests"
+    DESTINATION "${LIBEVSE_SECURITY_TEST_DIR}/tests"
     FILES_MATCHING PATTERN "*.cnf"
 )
 
 file(COPY
     "${CMAKE_CURRENT_SOURCE_DIR}/future_leaf"
-    DESTINATION "${CMAKE_BINARY_DIR}/tests"
+    DESTINATION "${LIBEVSE_SECURITY_TEST_DIR}/tests"
     FILES_MATCHING PATTERN "*"
 )
 
 file(COPY
     "${CMAKE_CURRENT_SOURCE_DIR}/csms_certs"
-    DESTINATION "${CMAKE_BINARY_DIR}/tests"
+    DESTINATION "${LIBEVSE_SECURITY_TEST_DIR}/tests"
     FILES_MATCHING PATTERN "*"
 )
 
 file(COPY
     "${CMAKE_CURRENT_SOURCE_DIR}/expired_leaf"
-        DESTINATION "${CMAKE_BINARY_DIR}/tests"
+        DESTINATION "${LIBEVSE_SECURITY_TEST_DIR}/tests"
         FILES_MATCHING PATTERN "*"
 )
 
 file(COPY
     "${CMAKE_CURRENT_SOURCE_DIR}/expired_runtime"
-    DESTINATION "${CMAKE_BINARY_DIR}/tests"
+    DESTINATION "${LIBEVSE_SECURITY_TEST_DIR}/tests"
     FILES_MATCHING PATTERN "*"
 )
 
 file(COPY
     "${CMAKE_CURRENT_SOURCE_DIR}/create-pki.sh"
-    DESTINATION "${CMAKE_BINARY_DIR}/tests"
+    DESTINATION "${LIBEVSE_SECURITY_TEST_DIR}/tests"
 )
 
 file(COPY
     "${CMAKE_CURRENT_SOURCE_DIR}/openssl-pki.conf"
-    DESTINATION "${CMAKE_BINARY_DIR}/tests"
+    DESTINATION "${LIBEVSE_SECURITY_TEST_DIR}/tests"
 )
