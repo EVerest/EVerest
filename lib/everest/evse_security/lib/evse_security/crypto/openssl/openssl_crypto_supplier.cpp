@@ -6,12 +6,15 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <ctime>
+#include <iomanip>
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -386,6 +389,334 @@ std::string OpenSSLSupplier::x509_get_common_name(X509Handle* handle) {
     return common_name;
 }
 
+std::string OpenSSLSupplier::x509_get_organization(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* subject = X509_get_subject_name(x509);
+    const int nid = OBJ_txt2nid("O");
+    const int index = X509_NAME_get_index_by_NID(subject, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(subject, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_organizational_unit(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* subject = X509_get_subject_name(x509);
+    const int nid = OBJ_txt2nid("OU");
+    const int index = X509_NAME_get_index_by_NID(subject, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(subject, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_country(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* subject = X509_get_subject_name(x509);
+    const int nid = OBJ_txt2nid("C");
+    const int index = X509_NAME_get_index_by_NID(subject, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(subject, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_state(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* subject = X509_get_subject_name(x509);
+    const int nid = OBJ_txt2nid("ST");
+    const int index = X509_NAME_get_index_by_NID(subject, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(subject, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_locality(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* subject = X509_get_subject_name(x509);
+    const int nid = OBJ_txt2nid("L");
+    const int index = X509_NAME_get_index_by_NID(subject, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(subject, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_domain_component(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* subject = X509_get_subject_name(x509);
+    const int nid = OBJ_txt2nid("DC");
+    const int index = X509_NAME_get_index_by_NID(subject, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(subject, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_issuer_common_name(X509Handle* handle) {
+    const X509* x509 = get(handle);
+
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* issuer = X509_get_issuer_name(x509);
+    const int nid = OBJ_txt2nid("CN");
+    const int index = X509_NAME_get_index_by_NID(issuer, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(issuer, index);
+    const ASN1_STRING* ca_asn1 = X509_NAME_ENTRY_get_data(entry);
+
+    if (ca_asn1 == nullptr) {
+        return {};
+    }
+
+    const unsigned char* cn_str = ASN1_STRING_get0_data(ca_asn1);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
+    std::string common_name(reinterpret_cast<const char*>(cn_str), ASN1_STRING_length(ca_asn1));
+    return common_name;
+}
+
+std::string OpenSSLSupplier::x509_get_issuer_organization(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* issuer = X509_get_issuer_name(x509);
+    const int nid = OBJ_txt2nid("O");
+    const int index = X509_NAME_get_index_by_NID(issuer, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(issuer, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_issuer_organizational_unit(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* issuer = X509_get_issuer_name(x509);
+    const int nid = OBJ_txt2nid("OU");
+    const int index = X509_NAME_get_index_by_NID(issuer, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(issuer, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_issuer_country(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* issuer = X509_get_issuer_name(x509);
+    const int nid = OBJ_txt2nid("C");
+    const int index = X509_NAME_get_index_by_NID(issuer, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(issuer, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_issuer_state(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* issuer = X509_get_issuer_name(x509);
+    const int nid = OBJ_txt2nid("ST");
+    const int index = X509_NAME_get_index_by_NID(issuer, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(issuer, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_issuer_locality(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* issuer = X509_get_issuer_name(x509);
+    const int nid = OBJ_txt2nid("L");
+    const int index = X509_NAME_get_index_by_NID(issuer, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(issuer, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
+std::string OpenSSLSupplier::x509_get_issuer_domain_component(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    const X509_NAME* issuer = X509_get_issuer_name(x509);
+    const int nid = OBJ_txt2nid("DC");
+    const int index = X509_NAME_get_index_by_NID(issuer, nid, -1);
+
+    if (index == -1) {
+        return {};
+    }
+
+    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(issuer, index);
+    const ASN1_STRING* data = X509_NAME_ENTRY_get_data(entry);
+
+    if (data == nullptr) {
+        return {};
+    }
+
+    const unsigned char* str = ASN1_STRING_get0_data(data);
+    return std::string(reinterpret_cast<const char*>(str), ASN1_STRING_length(data));
+}
+
 std::string OpenSSLSupplier::x509_get_issuer_name_hash(X509Handle* handle) {
     const X509* x509 = get(handle);
 
@@ -443,20 +774,124 @@ std::string OpenSSLSupplier::x509_get_serial_number(X509Handle* handle) {
     return serial;
 }
 
-std::string OpenSSLSupplier::x509_get_key_hash(X509Handle* handle) {
+std::string OpenSSLSupplier::x509_get_key_usage(X509Handle* handle) {
     const X509* x509 = get(handle);
-
     if (x509 == nullptr) {
         return {};
     }
 
-    std::array<unsigned char, SHA256_DIGEST_LENGTH> tmphash;
-    X509_pubkey_digest(x509, EVP_sha256(), tmphash.data(), nullptr);
-    std::stringstream ss;
-    for (int i = 0; i < SHA256_DIGEST_LENGTH; i++) {
-        ss << std::setw(2) << std::setfill('0') << std::hex << (int)tmphash.at(i);
+    const ASN1_BIT_STRING* usage =
+        static_cast<const ASN1_BIT_STRING*>(X509_get_ext_d2i(x509, NID_key_usage, nullptr, nullptr));
+    if (usage == nullptr) {
+        return {};
     }
 
+    std::vector<std::string> usages;
+    auto add_usage = [&usages](int bit, const char* name) {
+        if (bit) {
+            usages.emplace_back(name);
+        }
+    };
+
+    add_usage(ASN1_BIT_STRING_get_bit(usage, 0), "digitalSignature");
+    add_usage(ASN1_BIT_STRING_get_bit(usage, 1), "nonRepudiation");
+    add_usage(ASN1_BIT_STRING_get_bit(usage, 2), "keyEncipherment");
+    add_usage(ASN1_BIT_STRING_get_bit(usage, 3), "dataEncipherment");
+    add_usage(ASN1_BIT_STRING_get_bit(usage, 4), "keyAgreement");
+    add_usage(ASN1_BIT_STRING_get_bit(usage, 5), "keyCertSign");
+    add_usage(ASN1_BIT_STRING_get_bit(usage, 6), "cRLSign");
+    add_usage(ASN1_BIT_STRING_get_bit(usage, 7), "encipherOnly");
+    add_usage(ASN1_BIT_STRING_get_bit(usage, 8), "decipherOnly");
+
+    ASN1_BIT_STRING_free(const_cast<ASN1_BIT_STRING*>(usage));
+
+    if (usages.empty()) {
+        return {};
+    }
+
+    std::ostringstream oss;
+    for (size_t i = 0; i < usages.size(); ++i) {
+        if (i > 0) {
+            oss << ", ";
+        }
+        oss << usages[i];
+    }
+    return oss.str();
+}
+
+std::string OpenSSLSupplier::x509_get_basic_constraints(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    BASIC_CONSTRAINTS* bc =
+        static_cast<BASIC_CONSTRAINTS*>(X509_get_ext_d2i(x509, NID_basic_constraints, nullptr, nullptr));
+    if (bc == nullptr) {
+        return {};
+    }
+
+    std::string result;
+    if (bc->ca) {
+        result = "CA:TRUE";
+    } else {
+        result = "CA:FALSE";
+    }
+
+    if (bc->pathlen != nullptr) {
+        result += ", pathlen:";
+        char* pathlen_str = i2s_ASN1_INTEGER(nullptr, bc->pathlen);
+        if (pathlen_str != nullptr) {
+            result += pathlen_str;
+            OPENSSL_free(pathlen_str);
+        }
+    }
+
+    BASIC_CONSTRAINTS_free(bc);
+    return result;
+}
+
+std::string OpenSSLSupplier::x509_get_subject_key_identifier(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    ASN1_OCTET_STRING* ski =
+        static_cast<ASN1_OCTET_STRING*>(X509_get_ext_d2i(x509, NID_subject_key_identifier, nullptr, nullptr));
+    if (ski == nullptr) {
+        return {};
+    }
+
+    std::stringstream ss;
+    for (int i = 0; i < ski->length; i++) {
+        ss << std::setw(2) << std::setfill('0') << std::hex << static_cast<int>(ski->data[i]);
+    }
+
+    ASN1_OCTET_STRING_free(ski);
+    return ss.str();
+}
+
+std::string OpenSSLSupplier::x509_get_authority_key_identifier(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    AUTHORITY_KEYID* aki =
+        static_cast<AUTHORITY_KEYID*>(X509_get_ext_d2i(x509, NID_authority_key_identifier, nullptr, nullptr));
+    if (aki == nullptr) {
+        return {};
+    }
+
+    std::stringstream ss;
+    if (aki->keyid != nullptr) {
+        for (int i = 0; i < aki->keyid->length; i++) {
+            ss << std::setw(2) << std::setfill('0') << std::hex << static_cast<int>(aki->keyid->data[i]);
+        }
+    }
+
+    AUTHORITY_KEYID_free(aki);
     return ss.str();
 }
 
@@ -483,6 +918,77 @@ std::string OpenSSLSupplier::x509_get_public_key_algorithm(X509Handle* handle) {
 
     const char* type_name = EVP_PKEY_get0_type_name(pkey);
     return (type_name != nullptr) ? std::string(type_name) : std::string{};
+}
+
+std::string OpenSSLSupplier::x509_get_crl_distribution_points(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    CRL_DIST_POINTS* crl_dp =
+        static_cast<CRL_DIST_POINTS*>(X509_get_ext_d2i(x509, NID_crl_distribution_points, nullptr, nullptr));
+    if (crl_dp == nullptr) {
+        return {};
+    }
+
+    std::vector<std::string> uris;
+
+    for (int i = 0; i < sk_DIST_POINT_num(crl_dp); i++) {
+        const DIST_POINT* dp = sk_DIST_POINT_value(crl_dp, i);
+        if (dp == nullptr || dp->distpoint == nullptr) {
+            continue;
+        }
+
+        // type 0 == fullName
+        if (dp->distpoint->type != 0) {
+            continue;
+        }
+
+        const GENERAL_NAMES* names = dp->distpoint->name.fullname;
+        for (int j = 0; j < sk_GENERAL_NAME_num(names); j++) {
+            const GENERAL_NAME* gen = sk_GENERAL_NAME_value(names, j);
+            if (gen == nullptr || gen->type != GEN_URI) {
+                continue;
+            }
+
+            const ASN1_IA5STRING* uri = gen->d.uniformResourceIdentifier;
+            if (uri == nullptr) {
+                continue;
+            }
+
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
+            uris.emplace_back(reinterpret_cast<const char*>(ASN1_STRING_get0_data(uri)), ASN1_STRING_length(uri));
+        }
+    }
+
+    CRL_DIST_POINTS_free(crl_dp);
+
+    std::ostringstream oss;
+    for (std::size_t i = 0; i < uris.size(); ++i) {
+        if (i > 0) {
+            oss << ", ";
+        }
+        oss << uris[i];
+    }
+    return oss.str();
+}
+
+std::string OpenSSLSupplier::x509_get_key_hash(X509Handle* handle) {
+    const X509* x509 = get(handle);
+
+    if (x509 == nullptr) {
+        return {};
+    }
+
+    std::array<unsigned char, SHA256_DIGEST_LENGTH> tmphash;
+    X509_pubkey_digest(x509, EVP_sha256(), tmphash.data(), nullptr);
+    std::stringstream ss;
+    for (int i = 0; i < SHA256_DIGEST_LENGTH; i++) {
+        ss << std::setw(2) << std::setfill('0') << std::hex << (int)tmphash.at(i);
+    }
+
+    return ss.str();
 }
 
 std::string OpenSSLSupplier::x509_get_responder_url(X509Handle* handle) {
