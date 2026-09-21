@@ -24,6 +24,8 @@ if (LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
             crypto/openssl/openssl_crypto_supplier.cpp
             crypto/openssl/openssl_iso20.cpp
             crypto/openssl/openssl_provider.cpp
+            crypto/openssl/ASN1_ctl.cpp
+
     )
 endif()
 
