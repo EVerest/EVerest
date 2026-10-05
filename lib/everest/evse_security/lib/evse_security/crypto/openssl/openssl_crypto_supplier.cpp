@@ -10,10 +10,7 @@
 #include <chrono>
 #include <cstring>
 #include <ctime>
-<<<<<<< HEAD
 #include <iomanip>
-=======
->>>>>>> ded831e6b (made profile verification more robust as well as updating some profiles)
 #include <iterator>
 #include <limits>
 #include <numeric>
@@ -76,15 +73,22 @@ std::string asn1_time_to_iso8601(const ASN1_TIME* time) {
 }
 
 int extension_name_to_nid(const std::string& name) {
-    if (name == "basicConstraints")           return NID_basic_constraints;
-    if (name == "keyUsage")                   return NID_key_usage;
-    if (name == "extendedKeyUsage")           return NID_ext_key_usage;
-    if (name == "subjectKeyIdentifier")       return NID_subject_key_identifier;
-    if (name == "authorityKeyIdentifier")     return NID_authority_key_identifier;
-    if (name == "crlDistributionPointName" ||
-        name == "crlDistributionPoints")      return NID_crl_distribution_points;
-    if (name == "certificatePolicies")        return NID_certificate_policies;
-    if (name == "authorityInfoAccessMethod")  return NID_info_access;
+    if (name == "basicConstraints")
+        return NID_basic_constraints;
+    if (name == "keyUsage")
+        return NID_key_usage;
+    if (name == "extendedKeyUsage")
+        return NID_ext_key_usage;
+    if (name == "subjectKeyIdentifier")
+        return NID_subject_key_identifier;
+    if (name == "authorityKeyIdentifier")
+        return NID_authority_key_identifier;
+    if (name == "crlDistributionPointName" || name == "crlDistributionPoints")
+        return NID_crl_distribution_points;
+    if (name == "certificatePolicies")
+        return NID_certificate_policies;
+    if (name == "authorityInfoAccessMethod")
+        return NID_info_access;
     return NID_undef;
 }
 
@@ -993,8 +997,7 @@ std::string OpenSSLSupplier::x509_get_crl_distribution_points(X509Handle* handle
             }
 
             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
-            uris.emplace_back(reinterpret_cast<const char*>(ASN1_STRING_get0_data(uri)),
-                              ASN1_STRING_length(uri));
+            uris.emplace_back(reinterpret_cast<const char*>(ASN1_STRING_get0_data(uri)), ASN1_STRING_length(uri));
         }
     }
 
@@ -1074,8 +1077,8 @@ std::string OpenSSLSupplier::x509_get_extended_key_usage(X509Handle* handle) {
         return {};
     }
 
-    EXTENDED_KEY_USAGE* eku = static_cast<EXTENDED_KEY_USAGE*>(
-        X509_get_ext_d2i(x509, NID_ext_key_usage, nullptr, nullptr));
+    EXTENDED_KEY_USAGE* eku =
+        static_cast<EXTENDED_KEY_USAGE*>(X509_get_ext_d2i(x509, NID_ext_key_usage, nullptr, nullptr));
     if (eku == nullptr) {
         return {};
     }
@@ -1110,8 +1113,8 @@ std::string OpenSSLSupplier::x509_get_certificate_policies(X509Handle* handle) {
         return {};
     }
 
-    CERTIFICATEPOLICIES* policies = static_cast<CERTIFICATEPOLICIES*>(
-        X509_get_ext_d2i(x509, NID_certificate_policies, nullptr, nullptr));
+    CERTIFICATEPOLICIES* policies =
+        static_cast<CERTIFICATEPOLICIES*>(X509_get_ext_d2i(x509, NID_certificate_policies, nullptr, nullptr));
     if (policies == nullptr) {
         return {};
     }
@@ -1146,8 +1149,8 @@ std::string OpenSSLSupplier::x509_get_authority_info_access(X509Handle* handle) 
         return {};
     }
 
-    AUTHORITY_INFO_ACCESS* aia = static_cast<AUTHORITY_INFO_ACCESS*>(
-        X509_get_ext_d2i(x509, NID_info_access, nullptr, nullptr));
+    AUTHORITY_INFO_ACCESS* aia =
+        static_cast<AUTHORITY_INFO_ACCESS*>(X509_get_ext_d2i(x509, NID_info_access, nullptr, nullptr));
     if (aia == nullptr) {
         return {};
     }
@@ -1169,8 +1172,7 @@ std::string OpenSSLSupplier::x509_get_authority_info_access(X509Handle* handle) 
         }
 
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
-        uris.emplace_back(reinterpret_cast<const char*>(ASN1_STRING_get0_data(uri)),
-                          ASN1_STRING_length(uri));
+        uris.emplace_back(reinterpret_cast<const char*>(ASN1_STRING_get0_data(uri)), ASN1_STRING_length(uri));
     }
 
     AUTHORITY_INFO_ACCESS_free(aia);
