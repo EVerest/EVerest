@@ -37,23 +37,12 @@ if (DISABLE_EDM)
 endif()
 
 option(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL "Default OpenSSL cryptography supplier" ON)
-option(ENFORCE_CERT_PROFILES "Enable certificate profile enforcement" ON)
 # dependencies
 if (LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
     find_package(OpenSSL 3 REQUIRED)
 endif()
 
 add_subdirectory(lib)
-
-if(ENFORCE_CERT_PROFILES)
-    target_compile_definitions(evse_security PRIVATE
-        ENFORCE_CERT_PROFILES=1
-    )
-else()
-    target_compile_definitions(evse_security PRIVATE
-        ENFORCE_CERT_PROFILES=0
-    )
-endif()
 
 
 # compile definition and install for Security_Profiles
