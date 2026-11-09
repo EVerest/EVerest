@@ -79,6 +79,10 @@ dt::ChargeProgress wire_progress(const PowerDelivery::Stop&) {
     return dt::ChargeProgress::Stop;
 }
 
+dt::ChargeProgress wire_progress(const PowerDelivery::StopBeforeStart&) {
+    return dt::ChargeProgress::Stop;
+}
+
 dt::ChargeProgress wire_progress(PowerDelivery::Renegotiate) {
     return dt::ChargeProgress::Renegotiate;
 }
@@ -101,6 +105,11 @@ Result accepted(Context& ctx, bool is_dc, const PowerDelivery::Stop& stop) {
         ctx.send_request(welding_detection::create_request(make_dc_ev_status(ctx.get_dc_params(), false)));
         return ctx.create_state<WeldingDetection>(stop.reason);
     }
+    return to_session_stop(ctx, stop.reason);
+}
+
+Result accepted(Context& ctx, bool, const PowerDelivery::StopBeforeStart& stop) {
+    ctx.feedback.power_delivery_stopped();
     return to_session_stop(ctx, stop.reason);
 }
 
@@ -137,7 +146,7 @@ BasePointerType to_power_delivery(Context& ctx, PowerDelivery::Phase phase) {
         // Table 103 [V2G2-375]: ChargingComplete means fully charged, not merely that the session ends.
         const bool charging_complete = (dc_params.present_soc >= 100.0);
         // EVReady drops with the Stop request; Start and Renegotiate keep the EV ready to take power.
-        const bool ev_ready = not std::holds_alternative<PowerDelivery::Stop>(phase);
+        const bool ev_ready = progress != dt::ChargeProgress::Stop;
         ctx.send_request(power_delivery::create_dc_request(progress, tuple_id, make_dc_ev_status(dc_params, ev_ready),
                                                            charging_complete, std::move(profile)));
     } else {
@@ -159,7 +168,11 @@ void PowerDelivery::enter() {
 
 Result PowerDelivery::feed(Event ev) {
     if (ev == Event::CONTROL_MESSAGE and m_ctx.has_request() and std::holds_alternative<Start>(m_phase)) {
-        if (auto stop = stop_before_start(m_ctx))
+        // DC Start follows PreCharge, where the SECC still waits. dc_power_on is out, so this is an ordinary Stop.
+        auto stop = is_dc_mode(m_ctx.params().energy_transfer_mode)
+                        ? stop_after_pre_charge<Stop>(m_ctx, dt::EVSENotification::None)
+                        : stop_before_start(m_ctx);
+        if (stop)
             return std::move(*stop);
     }
     if (ev != Event::V2GTP_MESSAGE) {

@@ -49,6 +49,10 @@ Result PreCharge::feed(Event ev) {
         return Result::stopping();
     }
 
+    if (auto stop = stop_after_pre_charge<PowerDelivery::StopBeforeStart>(m_ctx, res->dc_evse_status.notification)) {
+        return std::move(*stop);
+    }
+
     const auto params = m_ctx.get_dc_params();
     if (params.target_voltage <= 0.0f and not nonpositive_target_warned) {
         nonpositive_target_warned = true;
@@ -61,10 +65,6 @@ Result PreCharge::feed(Event ev) {
         // guard bounds the loop.
         m_ctx.send_request(pre_charge::create_request(make_dc_ev_status(params, true), params.target_voltage));
         return Result::awaiting();
-    }
-
-    if (auto stop = stop_before_start(m_ctx)) {
-        return std::move(*stop);
     }
 
     // Published immediately before PowerDeliveryReq(Start).

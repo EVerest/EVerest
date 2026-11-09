@@ -7,6 +7,7 @@
 
 #include <iso15118/detail/helper.hpp>
 #include <iso15118/ev/d2/context.hpp>
+#include <iso15118/ev/d2/state/power_delivery.hpp>
 #include <iso15118/ev/d2/state/session_stop.hpp>
 #include <iso15118/ev/detail/context_helper.hpp>
 #include <iso15118/ev/message_2/response_variant.hpp>
@@ -52,7 +53,7 @@ inline bool holds_stop_for_lock_fault(const Context& ctx) {
            is_dc_mode(ctx.params().energy_transfer_mode) and not ctx.lock_fault_hold_ended();
 }
 
-// Before PowerDelivery(Start): an EV stop or pause goes straight to SessionStop.
+// Before PreCharge, or before an AC PowerDelivery(Start) is sent: an EV stop or pause goes straight to SessionStop.
 inline std::optional<Result> stop_before_start(Context& ctx) {
     if (holds_stop_for_lock_fault(ctx)) {
         return std::nullopt;
@@ -63,6 +64,42 @@ inline std::optional<Result> stop_before_start(Context& ctx) {
         return Result{state::to_session_stop(ctx, *reason)};
     }
     return std::nullopt;
+}
+
+// [V2G2-359]/[V2G2-365] (Tables 93/96), [V2G2-679]: honor StopCharging within NotificationMaxDelay.
+inline std::optional<session::StopReason> charger_stop(Context& ctx,
+                                                       message_2::datatypes::EVSENotification notification) {
+    if (notification != message_2::datatypes::EVSENotification::StopCharging) {
+        return std::nullopt;
+    }
+    ctx.feedback.stop_from_charger();
+    return session::StopReason::EvseTerminate;
+}
+
+// ChargeParameterDiscovery and CableCheck: the charger's stop goes straight to SessionStop.
+inline std::optional<Result> charger_stop_before_start(Context& ctx,
+                                                       message_2::datatypes::EVSENotification notification) {
+    if (const auto reason = charger_stop(ctx, notification)) {
+        return Result{state::to_session_stop(ctx, *reason)};
+    }
+    return std::nullopt;
+}
+
+// [V2G2-587]: from PreChargeRes until PowerDeliveryReq(Start) is sent, the SECC takes only PreChargeReq or
+// PowerDeliveryReq, so a stop is a PowerDelivery StopPhase. The charger's stop wins over the EV's.
+template <typename StopPhase>
+std::optional<Result> stop_after_pre_charge(Context& ctx, message_2::datatypes::EVSENotification notification) {
+    auto reason = charger_stop(ctx, notification);
+    if (not reason) {
+        reason = session::requested_by_ev(ctx);
+    }
+    if (not reason) {
+        return std::nullopt;
+    }
+    if (ctx.has_request()) {
+        ctx.discard_request();
+    }
+    return Result{state::to_power_delivery(ctx, StopPhase{*reason})};
 }
 
 } // namespace iso15118::ev::d2
