@@ -53,7 +53,6 @@ cmds:
         description: Indicates the type of the certificate
         type: array
         items:
-          minimum: 1
           type: string
           $ref: /evse_security#/LeafCertificateType
     result:
@@ -67,7 +66,6 @@ cmds:
         description: Types of certificates to be retrieved
         type: array
         items:
-          minimum: 0
           type: string
           $ref: /evse_security#/CertificateType
     result:
