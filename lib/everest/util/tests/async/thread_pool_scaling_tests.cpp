@@ -9,6 +9,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <utility>
@@ -31,7 +32,8 @@ template <typename Predicate> bool eventually(Predicate predicate) {
     return true;
 }
 
-template <typename Pool> std::chrono::steady_clock::duration wait_of_task_behind_blocked_worker(Pool& pool) {
+template <typename Pool>
+std::optional<std::chrono::steady_clock::duration> wait_of_task_behind_blocked_worker(Pool& pool) {
     auto release = std::make_shared<std::promise<void>>();
     auto entered = std::make_shared<std::promise<void>>();
     auto started = std::make_shared<std::promise<std::chrono::steady_clock::time_point>>();
@@ -42,11 +44,15 @@ template <typename Pool> std::chrono::steady_clock::duration wait_of_task_behind
         entered->set_value();
         released.wait();
     });
-    auto waited = std::chrono::steady_clock::duration::max();
-    if (entered->get_future().wait_for(scheduling_allowance) == std::future_status::ready) {
+    std::optional<std::chrono::steady_clock::duration> waited;
+    if (entered->get_future().wait_for(scheduling_allowance) != std::future_status::ready) {
+        ADD_FAILURE() << "the blocking task did not start";
+    } else {
         const auto submitted = std::chrono::steady_clock::now();
         pool.run([started] { started->set_value(std::chrono::steady_clock::now()); });
-        if (started_future.wait_for(scheduling_allowance) == std::future_status::ready) {
+        if (started_future.wait_for(scheduling_allowance) != std::future_status::ready) {
+            ADD_FAILURE() << "the task queued behind the blocking task did not start";
+        } else {
             waited = started_future.get() - submitted;
         }
     }
@@ -66,10 +72,9 @@ template <typename Pool> std::chrono::steady_clock::duration wait_of_task_behind
 TEST(ThreadPoolScalingTest, ScalesOnLatencyThreshold) {
     thread_pool_scaling<LatencyScaling<10>> pool(1, 2, 1s);
 
-    const auto waited = wait_of_task_behind_blocked_worker(pool);
-
-    EXPECT_LT(waited, scheduling_allowance);
-    EXPECT_GE(waited, 10ms);
+    if (const auto waited = wait_of_task_behind_blocked_worker(pool)) {
+        EXPECT_GE(*waited, 10ms);
+    }
 }
 
 // =================================================================
@@ -316,10 +321,9 @@ TEST(ThreadPoolScalingTest, LatencyThresholdBoundary) {
     constexpr std::size_t threshold_ms = 100;
     thread_pool_scaling<LatencyScaling<threshold_ms>> pool(1, 2, 1s);
 
-    const auto waited = wait_of_task_behind_blocked_worker(pool);
-
-    EXPECT_LT(waited, scheduling_allowance);
-    EXPECT_GE(waited, std::chrono::milliseconds(threshold_ms));
+    if (const auto waited = wait_of_task_behind_blocked_worker(pool)) {
+        EXPECT_GE(*waited, std::chrono::milliseconds(threshold_ms));
+    }
 }
 
 // =================================================================

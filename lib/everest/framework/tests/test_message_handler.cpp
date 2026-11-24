@@ -483,6 +483,7 @@ TEST_CASE("MessageHandler shuts down gracefully with pending messages", "[messag
     std::once_flag released_once;
     bool first_started_in_time = false;
     bool rest_parked_in_time = false;
+    std::atomic<bool> released_in_time{false};
 
     {
         MessageHandlerFixture handler;
@@ -491,7 +492,7 @@ TEST_CASE("MessageHandler shuts down gracefully with pending messages", "[messag
             const auto sequence = data.value("sequence", 0);
             if (sequence == 1) {
                 first_started.set_value();
-                first_released.wait();
+                released_in_time = first_released.wait_for(5s) == std::future_status::ready;
             }
             tracker.record(topic, sequence);
         });
@@ -526,6 +527,7 @@ TEST_CASE("MessageHandler shuts down gracefully with pending messages", "[messag
 
     REQUIRE(first_started_in_time);
     REQUIRE(rest_parked_in_time);
+    REQUIRE(released_in_time);
     CHECK(tracker.count() == 1);
 }
 
