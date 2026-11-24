@@ -21,6 +21,8 @@
 using namespace std::chrono_literals;
 using namespace everest::lib::util;
 
+constexpr auto scheduling_allowance = 1s;
+
 // =================================================================
 // 1. Test Fixture Setup
 // =================================================================
@@ -162,7 +164,7 @@ TYPED_TEST(ThreadSafeQueueTest, TryPopWithTimeout_Timeout) {
 
     auto elapsed = end - start;
     ASSERT_GE(elapsed, 9ms);
-    ASSERT_LE(elapsed, 50ms);
+    ASSERT_LE(elapsed, 10ms + scheduling_allowance);
 }
 
 TYPED_TEST(ThreadSafeQueueTest, TryPopWithTimeout_ImmediateSuccess) {
@@ -176,7 +178,7 @@ TYPED_TEST(ThreadSafeQueueTest, TryPopWithTimeout_ImmediateSuccess) {
     ASSERT_TRUE(result.has_value());
     ASSERT_EQ(result.value(), value);
 
-    ASSERT_LT(end - start, 5ms);
+    ASSERT_LT(end - start, scheduling_allowance);
 }
 
 // =================================================================

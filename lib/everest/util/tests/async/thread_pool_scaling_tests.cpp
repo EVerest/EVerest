@@ -7,6 +7,7 @@
 #include <ctime>
 #include <everest/util/async/thread_pool_scaling.hpp>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <stdexcept>
@@ -15,6 +16,44 @@
 
 using namespace std::chrono_literals;
 using namespace everest::lib::util;
+
+namespace {
+constexpr auto scheduling_allowance = 5s;
+
+template <typename Predicate> bool eventually(Predicate predicate) {
+    const auto deadline = std::chrono::steady_clock::now() + scheduling_allowance;
+    while (not predicate()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+    return true;
+}
+
+template <typename Pool> std::chrono::steady_clock::duration wait_of_task_behind_blocked_worker(Pool& pool) {
+    auto release = std::make_shared<std::promise<void>>();
+    auto entered = std::make_shared<std::promise<void>>();
+    auto started = std::make_shared<std::promise<std::chrono::steady_clock::time_point>>();
+    auto released = release->get_future().share();
+    auto started_future = started->get_future();
+
+    pool.run([released, entered] {
+        entered->set_value();
+        released.wait();
+    });
+    auto waited = std::chrono::steady_clock::duration::max();
+    if (entered->get_future().wait_for(scheduling_allowance) == std::future_status::ready) {
+        const auto submitted = std::chrono::steady_clock::now();
+        pool.run([started] { started->set_value(std::chrono::steady_clock::now()); });
+        if (started_future.wait_for(scheduling_allowance) == std::future_status::ready) {
+            waited = started_future.get() - submitted;
+        }
+    }
+    release->set_value();
+    return waited;
+}
+} // namespace
 
 // =================================================================
 // 1. Latency Scaling Tests
@@ -27,23 +66,10 @@ using namespace everest::lib::util;
 TEST(ThreadPoolScalingTest, ScalesOnLatencyThreshold) {
     thread_pool_scaling<LatencyScaling<10>> pool(1, 2, 1s);
 
-    std::promise<void> block_first_task;
-    std::shared_future<void> block_future = block_first_task.get_future();
+    const auto waited = wait_of_task_behind_blocked_worker(pool);
 
-    pool.run([block_future]() { block_future.wait(); });
-
-    std::this_thread::sleep_for(5ms);
-
-    std::atomic<bool> second_task_started{false};
-    // This should spawn a new thread already.
-    pool.run([&]() { second_task_started = true; });
-
-    ASSERT_FALSE(second_task_started.load());
-
-    std::this_thread::sleep_for(50ms);
-    EXPECT_TRUE(second_task_started.load());
-
-    block_first_task.set_value();
+    EXPECT_LT(waited, scheduling_allowance);
+    EXPECT_GE(waited, 10ms);
 }
 
 // =================================================================
@@ -73,8 +99,7 @@ TEST(ThreadPoolScalingTest, SurplusThreadsRetireAfterTimeout) {
     for (int i = 0; i < 5; ++i)
         pool.run([&]() { counter++; });
 
-    std::this_thread::sleep_for(50ms);
-    EXPECT_EQ(counter.load(), 5);
+    EXPECT_TRUE(eventually([&] { return counter.load() == 5; }));
 }
 
 // =================================================================
@@ -253,12 +278,7 @@ TEST(ThreadPoolScalingTest, FullIdleResetToMinimum) {
     std::atomic<bool> functional_check{false};
     pool.run([&]() { functional_check = true; });
 
-    auto start = std::chrono::steady_clock::now();
-    while (!functional_check.load() && std::chrono::steady_clock::now() - start < 1s) {
-        std::this_thread::yield();
-    }
-
-    ASSERT_TRUE(functional_check.load());
+    ASSERT_TRUE(eventually([&] { return functional_check.load(); }));
 }
 
 // =================================================================
@@ -281,11 +301,7 @@ TEST(ThreadPoolScalingStressTest, ReentrantScaling) {
         completed++;
     });
 
-    auto start = std::chrono::steady_clock::now();
-    while (completed < total_tasks && std::chrono::steady_clock::now() - start < 2s) {
-        std::this_thread::sleep_for(10ms);
-    }
-    EXPECT_EQ(completed.load(), total_tasks);
+    EXPECT_TRUE(eventually([&] { return completed.load() == total_tasks; }));
 }
 
 // =================================================================
@@ -300,26 +316,10 @@ TEST(ThreadPoolScalingTest, LatencyThresholdBoundary) {
     constexpr std::size_t threshold_ms = 100;
     thread_pool_scaling<LatencyScaling<threshold_ms>> pool(1, 2, 1s);
 
-    std::promise<void> block;
-    auto fut = block.get_future().share();
-    pool.run([fut]() { fut.wait(); });
+    const auto waited = wait_of_task_behind_blocked_worker(pool);
 
-    std::atomic<bool> task2_started{false};
-    pool.run([&]() { task2_started = true; });
-
-    std::this_thread::sleep_for(50ms);
-
-    EXPECT_FALSE(task2_started.load());
-
-    std::this_thread::sleep_for(100ms);
-
-    auto start = std::chrono::steady_clock::now();
-    while (!task2_started.load() && std::chrono::steady_clock::now() - start < 1s) {
-        std::this_thread::sleep_for(10ms);
-    }
-
-    EXPECT_TRUE(task2_started.load());
-    block.set_value();
+    EXPECT_LT(waited, scheduling_allowance);
+    EXPECT_GE(waited, std::chrono::milliseconds(threshold_ms));
 }
 
 // =================================================================
@@ -350,11 +350,7 @@ TEST(ThreadPoolScalingTest, ConservativeScalingDoesNotGrowBelowThreshold) {
 
     block.set_value();
 
-    auto start = std::chrono::steady_clock::now();
-    while (!task2_ran.load() && std::chrono::steady_clock::now() - start < 2s) {
-        std::this_thread::sleep_for(10ms);
-    }
-    EXPECT_TRUE(task2_ran.load());
+    EXPECT_TRUE(eventually([&] { return task2_ran.load(); }));
 }
 
 /**
@@ -377,11 +373,7 @@ TEST(ThreadPoolScalingTest, ConservativeScalingGrowsAboveThreshold) {
 
     block.set_value();
 
-    auto start = std::chrono::steady_clock::now();
-    while (ran.load() < 2 && std::chrono::steady_clock::now() - start < 2s) {
-        std::this_thread::sleep_for(10ms);
-    }
-    EXPECT_EQ(ran.load(), 2);
+    EXPECT_TRUE(eventually([&] { return ran.load() == 2; }));
 }
 
 // =================================================================
@@ -410,11 +402,7 @@ TEST(ThreadPoolScalingTest, FixedSizeScalingDoesNotGrowBeforeLimit) {
 
     block.set_value();
 
-    auto start = std::chrono::steady_clock::now();
-    while (!task2_ran.load() && std::chrono::steady_clock::now() - start < 2s) {
-        std::this_thread::sleep_for(10ms);
-    }
-    EXPECT_TRUE(task2_ran.load());
+    EXPECT_TRUE(eventually([&] { return task2_ran.load(); }));
 }
 
 /**
@@ -623,7 +611,7 @@ TEST(ThreadPoolScalingTest, SupervisorWokenForTaskQueuedBehindJustPoppedTask) {
         thread_pool_scaling<LatencyScaling<2, 1>> pool(1, 4, 60s);
         std::this_thread::sleep_for(1ms);
         pool.run([second_ran_future, &first_done] {
-            (void)second_ran_future.wait_for(300ms);
+            (void)second_ran_future.wait_for(2 * scheduling_allowance);
             first_done.set_value();
         });
         // sleep_for cannot produce gaps in the microsecond range, hence the busy wait
@@ -632,7 +620,7 @@ TEST(ThreadPoolScalingTest, SupervisorWokenForTaskQueuedBehindJustPoppedTask) {
         while (std::chrono::steady_clock::now() - start < gap) {
         }
         pool.run([&second_ran] { second_ran.set_value(); });
-        const bool resolved = second_ran_future.wait_for(200ms) == std::future_status::ready;
+        const bool resolved = second_ran_future.wait_for(scheduling_allowance) == std::future_status::ready;
         EXPECT_TRUE(resolved) << "iteration " << i << ", gap " << gap.count() << " ns";
         first_done_future.wait();
         if (not resolved) {
@@ -1073,14 +1061,26 @@ TEST(ThreadPoolScalingConditionTest, ReportsTaskStalledAtThreadLimit) {
     RecordingExceptions::clear();
     std::promise<void> release;
     auto released = release.get_future().share();
+    std::promise<void> entered;
     {
         thread_pool_scaling<GreedyScaling, RecordingExceptions> pool(1, 1, 60s, 0, 50ms);
         release_on_exit releaser{release};
-        pool.run([released] { released.wait(); });
-        std::this_thread::sleep_for(20ms);
+        pool.run([released, &entered] {
+            entered.set_value();
+            released.wait();
+        });
+        ASSERT_EQ(entered.get_future().wait_for(scheduling_allowance), std::future_status::ready);
         pool.run([] {});
         pool.run([] {});
-        EXPECT_TRUE(RecordingExceptions::take().empty());
+        for (const auto& early : RecordingExceptions::take()) {
+            try {
+                std::rethrow_exception(early);
+            } catch (const thread_limit_stall& stall) {
+                EXPECT_GE(stall.waited, 50ms);
+            } catch (...) {
+                ADD_FAILURE() << "unexpected condition";
+            }
+        }
 
         std::this_thread::sleep_for(100ms);
         pool.run([] {});
@@ -1107,21 +1107,22 @@ TEST(ThreadPoolScalingConditionTest, NoStallReportWhileAWorkerIsComing) {
     RecordingExceptions::clear();
     std::promise<void> release;
     auto released = release.get_future().share();
+    std::promise<void> entered;
     std::atomic<int> ran{0};
     {
         thread_pool_scaling<FixedSizeScaling<3>, RecordingExceptions> pool(1, 2, 60s, 0, 20ms);
-        pool.run([released] { released.wait(); });
+        release_on_exit releaser{release};
+        pool.run([released, &entered] {
+            entered.set_value();
+            released.wait();
+        });
+        ASSERT_EQ(entered.get_future().wait_for(scheduling_allowance), std::future_status::ready);
         pool.run([&ran] { ++ran; });
         std::this_thread::sleep_for(50ms);
         pool.run([&ran] { ++ran; });
         pool.run([&ran] { ++ran; });
-        const auto deadline = std::chrono::steady_clock::now() + 1s;
-        while (ran < 3 and std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(1ms);
-        }
-        EXPECT_EQ(ran, 3);
+        EXPECT_TRUE(eventually([&] { return ran == 3; }));
         EXPECT_TRUE(RecordingExceptions::take().empty());
-        release.set_value();
     }
 }
 

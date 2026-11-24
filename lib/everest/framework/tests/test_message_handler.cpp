@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <future>
 #include <map>
 #include <mutex>
 #include <set>
@@ -475,44 +476,57 @@ TEST_CASE("MessageHandler processes result messages separately", "[message_handl
 
 TEST_CASE("MessageHandler shuts down gracefully with pending messages", "[message_handler][shutdown]") {
     ExecutionTracker tracker;
-    std::atomic<int> processing_count{0};
-    std::atomic<bool> handler_started{false};
+    std::promise<void> first_started;
+    std::promise<void> later_topic_ran;
+    std::promise<void> release_first;
+    auto first_released = release_first.get_future().share();
+    std::once_flag released_once;
+    bool first_started_in_time = false;
+    bool rest_parked_in_time = false;
 
     {
         MessageHandlerFixture handler;
 
         auto handler_func = std::make_shared<Handler>([&](const std::string& topic, const json& data) {
-            processing_count++;
-            handler_started.store(true);
-            // Simulate some processing time but don't block indefinitely
-            std::this_thread::sleep_for(20ms);
-            tracker.record(topic, data.value("sequence", 0));
+            const auto sequence = data.value("sequence", 0);
+            if (sequence == 1) {
+                first_started.set_value();
+                first_released.wait();
+            }
+            tracker.record(topic, sequence);
         });
         auto test_handler = std::make_shared<TypedHandler>(HandlerType::Call, handler_func);
 
         handler->register_handler("test/topic", test_handler);
+        handler->register_handler(
+            "later/topic", std::make_shared<TypedHandler>(
+                               HandlerType::Call, std::make_shared<Handler>([&](const std::string&, const json&) {
+                                   later_topic_ran.set_value();
+                               })));
 
-        // Queue multiple messages
         handler->add(create_cmd_message("test/topic", 1));
         handler->add(create_cmd_message("test/topic", 2));
         handler->add(create_cmd_message("test/topic", 3));
         handler->add(create_cmd_message("test/topic", 4));
         handler->add(create_cmd_message("test/topic", 5));
+        handler->add(create_cmd_message("later/topic"));
 
-        // Give time for first message to start processing but not finish
-        std::this_thread::sleep_for(10ms);
+        first_started_in_time = first_started.get_future().wait_for(5s) == std::future_status::ready;
+        rest_parked_in_time = later_topic_ran.get_future().wait_for(5s) == std::future_status::ready;
 
-        // At this point, message 1 should be processing and 2-5 should be queued
-        REQUIRE(handler_started.load()); // Verify first message started
+        auto stop_then_release_first = [&] {
+            handler->stop();
+            std::call_once(released_once, [&] { release_first.set_value(); });
+        };
+        std::thread first_stopper(stop_then_release_first);
+        std::thread second_stopper(stop_then_release_first);
+        first_stopper.join();
+        second_stopper.join();
     }
-    // Destructor calls stop(), which sets running=false
 
-    // Verify that pending messages (2-5) were NOT processed after shutdown was initiated.
-    // Only message 1 (in-flight) and any that completed before running=false should be in the tracker.
-    // Since we sleep 10ms and give the handler ~20ms, at most message 1 completes.
-    // Messages 2-5 should be abandoned when shutdown is requested.
-    CHECK(tracker.count() <= 1);
-    INFO("Processed " << processing_count.load() << " messages total");
+    REQUIRE(first_started_in_time);
+    REQUIRE(rest_parked_in_time);
+    CHECK(tracker.count() == 1);
 }
 
 // ============================================================================
