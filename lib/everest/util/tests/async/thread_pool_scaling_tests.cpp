@@ -59,7 +59,7 @@ std::optional<std::chrono::steady_clock::duration> wait_of_task_behind_blocked_w
     release->set_value();
     return waited;
 }
-} // namespace
+}
 
 // =================================================================
 // 1. Latency Scaling Tests
