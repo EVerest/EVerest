@@ -26,6 +26,10 @@ std::string ConfigAccess::getDatabasePath() const {
 int ConfigAccess::getDelayOcppStart() const {
     return m_config.DelayOcppStart;
 }
+
+int ConfigAccess::getErrorReportHoldTimeMs() const {
+    return m_config.ErrorReportHoldTimeMs;
+}
 bool ConfigAccess::getDelegateNetworkConfigurationToSystem() const {
     return m_config.DelegateNetworkConfigurationToSystem;
 }

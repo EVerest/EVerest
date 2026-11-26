@@ -499,7 +499,8 @@ config:
     default: true
   inoperative_error_use_vendor_id:
     description: >-
-      When raising evse_manager/Inoperative use the vendor ID from the original cause
+      When raising evse_manager/Inoperative use the vendor ID from the original cause. Without effect on OCPP 1.6
+      if OCPPmulti is configured to report the cause instead of evse_manager/Inoperative (ErrorReportHoldTimeMs).
     type: boolean
     default: false
   voltage_plausibility_max_spread_threshold_V:

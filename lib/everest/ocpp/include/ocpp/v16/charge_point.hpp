@@ -360,6 +360,14 @@ public:
     /// the error
     void on_error(std::int32_t connector, const ErrorInfo& error_info);
 
+    /// \brief This function should be called if an error that was reported with \ref on_error() has changed while it
+    /// stays active. The error with the uuid of the given \p error_info takes over its fields, and a
+    /// StatusNotification.req with these fields and the present state is triggered. The error is not reported as
+    /// cleared.
+    /// \param connector
+    /// \param error_info of a previously reported error. If its uuid is not known, the event will be ignored
+    void on_error_updated(std::int32_t connector, const ErrorInfo& error_info);
+
     /// \brief This function should be called if an error with the given \p uuid has been cleared. If this leads to the
     /// fact that no other error is active anymore, this function will initiate a StatusNotification.req that reports
     /// the current state and no error
