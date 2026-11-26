@@ -14,6 +14,7 @@ struct ConfigStub : public ocpp_multi::ConfigInterface {
     std::string CustomErrorMappingPath{};
     std::string DatabasePath{};
     int DelayOcppStart{1};
+    int ErrorReportHoldTimeMs{0};
     bool DelegateNetworkConfigurationToSystem{false};
     std::string Ocpp16KeyMappingsPath{};
     std::string DeviceModelConfigPath{"dm_config"};
@@ -48,6 +49,9 @@ struct ConfigStub : public ocpp_multi::ConfigInterface {
     }
     [[nodiscard]] int getDelayOcppStart() const override {
         return DelayOcppStart;
+    }
+    [[nodiscard]] int getErrorReportHoldTimeMs() const override {
+        return ErrorReportHoldTimeMs;
     }
     [[nodiscard]] std::string getDatabasePath() const override {
         return DeviceModelConfigPath;

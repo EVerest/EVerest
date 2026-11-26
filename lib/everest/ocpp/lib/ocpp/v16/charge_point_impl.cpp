@@ -4890,6 +4890,10 @@ void ChargePointImpl::on_error(std::int32_t connector, const ErrorInfo& error_in
     this->status->submit_error(connector, error_info);
 }
 
+void ChargePointImpl::on_error_updated(std::int32_t connector, const ErrorInfo& error_info) {
+    this->status->submit_error_updated(connector, error_info);
+}
+
 void ChargePointImpl::on_error_cleared(std::int32_t connector, const std::string uuid) {
     this->status->submit_error_cleared(connector, uuid);
 }

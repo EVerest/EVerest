@@ -614,7 +614,8 @@ optionally refined by a sub type as ``<type>#<sub_type>``. The file is an overla
 error is first converted as described below, then the fields its entry sets replace the converted ones. The ``v16``
 section overrides OCPP 1.6 fields and the ``v2`` section OCPP 2.x fields; every field an entry leaves out keeps its
 built-in value, so without a file errors are reported exactly as described below. **evse_manager/Inoperative**
-cannot be mapped. How to write, configure and check such a file is described in
+cannot be mapped; over OCPP 1.6 the errors that caused it can be reported as faults with their own mapping, see below.
+How to write, configure and check such a file is described in
 :ref:`Customize How Errors Reach the CSMS <howto-ocpp-custom-error-mapping>`.
 
 A misconfigured file never stops the module. An entry that breaks the schema or uses an undeclared error type is
@@ -622,12 +623,12 @@ logged as a warning and ignored, so the built-in mapping applies to its errors. 
 the OCPP field and, for OCPP 2.x, components or variables the device model does not contain are only warned about. A
 missing or malformed file is ignored as a whole.
 
-For both protocol generations, only errors of the special type **evse_manager/Inoperative** are reported as faults
-(i.e. lead to a **StatusNotification.req** with status **Faulted**); this type indicates that the EVSE is not
-available for energy transfer. The EVSE/connector an error is reported for is derived from the EVerest mapping of the
-error's origin; without a mapping, or with EVSE 0, it is reported for the whole charging station (connector 0). The
-custom error mapping file cannot change this. All other errors are reported without changing the connector status, in
-a version-specific way.
+For both protocol generations, an EVSE is reported as **Faulted** while an error of the special type
+**evse_manager/Inoperative** is active for it; this type indicates that the EVSE is not available for energy transfer.
+The EVSE/connector an error is reported for is derived from the EVerest mapping of the error's origin; without a
+mapping, or with EVSE 0, it is reported for the whole charging station (connector 0). The custom error mapping file
+cannot change this. Errors that do not make the EVSE inoperative are reported without changing the connector status.
+How errors are reported is version-specific.
 
 OCPP 1.6
 ^^^^^^^^
@@ -647,6 +648,129 @@ as follows:
 
 The ``v16`` section of the error's custom error mapping entry then replaces each of ``errorCode``, ``vendorId``,
 ``vendorErrorCode`` and ``info`` that it sets.
+
+A connector is reported as **Faulted** exactly while **evse_manager/Inoperative** is active for its EVSE. An error
+that makes the EVSE inoperative is called a blocking error below. The module config ``ErrorReportHoldTimeMs`` selects
+how a blocking error and the **Faulted** status reach the CSMS:
+
+* ``0`` (default): in two **StatusNotification.req**. One reports the blocking error with the status the connector
+  had, the other reports **Faulted** with the fields of **evse_manager/Inoperative**.
+* Above ``0``, for example ``500``: in a single **StatusNotification.req**, which reports **Faulted** with the fields
+  of the blocking error, including those of its custom error mapping entry.
+
+In both cases every other error is reported in a **StatusNotification.req** of its own, with the status the connector
+has at that moment.
+
+The examples show the **StatusNotification.req** of a connector that is **Available** when its board support module
+raises a ground fault and then an over-current, which are cleared in the same order. Both are blocking errors.
+
+**ErrorReportHoldTimeMs: 0 (default)**
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 12 20 24 22
+
+   * - Event
+     - status
+     - errorCode
+     - vendorErrorCode
+     - info
+   * - Ground fault raised
+     - Available
+     - GroundFailure
+     - CX002
+     - message of the error
+   * -
+     - Faulted
+     - OtherError
+     - MREC2GroundFailure
+     - caused_by:evse_board_support/MREC2GroundFailure
+   * - Over-current raised
+     - Faulted
+     - OverCurrentFailure
+     - CX004
+     - message of the error
+   * -
+     - Faulted
+     - OtherError
+     - MREC2GroundFailure, MREC4OverCurrentFailure
+     - caused_by:evse_board_support/MREC2GroundFailure
+   * - Ground fault cleared
+     - Faulted
+     - OtherError
+     - MREC4OverCurrentFailure
+     - caused_by:evse_board_support/MREC4OverCurrentFailu
+   * - Over-current cleared
+     - Available
+     - NoError
+     -
+     -
+
+**evse_manager/Inoperative** is reported like any other error: ``errorCode`` is ``OtherError``, ``vendorId`` its
+vendor id, ``vendorErrorCode`` its description, which lists the blocking errors, and ``info`` is ``caused_by:``
+followed by the type of the earliest blocking error. When the blocking errors change, it is reported again with
+status **Faulted** if that changes these fields. The two messages of one event can arrive in either order.
+
+**ErrorReportHoldTimeMs above 0**
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 12 20 24 22
+
+   * - Event
+     - status
+     - errorCode
+     - vendorErrorCode
+     - info
+   * - Ground fault raised
+     - Faulted
+     - GroundFailure
+     - CX002
+     - caused_by:evse_board_support/MREC2GroundFailure
+   * - Over-current raised
+     - Faulted
+     - OverCurrentFailure
+     - CX004
+     - caused_by:evse_board_support/MREC4OverCurrentFailu
+   * - Ground fault cleared
+     - no message
+     -
+     -
+     -
+   * - Over-current cleared
+     - Available
+     - NoError
+     -
+     -
+
+Each blocking error is reported once, with status **Faulted**. ``errorCode``, ``vendorId`` and ``vendorErrorCode``
+are converted as described above, including the custom error mapping entry of the error. ``info`` is the ``info`` of
+that entry if it sets one, and otherwise ``caused_by:`` followed by the type of the error, cut to the 50 characters of
+the field. **evse_manager/Inoperative** is not reported.
+
+What to know when setting a hold time:
+
+* The module learns which errors are blocking from the ``caused_by`` attribute of **evse_manager/Inoperative**, see
+  :ref:`the EvseManager error handling <everest_modules_handwritten_EvseManager>`, which arrives after the error.
+  Every error is therefore held back until **evse_manager/Inoperative** names it, and for the hold time at most.
+  A blocking error is reported without waiting for the rest of the hold time; every other error reaches the CSMS
+  later by the hold time.
+* The hold time has to cover the delay between an error and the **evse_manager/Inoperative** it causes, which is one
+  pass through the EvseManager. That takes a few milliseconds on a desktop and more on a loaded embedded target, so
+  ``500`` leaves a wide margin; the largest value is ``5000``. A larger value only delays the errors that are not
+  blocking. A blocking error that is named only after its hold time has passed is reported twice: first like any
+  other error, then with status **Faulted**.
+* An error that is raised and cleared within the hold time is still reported: with status **Faulted** if
+  **evse_manager/Inoperative** names it, otherwise it is reported and cleared when the hold time has passed.
+* **evse_manager/Inoperative** itself is only reported, as without a hold time, if the module knows none of the errors
+  it names when the hold time has passed, for example because they were raised before the module started. An error it
+  names that becomes known later takes its place.
+* ``MinimumStatusDuration`` delays every **StatusNotification.req** further and replaces a pending one by the next,
+  so with several blocking errors only the last of them is reported while it is set.
+
+When the OCPP service is started again after it was stopped, it takes over the errors that are active at that
+moment, and the **StatusNotification.req** each connector sends after the **BootNotification.req** describes its
+fault. An error that was raised and cleared in between is not reported.
 
 OCPP 1.6 limitations: individual errors cannot be cleared selectively via **StatusNotification.req**, and, deviating
 from MREC, simultaneous errors are reported in one message per error instead of a single semicolon-separated
