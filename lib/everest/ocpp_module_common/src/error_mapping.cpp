@@ -30,7 +30,7 @@ ocpp::v2::EventData make_v2_event_data(const Everest::error::Error& error, const
                                    // for monitoring events), but the spec does not strictly forbid that
     event_data.timestamp = ocpp::DateTime(error.timestamp);
     event_data.trigger = ocpp::v2::EventTriggerEnum::Alerting;
-    event_data.cause = std::nullopt; // TODO: use caused_by when available within error object
+    event_data.cause = std::nullopt; // set by the caller, which knows the ids of the other events
 
     event_data.actualValue = cleared ? "false" : "true";
 
