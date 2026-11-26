@@ -86,6 +86,20 @@ TEST_F(GenericOcppErrorDispatch, FaultHandlerReportsEventThenFaulted) {
     ocpp->cb_fault_cleared_handler(1, error);
 }
 
+// the EVSE stays faulted while evse_manager/Inoperative is updated
+TEST_F(GenericOcppErrorDispatch, UpdatedFaultIsPassedOnWithoutFaultingAgain) {
+    InSequence seq;
+    EXPECT_CALL(chargepoint, on_event(Field(&EventInfo::event_updated, false)));
+    EXPECT_CALL(chargepoint, on_faulted(1, 1));
+    EXPECT_CALL(chargepoint, on_event(Field(&EventInfo::event_updated, true)));
+    EXPECT_CALL(chargepoint, on_faulted(_, _)).Times(0);
+    EXPECT_CALL(chargepoint, on_fault_cleared(_, _)).Times(0);
+
+    const auto error = make_error(INOPERATIVE, Mapping(1, 1));
+    ocpp->cb_fault_handler(1, error);
+    ocpp->cb_fault_updated_handler(1, error);
+}
+
 TEST_F(GenericOcppErrorDispatch, FaultConnectorDefaultsToOne) {
     EXPECT_CALL(chargepoint, on_event(_));
     EXPECT_CALL(chargepoint, on_faulted(2, 1));
