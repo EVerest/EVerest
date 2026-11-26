@@ -175,6 +175,97 @@ TEST_F(GenericOcppErrorDispatch, EventIdsAreDistinctAndIncreasing) {
     EXPECT_EQ(events[2].event_id, events[1].event_id + 1);
 }
 
+Everest::error::Error make_inoperative(const std::string& uuid, const std::vector<std::string>& causes) {
+    auto error = make_error(INOPERATIVE, Mapping(1), uuid);
+    for (const auto& cause : causes) {
+        error.caused_by.emplace_back(cause);
+    }
+    return error;
+}
+
+TEST_F(GenericOcppErrorDispatch, InoperativeNamesTheEventOfItsFirstCause) {
+    capture_events();
+
+    const auto first = make_error(MREC_ERROR, Mapping(1, 1), "cause-1");
+    const auto second = make_error(MREC_ERROR, Mapping(1, 1), "cause-2");
+    const auto inoperative = make_inoperative("inop", {"cause-1", "cause-2"});
+    ocpp->cb_error_handler(first);
+    ocpp->cb_error_handler(second);
+    ocpp->cb_fault_handler(1, inoperative);
+    ocpp->cb_error_cleared_handler(first);
+    ocpp->cb_fault_cleared_handler(1, inoperative);
+
+    ASSERT_EQ(events.size(), 5U);
+    EXPECT_FALSE(events[0].cause_event_id.has_value());
+    EXPECT_FALSE(events[1].cause_event_id.has_value());
+    EXPECT_EQ(events[2].cause_event_id, events[0].event_id);
+    EXPECT_FALSE(events[3].cause_event_id.has_value());
+    // the cause is named even though it is already cleared
+    EXPECT_EQ(events[4].cause_event_id, events[0].event_id);
+}
+
+// cause only ever names an event that was reported
+TEST_F(GenericOcppErrorDispatch, InoperativeArrivingBeforeItsCauseNamesNoEvent) {
+    capture_events();
+
+    const auto inoperative = make_inoperative("inop", {"cause-1"});
+    ocpp->cb_fault_handler(1, inoperative);
+    ocpp->cb_error_handler(make_error(MREC_ERROR, Mapping(1, 1), "cause-1"));
+    ocpp->cb_fault_cleared_handler(1, inoperative);
+
+    ASSERT_EQ(events.size(), 3U);
+    EXPECT_FALSE(events[0].cause_event_id.has_value());
+    EXPECT_EQ(events[1].event_id, events[0].event_id + 1);
+    EXPECT_FALSE(events[2].cause_event_id.has_value());
+}
+
+TEST_F(GenericOcppErrorDispatch, InoperativeNamesTheEventOfItsFirstCauseThatWasReported) {
+    capture_events();
+
+    ocpp->cb_error_handler(make_error(MREC_ERROR, Mapping(1, 1), "cause-2"));
+    ocpp->cb_fault_handler(1, make_inoperative("inop", {"cause-1", "cause-2"}));
+
+    ASSERT_EQ(events.size(), 2U);
+    EXPECT_EQ(events[1].cause_event_id, events[0].event_id);
+}
+
+TEST_F(GenericOcppErrorDispatch, InoperativeArrivingAfterItsCauseIsClearedNamesTheEventTheCauseWasRaisedWith) {
+    capture_events();
+
+    const auto cause = make_error(MREC_ERROR, Mapping(1, 1), "cause-1");
+    ocpp->cb_error_handler(cause);
+    ocpp->cb_error_cleared_handler(cause);
+    ocpp->cb_fault_handler(1, make_inoperative("inop", {"cause-1"}));
+
+    ASSERT_EQ(events.size(), 3U);
+    EXPECT_EQ(events[2].cause_event_id, events[0].event_id);
+}
+
+TEST_F(GenericOcppErrorDispatch, InoperativeWithoutCausesNamesNoEvent) {
+    capture_events();
+
+    const auto inoperative = make_inoperative("inop", {});
+    ocpp->cb_fault_handler(1, inoperative);
+    ocpp->cb_fault_cleared_handler(1, inoperative);
+
+    ASSERT_EQ(events.size(), 2U);
+    EXPECT_FALSE(events[0].cause_event_id.has_value());
+    EXPECT_FALSE(events[1].cause_event_id.has_value());
+}
+
+// a new occurrence of an error is a new event
+TEST_F(GenericOcppErrorDispatch, ErrorRaisedAgainGetsANewEventId) {
+    capture_events();
+
+    const auto error = make_error(MREC_ERROR, Mapping(1, 1));
+    ocpp->cb_error_handler(error);
+    ocpp->cb_error_cleared_handler(error);
+    ocpp->cb_error_handler(error);
+
+    ASSERT_EQ(events.size(), 3U);
+    EXPECT_NE(events[2].event_id, events[0].event_id);
+}
+
 /// \returns the keys of the custom error mapping entries \p ocpp uses
 std::set<std::string> custom_entry_keys(const stubs::GenericOcppTester& ocpp) {
     std::set<std::string> keys;
