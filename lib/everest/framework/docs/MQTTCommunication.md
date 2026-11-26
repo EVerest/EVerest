@@ -135,7 +135,8 @@ The following structure applies for error topics. Errors are raised by modules a
   "vendor_id": "<vendor_id>",
   "trigger_value": {
     "text_repr": "<value_as_text>"
-  }
+  },
+  "caused_by": ["<unique_error_id>"]
 }
 ```
 
@@ -143,6 +144,8 @@ The following structure applies for error topics. Errors are raised by modules a
 `mapping`, `connector` is itself optional and only present when a connector-level mapping was configured.
 `trigger_value` is only present when the raising module named the value that caused the error; `text_repr` is that
 value as text, as the raising module would print it (e.g. `"85.3 degC"`).
+`caused_by` is only present when the raising module named the errors this error is a consequence of; it lists their
+`uuid`s.
 
 ## 5. Configuration
 
