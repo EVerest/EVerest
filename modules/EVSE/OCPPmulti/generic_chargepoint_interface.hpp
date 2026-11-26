@@ -219,6 +219,8 @@ struct GenericChargePointInterface {
         std::optional<Everest::error::Error> error;
         // the error is still active and was updated
         bool event_updated{false};
+        /// id of the event that reported the error this one is a consequence of
+        std::optional<std::int32_t> cause_event_id;
     };
 
     using SessionResult = bool;
