@@ -25,6 +25,12 @@ template <> struct adl_serializer<Everest::error::Error> {
         if (e.trigger_value.has_value()) {
             j["trigger_value"] = {{"text_repr", e.trigger_value.value().text_repr}};
         }
+        if (!e.caused_by.empty()) {
+            auto& caused_by = j["caused_by"] = json::array();
+            for (const auto& cause : e.caused_by) {
+                caused_by.push_back(cause.uuid);
+            }
+        }
     }
     static Everest::error::Error from_json(const json& j) {
         const Everest::error::ErrorType type = j.at("type");
@@ -48,6 +54,12 @@ template <> struct adl_serializer<Everest::error::Error> {
         const auto trigger_value = j.find("trigger_value");
         if (trigger_value != j.end() and trigger_value->contains("text_repr")) {
             error.trigger_value = Everest::error::TriggerValue{trigger_value->at("text_repr").get<std::string>()};
+        }
+        const auto caused_by = j.find("caused_by");
+        if (caused_by != j.end()) {
+            for (const auto& cause : *caused_by) {
+                error.caused_by.emplace_back(cause.get<std::string>());
+            }
         }
         return error;
     }

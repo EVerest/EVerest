@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <utils/date.hpp>
 #include <utils/types.hpp>
@@ -93,6 +94,8 @@ struct Error {
     State state;
     /// unset when the raising entity named no value
     std::optional<TriggerValue> trigger_value;
+    /// the errors this error is a consequence of; empty when the raising entity named none
+    std::vector<UUID> caused_by;
 };
 
 using ErrorHandle = UUID;
