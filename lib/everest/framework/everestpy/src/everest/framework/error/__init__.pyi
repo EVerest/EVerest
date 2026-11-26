@@ -86,6 +86,9 @@ class Error:
     @property
     def trigger_value(self) -> Optional[TriggerValue]: ...
 
+    @property
+    def caused_by(self) -> list[UUID]: ...
+
 ErrorCallback = Callable[[Error], None]
 
 class ErrorStateCondition:
