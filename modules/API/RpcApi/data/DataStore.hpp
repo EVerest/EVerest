@@ -47,6 +47,8 @@ public:
 class ChargerErrorsStore : public GenericInfoStore<std::vector<types::json_rpc_api::ErrorObj>> {
 public:
     void add_error(const types::json_rpc_api::ErrorObj& error);
+    /// \brief Replaces the stored error with the uuid of \p error
+    void update_error(const types::json_rpc_api::ErrorObj& error);
     void clear_error(const types::json_rpc_api::ErrorObj& error);
 };
 
