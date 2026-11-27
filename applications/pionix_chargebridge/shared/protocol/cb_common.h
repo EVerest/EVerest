@@ -37,7 +37,25 @@ typedef union _SafetyErrorFlags {
         //   state C/C_Aux (CC.4.4 emergency shutdown).
         uint32_t ce_fault : 1;
         uint32_t id_fault : 1;
-        // 19 named bits + 13 reserved = exactly 32, so this union is 4 bytes and `raw` covers all
+        // CCS EVSE boards only: the periodic front-end self-tests, run while unplugged (CP state
+        // A). Taken from the reserved bits, so the wire layout is unchanged; a host that does not
+        // know them sees the relays held off with no other flag set.
+        // cp_selftest_failed: the CP line did not read the state D level with the test load
+        //   switched on.
+        // pp_selftest_failed: the PP reading did not follow the 3,3 V PP source being switched.
+        uint32_t cp_selftest_failed : 1;
+        uint32_t pp_selftest_failed : 1;
+        // All board types.
+        // clock_fault: the main clock does not match the internal LSI oscillator.
+        // relay_output_fault: a relay control pin read high while the relay was commanded off.
+        //   Latched until reset.
+        uint32_t clock_fault : 1;
+        uint32_t relay_output_fault : 1;
+        // CCS EVSE boards only.
+        // temp_input_open: an input configured as temperature input is not connected (it follows
+        //   the internal pull-up and pull-down of the MCU pin).
+        uint32_t temp_input_open : 1;
+        // 24 named bits + 8 reserved = exactly 32, so this union is 4 bytes and `raw` covers all
         // of it.
         //
         // It used to be 33 bits ("reserved : 16" against 17 named), which made the union 8 bytes
@@ -45,7 +63,7 @@ typedef union _SafetyErrorFlags {
         // fixed because correcting it moves every field after error_flags in
         // evse_bsp_cb_to_host -- so it was deliberately folded into the EV-role wire break rather
         // than shipped as a drive-by change of its own.
-        uint32_t reserved : 13;
+        uint32_t reserved : 8;
     } flags;
     uint32_t raw;
 } SafetyErrorFlags;

@@ -44,6 +44,9 @@ constexpr auto comm_fault_subtype = "";
 // with separate failure modes, and an operator has to know which one dropped.
 constexpr auto ce_fault_subtype = "CEFAULT";
 constexpr auto id_fault_subtype = "IDFAULT";
+
+// A temperature input that is used for over-temperature detection and is not connected.
+constexpr auto temp_input_open_subtype = "TEMPSENSOROPEN";
 } // namespace
 
 evse_bsp_api::evse_bsp_api(evse_bsp_config const& config, std::string const& cb_identifier,
@@ -371,6 +374,11 @@ static constexpr FlagSpec error_specs[] = {
     {safety_error_mask::dc_hv_ov_emergency, API_BSP::ErrorEnum::VendorError, "DV_HV",
      "DC HV OVM. FIXME: This should be on OVM not EVSE interface"},
     {safety_error_mask::rcd_error, API_BSP::ErrorEnum::MREC2GroundFailure, "", "RCD error detected"},
+    // A plug temperature sensor that is not connected. Not MREC19CableOverTempStop: nothing is too
+    // hot, the temperature is unknown, and the remedy is a wiring check and not waiting for the
+    // cable to cool down. The ChargeBridge keeps the relays off while this is set.
+    {safety_error_mask::temp_input_open, API_BSP::ErrorEnum::VendorError, temp_input_open_subtype,
+     "Plug temperature sensor not connected"},
     // MCS basic signalling. VendorError with a distinct sub_type, which is what 11 of the 13 entries
     // above already do for a condition the standard error set does not name.
     //

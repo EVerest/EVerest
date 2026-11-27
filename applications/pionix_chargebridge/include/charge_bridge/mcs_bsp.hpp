@@ -42,6 +42,15 @@ enum class safety_error_mask : std::uint32_t {
     // Detection (the analogue of PP). A CCS board never sets either.
     ce_fault = (1u << 17),
     id_fault = (1u << 18),
+    // Bits 19 to 22 are the self-test and monitor flags of the safety firmware
+    // (cp_selftest_failed, pp_selftest_failed, clock_fault, relay_output_fault). The wire header
+    // names them; they get their entries here when the host side handles them.
+    //
+    // CCS EVSE boards only: an input used for over-temperature detection is not connected. The
+    // firmware tests each such input once per second with the internal pulls of the MCU pin and
+    // keeps the relays off while one is found open. It is only raised for an input in
+    // over-temperature mode with a temperature limit above 0, never for a generic input.
+    temp_input_open = (1u << 23),
 };
 
 constexpr std::uint32_t to_bit(safety_error_mask mask) {

@@ -80,7 +80,29 @@ TEST(bsp_status, the_new_fault_bits_sit_where_the_mcu_puts_them) {
     flags.raw = 0xFFFFFFFFu;
     EXPECT_EQ(flags.flags.ce_fault, 1u);
     EXPECT_EQ(flags.flags.id_fault, 1u);
-    EXPECT_EQ(flags.flags.reserved, (1u << 13) - 1u);
+    // 24 named bits since the self-test and monitor flags of the safety firmware took five of the
+    // reserved ones (bits 19 to 23); 8 are left.
+    EXPECT_EQ(flags.flags.reserved, (1u << 8) - 1u);
+}
+
+TEST(bsp_status, the_safety_self_test_flags_sit_where_the_mcu_puts_them) {
+    // Taken from the reserved bits, so the packet did not change size and nothing moved - which
+    // again is why their positions have to be stated here.
+    SafetyErrorFlags flags{};
+    flags.flags.cp_selftest_failed = 1;
+    EXPECT_EQ(flags.raw, 1u << 19);
+    flags.raw = 0;
+    flags.flags.pp_selftest_failed = 1;
+    EXPECT_EQ(flags.raw, 1u << 20);
+    flags.raw = 0;
+    flags.flags.clock_fault = 1;
+    EXPECT_EQ(flags.raw, 1u << 21);
+    flags.raw = 0;
+    flags.flags.relay_output_fault = 1;
+    EXPECT_EQ(flags.raw, 1u << 22);
+    flags.raw = 0;
+    flags.flags.temp_input_open = 1;
+    EXPECT_EQ(flags.raw, 1u << 23);
 }
 
 TEST(bsp_status, the_first_named_flag_bits_are_unchanged) {
