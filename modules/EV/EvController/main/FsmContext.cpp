@@ -13,6 +13,7 @@
 #include <everest_api_types/ev_controller/codec.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <optional>
@@ -75,6 +76,7 @@ FsmContext::FsmContext(PeerActions actions, Publisher pub, TimerArm timer_arm, T
                        CurveTimerArm curve_timer_arm, const Conf& cfg_, const ev_API::Topics& topics) :
     peer_actions(std::move(actions)),
     cfg(cfg_),
+    external_soc(cfg.soc_source == "external"),
     base_car(API_types::ev_controller::deserialize<API_types::ev_controller::CarProfile>(cfg.car)),
     pending_car(base_car),
     publisher_(std::move(pub)),
@@ -85,6 +87,8 @@ FsmContext::FsmContext(PeerActions actions, Publisher pub, TimerArm timer_arm, T
     enqueue_event_(std::move(enqueue_event)),
     curve_timer_arm_(std::move(curve_timer_arm)),
     topics_(topics) {
+    if (!external_soc && cfg.soc_source != "internal")
+        throw std::invalid_argument("Invalid soc_source: " + cfg.soc_source);
     seed_car();
 }
 
@@ -95,12 +99,22 @@ void FsmContext::seed_car() {
     mark_power_withdrawn();
     vars.awaiting_ac_power_off = vars.awaiting_ac_power_off || vars.board_power_on;
     vars.evse_dc_present_current_a.reset();
-    vars.battery_capacity_wh = profile.battery.capacity_wh;
-    vars.soc_pct = profile.battery.initial_soc_pct;
+    vars.battery_capacity_wh = m_reported_capacity.value_or(profile.battery.capacity_wh);
+    vars.soc_pct = m_reported_soc.value_or(profile.battery.initial_soc_pct);
     vars.battery_charge_wh = static_cast<double>(vars.battery_capacity_wh) * vars.soc_pct / 100;
     vars.charging_current_a = profile.ac.charging_current_a.value_or(profile.ac.max_current_a);
     vars.three_phases = profile.ac.phases == 3;
     vars.dc_present_voltage_v = profile.dc.target_voltage_v;
+}
+
+void FsmContext::report_external_battery(std::optional<float> soc, std::optional<float> capacity) {
+    if (capacity && std::isfinite(*capacity) && *capacity > 0)
+        vars.battery_capacity_wh = m_reported_capacity.emplace(*capacity);
+    if (soc && std::isfinite(*soc)) {
+        vars.soc_pct = m_reported_soc.emplace(std::clamp(*soc, 0.0F, 100.0F));
+        iso_update_soc(vars.soc_pct);
+    }
+    vars.battery_charge_wh = static_cast<double>(vars.battery_capacity_wh) * vars.soc_pct / 100;
 }
 
 void FsmContext::activate_car() {
@@ -386,12 +400,13 @@ bool FsmContext::iso_start_charging() {
         dc_params.max_power_limit = static_cast<float>(profile.dc.max_power_w);
         dc_params.max_voltage_limit = static_cast<float>(profile.dc.voltage_max);
         dc_params.min_voltage_limit = static_cast<float>(profile.dc.voltage_min);
-        dc_params.energy_capacity = static_cast<float>(profile.battery.capacity_wh);
+        dc_params.energy_capacity = vars.battery_capacity_wh;
         peer_actions.iso.set_dc_params(dc_params);
         peer_actions.iso.update_dc_current_limits(*dc_params.target_current, *dc_params.target_current,
                                                   available_discharge_current());
     }
 
+    iso_update_soc(vars.soc_pct);
     vars.evse_dc_limits = {};
     const bool started = peer_actions.iso.start_charging(profile);
     if (started) {

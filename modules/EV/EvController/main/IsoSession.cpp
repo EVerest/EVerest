@@ -444,6 +444,7 @@ void IsoSession::update_dc_current_limits(float target, float charge_limit, floa
 
 void IsoSession::update_soc(float soc_pct) {
     dc_params.present_soc = soc_pct;
+    dc_params.present_soc_known = true;
     if (live) {
         live->controller->update_present_soc(soc_pct);
     }
