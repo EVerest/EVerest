@@ -256,6 +256,8 @@ public:
     PeerActions peer_actions;
     CurvePlayer curve;
     const Conf& cfg;
+    const bool external_soc;
+    void report_external_battery(std::optional<float> soc, std::optional<float> capacity);
     bool pilot_present{false};
     const API_types::ev_controller::CarProfile base_car;
     API_types::ev_controller::CarProfile pending_car;
@@ -395,6 +397,8 @@ private:
     float ac_current(float desired, bool three_phases) const;
     PowerFlowInputs power_flow_inputs() const;
     void seed_car();
+    std::optional<float> m_reported_soc;
+    std::optional<float> m_reported_capacity;
     std::optional<decltype(inlet_lock.status())> m_published_inlet;
     Publisher publisher_;
     TimerArm timer_arm_;

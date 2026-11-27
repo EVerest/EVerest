@@ -109,6 +109,14 @@ Configuration
 ``publish_bsp_measurements``
     Forward board measurements on ``e2m/bsp_measurement``. Default: ``false``.
 
+``soc_source``
+    With ``internal`` (default), EvController integrates delivered power.
+    With ``external``, the EV board's ``ev_info.soc`` supplies SoC in percent
+    and its optional ``battery_capacity`` supplies capacity in Wh. Each field
+    keeps its last reported value across plugs. Until the first report,
+    the active car supplies the initial value. ISO, taper, and the target
+    hook all use the reported SoC.
+
 ``tick_interval_ms``
     FSM tick interval in milliseconds (drives ``RampInterpolator`` and
     ``SocIntegrator`` while ``Charging``). Default: ``100``.
