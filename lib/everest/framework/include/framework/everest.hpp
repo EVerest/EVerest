@@ -275,6 +275,11 @@ private:
     void publish_raised_error(const std::string& impl_id, const error::Error& error);
 
     ///
+    /// \brief Publishes the active \p error again, with the attributes it was updated with
+    ///
+    void publish_updated_error(const std::string& impl_id, const error::Error& error);
+
+    ///
     /// \brief Subscribes to an error of another module indentified by the given \p req and error type
     /// \p error_type. The given \p raise_callback is called when a new error is raised and \p clear_callback is called
     /// when an error is cleared

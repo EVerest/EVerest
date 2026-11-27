@@ -51,6 +51,8 @@ std::string mqtt_message_type_to_string(MqttMessageType type) {
         return "RaiseError";
     case MqttMessageType::ClearError:
         return "ClearError";
+    case MqttMessageType::UpdateError:
+        return "UpdateError";
     case MqttMessageType::ConfigurationRequest:
         return "ConfigurationRequest";
     case MqttMessageType::ConfigurationResponse:
@@ -79,6 +81,8 @@ MqttMessageType string_to_mqtt_message_type(std::string_view str) {
         return MqttMessageType::RaiseError;
     } else if (str == "ClearError") {
         return MqttMessageType::ClearError;
+    } else if (str == "UpdateError") {
+        return MqttMessageType::UpdateError;
     } else if (str == "ConfigurationRequest") {
         return MqttMessageType::ConfigurationRequest;
     } else if (str == "ConfigurationResponse") {

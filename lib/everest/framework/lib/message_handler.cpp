@@ -399,6 +399,7 @@ void MessageHandler::handle_operation_message(const std::string& topic, const js
         break;
     case MqttMessageType::RaiseError:
     case MqttMessageType::ClearError:
+    case MqttMessageType::UpdateError:
         handle_error_message(topic, data);
         break;
     case MqttMessageType::ConfigurationRequest:

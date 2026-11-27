@@ -89,6 +89,7 @@ enum class MqttMessageType {
     ExternalMQTT,          ///< External MQTT message
     RaiseError,            ///< Raise error message
     ClearError,            ///< Clear error message
+    UpdateError,           ///< Update of an active error
     ConfigurationRequest,  ///< Configuration request (get or set)
     ConfigurationResponse, ///< Configuration response
     Telemetry,             ///< Telemetry message
