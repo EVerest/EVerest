@@ -24,6 +24,7 @@ target_sources(${TEST_TARGET} PRIVATE
     EveryEventKindTest.cpp
     StateTransitionsTest.cpp
     AcLimitTest.cpp
+    ExternalSocTest.cpp
     SocIntegratorTest.cpp
     PowerFlowTest.cpp
     IsoEvCapabilitiesTest.cpp

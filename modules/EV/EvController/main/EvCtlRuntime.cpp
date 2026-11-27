@@ -426,8 +426,8 @@ void EvCtlRuntime::apply_passthrough_vars(FsmContext& ctx, const Event& ev) {
         break;
     case K::EvInfo:
         if (auto* p = std::get_if<EvInfoPayload>(&ev.payload)) {
-            if (p->ev_info.soc) {
-                ctx.vars.soc_pct = *p->ev_info.soc;
+            if (ctx.external_soc) {
+                ctx.report_external_battery(p->ev_info.soc, p->ev_info.battery_capacity);
             }
             if (p->ev_info.present_current) {
                 ctx.vars.evse_dc_present_current_a = static_cast<float>(*p->ev_info.present_current);

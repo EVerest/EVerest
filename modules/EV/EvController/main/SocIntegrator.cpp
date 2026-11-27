@@ -46,7 +46,7 @@ bool integrate_soc(FsmContext& ctx, double power) {
 void soc_step(FsmContext& ctx) {
     ctx.update_power_flow();
     const double power = instantaneous_power_w(ctx);
-    if (!integrate_soc(ctx, power))
+    if (!ctx.external_soc && !integrate_soc(ctx, power))
         return;
     ctx.apply_battery_current();
     const double threshold = ctx.car().battery.target_soc_pct;
