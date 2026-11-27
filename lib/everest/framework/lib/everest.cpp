@@ -168,9 +168,11 @@ Everest::Everest(std::string module_id_, const Config& config_, bool validate_da
         };
         const error::ErrorManagerImpl::PublishErrorFunc publish_cleared_error =
             [this, impl](const error::Error& error) { this->publish_cleared_error(impl, error); };
+        const error::ErrorManagerImpl::PublishErrorFunc publish_updated_error =
+            [this, impl](const error::Error& error) { this->publish_updated_error(impl, error); };
         this->impl_error_managers[impl] = std::make_shared<error::ErrorManagerImpl>(
             std::make_shared<error::ErrorTypeMap>(this->config.get_error_map()), error_database, allowed_error_types,
-            publish_raised_error, publish_cleared_error);
+            publish_raised_error, publish_cleared_error, true, publish_updated_error);
 
         // setup error state monitor
         this->impl_error_state_monitors[impl] = std::make_shared<error::ErrorStateMonitor>(error_database);
@@ -869,6 +871,15 @@ void Everest::publish_raised_error(const std::string& impl_id, const error::Erro
     const auto error_topic = fmt::format("{}/error/{}", this->config.mqtt_prefix(this->module_id, impl_id), error.type);
 
     MqttMessagePayload payload{MqttMessageType::RaiseError, json(error)};
+    this->mqtt_abstraction->publish(error_topic, payload, QOS::QOS2);
+}
+
+void Everest::publish_updated_error(const std::string& impl_id, const error::Error& error) {
+    BOOST_LOG_FUNCTION();
+
+    const auto error_topic = fmt::format("{}/error/{}", this->config.mqtt_prefix(this->module_id, impl_id), error.type);
+
+    MqttMessagePayload payload{MqttMessageType::UpdateError, json(error)};
     this->mqtt_abstraction->publish(error_topic, payload, QOS::QOS2);
 }
 

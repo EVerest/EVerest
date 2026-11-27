@@ -23,15 +23,20 @@ public:
     ErrorManagerReq(std::shared_ptr<ErrorTypeMap> error_type_map, std::shared_ptr<ErrorDatabase> error_database,
                     std::list<ErrorType> allowed_error_types, SubscribeErrorFunc subscribe_error_func);
 
-    void subscribe_error(const ErrorType& type, const ErrorCallback& callback, const ErrorCallback& clear_callback);
-    void subscribe_all_errors(const ErrorCallback& callback, const ErrorCallback& clear_callback);
+    /// \param update_callback Called when an active error is updated; without it, updates are not notified
+    void subscribe_error(const ErrorType& type, const ErrorCallback& callback, const ErrorCallback& clear_callback,
+                         const ErrorCallback& update_callback = nullptr);
+    void subscribe_all_errors(const ErrorCallback& callback, const ErrorCallback& clear_callback,
+                              const ErrorCallback& update_callback = nullptr);
 
 private:
     struct Subscription {
-        Subscription(const ErrorType& type, const ErrorCallback& callback, const ErrorCallback& clear_callback);
+        Subscription(const ErrorType& type, const ErrorCallback& callback, const ErrorCallback& clear_callback,
+                     const ErrorCallback& update_callback);
         ErrorType type;
         ErrorCallback callback;
         ErrorCallback clear_callback;
+        ErrorCallback update_callback;
     };
 
     std::map<ErrorType, std::list<Subscription>> error_subscriptions;
@@ -39,6 +44,7 @@ private:
     void on_error_raised(const Error& error);
     void on_error_cleared(const Error& error);
     void on_error(const Error& error, const bool raised) const;
+    void on_error_updated(const Error& error) const;
 
     std::shared_ptr<ErrorTypeMap> error_type_map;
     std::shared_ptr<ErrorDatabase> database;
