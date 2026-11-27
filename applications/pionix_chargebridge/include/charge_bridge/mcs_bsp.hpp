@@ -42,10 +42,20 @@ enum class safety_error_mask : std::uint32_t {
     // Detection (the analogue of PP). A CCS board never sets either.
     ce_fault = (1u << 17),
     id_fault = (1u << 18),
-    // Bits 19 to 22 are the self-test and monitor flags of the safety firmware
-    // (cp_selftest_failed, pp_selftest_failed, clock_fault, relay_output_fault). The wire header
-    // names them; they get their entries here when the host side handles them.
+    // Self-tests and monitors of the safety firmware. Each keeps the relays off while it is set.
     //
+    // CCS EVSE boards only, tested once per second while unplugged (CP state A), raised after
+    // three failed tests in a row and cleared by the next passing one:
+    //   cp_selftest_failed: the CP line did not read the expected level with the test load on.
+    //   pp_selftest_failed: the PP reading did not follow the PP source being switched.
+    cp_selftest_failed = (1u << 19),
+    pp_selftest_failed = (1u << 20),
+    // All board types:
+    //   clock_fault: the main clock does not match the internal 32 kHz oscillator.
+    //   relay_output_fault: a relay control pin read high while the relay was commanded off.
+    //     Latched in the firmware until the ChargeBridge is reset.
+    clock_fault = (1u << 21),
+    relay_output_fault = (1u << 22),
     // CCS EVSE boards only: an input used for over-temperature detection is not connected. The
     // firmware tests each such input once per second with the internal pulls of the MCU pin and
     // keeps the relays off while one is found open. It is only raised for an input in

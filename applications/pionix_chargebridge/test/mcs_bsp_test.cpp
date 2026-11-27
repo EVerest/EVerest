@@ -77,6 +77,10 @@ TEST(mcs_bsp, every_mask_matches_its_wire_bitfield) {
     CHECK_MASK(rcd_error);
     CHECK_MASK(ce_fault);
     CHECK_MASK(id_fault);
+    CHECK_MASK(cp_selftest_failed);
+    CHECK_MASK(pp_selftest_failed);
+    CHECK_MASK(clock_fault);
+    CHECK_MASK(relay_output_fault);
     CHECK_MASK(temp_input_open);
 #undef CHECK_MASK
 }
@@ -101,6 +105,10 @@ TEST(mcs_bsp, no_two_masks_share_a_bit) {
         safety_error_mask::rcd_error,
         safety_error_mask::ce_fault,
         safety_error_mask::id_fault,
+        safety_error_mask::cp_selftest_failed,
+        safety_error_mask::pp_selftest_failed,
+        safety_error_mask::clock_fault,
+        safety_error_mask::relay_output_fault,
         safety_error_mask::temp_input_open,
     };
     std::uint32_t seen = 0;

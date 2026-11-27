@@ -45,6 +45,12 @@ constexpr auto comm_fault_subtype = "";
 constexpr auto ce_fault_subtype = "CEFAULT";
 constexpr auto id_fault_subtype = "IDFAULT";
 
+// Self-tests and monitors of the safety firmware. One sub_type each: they point at different
+// parts of the hardware, and the remedy differs.
+constexpr auto cp_selftest_subtype = "CPSELFTEST";
+constexpr auto pp_selftest_subtype = "PPSELFTEST";
+constexpr auto clock_fault_subtype = "CLOCK";
+constexpr auto relay_output_subtype = "RELAYOUTPUT";
 // A temperature input that is used for over-temperature detection and is not connected.
 constexpr auto temp_input_open_subtype = "TEMPSENSOROPEN";
 } // namespace
@@ -374,6 +380,19 @@ static constexpr FlagSpec error_specs[] = {
     {safety_error_mask::dc_hv_ov_emergency, API_BSP::ErrorEnum::VendorError, "DV_HV",
      "DC HV OVM. FIXME: This should be on OVM not EVSE interface"},
     {safety_error_mask::rcd_error, API_BSP::ErrorEnum::MREC2GroundFailure, "", "RCD error detected"},
+    // Self-tests and monitors of the safety firmware. VendorError like the other internal faults of
+    // the ChargeBridge above. relay_output_fault is close to MREC17EVSEContactorFault by its
+    // description, but it follows relay_health_latched, which reports a contactor that does not
+    // open as VendorError/RELAYS: two codes for neighbouring causes would be worse than one
+    // convention. It says that a relay control output of the ChargeBridge is stuck high, which is a
+    // fault of the module and not of the contactor.
+    {safety_error_mask::cp_selftest_failed, API_BSP::ErrorEnum::VendorError, cp_selftest_subtype,
+     "ChargeBridge CP circuit self-test failed"},
+    {safety_error_mask::pp_selftest_failed, API_BSP::ErrorEnum::VendorError, pp_selftest_subtype,
+     "ChargeBridge PP circuit self-test failed"},
+    {safety_error_mask::clock_fault, API_BSP::ErrorEnum::VendorError, clock_fault_subtype, "ChargeBridge clock fault"},
+    {safety_error_mask::relay_output_fault, API_BSP::ErrorEnum::VendorError, relay_output_subtype,
+     "ChargeBridge relay output stuck on, latched until reset"},
     // A plug temperature sensor that is not connected. Not MREC19CableOverTempStop: nothing is too
     // hot, the temperature is unknown, and the remedy is a wiring check and not waiting for the
     // cable to cool down. The ChargeBridge keeps the relays off while this is set.

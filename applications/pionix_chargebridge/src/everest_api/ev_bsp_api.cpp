@@ -232,6 +232,10 @@ static constexpr FlagSpec error_specs[] = {
     // switched on." while the MCU had just opened S V3.
     {safety_error_mask::ce_fault, "MCS Charge Enable signal integrity lost"},
     {safety_error_mask::id_fault, "MCS Insertion Detection lost"},
+    // Monitors of the safety firmware that exist on every board type. (The CP and PP self-tests and
+    // the open temperature input are CCS EVSE only and never set on an EV board.)
+    {safety_error_mask::clock_fault, "ChargeBridge clock fault"},
+    {safety_error_mask::relay_output_fault, "ChargeBridge relay output stuck on, latched until reset"},
 };
 
 struct PublishedFlagSpec {
@@ -245,6 +249,9 @@ static constexpr PublishedFlagSpec published_error_specs[] = {
     {safety_error_mask::emergency_input_latched, API_GENERIC::ErrorEnum::VendorError, "EMGINPUT",
      "Emergency input latched"},
     {safety_error_mask::relay_health_latched, API_GENERIC::ErrorEnum::VendorError, "RELAYS", "Relay welded error"},
+    {safety_error_mask::clock_fault, API_GENERIC::ErrorEnum::VendorError, "CLOCK", "ChargeBridge clock fault"},
+    {safety_error_mask::relay_output_fault, API_GENERIC::ErrorEnum::VendorError, "RELAYOUTPUT",
+     "ChargeBridge relay output stuck on, latched until reset"},
 };
 
 static constexpr FlagSpec print_warning_specs[] = {
