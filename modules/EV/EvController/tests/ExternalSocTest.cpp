@@ -9,6 +9,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <everest/iso15118_ev_session/session_setup.hpp>
+#include <iso15118/ev/detail/d2/state/current_demand.hpp>
 #include <stdexcept>
 #include <string>
 
@@ -143,6 +145,7 @@ TEST_CASE("Internal SoC still integrates", "[evctl][soc][external]") {
     auto ctx = fx.make_ctx();
     set_mode(*ctx, api::ChargeMode::DcIso2);
     ctx->vars.evse_dc_present_current_a = 125.0F;
+    power_flowing(*ctx);
     const float initial = ctx->vars.soc_pct;
 
     soc_step(*ctx);
@@ -198,4 +201,36 @@ TEST_CASE("An ISO start seeds the SoC before the session runs", "[evctl][soc][is
 
         CHECK(contains_substr(fx.mocks.iso.records, "update_soc(SoC=30"));
     }
+}
+
+TEST_CASE("The first DC request uses the reported battery target", "[evctl][first-dc]") {
+    TestFixture fx;
+    make_external(fx);
+    auto ctx = fx.make_ctx();
+    set_mode(*ctx, api::ChargeMode::DcIso2);
+    report(*ctx, 100, {});
+    iso15118::ev::params::DcChargeParams seed;
+    ctx->peer_actions.iso.set_dc_params = [&](const auto& params) {
+        std::vector<std::string> problems;
+        const auto merged = everest::lib::iso15118_ev::merge_dc_params(seed, params, problems);
+        REQUIRE(merged);
+        seed = *merged;
+    };
+    ctx->peer_actions.iso.start_charging = [&](const CarProfile&) {
+        const auto request = iso15118::ev::d2::state::current_demand::create_request(seed);
+        CHECK(iso15118::message_2::datatypes::from_physical_value(request.ev_target_current) == 0);
+        return true;
+    };
+    REQUIRE(ctx->iso_start_charging());
+}
+
+TEST_CASE("A battery report during DC negotiation updates the first request", "[evctl][first-dc]") {
+    TestFixture fx;
+    make_external(fx);
+    auto ctx = fx.make_ctx();
+    set_mode(*ctx, api::ChargeMode::DcIso2);
+    REQUIRE(ctx->iso_start_charging());
+    fx.mocks.iso.clear();
+    report(*ctx, 100, {});
+    CHECK(contains_substr(fx.mocks.iso.records, "charge_current=0.000000"));
 }

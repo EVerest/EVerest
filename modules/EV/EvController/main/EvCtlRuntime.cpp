@@ -223,12 +223,17 @@ void EvCtlRuntime::run(std::atomic_bool& online) {
         }
     };
 
-    register_or_throw(&wake_fd, [this]() { on_wake(); }, "wake_fd");
-    register_or_throw(&state_timer_fd, [this]() { on_state_timer(); }, "state_timer_fd");
-    register_or_throw(&tick_fd, [this]() { on_tick(); }, "tick_fd");
-    register_or_throw(&curve_timer_fd, [this]() { on_curve_timer(); }, "curve_timer_fd");
+    register_or_throw(
+        &wake_fd, [this]() { on_wake(); }, "wake_fd");
+    register_or_throw(
+        &state_timer_fd, [this]() { on_state_timer(); }, "state_timer_fd");
+    register_or_throw(
+        &tick_fd, [this]() { on_tick(); }, "tick_fd");
+    register_or_throw(
+        &curve_timer_fd, [this]() { on_curve_timer(); }, "curve_timer_fd");
 
-    register_or_throw(&inlet_timer_fd, [this] { enqueue(Event{InletLockUpdate{}}); }, "inlet_timer_fd");
+    register_or_throw(
+        &inlet_timer_fd, [this] { enqueue(Event{InletLockUpdate{}}); }, "inlet_timer_fd");
     ctx->publish_inlet_lock();
     fsm = std::make_unique<fsm::v2::FSM<StateBase>>(std::make_unique<Disabled>(*ctx));
 
