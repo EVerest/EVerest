@@ -1,0 +1,24 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    AcBasic --> Transfer : nominal PWM and lock permits power / CP C, allow power
+    V2GNegotiating --> Transfer : AC start sent after permission / CP C, allow power
+    V2GNegotiating --> Transfer : DC power on after readiness and CP C
+    Transfer --> ChargingPwmPaused : basic AC leaves nominal PWM / CP B, withdraw power
+    ChargingPwmPaused --> Transfer : nominal PWM, basic AC and lock permits wake
+    Transfer --> ChargingPwmPaused : ISO running PWM turns off, drop_to_b / CP B, withdraw power
+    Transfer --> Transfer : ISO running PWM turns off, hold_c / retain CP
+    ChargingPwmPaused --> Transfer : running PWM, live ISO and lock permits wake
+    Transfer --> Transfer : target reached with idle / inhibit positive current
+    Transfer --> Paused : pause_session
+    Transfer --> ChargerPaused : ISO 15118-20 charger pause
+    ChargingPwmPaused --> ChargerPaused : live ISO 15118-20 charger pause
+    Transfer --> Stopping : stop_session with live ISO or charger stop
+    Transfer --> Done : stop_session without live ISO
+    Transfer --> Plugged : unexpected ISO finish / reset SLAC and settle for restart
+    note right of Transfer
+        Transfer and both pause kinds publish Charging with a substate.
+        At or above target SoC, at_target stop queues stop_session on the tick.
+        An ISO PWM-off edge samples on_pwm_off_during_iso. Basic AC always
+        requires nominal PWM.
+    end note

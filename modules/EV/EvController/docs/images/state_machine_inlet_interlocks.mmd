@@ -1,0 +1,24 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    AcBasic --> Charging : nominal PWM and lock permits power / CP C, allow power
+    V2GNegotiating --> V2GNegotiating : DC power ready and lock permits power / CP C, allow power before CableCheck
+    V2GNegotiating --> Charging : DC power on after CP C
+    V2GNegotiating --> V2GNegotiating : AC power ready and lock permits power / apply current, permit start
+    V2GNegotiating --> Charging : AC PowerDelivery Start sent with gate open / CP C, allow power
+    state "Lock failure during transfer or pause" as LockError
+    LockError --> Stopping : live ISO
+    LockError --> Done : no live ISO
+    Done --> Done : release proof available / request unlock
+    NoCommonMode --> NoCommonMode : release proof available / request unlock
+    note right of Done
+        AC release needs CP B, power permission off and contactor off.
+        After C/D or power on, wait for PowerOff feedback.
+        DC needs board power off and inlet voltage below 60 V in magnitude,
+        acquired strictly after power withdrawal. Each established DC session needs
+        a matching SessionStopRes (any code) or FAILED response, even before transfer.
+        Timeout or transport loss alone keeps the inlet locked.
+        These conditions apply to later attempts on the same physical plug.
+        EvDriverSim tests its mechanical latch and Unlocked confirmation
+        on normal unplug. Abrupt removal bypasses that check.
+    end note

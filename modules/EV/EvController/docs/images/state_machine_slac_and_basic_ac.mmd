@@ -1,0 +1,27 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    state SlacGate <<choice>>
+    state Next <<choice>>
+    Plugged --> AcBasic : nominal PWM and compatible IEC61851 selected in profile order
+    Plugged --> SlacGate : 5 percent offer and compatible HLC
+    Plugged --> SlacGate : other pilot measurement, AC HLC candidate and nominal_or_fallback
+    Plugged --> Plugged : AC five_percent_only without offer / remember HLC wait, continue profile search
+    SlacGate --> SlacMatching : positive slac_fallback_s / use sampled deadline
+    SlacGate --> Next : zero slac_fallback_s / SLAC failed
+    SlacMatching --> SlacMatching : MCS lock permits wake / CP C for 4 s, CP B, trigger matching
+    SlacMatching --> SlacMatching : MATCHING then UNMATCHED / reset and retry when pilot permits
+    SlacMatching --> V2GNegotiating : MATCHED after trigger / start or wait for resume PWM
+    SlacMatching --> Next : missing peer, trigger failed or deadline / SLAC failed
+    SlacMatching --> Done : stop while matching without live ISO / reset SLAC
+    AcBasic --> Charging : nominal PWM and inlet lock permits power / CP C, allow power
+    AcBasic --> Plugged : PWM leaves nominal band before transfer / keep basic AC selection
+    AcBasic --> Done : stop or lock failure
+    note right of SlacMatching
+        Non-MCS entry triggers immediately. The matching deadline covers retries.
+        MCS arms the deadline after the wake pulse.
+        At match, the latest pilot selects eligible services for the initial ISO offer.
+        Basic AC entry publishes selected. When the gate is open on entry,
+        a 1 ms timer checks readiness. PWM and lock updates can also advance it.
+        Nominal PWM is duty in (7,97), the HLC offer is duty in (4,7).
+    end note

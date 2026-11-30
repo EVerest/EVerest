@@ -6,6 +6,7 @@
 #include "nlohmann/json.hpp"
 #include "power_supply_DC/API.hpp"
 #include "power_supply_DC/codec.hpp"
+#include "utilities/date_time.hpp"
 
 namespace everest::lib::API::V1_0::types::power_supply_DC {
 
@@ -237,11 +238,15 @@ void to_json(json& j, const VoltageCurrent& k) noexcept {
         {"voltage_V", k.voltage_V},
         {"current_A", k.current_A},
     };
+    if (k.timestamp)
+        j["timestamp"] = *k.timestamp;
 }
 
 void from_json(const json& j, VoltageCurrent& k) {
     k.voltage_V = j.at("voltage_V");
     k.current_A = j.at("current_A");
+    if (j.contains("timestamp"))
+        k.timestamp = acquisition_time_from_json(j.at("timestamp"));
 }
 
 void to_json(json& j, ErrorEnum const& k) noexcept {

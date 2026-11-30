@@ -24,4 +24,15 @@ struct BspMeasurement {
     std::optional<float> rcd_current_mA;
 };
 
+enum class InletCircuit {
+    DC,
+    AC,
+};
+
+struct InletVoltage {
+    float voltage_V;
+    std::string timestamp;
+    InletCircuit circuit;
+};
+
 } // namespace everest::lib::API::V1_0::types::ev_board_support
