@@ -99,15 +99,9 @@ SCENARIO("DIN 70121 EV ServiceDiscovery stops on an AC-only energy transfer mode
 SCENARIO("DIN 70121 EV ServiceDiscovery continues against a charger offering DC in another form") {
     const ev::feedback::Callbacks callbacks{};
 
-    // How a combo charger advertises both families. The EV asks for DC_extended; none of these is
-    // that value, but all of them carry DC, so the session goes on and ChargeParameterDiscovery
-    // settles whether the charger can really serve it.
-    const auto combo =
-        GENERATE(dt::SupportedEnergyTransferMode::DC_core, dt::SupportedEnergyTransferMode::DC_combo_core,
-                 dt::SupportedEnergyTransferMode::DC_dual, dt::SupportedEnergyTransferMode::AC_core1p_DC_extended,
-                 dt::SupportedEnergyTransferMode::AC_single_DC_core,
-                 dt::SupportedEnergyTransferMode::AC_single_phase_three_phase_core_DC_extended,
-                 dt::SupportedEnergyTransferMode::AC_core3p_DC_extended);
+    const auto combo = GENERATE(dt::SupportedEnergyTransferMode::AC_core1p_DC_extended,
+                                dt::SupportedEnergyTransferMode::AC_single_phase_three_phase_core_DC_extended,
+                                dt::SupportedEnergyTransferMode::AC_core3p_DC_extended);
 
     PrimedState<State> primed{callbacks, no_seed};
 

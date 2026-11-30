@@ -44,9 +44,11 @@ void fill_scheduled_charge(dt::Scheduled_DC_CLReqControlMode& mode, const params
 
 } // namespace
 
-message_20::DC_ChargeLoopRequest DC_ChargeLoop::make_request(const params::DcChargeParams& params,
+message_20::DC_ChargeLoopRequest DC_ChargeLoop::make_request(const params::DcChargeParams& vehicle,
                                                              dt::ServiceCategory service, dt::ControlMode control_mode,
-                                                             const EnergyRequest& energy) {
+                                                             const EnergyRequest& energy,
+                                                             const params::DcEvseLimits& evse) {
+    const auto params = vehicle.for_charge_loop(evse);
     message_20::DC_ChargeLoopRequest req;
     req.meter_info_requested = false;
     req.display_parameters = std::nullopt;
@@ -86,7 +88,8 @@ message_20::DC_ChargeLoopRequest DC_ChargeLoop::make_request(const params::DcCha
 
 message_20::DC_ChargeLoopRequest DC_ChargeLoop::make_request(const Context& ctx) {
     const auto dc_params = ctx.get_dc_params();
-    auto req = make_request(dc_params, ctx.selected_service(), ctx.selected_control_mode(), ctx.energy_request());
+    auto req = make_request(dc_params, ctx.selected_service(), ctx.selected_control_mode(), ctx.energy_request(),
+                            ctx.evse_dc_limits);
     req.display_parameters = make_display_parameters(dc_params);
     return req;
 }
@@ -159,7 +162,7 @@ Result DC_ChargeLoop::feed(Event ev) {
     }
 
     if (const auto limits = evse_present_limits(*res)) {
-        m_ctx.feedback.dc_evse_present_limits(*limits);
+        report_dc_limits(m_ctx, *limits);
     }
 
     m_ctx.feedback.dc_evse_present_values(dt::from_RationalNumber(res->present_voltage),

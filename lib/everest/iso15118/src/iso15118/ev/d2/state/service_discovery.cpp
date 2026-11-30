@@ -12,44 +12,27 @@
 
 namespace iso15118::ev::d2::state {
 
+std::optional<ChargeService> select_service(const std::vector<config::TransferMode>& preferred,
+                                            const message_2::ServiceDiscoveryResponse& response) {
+    const auto& offered = response.charge_service.supported_energy_transfer_mode;
+    for (auto mode : preferred) {
+        if (std::find(offered.begin(), offered.end(), mode) != offered.end()) {
+            return ChargeService{mode, response.charge_service.service_id};
+        }
+    }
+    return std::nullopt;
+}
+
 namespace service_discovery {
 
 message_2::ServiceDiscoveryRequest create_request() {
     return {};
 }
 
-Result handle_response(const message_2::ServiceDiscoveryResponse& res, dt::EnergyTransferMode requested_mode) {
-    Result result;
-    result.valid = (res.response_code < dt::ResponseCode::FAILED);
-    if (not result.valid) {
-        return result;
-    }
-
-    result.charge_service_id = res.charge_service.service_id;
-
-    const auto& modes = res.charge_service.supported_energy_transfer_mode;
-    result.mode_supported = std::find(modes.begin(), modes.end(), requested_mode) != modes.end();
-
-    const auto& options = res.payment_option_list;
-    result.eim_offered = std::any_of(options.begin(), options.end(),
-                                     [](dt::PaymentOption o) { return o == dt::PaymentOption::ExternalPayment; });
-    result.contract_offered = std::any_of(options.begin(), options.end(),
-                                          [](dt::PaymentOption o) { return o == dt::PaymentOption::Contract; });
-
-    // The Certificate service (ServiceID 2) is advertised in the optional service_list.
-    if (res.service_list.has_value()) {
-        const auto& services = res.service_list.value();
-        result.certificate_service_offered = std::any_of(services.begin(), services.end(), [](const dt::Service& s) {
-            return s.service_id == dt::CERTIFICATE_SERVICE_ID;
-        });
-    }
-
-    return result;
-}
-
 } // namespace service_discovery
 
 void ServiceDiscovery::enter() {
+    m_ctx.feedback.selection_phase(config::Phase::Discovery2);
     logf_debug("Enter state: ServiceDiscovery (ISO 15118-2)");
 }
 
@@ -64,33 +47,28 @@ Result ServiceDiscovery::feed(Event ev) {
         return Result::stopping();
     }
 
-    const auto requested_mode = m_ctx.params().energy_transfer_mode;
-    const auto result = service_discovery::handle_response(*res, requested_mode);
-
-    // Contract needs both an EV preference and a SECC offer; otherwise the EV needs EIM.
-    // enforce_contract selects Contract regardless of the offer ([V2G2-465] robustness test).
-    const auto& pnc = m_ctx.params().pnc;
-    const bool want_contract = pnc.enforce_contract or (pnc.prefer_contract and result.contract_offered);
-    if (not result.eim_offered and not want_contract) {
-        logf_error("SECC offers no usable payment option; stopping the session");
-        return to_session_stop(m_ctx, session::StopReason::EvStop);
-    }
-
-    if (not result.mode_supported) {
-        // Continue anyway: ChargeParameterDiscovery carries the requested mode and the SECC rejects it
-        // with FAILED_WrongEnergyTransferMode [V2G2-476], which surfaces the mismatch.
-        logf_warning("SECC does not offer the requested energy transfer mode; expecting a "
-                     "ChargeParameterDiscovery rejection");
-    }
-
-    m_ctx.evse_info.selected_charge_service_id = result.charge_service_id;
-    m_ctx.evse_info.contract_offered = result.contract_offered;
-    m_ctx.evse_info.eim_offered = result.eim_offered;
-    m_ctx.evse_info.certificate_service_offered = result.certificate_service_offered;
-
     if (auto stop = stop_before_start(m_ctx)) {
         return std::move(*stop);
     }
+    const auto& params = m_ctx.params();
+    auto selected = select_service(params.preferences.transfer_modes, *res);
+    const auto& offered = res->charge_service.supported_energy_transfer_mode;
+    if (params.test_ac_cpd_on_dc_offer && !offered.empty() && std::all_of(offered.begin(), offered.end(), is_dc_mode)) {
+        selected = ChargeService{config::TransferMode::AC_three_phase_core, res->charge_service.service_id};
+    }
+    if (!selected) {
+        m_ctx.feedback.no_match({config::Mismatch::NoCommonService, ProtocolId::ISO15118_2});
+        return to_session_stop(m_ctx, session::StopReason::EvStop);
+    }
+    m_ctx.select_transfer_mode(selected->mode);
+
+    m_ctx.evse_info.selected_charge_service_id = selected->service_id;
+    m_ctx.evse_info.payment_options = res->payment_option_list;
+    m_ctx.evse_info.certificate_service_offered =
+        res->service_list &&
+        std::any_of(res->service_list->begin(), res->service_list->end(),
+                    [](const dt::Service& service) { return service.service_id == dt::CERTIFICATE_SERVICE_ID; });
+
     return to_service_detail_or_payment_selection(m_ctx);
 }
 

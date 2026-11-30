@@ -83,6 +83,8 @@ public:
      */
     void on_closed(std::function<void()> handler);
 
+    void on_tx_drained(std::function<void()> handler);
+
     /**
      * @brief Send a raw frame to the SECC.
      * @details Buffered by libio and transmitted once the socket is writable.
@@ -146,6 +148,7 @@ private:
     std::function<void()> on_connected;
     std::function<void()> on_failed;
     std::function<void()> m_on_closed;
+    std::function<void()> m_on_tx_drained;
     std::function<void(const std::vector<uint8_t>&)> m_on_rx;
     std::unique_ptr<everest::lib::io::tcp::tcp_client> client;
     std::unique_ptr<everest::lib::io::tls::tls_client> tls_client;

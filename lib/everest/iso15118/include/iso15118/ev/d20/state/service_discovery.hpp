@@ -8,12 +8,14 @@
 
 namespace iso15118::ev::d20::state {
 
+message_20::ServiceDiscoveryRequest make_discovery_request(const std::vector<config::Service>& services);
+std::vector<config::Service> common_services(const std::vector<config::Service>& services,
+                                             const message_20::ServiceDiscoveryResponse& response);
+
 struct ServiceDiscovery : public StateBase {
 public:
     ServiceDiscovery(Context& ctx) : StateBase(ctx, StateID::ServiceDiscovery) {
     }
-
-    static message_20::ServiceDiscoveryRequest make_request(message_20::datatypes::ServiceCategory service);
 
     void enter() final;
 

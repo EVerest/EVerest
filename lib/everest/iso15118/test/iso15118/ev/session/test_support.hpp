@@ -277,8 +277,10 @@ public:
 
     // Feedback flags, set by the wired callbacks.
     std::vector<std::pair<float, int>> welding_failures;
+    bool explicit_end = false;
     bool timed_out = false;
     int timed_out_count = 0;
+    int power_delivery_start_count = 0;
     bool ev_power_ready = false;
     bool dc_power_on = false;
     bool stop_from_charger = false;
@@ -300,6 +302,9 @@ public:
     std::vector<feedback::Signal> signals;
     // Called after a signal is recorded, so a test can act as an owner that re-enters the Session.
     std::function<void(feedback::Signal)> on_signal;
+    std::vector<float> outside_voltages;
+    std::vector<config::Selection> selections;
+    std::vector<config::SelectionMismatch> mismatches;
     std::optional<ProtocolId> selected_protocol{std::nullopt};
     std::string evse_id;
     std::optional<feedback::DcMaximumLimits> dc_present_limits{std::nullopt};
@@ -309,6 +314,7 @@ public:
     // Outbound seam observation / control.
     int send_attempts = 0;
     bool refuse_send = false;
+    bool defer_send_completion = false;
 
     // When set, the timed_out callback throws after bumping its count (pins one-shot delivery).
     bool timed_out_throws = false;
@@ -327,6 +333,7 @@ private:
         cb.welding_detection_failed = [this](float voltage, int cycles) {
             welding_failures.emplace_back(voltage, cycles);
         };
+        cb.session_stop_acknowledged = [this] { explicit_end = true; };
         cb.timed_out = [this]() {
             ++timed_out_count;
             timed_out = true;
@@ -334,6 +341,7 @@ private:
                 throw std::runtime_error("consumer timed_out callback failure");
             }
         };
+        cb.power_delivery_start_sent = [this] { ++power_delivery_start_count; };
         cb.ev_power_ready = [this]() { ev_power_ready = true; };
         cb.dc_power_on = [this]() { dc_power_on = true; };
         cb.stop_from_charger = [this]() { stop_from_charger = true; };
@@ -366,6 +374,9 @@ private:
                 on_signal(s);
             }
         };
+        cb.ac_voltage_out_of_range = [this](float voltage) { outside_voltages.push_back(voltage); };
+        cb.selected = [this](const auto& selection) { selections.push_back(selection); };
+        cb.no_match = [this](const auto& mismatch) { mismatches.push_back(mismatch); };
         cb.selected_protocol = [this](ProtocolId p) { selected_protocol = p; };
         cb.evse_id = [this](const std::string& id) { evse_id = id; };
         cb.dc_evse_present_limits = [this](const feedback::DcMaximumLimits& limits) { dc_present_limits = limits; };
@@ -381,6 +392,9 @@ private:
                 return false;
             }
             captured.push_back(std::move(frame));
+            if (not defer_send_completion) {
+                session.on_request_sent();
+            }
             return true;
         };
     }

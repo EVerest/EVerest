@@ -78,6 +78,7 @@ struct Resume {
     SeccClock::State secc_clock{};
     // The paused session's selection, restored when the SECC answers OK_OldSessionJoined.
     std::optional<SelectedService> selected_service{std::nullopt};
+    std::optional<config::Selection> selection{};
 };
 
 // Session-scoped options beyond the positional Context arguments.
@@ -86,10 +87,13 @@ struct SessionOptions {
     config::WeldingDetectionConfig welding_detection{};
     // The owner reports CpState events: DC_CableCheck holds its first request until state C/D.
     bool has_cp_state_feedback{false};
+    bool require_ac_power_permission{false};
     std::optional<Resume> resume{std::nullopt};
-    // schema_id -> protocol map of the SAP offer; empty = every offered entry is ISO 15118-20.
     std::vector<session::OfferedProtocol> offered_protocols{};
     params::EnergyRequest energy_request{};
+
+    std::vector<config::Payment> payment{config::Payment::ExternalPayment};
+    std::optional<config::AcVoltageRange> ac_voltage{};
 };
 
 struct SelectedSchedule {
@@ -116,12 +120,12 @@ public:
     message_20::Type peek_response_type() const;
 
     // Stamps the header, if the message has one, with the session id and SECC time.
-    template <typename MessageType> void send_request(MessageType msg) {
+    template <typename MessageType> void send_request(MessageType msg, std::function<void()> on_sent = {}) {
         if constexpr (HasHeader<MessageType>::value) {
             msg.header.session_id = session.get_id();
             msg.header.timestamp = secc_clock_.stamp();
         }
-        message_exchange.set_request(msg);
+        message_exchange.set_request(msg, std::move(on_sent));
     }
 
     bool has_request() const {
@@ -204,6 +208,12 @@ public:
     }
 
     // Last reported control pilot state (CpState event); false until reported.
+    const auto& connector_lock_fault() const {
+        return latches.connector_lock_fault;
+    }
+    bool ac_power_permitted() const {
+        return latches.ac_power_permitted;
+    }
     bool cp_state_c_or_d() const {
         return latches.cp_c_or_d;
     }
@@ -217,8 +227,13 @@ public:
         return negotiated_protocol_;
     }
 
-    void set_negotiated_protocol(ProtocolId protocol) {
+    void accept_protocol(ProtocolId protocol, const message_20::SupportedAppProtocol& entry) {
         negotiated_protocol_ = protocol;
+        negotiated_entry_ = entry;
+    }
+
+    const auto& negotiated_entry() const {
+        return negotiated_entry_;
     }
 
     const message_20::datatypes::Identifier& get_evcc_id() const {
@@ -258,19 +273,27 @@ public:
     // Energy service requested at construction, which ServiceSelection sends, or the one a
     // re-joined session restored.
     message_20::datatypes::ServiceCategory selected_service() const {
-        return selected_service_;
+        return candidate_services.front();
+    }
+
+    const std::vector<config::Service>& services() const {
+        return candidate_services;
+    }
+
+    void set_services(std::vector<config::Service> services) {
+        candidate_services = std::move(services);
     }
 
     bool is_ac_family() const {
-        return ev::d20::is_ac_family(selected_service_);
+        return ev::d20::is_ac_family(selected_service());
     }
 
     bool is_dc_family() const {
-        return ev::d20::is_dc_family(selected_service_);
+        return ev::d20::is_dc_family(selected_service());
     }
 
     bool is_bpt() const {
-        return ev::d20::is_bpt(selected_service_);
+        return ev::d20::is_bpt(selected_service());
     }
 
     // Unset until an AC parameter set is chosen, and never set for DC.
@@ -287,14 +310,19 @@ public:
         if (not selected_control_mode_.has_value()) {
             return std::nullopt;
         }
-        return SelectedService{selected_service_, *selected_control_mode_, selected_ac_connector_};
+        return SelectedService{selected_service(), *selected_control_mode_, selected_ac_connector_, parameter_set_id};
+    }
+
+    void accept_parameter_set(uint16_t id) {
+        parameter_set_id = id;
     }
 
     // A re-joined session continues the selection its SECC retained.
     void restore_service_selection(const SelectedService& selection) {
-        selected_service_ = selection.service;
+        candidate_services = {selection.service};
         selected_control_mode_ = selection.control_mode;
         selected_ac_connector_ = selection.ac_connector;
+        parameter_set_id = selection.parameter_set_id;
     }
 
     // SinglePhase is the reading under which the base element is never a sum.
@@ -327,8 +355,6 @@ public:
         return session_options.d20.der_stop_on_invalid_control;
     }
 
-    // Advertised SupportedAppProtocol list, set from the ctor (config-driven via
-    // EvConfig). Read by the SupportedAppProtocol state. Only -20 is wired.
     const std::vector<message_20::SupportedAppProtocol>& get_advertised_app_protocols() const {
         return advertised_app_protocols;
     }
@@ -342,7 +368,8 @@ public:
     }
 
     const config::WeldingDetectionConfig welding_detection{};
-    const iso15118::ev::Feedback feedback;
+    iso15118::ev::Feedback feedback;
+    params::DcEvseLimits evse_dc_limits;
 
 private:
     MessageExchange& message_exchange;
@@ -358,7 +385,7 @@ private:
 
     everest::lib::util::monitor<params::AcChargeParams>& ac_params;
 
-    message_20::datatypes::ServiceCategory selected_service_;
+    std::vector<config::Service> candidate_services;
 
     std::optional<message_20::datatypes::AcConnector> selected_ac_connector_{};
 
@@ -373,6 +400,8 @@ private:
     SessionOptions session_options;
     std::optional<message_20::datatypes::ControlMode> selected_control_mode_{std::nullopt};
     std::optional<SelectedSchedule> selected_schedule_{std::nullopt};
+    std::optional<uint16_t> parameter_set_id{};
+    std::optional<message_20::SupportedAppProtocol> negotiated_entry_{};
     std::optional<ProtocolId> negotiated_protocol_{std::nullopt};
 };
 

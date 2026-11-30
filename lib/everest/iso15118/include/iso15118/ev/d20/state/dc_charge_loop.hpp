@@ -18,7 +18,8 @@ public:
     static message_20::DC_ChargeLoopRequest make_request(const params::DcChargeParams& params,
                                                          message_20::datatypes::ServiceCategory service,
                                                          message_20::datatypes::ControlMode control_mode,
-                                                         const EnergyRequest& energy);
+                                                         const EnergyRequest& energy,
+                                                         const params::DcEvseLimits& evse = {});
     // Each round's request, read from the live params and the session's selection.
     static message_20::DC_ChargeLoopRequest make_request(const Context& ctx);
 

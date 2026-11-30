@@ -8,6 +8,7 @@
 
 #include <iso15118/message_2/common_types.hpp>
 
+#include <iso15118/ev/config/preferences.hpp>
 #include <iso15118/ev/d2/pnc_config.hpp>
 #include <iso15118/ev/params/energy_request.hpp>
 
@@ -44,6 +45,11 @@ struct EvSessionParams {
     // True when the data path is TLS. The Controller writes it once the SDP response has named the
     // transport security, which is after the Session exists and before any engine reads it.
     bool secure_transport{false};
+
+    bool test_ac_cpd_on_dc_offer{false};
+    bool test_contract_on_eim_offer{false};
+    config::Preferences preferences{};
+    std::optional<config::Preferences> resumed_preferences{};
 };
 
 } // namespace iso15118::ev::params

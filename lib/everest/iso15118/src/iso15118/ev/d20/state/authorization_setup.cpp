@@ -15,11 +15,22 @@
 
 namespace iso15118::ev::d20::state {
 
+std::optional<message_20::datatypes::Authorization>
+select_payment(const std::vector<config::Payment>& preferred, const message_20::AuthorizationSetupResponse& response) {
+    const auto& offered = response.authorization_services;
+    if (std::find(preferred.begin(), preferred.end(), config::Payment::ExternalPayment) != preferred.end() &&
+        std::find(offered.begin(), offered.end(), message_20::datatypes::Authorization::EIM) != offered.end()) {
+        return message_20::datatypes::Authorization::EIM;
+    }
+    return std::nullopt;
+}
+
 message_20::AuthorizationSetupRequest AuthorizationSetup::make_request() {
     return {};
 }
 
 void AuthorizationSetup::enter() {
+    m_ctx.feedback.selection_phase(config::Phase::Auth20);
     logf_debug("Enter state: AuthorizationSetup");
 }
 
@@ -60,18 +71,9 @@ Result AuthorizationSetup::feed(Event ev) {
 
     m_ctx.feedback.evse_session_info(info);
 
-    if (info.auth_services.empty()) {
-        logf_error("No authorization services offered by the EVSE. Abort the session.");
-        m_ctx.stop_session();
-        return Result::stopping();
-    }
-
-    const auto offers_eim = std::find(info.auth_services.begin(), info.auth_services.end(),
-                                      message_20::datatypes::Authorization::EIM) != info.auth_services.end();
-    if (not offers_eim) {
-        logf_error("EVSE does not offer EIM authorization and the EV supports no other mode. Abort the session.");
-        m_ctx.stop_session();
-        return Result::stopping();
+    if (!select_payment(m_ctx.options().payment, *res)) {
+        m_ctx.feedback.no_match({config::Mismatch::NoCommonPayment, ProtocolId::ISO15118_20});
+        return to_session_stop(m_ctx, session::StopReason::EvStop);
     }
 
     m_ctx.send_request(Authorization::make_request());

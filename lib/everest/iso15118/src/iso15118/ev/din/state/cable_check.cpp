@@ -57,14 +57,13 @@ void CableCheck::enter() {
 
 Result CableCheck::feed(Event ev) {
     if (ev == Event::CONTROL_MESSAGE) {
-        if (request_sent) {
+        if (request_sent and not m_ctx.has_request()) {
             return Result::ignored();
         }
-        // Still waiting for CP state C/D: a stop or pause ends the session without a CableCheckReq.
         if (auto stop = stop_before_start(m_ctx)) {
             return std::move(*stop);
         }
-        if (not m_ctx.cp_state_c_or_d()) {
+        if (request_sent or not m_ctx.cp_state_c_or_d()) {
             return Result::ignored();
         }
         send(m_ctx);

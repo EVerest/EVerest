@@ -133,10 +133,11 @@ std::unique_ptr<SessionFixture> make_fixture(bool has_cp_state_feedback = false,
                                              std::optional<ProtocolId> resume = std::nullopt,
                                              std::optional<dt::SessionId> resumed_session_id = std::nullopt,
                                              ev::config::WeldingDetectionConfig welding = {},
-                                             ev::session::SessionTiming timing = {5ms, 1000ms}) {
+                                             ev::session::SessionTiming timing = {5ms, 1000ms},
+                                             ev::params::EvSessionParams params = walk_params()) {
     ev::session::SapOfferInput input;
-    input.supported_protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121};
-    input.energy_service = message_20::datatypes::ServiceCategory::DC;
+    input.preferences.protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121};
+    input.preferences.services = {message_20::datatypes::ServiceCategory::DC};
     input.resume_protocol = resume;
     const auto offer = build_sap_offer(input);
 
@@ -153,9 +154,9 @@ std::unique_ptr<SessionFixture> make_fixture(bool has_cp_state_feedback = false,
     }
     options.welding_detection = welding;
 
-    return std::make_unique<SessionFixture>("EVTESTID01", timing, walk_dc_params(), advertised,
-                                            message_20::datatypes::ServiceCategory::DC, ev::params::AcChargeParams{},
-                                            default_der_control_functions(), true, std::move(options), walk_params());
+    return std::make_unique<SessionFixture>(
+        "EVTESTID01", timing, walk_dc_params(), advertised, message_20::datatypes::ServiceCategory::DC,
+        ev::params::AcChargeParams{}, default_der_control_functions(), true, std::move(options), std::move(params));
 }
 
 // start() -> SupportedAppProtocolRequest -> (SECC picks @p schema_id) -> DIN SessionSetupRequest.
@@ -376,6 +377,7 @@ SCENARIO("DIN SPEC 70121 EV Session walks a DC session to a graceful stop") {
                 REQUIRE_FALSE(req.ready_to_charge_state);
 
                 walk_stop_to_finish(*fx);
+                REQUIRE(fx->power_delivery_start_count == 0);
 
                 REQUIRE(fx->session.is_finished());
                 REQUIRE_FALSE(fx->session.is_paused());
@@ -577,4 +579,48 @@ SCENARIO("DIN 70121 EV welding timeout reports failure and terminates a pending 
     REQUIRE(fx->session.is_finished());
     REQUIRE_FALSE(fx->session.is_paused());
     REQUIRE(fx->signals.back() == ev::feedback::Signal::DLINK_TERMINATE);
+}
+
+TEST_CASE("din_accepts_dc_combo_with_external_payment") {
+    using Mode = dt::EnergyTransferMode;
+    auto params = walk_params();
+    auto& preferences = params.preferences;
+    preferences.transfer_modes = {Mode::AC_single_phase_core, Mode::DC_extended, Mode::DC_core};
+    auto offer = service_discovery_res();
+    offer.charge_service.service_tag.service_id = 7;
+    offer.charge_service.energy_transfer_type = dt::SupportedEnergyTransferMode::AC_single_DC_core;
+    std::optional<ev::config::Mismatch> mismatch;
+    SECTION("DC core inside a combo offer") {
+    }
+    SECTION("AC only") {
+        offer.charge_service.energy_transfer_type = dt::SupportedEnergyTransferMode::AC_single_phase_core;
+        mismatch = ev::config::Mismatch::NoCommonService;
+    }
+    SECTION("Contract only") {
+        preferences.payment = {ev::config::Payment::Contract};
+        mismatch = ev::config::Mismatch::NoCommonPayment;
+    }
+    auto fx = make_fixture(false, {}, {}, {}, {1ms, 500ms}, params);
+    walk_sap(*fx, 3, 3);
+    step<message_din::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
+    if (mismatch) {
+        step<message_din::SessionStopRequest>(*fx, "no common offer", offer);
+        REQUIRE(fx->mismatches.size() == 1);
+        REQUIRE(fx->mismatches.front().reason == *mismatch);
+        REQUIRE(fx->mismatches.front().negotiated_protocol == ProtocolId::DIN70121);
+    } else {
+        const auto selection = step<message_din::ServicePaymentSelectionRequest>(*fx, "discovery", offer);
+        REQUIRE(selection.selected_payment_option == dt::PaymentOption::ExternalPayment);
+        REQUIRE(selection.selected_service_list.front().service_id == 7);
+        REQUIRE(fx->selections.empty());
+        step<message_din::ContractAuthenticationRequest>(*fx, "payment",
+                                                         ok_din<message_din::ServicePaymentSelectionResponse>());
+        REQUIRE(fx->selections.size() == 1);
+        REQUIRE(fx->selections.front().protocol == ProtocolId::DIN70121);
+        REQUIRE(fx->selections.front().service == ev::config::Service::DC);
+        REQUIRE(fx->selections.front().payment == ev::config::Payment::ExternalPayment);
+        const auto cpd = step<message_din::ChargeParameterDiscoveryRequest>(
+            *fx, "authorization", contract_authentication_res(dt::EvseProcessing::Finished));
+        REQUIRE(cpd.ev_requested_energy_transfer_type == Mode::DC_core);
+    }
 }

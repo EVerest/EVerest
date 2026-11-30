@@ -35,6 +35,9 @@ template <typename Res> const Res* expect_response(Context& ctx, const message_2
 
     const auto code = res->response_code;
     if (not check_response_code(code)) {
+        using Code = message_20::datatypes::ResponseCode;
+        if (code >= Code::FAILED && code <= Code::FAILED_WrongChargeParameter)
+            ctx.feedback.session_stop_acknowledged();
         logf_error("Response rejected with response_code: %d", static_cast<int>(code));
         ctx.stop_session();
         return nullptr;

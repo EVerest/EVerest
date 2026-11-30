@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
-#include "fake_controller.hpp"
+#include <everest/iso15118_ev_session/fake_controller.hpp>
 
 #include <functional>
 #include <mutex>
@@ -79,7 +79,7 @@ void set_loop_body(LoopBody body) {
 void set_paused_session(std::optional<iso15118::ev::config::PausedSession> paused) {
     auto& s = script();
     std::lock_guard lock(s.mutex);
-    s.paused = std::move(paused);
+    s.paused = paused;
 }
 
 void set_throw_on_construct(bool fail, std::function<void()> on_reported) {
@@ -114,6 +114,30 @@ void install_contract(const std::string& chain_pem, const std::string& key_pem, 
 void offer_ac_evse_max_current(float current) {
     if (const auto* feedback = running_feedback()) {
         feedback->ac_evse_max_current(current);
+    }
+}
+
+void stop_power_delivery() {
+    if (const auto* feedback = running_feedback()) {
+        feedback->power_delivery_stopped();
+    }
+}
+
+void select(const iso15118::ev::config::Selection& selection) {
+    if (const auto* feedback = running_feedback())
+        feedback->selected(selection);
+}
+
+void establish_session(iso15118::ProtocolId protocol) {
+    if (const auto* feedback = running_feedback()) {
+        feedback->selected_protocol(protocol);
+        feedback->evse_id("DE*EVSE");
+    }
+}
+
+void acknowledge_session_stop() {
+    if (const auto* feedback = running_feedback()) {
+        feedback->session_stop_acknowledged();
     }
 }
 
@@ -197,14 +221,14 @@ Controller::Controller(config::EvConfig config_, feedback::Callbacks callbacks_,
                        params::DcChargeParams initial_dc_params, params::AcChargeParams initial_ac_params) :
     config(std::move(config_)),
     feedback(std::move(callbacks_)),
-    dc_params(std::move(initial_dc_params)),
-    ac_params(std::move(initial_ac_params)) {
+    dc_params(initial_dc_params),
+    ac_params(initial_ac_params) {
     auto& s = fake_controller::script();
     std::lock_guard lock(s.mutex);
     if (s.throw_on_construct) {
         throw fake_controller::ConstructionFailure(std::exchange(s.on_construction_failure_reported, nullptr));
     }
-    s.constructions.push_back({config.resume, config.params.pnc, config.supported_protocols,
+    s.constructions.push_back({config.resume, config.params.pnc, config.preferences.protocols,
                                config.params.energy_request, config, *dc_params.handle(), *ac_params.handle()});
 }
 
@@ -256,6 +280,12 @@ template <typename T> void record(std::vector<T> fake_controller::ChannelCalls::
 }
 
 } // namespace
+
+void Controller::set_connector_lock_fault(d20::ConnectorLockFault) {
+}
+
+void Controller::set_ac_power_permission(bool) {
+}
 
 void Controller::set_cp_state(bool c_or_d) {
     record(&fake_controller::ChannelCalls::cp_states, c_or_d);

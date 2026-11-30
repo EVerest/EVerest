@@ -39,7 +39,7 @@ bool charger_requests_stop(const message_din::CurrentDemandResponse& res) {
 namespace {
 
 void send(Context& ctx) {
-    const auto params = ctx.get_dc_params();
+    const auto params = ctx.get_dc_params().for_charge_loop(ctx.evse_dc_limits);
 
     current_demand::RequestParams request_params;
     request_params.dc_ev_status = make_dc_ev_status(params, true);
@@ -103,7 +103,7 @@ Result CurrentDemand::feed(Event ev) {
 
     if (const auto limits = present_limits(*res, m_ctx.evse_info.dc_present_limits)) {
         m_ctx.evse_info.dc_present_limits = limits;
-        m_ctx.feedback.dc_evse_present_limits(limits.value());
+        report_dc_limits(m_ctx, limits.value());
     }
 
     m_ctx.feedback.dc_evse_present_values(static_cast<float>(res->evse_present_voltage),

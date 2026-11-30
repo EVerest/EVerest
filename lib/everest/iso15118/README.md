@@ -1,7 +1,9 @@
 ISO 15118 library suite
 =======================
 
-This is a C++ library implementation of ISO 15118-20, ISO 15118-2 and DIN SPEC 70121 for the SECC side, used by the [Evse15118D20 module](https://github.com/EVerest/EVerest/tree/main/modules/EVSE/Evse15118D20) of EVerest. It supersedes the C-based [EvseV2G module](https://github.com/EVerest/EVerest/tree/main/modules/EVSE/EvseV2G), which is deprecated.
+This C++ library implements ISO 15118-20, ISO 15118-2 and DIN SPEC 70121.
+Evse15118D20 uses the SECC implementation. EvController and Ev15118 use the
+EVCC implementation, built with `ISO15118_BUILD_EV_SIDE=ON`.
 
 ISO 15118-20 Support
 --------------------
@@ -32,6 +34,22 @@ The following table shows the current support for the listed EVSE ISO15118-20 fe
 | Internet Service                   |                    |
 | Parking Status Service             |                    |
 
+EV session termination
+----------------------
+
+In DIN SPEC 70121, ISO 15118-2 and ISO 15118-20, the EV feedback callback
+`session_stop_acknowledged` reports an explicit charger end. It fires on
+SessionStopRes with any response code or another expected response with a
+FAILED code, after the EV verifies the session ID. The EV still reports a
+failed response as a protocol failure. A timeout or transport loss alone
+leaves the callback silent. EvController also checks power withdrawal and
+a fresh inlet voltage below 60 V in magnitude before releasing a DC inlet.
+
+A live EV controller accepts an inlet lock diagnostic through
+`Controller::set_connector_lock_fault`. DIN and ISO 15118-2 DC requests that
+carry DC_EVStatus report `FAILED_ChargerConnectorLockFault`. ISO 15118-20
+carries the diagnostic code and explanation in SessionStopReq.
+
 Response timing
 ---------------
 
@@ -55,6 +73,45 @@ The controller applies the option to every session it creates. Direct `Session`
 callers can pass it as the final constructor argument, after
 `skip_app_protocol_negotiation`; omitting it keeps the default. This option does
 not add an EVerest module configuration key.
+
+EV selection and power permission
+---------------------------------
+
+SAP fixes the protocol and, for ISO 15118-20, the service namespace.
+`selected_protocol` reports that choice of protocol. After the SECC accepts
+service and payment selection, `selected` reports the protocol, service and
+payment. An ISO 15118-20 resume reports the retained selection when the SECC
+rejoins the session. ISO 15118-2 AC includes the phase count of the selected
+transfer mode. ISO 15118-20 and DIN require EIM in both payment lists.
+
+`no_match` reports an empty protocol, service or payment intersection.
+For ISO 15118-20, the EV tries the next common service in the selected
+namespace when no parameter set fits. If the chosen AC set's nominal voltage
+is outside the configured range, `ac_voltage_out_of_range` reports it and the
+EV sends SessionStop. An unexpected SAP message, invalid response code or
+unrecognized schema ID reports `invalid_sap`.
+
+DC charge loops retain EVSE **charge** current and power ceilings from
+discovery and update those ceilings during transfer. They bound the target
+current. The advertised maximum current and power describe the vehicle's
+own capabilities, including during a zero-power offer. During transfer,
+`transfer_charge_current` and `transfer_discharge_current` can further
+limit the respective vehicle currents.
+
+With `EvConfig::require_ac_power_permission` enabled, an AC EV can wait for
+`ev_power_ready`, apply the negotiated limits, then call
+`Controller::set_ac_power_permission(true)`. ISO 15118-2 reports the EVSE's
+AC current limit from charge parameter discovery before readiness.
+`power_delivery_start_sent` fires once when the transport finishes writing the
+first AC PowerDelivery(Start) request. With DC CP feedback enabled, the EV
+waits for C or D before sending CableCheck. A stop while the engine still
+holds the unsent CableCheck or PowerDelivery(Start) replaces it with
+SessionStop.
+
+ISO 15118-20 charge loops include DisplayParameters after the vehicle
+supplies an SoC. The EV rounds to the nearest percent, clamps to 0 through
+100, marks charging complete at 100, and includes a positive battery
+capacity when available.
 
 ISO 15118 Support
 -----------------

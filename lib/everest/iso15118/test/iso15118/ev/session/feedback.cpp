@@ -12,6 +12,17 @@
 
 using namespace iso15118::ev;
 
+TEST_CASE("EV feedback reports only the first AC PowerDelivery Start in a session") {
+    int calls = 0;
+    feedback::Callbacks callbacks;
+    callbacks.power_delivery_start_sent = [&] { ++calls; };
+    Feedback feedback(callbacks);
+
+    feedback.power_delivery_start_sent();
+    feedback.power_delivery_start_sent();
+    REQUIRE(calls == 1);
+}
+
 SCENARIO("ISO15118-20 EV Feedback DC charge-loop signals") {
     feedback::Callbacks callbacks;
 

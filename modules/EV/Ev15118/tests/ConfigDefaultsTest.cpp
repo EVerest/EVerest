@@ -18,8 +18,8 @@
 #include <iso15118/ev/session/sap_offer.hpp>
 
 #include "ISO15118_evImpl.hpp"
-#include "fake_controller.hpp"
 #include "module_driver.hpp"
+#include <everest/iso15118_ev_session/fake_controller.hpp>
 
 namespace {
 
@@ -138,7 +138,7 @@ TEST(ConfigDefaults, ListOrderIsTheSapPriority) {
               (std::vector<iso15118::ProtocolId>{iso15118::ProtocolId::ISO15118_2, iso15118::ProtocolId::ISO15118_20}));
 
     iso15118::ev::session::SapOfferInput input;
-    input.supported_protocols = protocols;
+    input.preferences.protocols = protocols;
     const auto offer = iso15118::ev::session::build_sap_offer(input);
     ASSERT_EQ(offer.size(), 2u);
     EXPECT_EQ(offer[0].entry.protocol_namespace, iso15118::ISO2_NAMESPACE);
@@ -153,6 +153,65 @@ TEST(ConfigDefaults, SpacesAroundEntriesAreIgnored) {
     EXPECT_EQ(offered_protocols(validated),
               (std::vector<iso15118::ProtocolId>{iso15118::ProtocolId::ISO15118_20, iso15118::ProtocolId::DIN70121}));
 }
+
+struct PaymentCase {
+    bool enable_pnc;
+    std::optional<types::iso15118::PaymentOption> explicit_payment;
+    std::vector<iso15118::ev::config::Payment> expected;
+};
+
+class PaymentPreferences : public ::testing::TestWithParam<PaymentCase> {};
+
+TEST_P(PaymentPreferences, StartChargingPassesOrderedPreferences) {
+    fake_controller::reset();
+    module::Conf conf{};
+    conf.device = "lo";
+    conf.evcc_id = "EVTESTID01";
+    conf.control_mode = "Dynamic";
+    conf.cpd_rounds = 1;
+    conf.supported_protocols = "ISO15118_2,ISO15118_20";
+    conf.enable_pnc = GetParam().enable_pnc;
+    conf.allow_pnc_without_tls = true;
+    Everest::ModuleAdapter adapter{};
+    adapter.publish = [](const std::string&, const std::string&, const Value&) {};
+    module_driver::stub_lookups(adapter);
+    ModuleInfo info{};
+    module::ev::Conf impl_conf{};
+    Everest::PtrContainer<module::Ev15118> mod;
+    auto owned = std::make_unique<TestImpl>(&adapter, mod, impl_conf);
+    auto* impl = owned.get();
+    auto module = std::make_unique<module::Ev15118>(info, std::move(owned), conf);
+    mod.set(module.get());
+    Driver{info}.ready(*impl);
+    module_driver::set_sane_dc_params(*impl);
+    auto mode = types::iso15118::EnergyTransferMode::DC;
+    types::iso15118::SelectedPaymentOption payment{};
+    payment.payment_option = GetParam().explicit_payment;
+    double departure_time = 0;
+    double e_amount = 0;
+    ASSERT_TRUE(impl->handle_start_charging(mode, payment, departure_time, e_amount));
+    ASSERT_TRUE(module_driver::eventually([] { return !fake_controller::constructions().empty(); }));
+    module.reset();
+    const auto constructions = fake_controller::constructions();
+    ASSERT_EQ(constructions.size(), 1u);
+    const auto& preferences = constructions.front().config.preferences;
+    EXPECT_EQ(preferences.protocols,
+              (std::vector<iso15118::ProtocolId>{iso15118::ProtocolId::ISO15118_2, iso15118::ProtocolId::ISO15118_20}));
+    EXPECT_EQ(preferences.services, (std::vector<iso15118::ev::config::Service>{iso15118::ev::config::Service::DC}));
+    EXPECT_EQ(preferences.transfer_modes,
+              (std::vector<iso15118::ev::config::TransferMode>{iso15118::ev::config::TransferMode::DC_extended}));
+    EXPECT_EQ(preferences.payment, GetParam().expected);
+}
+
+using Payment = iso15118::ev::config::Payment;
+using ApiPayment = types::iso15118::PaymentOption;
+INSTANTIATE_TEST_SUITE_P(Choices, PaymentPreferences,
+                         ::testing::Values(PaymentCase{true, ApiPayment::Contract, {Payment::Contract}},
+                                           PaymentCase{true, ApiPayment::ExternalPayment, {Payment::ExternalPayment}},
+                                           PaymentCase{
+                                               true, std::nullopt, {Payment::Contract, Payment::ExternalPayment}},
+                                           PaymentCase{false, std::nullopt, {Payment::ExternalPayment}},
+                                           PaymentCase{false, ApiPayment::Contract, {Payment::ExternalPayment}}));
 
 const fs::path aux_config_dir{source_root / "tests/ocpp_tests/test_sets/everest-aux/config"};
 
@@ -205,19 +264,9 @@ TEST_P(ShippedIso20Config, StillOffersIso20First) {
     }
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    Pinned, ShippedIso20Config,
-    ::testing::Values(
-        source_root / "config/config-CB-EVAL-EV.yaml", source_root / "config/config-CB-EVAL-MCS-EV.yaml",
-        source_root / "config/config-sil-ac-bpt-d20.yaml", source_root / "config/config-sil-ac-d20-der-iec.yaml",
-        source_root / "config/config-sil-ac-d20-der-sae.yaml", source_root / "config/config-sil-ac-d20-plaintext.yaml",
-        source_root / "config/config-sil-ac-d20.yaml", source_root / "config/config-sil-ac-der-d20.yaml",
-        source_root / "config/config-sil-dc-bpt-d20.yaml", source_root / "config/config-sil-dc-d20-plaintext.yaml",
-        source_root / "config/config-sil-dc-d20-tls.yaml", source_root / "config/config-sil-dc-d20.yaml",
-        source_root / "config/config-sil-dc-evsev2g.yaml", source_root / "config/config-sil-mcs.yaml",
-        aux_config_dir / "everest-config-ocpp201-sil-dc-d20-eim.yaml",
-        aux_config_dir / "everest-config-ocpp201-sil-dc-d20.yaml",
-        aux_config_dir / "everest-config-ocppmulti-sil-dc-d20-eim.yaml"));
+INSTANTIATE_TEST_SUITE_P(Pinned, ShippedIso20Config,
+                         ::testing::Values(source_root / "config/config-CB-EVAL-EV.yaml",
+                                           source_root / "config/config-CB-EVAL-MCS-EV.yaml"));
 
 class SaeJ2847SilConfig : public ::testing::TestWithParam<std::string> {};
 

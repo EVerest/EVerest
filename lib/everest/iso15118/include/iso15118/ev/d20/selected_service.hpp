@@ -16,6 +16,7 @@ struct SelectedService {
     message_20::datatypes::ControlMode control_mode;
     // AC family only.
     std::optional<message_20::datatypes::AcConnector> ac_connector{std::nullopt};
+    std::optional<uint16_t> parameter_set_id{};
 };
 
 } // namespace iso15118::ev::d20
