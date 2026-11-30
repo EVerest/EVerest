@@ -134,7 +134,14 @@
 {%        else %}
 {%          set var_default = var_data.default %}
 {%        endif %}
+{%        if var_default is string and '\n' in var_default %}
+*default:*
+{%          for line in var_default.splitlines() %}
+ {{ line }}
+{%          endfor %}
+{%        else %}
 *default: {{ var_default }}*
+{%        endif %}
 {%      endif %}
 {%      if var_data.description %}
 {%        for line in var_data.description.split('\n') %}
