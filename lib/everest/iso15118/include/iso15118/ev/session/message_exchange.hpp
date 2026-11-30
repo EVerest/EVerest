@@ -31,7 +31,7 @@ public:
 
     // Serialization is deferred to transmit time; exactly one request may be pending.
     // Queueing a second one is a protocol violation, so it throws instead of reaching the wire.
-    template <typename Msg> void set_request(const Msg& msg) {
+    template <typename Msg> void set_request(const Msg& msg, std::function<void()> on_sent = {}) {
         if (request.has_value()) {
             throw std::logic_error("EV request slot already occupied: a state produced a request while a previous "
                                    "one is still pending");
@@ -39,6 +39,7 @@ public:
         PendingRequest entry;
         entry.serialize = [msg](io::StreamOutputView view) { return Codec::serialize(msg, view); };
         entry.type = Codec::template type_of<Msg>();
+        entry.on_sent = std::move(on_sent);
         entry.payload_type = Codec::template payload_type_of<Msg>();
         request = std::move(entry);
     }
@@ -70,6 +71,7 @@ public:
     // reports a failure if it cannot; a caller that is tearing the session down wants neither.
     void discard() {
         request.reset();
+        on_wire_sent = {};
     }
 
     // EXI bytes of the pending request; nullopt on no request or encode failure.
@@ -83,6 +85,7 @@ public:
         try {
             const auto size = entry.serialize(io::StreamOutputView{out_buffer.data(), out_buffer.size()});
             on_wire = entry.type;
+            on_wire_sent = std::move(entry.on_sent);
             return std::make_pair(std::vector<uint8_t>(out_buffer.begin(), out_buffer.begin() + size),
                                   entry.payload_type);
         } catch (const std::exception& e) {
@@ -91,12 +94,17 @@ public:
         }
     }
 
+    void notify_request_sent() {
+        call_if_available(std::exchange(on_wire_sent, {}));
+    }
+
     void set_response(std::unique_ptr<Variant> new_response) {
         if (response) {
             throw std::runtime_error("Previous V2G message has not been handled yet");
         }
         response = std::move(new_response);
         on_wire = Type::None;
+        on_wire_sent = {};
     }
 
     // [V2G2-440] [V2G20-440]: only a decoded response to the request on the wire is valid. A request's
@@ -126,10 +134,12 @@ private:
 
     struct PendingRequest {
         std::function<std::size_t(io::StreamOutputView)> serialize;
+        std::function<void()> on_sent;
         Type type{Type::None};
         v2gtp::PayloadType payload_type{v2gtp::PayloadType::SAP};
     };
 
+    std::function<void()> on_wire_sent;
     std::optional<PendingRequest> request;
     std::unique_ptr<Variant> response{nullptr};
     // Sent and not yet answered.

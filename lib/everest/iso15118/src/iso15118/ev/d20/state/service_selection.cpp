@@ -69,6 +69,8 @@ Result ServiceSelection::feed(Event ev) {
         return Result::stopping();
     }
 
+    m_ctx.accept_parameter_set(m_parameter_set_id);
+    m_ctx.feedback.selected({ProtocolId::ISO15118_20, m_ctx.selected_service(), config::Payment::ExternalPayment});
     if (auto stop = stop_before_start(m_ctx)) {
         return std::move(*stop);
     }

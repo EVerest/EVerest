@@ -2,6 +2,8 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 #include <iso15118/ev/d2/state/power_delivery.hpp>
 
+#include <functional>
+#include <utility>
 #include <variant>
 
 #include <iso15118/detail/helper.hpp>
@@ -105,7 +107,7 @@ Result accepted(Context& ctx, bool is_dc, const PowerDelivery::Stop& stop) {
 
 BasePointerType to_charge_loop(Context& ctx) {
     if (is_dc_mode(ctx.params().energy_transfer_mode)) {
-        ctx.send_request(current_demand::create_request(ctx.get_dc_params()));
+        ctx.send_request(current_demand::create_request(ctx.get_dc_params().for_charge_loop(ctx.evse_dc_limits)));
         return ctx.create_state<CurrentDemand>();
     }
     ctx.send_request(charging_status::create_request());
@@ -138,7 +140,11 @@ BasePointerType to_power_delivery(Context& ctx, PowerDelivery::Phase phase) {
         ctx.send_request(power_delivery::create_dc_request(progress, tuple_id, make_dc_ev_status(dc_params, ev_ready),
                                                            charging_complete, std::move(profile)));
     } else {
-        ctx.send_request(power_delivery::create_ac_request(progress, tuple_id, std::move(profile)));
+        std::function<void()> on_sent;
+        if (progress == dt::ChargeProgress::Start) {
+            on_sent = [&ctx] { ctx.feedback.power_delivery_start_sent(); };
+        }
+        ctx.send_request(power_delivery::create_ac_request(progress, tuple_id, std::move(profile)), std::move(on_sent));
     }
     return ctx.create_state<PowerDelivery>(phase);
 }
@@ -148,6 +154,10 @@ void PowerDelivery::enter() {
 }
 
 Result PowerDelivery::feed(Event ev) {
+    if (ev == Event::CONTROL_MESSAGE and m_ctx.has_request() and std::holds_alternative<Start>(m_phase)) {
+        if (auto stop = stop_before_start(m_ctx))
+            return std::move(*stop);
+    }
     if (ev != Event::V2GTP_MESSAGE) {
         return Result::ignored();
     }

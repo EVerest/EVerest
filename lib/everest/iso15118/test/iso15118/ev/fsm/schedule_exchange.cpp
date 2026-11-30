@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "helper.hpp"
+#include "value_of.hpp"
 
 #include <iso15118/ev/d20/state/dc_charge_parameter_discovery.hpp>
 #include <iso15118/ev/d20/state/schedule_exchange.hpp>
@@ -293,7 +294,7 @@ SCENARIO("ISO15118-20 EV ScheduleExchange's ScheduleTupleID reaches PowerDeliver
     feed_expecting(primed, Event::V2GTP_MESSAGE, StateID::DC_CableCheck);
     // [V2G20-1546]: the Context holds the pick from here on, for Start, Stop and Standby.
     REQUIRE(primed.ctx.selected_schedule().has_value());
-    REQUIRE(primed.ctx.selected_schedule()->tuple_id == 4);
+    REQUIRE(value_of(primed.ctx.selected_schedule()).tuple_id == 4);
 
     primed.ctx.set_cp_state(true);
     feed_expecting(primed, Event::CONTROL_MESSAGE, StateID::DC_CableCheck);
@@ -458,4 +459,18 @@ SCENARIO("ISO15118-20 EV ScheduleExchange counts the departure time down on an O
     primed.handle_response(make_response(SESSION_HEADER, ResponseCode::OK, Processing::Ongoing));
     REQUIRE_FALSE(primed.feed(ev::d20::Event::V2GTP_MESSAGE).transitioned());
     REQUIRE(dynamic_mode(primed.take_requests()).departure_time == 3510U);
+}
+
+SCENARIO("ISO 15118-20 AC holds Start until the inlet permits power", "[state_machine_iso_15118_20_selection]") {
+    PrimedState<ev::d20::state::ScheduleExchange> primed{{}, ServiceCategory::AC, no_seed};
+    primed.helper.latch(ev::d20::AcPowerPermission{false});
+    primed.handle_response(make_response(SESSION_HEADER, ResponseCode::OK, Processing::Finished));
+    REQUIRE(primed.feed(ev::d20::Event::V2GTP_MESSAGE).output == ev::d20::Disposition::Waiting);
+    primed.helper.latch(ev::d20::AcPowerPermission{true});
+    primed.feed(ev::d20::Event::CONTROL_MESSAGE);
+    CHECK(primed.fsm.get_current_state_id() == ev::d20::StateID::PowerDelivery);
+    REQUIRE(primed.ctx.has_request());
+    primed.ctx.set_stop_charging_requested(true);
+    primed.feed(ev::d20::Event::CONTROL_MESSAGE);
+    CHECK(primed.fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
 }

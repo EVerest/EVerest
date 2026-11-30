@@ -79,7 +79,7 @@ Result CurrentDemand::feed(Event ev) {
     const auto result = current_demand::handle_response(*res);
 
     if (const auto limits = current_demand::evse_present_limits(*res)) {
-        m_ctx.feedback.dc_evse_present_limits(*limits);
+        report_dc_limits(m_ctx, *limits);
     }
 
     m_ctx.feedback.dc_evse_present_values(static_cast<float>(dt::from_physical_value(res->evse_present_voltage)),
@@ -108,7 +108,7 @@ Result CurrentDemand::feed(Event ev) {
         }
     }
 
-    m_ctx.send_request(current_demand::create_request(m_ctx.get_dc_params()));
+    m_ctx.send_request(current_demand::create_request(m_ctx.get_dc_params().for_charge_loop(m_ctx.evse_dc_limits)));
     return Result::awaiting();
 }
 

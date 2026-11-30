@@ -12,13 +12,29 @@
 
 namespace iso15118::ev::d20::state {
 
-message_20::ServiceDiscoveryRequest ServiceDiscovery::make_request(message_20::datatypes::ServiceCategory service) {
+message_20::ServiceDiscoveryRequest make_discovery_request(const std::vector<config::Service>& services) {
     message_20::ServiceDiscoveryRequest req;
-    req.supported_service_ids = message_20::datatypes::ServiceIdList{message_20::to_underlying_value(service)};
+    auto& ids = req.supported_service_ids.emplace();
+    for (const auto service : services) {
+        ids.push_back(message_20::to_underlying_value(service));
+    }
     return req;
 }
 
+std::vector<config::Service> common_services(const std::vector<config::Service>& services,
+                                             const message_20::ServiceDiscoveryResponse& response) {
+    std::vector<config::Service> common;
+    const auto& offered = response.energy_transfer_service_list;
+    for (auto service : services) {
+        if (std::any_of(offered.begin(), offered.end(), [&](const auto& item) { return item.service_id == service; })) {
+            common.push_back(service);
+        }
+    }
+    return common;
+}
+
 void ServiceDiscovery::enter() {
+    m_ctx.feedback.selection_phase(config::Phase::Discovery20);
     logf_debug("Enter state: ServiceDiscovery");
 }
 
@@ -38,18 +54,14 @@ Result ServiceDiscovery::feed(Event ev) {
         return std::move(*stop);
     }
 
-    const auto requested = m_ctx.selected_service();
-    const auto& services = res->energy_transfer_service_list;
-    const auto offered = std::any_of(services.begin(), services.end(),
-                                     [requested](const auto& service) { return service.service_id == requested; });
-    if (not offered) {
-        logf_error("ServiceDiscoveryResponse does not offer the requested energy transfer service: %d",
-                   static_cast<int>(message_20::to_underlying_value(requested)));
-        m_ctx.stop_session();
-        return Result::stopping();
+    auto common = common_services(m_ctx.services(), *res);
+    if (common.empty()) {
+        m_ctx.feedback.no_match({config::Mismatch::NoCommonService, ProtocolId::ISO15118_20});
+        return to_session_stop(m_ctx, session::StopReason::EvStop);
     }
 
-    m_ctx.send_request(ServiceDetail::make_request(requested));
+    m_ctx.set_services(std::move(common));
+    m_ctx.send_request(ServiceDetail::make_request(m_ctx.selected_service()));
     return m_ctx.create_state<ServiceDetail>();
 }
 

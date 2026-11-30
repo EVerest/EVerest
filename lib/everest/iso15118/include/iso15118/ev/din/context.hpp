@@ -128,17 +128,29 @@ public:
         return resumed_session_id_;
     }
 
+    void restore_preferences() {
+        if (params_.resumed_preferences) {
+            params_.preferences = *params_.resumed_preferences;
+        }
+    }
+
+    void select_transfer_mode(config::TransferMode mode) {
+        params_.energy_transfer_mode = mode;
+    }
+
     const params::EvSessionParams& params() const {
         return params_;
     }
 
     params::DcChargeParams get_dc_params() const {
-        auto h = dc_params.handle();
-        return *h;
+        auto params = *dc_params.handle();
+        params.connector_lock_fault = latches.connector_lock_fault.has_value();
+        return params;
     }
 
     const config::WeldingDetectionConfig welding_detection;
     const iso15118::ev::Feedback feedback;
+    params::DcEvseLimits evse_dc_limits;
     EvseInfo evse_info;
 
 private:

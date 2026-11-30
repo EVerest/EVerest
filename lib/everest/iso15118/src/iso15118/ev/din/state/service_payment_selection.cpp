@@ -41,6 +41,7 @@ Result ServicePaymentSelection::feed(Event ev) {
         return Result::stopping();
     }
 
+    m_ctx.feedback.selected({ProtocolId::DIN70121, config::Service::DC, config::Payment::ExternalPayment});
     if (auto stop = stop_before_start(m_ctx)) {
         return std::move(*stop);
     }

@@ -29,6 +29,8 @@ template <typename Res> const Res* expect_response(Context& ctx, const message_d
         return nullptr;
     }
     if (res->response_code >= message_din::datatypes::ResponseCode::FAILED) {
+        if (res->response_code <= message_din::datatypes::ResponseCode::FAILED_WrongEnergyTransferType)
+            ctx.feedback.session_stop_acknowledged();
         logf_error("Response rejected with response_code: %d", static_cast<int>(res->response_code));
         ctx.stop_session();
         return nullptr;
@@ -39,6 +41,8 @@ template <typename Res> const Res* expect_response(Context& ctx, const message_d
 // Before PowerDelivery(Start): an EV stop or pause goes straight to SessionStop.
 inline std::optional<Result> stop_before_start(Context& ctx) {
     if (const auto reason = session::requested_by_ev(ctx)) {
+        if (ctx.has_request())
+            ctx.discard_request();
         return Result{state::to_session_stop(ctx, *reason)};
     }
     return std::nullopt;

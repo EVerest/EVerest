@@ -92,3 +92,26 @@ SCENARIO("DIN 70121 EV reports an undecodable response once") {
     REQUIRE(errors.size() == 1);
     REQUIRE(errors.front().find(variant.get_error()) != std::string::npos);
 }
+
+TEST_CASE("DIN 70121 reports an explicit end on any SessionStopRes for this session", "[legacy-stop-ack]") {
+    int acknowledgments = 0;
+    ev::feedback::Callbacks callbacks{};
+    callbacks.session_stop_acknowledged = [&] { ++acknowledgments; };
+    PrimedState<ev::din::state::SessionStop> primed{callbacks, no_seed, ev::session::StopReason::EvStop};
+    auto response = ok_response(header());
+    int expected = 0;
+    SECTION("accepted") {
+        expected = 1;
+    }
+    SECTION("rejected") {
+        expected = 1;
+        response.response_code = message_din::datatypes::ResponseCode::FAILED_SequenceError;
+    }
+    SECTION("wrong session") {
+        response.header.session_id = WRONG_SESSION_ID;
+    }
+    REQUIRE(acknowledgments == 0);
+    primed.handle_response(response);
+    REQUIRE(primed.feed(ev::din::Event::V2GTP_MESSAGE).output == ev::din::Disposition::Stopping);
+    CHECK(acknowledgments == expected);
+}

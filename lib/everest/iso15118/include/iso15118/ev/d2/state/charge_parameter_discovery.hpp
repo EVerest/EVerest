@@ -10,11 +10,15 @@ namespace iso15118::ev::d2::state {
 // Polls ChargeParameterDiscoveryReq until EVSEProcessing=Finished, then branches DC -> CableCheck,
 // AC -> PowerDelivery(Start).
 struct ChargeParameterDiscovery : public StateBase {
-    ChargeParameterDiscovery(Context& ctx) : StateBase(ctx, StateID::ChargeParameterDiscovery) {
+    ChargeParameterDiscovery(Context& ctx, bool waiting_power = false) :
+        StateBase(ctx, StateID::ChargeParameterDiscovery), m_waiting_power(waiting_power) {
     }
 
     void enter() final;
     Result feed(Event) final;
+
+private:
+    bool m_waiting_power;
 };
 
 // Sends the ChargeParameterDiscoveryReq for the session's energy transfer mode and creates the state

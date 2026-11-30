@@ -185,6 +185,14 @@ SCENARIO("ISO15118-2 EV CableCheck's first request goes out at once when CP stat
 SCENARIO("ISO15118-2 EV CableCheck diverts to SessionStop on a stop while it waits for CP state C or D") {
     const ev::feedback::Callbacks callbacks{};
     PrimedState<CableCheck> primed{callbacks, ev::params::EvSessionParams{}, true, d2_no_seed, held};
+    SECTION("CP C arrived and the request is pending transmission") {
+        primed.helper.latch(ev::d20::CpState{true});
+        primed.feed(ev::d2::Event::CONTROL_MESSAGE);
+        REQUIRE(primed.ctx.has_request());
+    }
+    SECTION("CP C has yet to arrive") {
+        REQUIRE_FALSE(primed.ctx.has_request());
+    }
 
     primed.helper.latch(ev::d20::StopCharging{true});
     const auto result = primed.feed(ev::d2::Event::CONTROL_MESSAGE);
@@ -226,4 +234,18 @@ SCENARIO("ISO15118-2 EV CableCheck rejects malformed responses") {
     wrong.response_code = dt::ResponseCode::OK;
     wrong.evse_processing = dt::EVSEProcessing::Finished;
     check_rejection_paths(callbacks, ev::d2::StateID::CableCheck, make_fsm, make_ok, wrong);
+}
+
+TEST_CASE("ISO 15118-2 EV reports an explicit end for a failed CableCheck response", "[explicit-end]") {
+    ev::feedback::Callbacks callbacks{};
+    int explicit_ends = 0;
+    callbacks.session_stop_acknowledged = [&] { ++explicit_ends; };
+    PrimedState<CableCheck> primed{callbacks, d2_no_seed, begun};
+    auto response = make_response(d2_header(), dt::ResponseCode::FAILED, dt::EVSEProcessing::Finished);
+    const bool same_session = GENERATE(true, false);
+    if (!same_session)
+        response.header.session_id = D2_WRONG_SESSION_ID;
+    primed.handle_response(response);
+    REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).output == ev::d2::Disposition::Stopping);
+    CHECK(explicit_ends == (same_session ? 1 : 0));
 }
