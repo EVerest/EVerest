@@ -1,0 +1,255 @@
+description: >-
+  EV controller for basic AC and in-process ISO 15118 sessions. Exposes a versioned MQTT API.
+config:
+  car:
+    description: >-
+      Complete installation CarProfile as JSON. patch_car edits the pending car for the next plug.
+      reset_car restores this configured profile as the pending car. Charger restart uses the active car's
+      protocol order and the current pilot.
+    type: string
+    default: >-
+      {"mode":"conformant",
+       "protocols":["ISO15118_20","ISO15118_2","DIN70121","IEC61851"],
+       "services":["DC","AC"],
+       "payment":["Contract","EIM"],
+       "inlet":"Combo",
+       "battery":{"capacity_wh":60000,"initial_soc_pct":30,"target_soc_pct":100,"soc_curve":[{"soc_pct":80,"current_fraction":1},{"soc_pct":100,"current_fraction":0.2}]},
+       "ac":{"nominal_voltage":230,"voltage_min":207,"voltage_max":253,"max_current_a":16,"phases":3},
+       "dc":{"max_current_a":300,"max_power_w":150000,"voltage_min":150,"voltage_max":900,"target_current_a":5,"target_voltage_v":200},
+       "behaviors":{"slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback","on_pwm_off_during_iso":"hold_c","at_target":"stop","inlet_lock":"lock_on_plug"},
+       "session":{"departure_time_s":86400,"e_amount_wh":0}}
+  soc_source:
+    description: >-
+      internal integrates delivered power. external uses the latest ev_board_support ev_info.soc
+      and battery_capacity, falling back per field to the active car until a value is reported.
+    type: string
+    enum: [internal, external]
+    default: internal
+  inlet_lock_confirmation_timeout_ms:
+    description: >-
+      Milliseconds to wait for Locked after issuing a lock command. Zero trusts the command.
+      A previous Locked confirmation remains valid until unlock or disconnect.
+    type: integer
+    minimum: 0
+    default: 0
+  test_only_protocol_fixture:
+    description: >-
+      ISO 15118-2 charger rejection test. ac_cpd_on_dc_offer requests AC on a DC-only offer.
+      contract_on_eim_offer selects Contract on an EIM-only offer.
+    type: string
+    enum: ['off', ac_cpd_on_dc_offer, contract_on_eim_offer]
+    default: 'off'
+  connector_id:
+    description: >-
+      Connector ID used by test helpers to find this car.
+    type: integer
+  publish_bsp_measurements:
+    description: >-
+      Forward EV board measurements on e2m/bsp_measurement.
+    type: boolean
+    default: false
+  tick_interval_ms:
+    description: >-
+      Interval in milliseconds for current ramps and battery updates during power transfer.
+    type: integer
+    default: 100
+  cfg_communication_check_to_s:
+    description: >-
+      Communication check timeout in seconds. 0 disables the check (no
+      external heartbeat required). When > 0, the test driver must
+      publish `m2e/communication_check true` periodically faster than
+      this timeout. A missed check is only logged: the CommunicationFault
+      it raises is dropped, because ev_manager declares no generic
+      errors, so evse_manager shows no OtherError. Disabled by default to
+      match historical EvManager behavior; opt in by setting > 0.
+    type: integer
+    default: 0
+  cfg_heartbeat_interval_ms:
+    description: >-
+      Interval in milliseconds between e2m/heartbeat publications. Zero disables the heartbeat.
+    type: integer
+    default: 1000
+  enabled_at_startup:
+    description: >-
+      Queue enable in ready() after any commands and pilot events already received.
+    type: boolean
+    default: true
+  hlc_device:
+    description:
+      Ethernet device used for ISO 15118. auto picks the first interface with an IPv6
+      link-local address when a session starts.
+    type: string
+    default: auto
+  evcc_id:
+    description:
+      EVCC identifier sent to the SECC in ISO 15118-20 SessionSetup, 1 to 255 characters,
+      a MAC address (02:00:00:00:00:01) or a vehicle identifier (WMIV1234567890ABCDEX).
+    type: string
+    minLength: 1
+    default: "02:00:00:00:00:01"
+  response_timeout_ms:
+    description:
+      ISO 15118 response watchdog timeout in milliseconds. 0 uses the per-message timeouts
+      from the specification table.
+    type: integer
+    minimum: 0
+    default: 0
+  authorization_timeout_ms:
+    description:
+      Bound on the ISO 15118-20 authorization loop, in milliseconds. The EV re-sends
+      AuthorizationReq while the EVSE reports Ongoing and after a declined attempt, so the
+      driver can authorize again, and stops the session once this bound expires. 0 uses
+      V2G_EVCC_Ongoing_Timeout (60000 ms) from the specification table.
+    type: integer
+    minimum: 0
+    default: 0
+  tls:
+    description:
+      Transport security. off runs plaintext only and requests no TLS in SDP; ISO 15118-20 over
+      plaintext deviates from [V2G20-2677] and is meant for testing, and Plug&Charge over it also
+      needs allow_pnc_without_tls. prefer requests TLS in SDP and accepts a plaintext offer.
+      require rejects an SDP response without TLS.
+    type: string
+    enum:
+      - "off"
+      - prefer
+      - require
+    default: "off"
+  allow_pnc_without_tls:
+    description: >-
+      Allow ISO 15118-2 Contract payment on plaintext for testing. On plaintext with this
+      option off, the car can select EIM only if both sides offer it.
+    type: boolean
+    default: false
+  tls_version:
+    description: >-
+      TLS version when TLS is enabled. In auto mode, the negotiated TLS version filters the
+      SAP offer to ISO 15118-20 over TLS 1.3 or ISO 15118-2 over TLS 1.2. A pinned version
+      offers both ISO protocols if configured, including nonstandard version combinations.
+      DIN uses plaintext. TLS 1.3 uses the vehicle certificate.
+    type: string
+    enum:
+      - auto
+      - "1.2"
+      - "1.3"
+    default: auto
+  verify_server_certificate:
+    description: Verify the SECC certificate chain against the V2G root.
+    type: boolean
+    default: true
+  enable_tls_key_logging:
+    description:
+      Export the TLS session keys (pre-master-secret) of the handshake. For
+      testing and simulation only.
+    type: boolean
+    default: false
+  tls_key_logging_path:
+    description:
+      Output directory for the TLS key log file. With enable_tls_key_logging, empty is a
+      configuration error, logged when TLS is set up; key logging then stays off.
+    type: string
+    default: /tmp
+  pki_path:
+    description:
+      Directory holding the EV certificates and keys. Each certificate and key path below
+      that is left empty resolves under it, written <pki_path> there. Empty selects
+      <etc>/certs, the certs directory of the EVerest etc path.
+    type: string
+    default: ""
+  v2g_root_cert_path:
+    description:
+      Path to the V2G root certificate. Empty resolves to
+      <pki_path>/ca/v2g/V2G_ROOT_CA.pem. Every certificate in the file is trusted, so under
+      tls_version auto it must hold both the ISO 15118-2 and the ISO 15118-20 V2G roots.
+    type: string
+    default: ""
+  device_cert_chain_path:
+    description:
+      Path to the vehicle (TLS client) certificate chain, leaf first. Empty resolves
+      to <pki_path>/client/vehicle/VEHICLE_CERT_CHAIN.pem.
+    type: string
+    default: ""
+  device_key_path:
+    description:
+      Path to the vehicle leaf private key. Empty resolves to
+      <pki_path>/client/vehicle/VEHICLE_LEAF.key.
+    type: string
+    default: ""
+  device_key_password_path:
+    description:
+      Path to the file holding the password of the vehicle leaf private key. Empty
+      resolves to <pki_path>/client/vehicle/VEHICLE_LEAF_PASSWORD.txt; a missing or
+      empty file means no password.
+    type: string
+    default: ""
+  pnc_contract_cert_chain_path:
+    description:
+      Path to one PEM file holding the whole PnC contract (MO) certificate chain, leaf first.
+      Empty resolves to <pki_path>/client/mo/MO_LEAF.pem followed by
+      <pki_path>/ca/mo/INTERMEDIATE_MO_CA_CERTS.pem.
+    type: string
+    default: ""
+  pnc_contract_key_path:
+    description:
+      Path to the PnC contract (MO) leaf private key (PEM); signs the PnC AuthorizationReq.
+      Empty resolves to <pki_path>/client/mo/MO_LEAF.key.
+    type: string
+    default: ""
+  pnc_contract_key_password_path:
+    description:
+      Path to the file holding the password of the contract leaf private key. Empty resolves
+      to <pki_path>/client/mo/MO_LEAF_PASSWORD.txt; a missing or empty file means no password.
+    type: string
+    default: ""
+  pnc_oem_prov_cert_path:
+    description: >-
+      Path to the OEM provisioning certificate sent in CertificateInstallationReq.
+      Empty resolves to <pki_path>/client/oem/OEM_LEAF.pem.
+    type: string
+    default: ""
+  pnc_oem_prov_key_path:
+    description: >-
+      Path to the OEM provisioning private key used to sign CertificateInstallationReq and
+      derive the decryption key for the delivered contract key. Empty resolves to
+      <pki_path>/client/oem/OEM_LEAF.key.
+    type: string
+    default: ""
+  pnc_oem_prov_key_password_path:
+    description:
+      Path to the file holding the password of the OEM provisioning private key. Empty
+      resolves to <pki_path>/client/oem/OEM_LEAF_PASSWORD.txt.
+    type: string
+    default: ""
+  pnc_contract_store_dir:
+    description: >-
+      Directory for installed contracts. Later sessions can load CONTRACT_CHAIN.pem,
+      CONTRACT_LEAF.key (mode 0600) and EMAID.txt when the key and eMAID match the leaf.
+      Empty disables persistence. Give each controller its own directory.
+    type: string
+    default: ""
+  sae_inverter_profile_path:
+    description:
+      JSON file describing the EV inverter for AC_DER_SAE. Empty uses the built-in profile. A
+      file that fails to parse, or whose values are invalid, makes the module fail at startup.
+    type: string
+    default: ""
+provides:
+  ev_manager:
+    interface: ev_manager
+    description: Forwards EV board events and publishes battery SoC and capacity.
+requires:
+  inlet_lock:
+    interface: connector_lock
+    min_connections: 0
+    max_connections: 1
+  ev_board_support:
+    interface: ev_board_support
+  slac:
+    interface: ev_slac
+    min_connections: 0
+    max_connections: 1
+enable_external_mqtt: true
+metadata:
+  license: https://opensource.org/licenses/Apache-2.0
+  authors:
+    - Martin Litre

@@ -1,0 +1,21 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    [*] --> Auth20 : selection entry [new ISO15118_20 session established]
+    Auth20 --> Discovery20 : AuthorizationSetup and authorization [EIM common] / skip Contract
+    Auth20 --> Next : AuthorizationSetup [no usable EIM] / no common payment
+    Discovery20 --> Detail20 : discovery response [common service] / first service in car order
+    Discovery20 --> Next : discovery response [no common service] / no common service
+    Detail20 --> Detail20 : detail response [no structural fit, another candidate remains] / request next service
+    Detail20 --> Next : detail response [no structural fit, services exhausted] / no common service
+    Detail20 --> Stopping : detail response [chosen structural AC set outside voltage range] / clean EV stop
+    Detail20 --> Selected : ServiceSelection accepted [chosen set structurally valid, AC voltage in range or DC]
+    state Next <<choice>>
+    note right of Detail20
+        First rank structurally compatible sets by the existing control,
+        connector and DER rules. Then check the chosen AC voltage.
+        Voltage rejection ends cleanly before selection and power.
+        Another service is tried only if no structural set fits.
+        For an accepted resumed session, SessionSetup can publish
+        the saved selection and proceed to charge parameter discovery.
+    end note

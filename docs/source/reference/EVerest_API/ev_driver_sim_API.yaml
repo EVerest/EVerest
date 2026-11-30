@@ -1,0 +1,503 @@
+---
+asyncapi: 3.0.0
+id: 'pionix:de:everest:ev_driver_sim_API'
+info:
+  title: 'EVerest API definition for the EV driver simulation'
+  version: 1.0.0
+  description: >-
+    API for EVerest API clients that drive an EvDriverSim, the simulated world around an
+    EvController in software-in-the-loop setups. The client plugs and unplugs the car, injects
+    electrical faults and runs preset scenarios. Hardware setups use no EvDriverSim.
+    Physical unplug is caused only by an explicit m2e/unplug command. Presets, timers, watchdogs
+    and session completion leave the cable mated. In hardware setups the EV board reports a physical cable pull.
+    Commands without arguments carry an empty JSON object ({}) as payload.
+    Every command is acknowledged once on e2m/command_ack.
+
+  license:
+    name: Apache-2.0
+    url: https://opensource.org/licenses/Apache-2.0
+  tags:
+    - name: EVerest
+    - name: ev_driver_sim
+servers:
+  default:
+    pathname: 'everest_api/1/ev_driver_sim/{module_id}'
+    host: 'localhost:1883'
+    description: default local MQTT
+    protocol: mqtt
+    variables:
+      module_id:
+        description: The ID of the module as defined in the EVerest config file.
+defaultContentType: application/json
+
+
+channels:
+  ########## ev_driver_sim
+  send_plug:
+    address: 'm2e/plug'
+    messages:
+      send_plug:
+        $ref: '#/components/messages/send_plug'
+  send_unplug:
+    address: 'm2e/unplug'
+    messages:
+      send_unplug:
+        $ref: '#/components/messages/send_unplug'
+  send_inject_fault:
+    address: 'm2e/inject_fault'
+    messages:
+      send_inject_fault:
+        $ref: '#/components/messages/send_inject_fault'
+  send_clear_fault:
+    address: 'm2e/clear_fault'
+    messages:
+      send_clear_fault:
+        $ref: '#/components/messages/send_clear_fault'
+  send_run_scenario:
+    address: 'm2e/run_scenario'
+    messages:
+      send_run_scenario:
+        $ref: '#/components/messages/send_run_scenario'
+
+  receive_world_state:
+    address: 'e2m/world_state'
+    messages:
+      receive_world_state:
+        $ref: '#/components/messages/receive_world_state'
+  receive_command_ack:
+    address: 'e2m/command_ack'
+    messages:
+      receive_command_ack:
+        $ref: '#/components/messages/receive_command_ack'
+  receive_scenario_event:
+    address: 'e2m/scenario_event'
+    messages:
+      receive_scenario_event:
+        $ref: '#/components/messages/receive_scenario_event'
+
+  receive_heartbeat:
+    address: 'e2m/heartbeat'
+    messages:
+      receive_heartbeat:
+        $ref: '#/components/messages/receive_heartbeat'
+  send_communication_check:
+    address: 'm2e/communication_check'
+    messages:
+      send_communication_check:
+        $ref: '#/components/messages/send_communication_check'
+
+
+
+operations:
+  ########## ev_driver_sim
+  send_plug:
+    title: 'Send plug'
+    action: send
+    channel:
+      $ref: '#/channels/send_plug'
+    description: 'Direction: API client to EvDriverSim'
+  send_unplug:
+    title: 'Send unplug'
+    action: send
+    channel:
+      $ref: '#/channels/send_unplug'
+    description: 'Direction: API client to EvDriverSim'
+  send_inject_fault:
+    title: 'Send inject fault'
+    action: send
+    channel:
+      $ref: '#/channels/send_inject_fault'
+    description: 'Direction: API client to EvDriverSim'
+  send_clear_fault:
+    title: 'Send clear fault'
+    action: send
+    channel:
+      $ref: '#/channels/send_clear_fault'
+    description: 'Direction: API client to EvDriverSim'
+  send_run_scenario:
+    title: 'Send run scenario'
+    action: send
+    channel:
+      $ref: '#/channels/send_run_scenario'
+    description: 'Direction: API client to EvDriverSim'
+
+  receive_world_state:
+    title: 'Receive world state'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_world_state'
+    description: 'Direction: EvDriverSim to API client'
+  receive_command_ack:
+    title: 'Receive command acknowledgment'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_command_ack'
+    description: 'Direction: EvDriverSim to API client'
+  receive_scenario_event:
+    title: 'Receive scenario event'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_scenario_event'
+    description: 'Direction: EvDriverSim to API client'
+
+  receive_heartbeat:
+    title: 'Receive heartbeat'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_heartbeat'
+    description: 'Direction: EvDriverSim to API client'
+  send_communication_check:
+    title: 'Send communication check'
+    action: send
+    channel:
+      $ref: '#/channels/send_communication_check'
+    description: 'Direction: API client to EvDriverSim'
+
+
+
+components:
+  messages:
+    ########## ev_driver_sim
+    send_plug:
+      name: send_plug
+      title: 'Send plug'
+      summary: >-
+        Passes the pilot to the car and announces A. Rejected with reason "already plugged" while the
+        pilot is passed.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Empty'
+      examples:
+        - summary: "Plug the car."
+          payload: {}
+    send_unplug:
+      name: send_unplug
+      title: 'Send unplug'
+      summary: >-
+        Normal unplug requires a confirmed unlocked EV inlet. While locked or lock status is
+        uncertain, reject with reason connector_locked and keep the pilot passed. The driver does
+        not initiate unlocking. The caller requests a clean EV stop, awaits inlet unlock, then retries.
+        An abrupt unplug bypasses the lock check and reports AbruptUnplug even if the inlet was unlocked. Accepted unplug
+        withholds the pilot, commands CP A, announces disconnection, and clears active CP E.
+        Rejected with reason already unplugged while the pilot is withheld.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/UnplugParams'
+      examples:
+        - summary: "Unplug the car."
+          payload: {}
+        - summary: Force physical removal despite the inlet lock.
+          payload: {abrupt: true}
+    send_inject_fault:
+      name: send_inject_fault
+      title: 'Send inject fault'
+      summary: >-
+        Injects an electrical or inlet actuator fault. Only one injected fault can be active.
+        inlet_lock_fail_lock and inlet_lock_fail_unlock make the corresponding connector_lock
+        operation leave the latch in place and queue ConnectorLockFailedLock or ConnectorLockFailedUnlock.
+        In publish mode, the inlet schedules lock_state at startup and after successful actuator
+        commands, including a repeated command for the same position. Installation settings inlet_lock_confirmation_delay_ms
+        and inlet_lock_confirmation_mode (publish or never) control that feedback independently
+        of the mechanical inlet_locked state. Neither setting is a command-payload override.
+        A second injection is rejected.
+        Diode and RCD faults may be injected while unplugged and stay set across unplug. CP E is
+        rejected with reason "unplugged" while the pilot is withheld.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/InjectFaultParams'
+      examples:
+        - summary: "Inject a 30 mA residual current."
+          payload:
+            type: RcdError
+            rcd_mA: 30.0
+            message: "test"
+        - summary: Fail the next and subsequent lock operations until cleared.
+          payload: {type: inlet_lock_fail_lock}
+        - summary: Keep the inlet locked when unlocking is attempted.
+          payload: {type: inlet_lock_fail_unlock}
+    send_clear_fault:
+      name: send_clear_fault
+      title: 'Send clear fault'
+      summary: >-
+        Undoes the active fault and restores the car's last commanded value: the diode flag, the RCD
+        current (0.1 mA when the car never set one), or the CP state. With no active fault it does
+        nothing. An optional type selects inlet_lock_fail_lock or inlet_lock_fail_unlock.
+        Clearing an actuator failure clears its interface error and permits a later operation.
+        It neither moves the latch nor disconnects the car. An empty object clears the active fault.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/ClearFaultParams'
+      examples:
+        - summary: "Clear the active fault."
+          payload: {}
+        - summary: Permit inlet unlock retry after a simulated actuator failure.
+          payload: {type: inlet_lock_fail_unlock}
+    send_run_scenario:
+      name: send_run_scenario
+      title: 'Send run scenario'
+      summary: >-
+        Runs a preset scenario. Rejected until the paired EvController's heartbeat was seen, while
+        another preset is pending or running, and while the pilot is passed. A malformed payload receives a Rejected command_ack.
+        Refusing a recognized preset also emits a Rejected scenario_event. A preset sends
+        patch_car on the existing pending profile and waits up to 10 s for acceptance before
+        plugging. Timed steps run from patch acceptance. Later failures emit a Rejected
+        scenario_event. The caller sends unplug explicitly.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/RunScenarioParams'
+      examples:
+        - summary: "Run AcIecBasic and stop after 1 s."
+          payload:
+            name: AcIecBasic
+            timing:
+              stop_after_ms: 1000
+
+    receive_world_state:
+      name: receive_world_state
+      title: 'Receive world state'
+      summary: The pilot gate, mechanical inlet lock and active fault, published at readiness and on every change.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/WorldState'
+      examples:
+        - summary: "Plugged with a diode fault."
+          payload:
+            pilot: Passed
+            fault: DiodeFail
+        - summary: A locked EV inlet remains mated.
+          payload: {pilot: Passed, inlet_locked: true}
+        - summary: Abrupt removal forced a locked inlet apart.
+          payload: {pilot: Withheld, inlet_locked: false, fault: AbruptUnplug}
+    receive_command_ack:
+      name: receive_command_ack
+      title: 'Receive command acknowledgment'
+      summary: The result of a command. One acknowledgment is published for every command, including malformed ones.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/CommandAck'
+      examples:
+        - summary: "CP E injection rejected while unplugged."
+          payload:
+            command: inject_fault
+            status: Rejected
+            reason: "unplugged"
+        - summary: Normal unplug was blocked by the EV inlet lock.
+          payload: {command: unplug, status: Rejected, reason: connector_locked}
+    receive_scenario_event:
+      name: receive_scenario_event
+      title: 'Receive scenario event'
+      summary: The progress of a preset scenario.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/ScenarioEvent'
+      examples:
+        - summary: "A step fired."
+          payload:
+            name: AcIecBasic
+            kind: StepFired
+            message: "stop_session"
+
+    receive_heartbeat:
+      name: receive_heartbeat
+      title: 'Receive heartbeat'
+      summary: Heartbeat produced by EVerest as configured via cfg_heartbeat_interval_ms in the EVerest configuration
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/HeartBeatId'
+      examples:
+        - summary: "Heartbeat"
+          payload: 42
+
+    send_communication_check:
+      name: send_communication_check
+      title: 'Send communication check'
+      summary: Signal to EVerest that communication is good or check shall be stopped
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/CommunicationCheck'
+      examples:
+        - summary: ""
+          payload:
+            true
+
+
+  schemas:
+    Empty:
+      description: Empty object. Commands without arguments carry it as payload.
+      type: object
+    UnplugParams:
+      type: object
+      additionalProperties: false
+      properties:
+        abrupt: {type: boolean, default: false}
+    ClearFaultParams:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [inlet_lock_fail_lock, inlet_lock_fail_unlock]
+    WorldFault:
+      description: |
+        Electrical fault of the simulated world.
+        - DiodeFail: sets the board's diode failure flag.
+        - RcdError: sets a residual current.
+        - CpErrorE: commands board CP E; the board's echo delivers E to the car.
+        - inlet_lock_fail_lock: fails locking and raises ConnectorLockFailedLock.
+        - inlet_lock_fail_unlock: fails unlocking and raises ConnectorLockFailedUnlock.
+        - AbruptUnplug: reports removal with abrupt set to true.
+      type: string
+      enum:
+        - DiodeFail
+        - RcdError
+        - CpErrorE
+        - inlet_lock_fail_lock
+        - inlet_lock_fail_unlock
+        - AbruptUnplug
+    InjectFaultParams:
+      description: Fault to inject.
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum: [DiodeFail, RcdError, CpErrorE, inlet_lock_fail_lock, inlet_lock_fail_unlock]
+        rcd_mA:
+          description: Residual current in mA. Required for RcdError, where it must be finite and nonnegative.
+          type: number
+          minimum: 0
+        message:
+          description: Annotation of the caller.
+          type: string
+    PilotState:
+      description: 'Pilot gate. Withheld: the car is unplugged. Passed: the car is plugged.'
+      type: string
+      enum:
+        - Withheld
+        - Passed
+    WorldState:
+      description: State of the simulated world.
+      type: object
+      required:
+        - pilot
+      properties:
+        pilot:
+          $ref: '#/components/schemas/PilotState'
+        fault:
+          $ref: '#/components/schemas/WorldFault'
+        inlet_lock_state:
+          description: Last optional connector_lock feedback, absent until published and in never mode.
+          type: string
+          enum: [Unknown, Unlocked, Locked]
+        inlet_locked:
+          description: Mechanical EV inlet state owned by the connector_lock implementation.
+          type: boolean
+    CommandAckStatus:
+      description: Result of a command.
+      type: string
+      enum:
+        - Accepted
+        - Rejected
+    CommandAck:
+      description: Acknowledgment of a command.
+      type: object
+      required:
+        - command
+        - status
+      properties:
+        command:
+          description: The command suffix, for example inject_fault.
+          type: string
+        status:
+          $ref: '#/components/schemas/CommandAckStatus'
+        reason:
+          description: Why the command was rejected.
+          type: string
+    ScenarioName:
+      description: Preset scenario. The module documentation lists the steps of each.
+      type: string
+      enum:
+        - AcIecBasic
+        - AcIecPauseResume
+        - AcIsoBasic
+        - AcIsoD20Basic
+        - DcIsoBasic
+        - DcIsoD20Basic
+        - DcIsoPauseResume
+        - DcIsoBpt
+        - DcIsoMcs
+        - DiodeFailSmoke
+        - AcIecRampUp
+        - DcIsoTaper
+    TimingOverride:
+      description: Offset in ms from acceptance of the preset's patch_car command.
+      type: integer
+      minimum: 1
+      maximum: 2147483647
+    ScenarioTimingOverrides:
+      description: >-
+        Offsets that replace preset defaults. Each must be positive, apply to a phase the preset
+        contains, and keep the timed steps in order. An omitted field keeps its preset default.
+        Unplug timing is not supported. The caller must send m2e/unplug explicitly.
+      type: object
+      additionalProperties: false
+      properties:
+        pause_at_ms:
+          $ref: '#/components/schemas/TimingOverride'
+        resume_at_ms:
+          $ref: '#/components/schemas/TimingOverride'
+        stop_after_ms:
+          $ref: '#/components/schemas/TimingOverride'
+        fault_at_ms:
+          $ref: '#/components/schemas/TimingOverride'
+        clear_fault_at_ms:
+          $ref: '#/components/schemas/TimingOverride'
+    RunScenarioParams:
+      description: Preset to run.
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          $ref: '#/components/schemas/ScenarioName'
+        timing:
+          $ref: '#/components/schemas/ScenarioTimingOverrides'
+    ScenarioEventKind:
+      description: |
+        Progress of a preset.
+        - Started: the car accepted the configuration and the initial plug succeeded.
+        - StepFired: a world step succeeded or an intent was published.
+        - Finished: every step succeeded or was dispatched. It does not mean the car finished charging.
+        - Rejected: the preset was refused or failed; remaining steps are canceled.
+      type: string
+      enum:
+        - Started
+        - StepFired
+        - Finished
+        - Rejected
+    ScenarioEvent:
+      description: A preset scenario event.
+      type: object
+      required:
+        - name
+        - kind
+      properties:
+        name:
+          $ref: '#/components/schemas/ScenarioName'
+        kind:
+          $ref: '#/components/schemas/ScenarioEventKind'
+        message:
+          description: The step that fired, or the reason of a rejection.
+          type: string
+
+    CommunicationCheck:
+      type: boolean
+      description: >-
+        Send true at least every cfg_communication_check_to_s seconds to signal that the client is alive, otherwise
+        EVerest raises a CommunicationFault, which the next message clears. Send false to stop the check until the
+        module restarts.
+    HeartBeatId:
+      type: integer
+      minimum: 0
+      description: "64bit unsigned integer. The id of every heartbeat increases by 1 and overflows when the maximum representable value is reached"

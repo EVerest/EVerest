@@ -1,0 +1,17 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    [*] --> AwaitSessionEnd : charger pauses live ISO 15118-20 session / withdraw power
+    [*] --> Settle : charger pause entry without live session
+    AwaitSessionEnd --> Settle : session finished / CP B, arm 2 s
+    AwaitSessionEnd --> Stopping : 1 h watchdog
+    Settle --> AwaitPwm : 2 s elapsed / check current PWM
+    AwaitPwm --> AwaitPwm : power gate pending / wait for feedback
+    AwaitPwm --> V2GNegotiating : running PWM and lock permits wake, link retained
+    AwaitPwm --> SlacMatching : running PWM and lock permits wake, link lost
+    AwaitPwm --> Stopping : 1 h watchdog if armed while waiting for PWM
+    note right of Settle
+        All three phases publish Charging/ChargerPaused.
+        No BCB edges are sent. A previous UNMATCHED
+        selects rematching when the wake gate opens.
+    end note

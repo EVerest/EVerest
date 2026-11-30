@@ -135,6 +135,7 @@ ChargingPhase_Internal to_internal_api(ChargingPhase_External val) {
 VoltageCurrent_External to_external_api(VoltageCurrent_Internal const& internal) {
     VoltageCurrent_External result;
     result.voltage_V = internal.voltage_V;
+    result.timestamp = internal.timestamp;
     result.current_A = internal.current_A;
     return result;
 }
@@ -143,6 +144,7 @@ VoltageCurrent_Internal to_internal_api(VoltageCurrent_External const& external)
     VoltageCurrent_Internal result;
     result.current_A = external.current_A;
     result.voltage_V = external.voltage_V;
+    result.timestamp = external.timestamp;
     return result;
 }
 

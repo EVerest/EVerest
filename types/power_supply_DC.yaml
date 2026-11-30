@@ -33,6 +33,10 @@ types:
       current_A:
         description: Current in A
         type: number
+      timestamp:
+        description: UTC acquisition time of the voltage and current sample.
+        type: string
+        format: date-time
   Capabilities:
     description: Capabilities for this power supply.
     type: object
