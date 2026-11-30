@@ -9,3 +9,18 @@ types:
       - C
       - D
       - 'E'
+  DcInletVoltage:
+    description: DC voltage measured across the vehicle inlet.
+    type: object
+    additionalProperties: false
+    required:
+      - voltage_V
+      - timestamp
+    properties:
+      voltage_V:
+        description: Measured voltage in volts.
+        type: number
+      timestamp:
+        description: Acquisition time on the UTC clock shared with the EV controller.
+        type: string
+        format: date-time

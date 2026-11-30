@@ -73,6 +73,11 @@ channels:
     messages:
       send_bsp_measurement:
         $ref: '#/components/messages/send_bsp_measurement'
+  send_dc_inlet_voltage:
+    address: 'm2e/dc_inlet_voltage'
+    messages:
+      send_dc_inlet_voltage:
+        $ref: '#/components/messages/send_dc_inlet_voltage'
   send_ev_info:
     address: 'm2e/ev_info'
     messages:
@@ -160,6 +165,12 @@ operations:
     action: send
     channel:
       $ref: '#/channels/send_bsp_measurement'
+    description: 'Direction: Module to EVerest'
+  send_dc_inlet_voltage:
+    title: 'Send DC inlet voltage'
+    action: send
+    channel:
+      $ref: '#/channels/send_dc_inlet_voltage'
     description: 'Direction: Module to EVerest'
   send_ev_info:
     title: 'Send EV Info'
@@ -301,6 +312,18 @@ components:
               "ampacity": "A_32"
             rcd_current_mA: 5
             cp_pwm_duty_cycle: 53
+    send_dc_inlet_voltage:
+      name: send_dc_inlet_voltage
+      title: 'Send DC inlet voltage'
+      summary: Report the voltage across the vehicle inlet and its UTC acquisition time. DC release requires a sample acquired after power withdrawal.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DcInletVoltage'
+      examples:
+        - summary: Report a discharged inlet
+          payload:
+            voltage_V: 0
+            timestamp: '2026-01-02T03:04:05.123Z'
     send_ev_info:
       name: send_ev_info
       title: 'Send EV Info'
@@ -403,6 +426,21 @@ components:
     RCDCurrent:
       description: 'RCD current in mA.'
       type: number
+    DcInletVoltage:
+      description: DC voltage measured across the vehicle inlet.
+      type: object
+      additionalProperties: false
+      required:
+        - voltage_V
+        - timestamp
+      properties:
+        voltage_V:
+          description: Measured voltage in volts.
+          type: number
+        timestamp:
+          description: Acquisition time on the UTC clock shared with the EV controller.
+          type: string
+          format: date-time
     BspMeasurement:
       description: Bsp Measurement
       type: object

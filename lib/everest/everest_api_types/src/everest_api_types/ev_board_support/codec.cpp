@@ -38,4 +38,16 @@ template <> BspMeasurement deserialize(std::string_view val) {
     return utilities::parse_json<BspMeasurement>(val);
 }
 
+std::string serialize(DcInletVoltage const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::ostream& operator<<(std::ostream& os, DcInletVoltage const& val) {
+    return os << serialize(val);
+}
+
+template <> DcInletVoltage deserialize(std::string_view val) {
+    return utilities::parse_json<DcInletVoltage>(val);
+}
+
 } // namespace everest::lib::API::V1_0::types::ev_board_support

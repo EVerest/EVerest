@@ -45,6 +45,11 @@ cmds:
         description: RCD current in mA 
         type: number
 vars:
+  dc_inlet_voltage:
+    description: Measured DC voltage across the vehicle inlet with its UTC acquisition time.
+      For DC release, acquire a sample after power withdrawal.
+    type: object
+    $ref: /ev_board_support#/DcInletVoltage
   bsp_event:
     description: >-
       Events from CP/Relais

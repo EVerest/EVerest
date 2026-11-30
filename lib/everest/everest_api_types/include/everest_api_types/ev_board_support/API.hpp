@@ -24,4 +24,9 @@ struct BspMeasurement {
     std::optional<float> rcd_current_mA;
 };
 
+struct DcInletVoltage {
+    float voltage_V;
+    std::string timestamp;
+};
+
 } // namespace everest::lib::API::V1_0::types::ev_board_support

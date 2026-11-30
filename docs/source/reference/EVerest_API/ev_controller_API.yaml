@@ -1,0 +1,1585 @@
+---
+asyncapi: 3.0.0
+id: 'pionix:de:everest:ev_controller_API'
+info:
+  title: 'EVerest API definition for the EV controller'
+  version: 1.0.0
+  description: >-
+    API for EVerest API clients that drive an EvController, the simulated EV. The client configures
+    and steers charging sessions and observes the EV's state, faults and ISO 15118 events.
+    Plugging, unplugging and electrical faults are world operations of the paired EvDriverSim
+    (ev_driver_sim API); EvController starts a session on pilot presence.
+    Unplug is an explicit EvDriverSim API action or a physical cable pull on hardware. Timers,
+    watchdogs, session completion and safe unlock leave the cable mated. The unplug event clears
+    per-plug overrides. The caller requests unplug explicitly.
+    Commands without arguments carry an empty JSON object ({}) as payload.
+    A command whose payload the codec rejects, or that a state refuses, is acknowledged as Rejected
+    on e2m/command_ack. A command that does not apply to the current state is ignored without an
+    acknowledgment, for example resume_session and bcb_toggle while Charging. Commands
+    without arguments ignore their payload.
+
+  license:
+    name: Apache-2.0
+    url: https://opensource.org/licenses/Apache-2.0
+  tags:
+    - name: EVerest
+    - name: ev_controller
+servers:
+  default:
+    pathname: 'everest_api/1/ev_controller/{module_id}'
+    host: 'localhost:1883'
+    description: default local MQTT
+    protocol: mqtt
+    variables:
+      module_id:
+        description: The ID of the module as defined in the EVerest config file.
+defaultContentType: application/json
+
+
+channels:
+  ########## ev_controller
+  send_enable:
+    address: 'm2e/enable'
+    messages:
+      send_enable:
+        $ref: '#/components/messages/send_enable'
+  send_reset_car:
+    address: 'm2e/reset_car'
+    messages:
+      send_reset_car:
+        $ref: '#/components/messages/send_reset_car'
+  send_patch_car:
+    address: 'm2e/patch_car'
+    messages:
+      send_patch_car:
+        $ref: '#/components/messages/send_patch_car'
+  send_set_behaviors:
+    address: 'm2e/set_behaviors'
+    messages:
+      send_set_behaviors:
+        $ref: '#/components/messages/send_set_behaviors'
+  receive_behaviors:
+    address: 'e2m/behaviors'
+    messages:
+      receive_behaviors:
+        $ref: '#/components/messages/receive_behaviors'
+  send_stop_session:
+    address: 'm2e/stop_session'
+    messages:
+      send_stop_session:
+        $ref: '#/components/messages/send_stop_session'
+  send_pause_session:
+    address: 'm2e/pause_session'
+    messages:
+      send_pause_session:
+        $ref: '#/components/messages/send_pause_session'
+  send_resume_session:
+    address: 'm2e/resume_session'
+    messages:
+      send_resume_session:
+        $ref: '#/components/messages/send_resume_session'
+  send_set_charging_current:
+    address: 'm2e/set_charging_current'
+    messages:
+      send_set_charging_current:
+        $ref: '#/components/messages/send_set_charging_current'
+  send_set_present_values:
+    address: 'm2e/set_present_values'
+    messages:
+      send_set_present_values:
+        $ref: '#/components/messages/send_set_present_values'
+  send_bcb_toggle:
+    address: 'm2e/bcb_toggle'
+    messages:
+      send_bcb_toggle:
+        $ref: '#/components/messages/send_bcb_toggle'
+  send_query_state:
+    address: 'm2e/query_state'
+    messages:
+      send_query_state:
+        $ref: '#/components/messages/send_query_state'
+
+  receive_inlet_lock:
+    address: 'e2m/inlet_lock'
+    messages:
+      receive_inlet_lock:
+        $ref: '#/components/messages/receive_inlet_lock'
+  receive_state:
+    address: 'e2m/state'
+    messages:
+      receive_state:
+        $ref: '#/components/messages/receive_state'
+  receive_selected:
+    address: 'e2m/selected'
+    messages:
+      receive_selected:
+        $ref: '#/components/messages/receive_selected'
+  receive_no_common_mode:
+    address: 'e2m/no_common_mode'
+    messages:
+      receive_no_common_mode:
+        $ref: '#/components/messages/receive_no_common_mode'
+  receive_ev_info:
+    address: 'e2m/ev_info'
+    messages:
+      receive_ev_info:
+        $ref: '#/components/messages/receive_ev_info'
+  receive_bsp_event:
+    address: 'e2m/bsp_event'
+    messages:
+      receive_bsp_event:
+        $ref: '#/components/messages/receive_bsp_event'
+  receive_bsp_measurement:
+    address: 'e2m/bsp_measurement'
+    messages:
+      receive_bsp_measurement:
+        $ref: '#/components/messages/receive_bsp_measurement'
+  receive_slac_state:
+    address: 'e2m/slac_state'
+    messages:
+      receive_slac_state:
+        $ref: '#/components/messages/receive_slac_state'
+  receive_iso_session_event:
+    address: 'e2m/iso_session_event'
+    messages:
+      receive_iso_session_event:
+        $ref: '#/components/messages/receive_iso_session_event'
+  receive_der_negotiated_functions:
+    address: 'e2m/der_negotiated_functions'
+    messages:
+      receive_der_negotiated_functions:
+        $ref: '#/components/messages/receive_der_negotiated_functions'
+  receive_der_control:
+    address: 'e2m/der_control'
+    messages:
+      receive_der_control:
+        $ref: '#/components/messages/receive_der_control'
+  receive_fault:
+    address: 'e2m/fault'
+    messages:
+      receive_fault:
+        $ref: '#/components/messages/receive_fault'
+  receive_command_ack:
+    address: 'e2m/command_ack'
+    messages:
+      receive_command_ack:
+        $ref: '#/components/messages/receive_command_ack'
+
+  send_raise_error:
+    address: 'm2e/raise_error'
+    messages:
+      send_raise_error:
+        $ref: '#/components/messages/send_raise_error'
+  send_clear_error:
+    address: 'm2e/clear_error'
+    messages:
+      send_clear_error:
+        $ref: '#/components/messages/send_clear_error'
+
+  receive_heartbeat:
+    address: 'e2m/heartbeat'
+    messages:
+      receive_heartbeat:
+        $ref: '#/components/messages/receive_heartbeat'
+  send_communication_check:
+    address: 'm2e/communication_check'
+    messages:
+      send_communication_check:
+        $ref: '#/components/messages/send_communication_check'
+
+
+
+operations:
+  ########## ev_controller
+  send_enable:
+    title: 'Send enable'
+    action: send
+    channel:
+      $ref: '#/channels/send_enable'
+    description: 'Direction: API client to EvController'
+  send_reset_car:
+    title: 'Reset pending car'
+    action: send
+    channel:
+      $ref: '#/channels/send_reset_car'
+    description: 'Direction: API client to EvController'
+  send_patch_car:
+    title: 'Patch the pending car'
+    action: send
+    channel:
+      $ref: '#/channels/send_patch_car'
+    description: 'Direction: API client to EvController'
+  send_set_behaviors:
+    title: 'Set EV behaviors'
+    action: send
+    channel:
+      $ref: '#/channels/send_set_behaviors'
+    description: 'Direction: API client to EvController'
+  receive_behaviors:
+    title: 'Current EV behaviors'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_behaviors'
+    description: 'Direction: EvController to API client'
+  send_stop_session:
+    title: 'Send stop session'
+    action: send
+    channel:
+      $ref: '#/channels/send_stop_session'
+    description: 'Direction: API client to EvController'
+  send_pause_session:
+    title: 'Send pause session'
+    action: send
+    channel:
+      $ref: '#/channels/send_pause_session'
+    description: 'Direction: API client to EvController'
+  send_resume_session:
+    title: 'Send resume session'
+    action: send
+    channel:
+      $ref: '#/channels/send_resume_session'
+    description: 'Direction: API client to EvController'
+  send_set_charging_current:
+    title: 'Send set charging current'
+    action: send
+    channel:
+      $ref: '#/channels/send_set_charging_current'
+    description: 'Direction: API client to EvController'
+  send_set_present_values:
+    title: 'Send set present values'
+    action: send
+    channel:
+      $ref: '#/channels/send_set_present_values'
+    description: 'Direction: API client to EvController'
+  send_bcb_toggle:
+    title: 'Send BCB toggle'
+    action: send
+    channel:
+      $ref: '#/channels/send_bcb_toggle'
+    description: 'Direction: API client to EvController'
+  send_query_state:
+    title: 'Send query state'
+    action: send
+    channel:
+      $ref: '#/channels/send_query_state'
+    description: 'Direction: API client to EvController'
+
+  receive_inlet_lock:
+    title: 'EV inlet lock state'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_inlet_lock'
+    description: 'Direction: EvController to API client'
+  receive_state:
+    title: 'Receive state'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_state'
+    description: 'Direction: EvController to API client'
+  receive_selected:
+    title: 'Selected charging mode'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_selected'
+    description: 'Direction: EvController to API client'
+  receive_no_common_mode:
+    title: 'No common mode'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_no_common_mode'
+    description: 'Direction: EvController to API client'
+  receive_ev_info:
+    title: 'Receive EV info'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_ev_info'
+    description: 'Direction: EvController to API client'
+  receive_bsp_event:
+    title: 'Receive BSP event'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_bsp_event'
+    description: 'Direction: EvController to API client'
+  receive_bsp_measurement:
+    title: 'Receive BSP measurement'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_bsp_measurement'
+    description: 'Direction: EvController to API client'
+  receive_slac_state:
+    title: 'Receive SLAC state'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_slac_state'
+    description: 'Direction: EvController to API client'
+  receive_iso_session_event:
+    title: 'Receive ISO session event'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_iso_session_event'
+    description: 'Direction: EvController to API client'
+  receive_der_negotiated_functions:
+    title: 'Receive DER negotiated functions'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_der_negotiated_functions'
+    description: 'Direction: EvController to API client'
+  receive_der_control:
+    title: 'Receive DER control'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_der_control'
+    description: 'Direction: EvController to API client'
+  receive_fault:
+    title: 'Receive fault'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_fault'
+    description: 'Direction: EvController to API client'
+  receive_command_ack:
+    title: 'Receive command acknowledgment'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_command_ack'
+    description: 'Direction: EvController to API client'
+
+  send_raise_error:
+    title: 'Send raise error'
+    action: send
+    channel:
+      $ref: '#/channels/send_raise_error'
+    description: 'Direction: API client to EvController'
+  send_clear_error:
+    title: 'Send clear error'
+    action: send
+    channel:
+      $ref: '#/channels/send_clear_error'
+    description: 'Direction: API client to EvController'
+
+  receive_heartbeat:
+    title: 'Receive heartbeat'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_heartbeat'
+    description: 'Direction: EvController to API client'
+  send_communication_check:
+    title: 'Send communication check'
+    action: send
+    channel:
+      $ref: '#/channels/send_communication_check'
+    description: 'Direction: API client to EvController'
+
+
+
+components:
+  messages:
+    ########## ev_controller
+    send_enable:
+      name: send_enable
+      title: 'Send enable or disable'
+      summary: >-
+        Enables (true) or disables (false) the EV. While disabled, the EV tracks pilot presence.
+        Enabling it with a pilot present enters Plugged.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Enabled'
+      examples:
+        - summary: "Enable the EV."
+          payload:
+            true
+    send_reset_car:
+      name: send_reset_car
+      title: 'Reset pending car'
+      summary: >-
+        Restore the configured car as the pending profile in any state. The active car, its behaviors
+        and its sampled hook decisions survive the reset. With no active car, publish the restored
+        behaviors. Acknowledge every reset, including a no-op, as Accepted.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Empty'
+      examples:
+        - summary: Reset the next car to the installation default.
+          payload: {}
+    send_patch_car:
+      name: send_patch_car
+      title: 'Patch the pending car'
+      summary: >-
+        Apply an RFC 7386 JSON Merge Patch to the pending car for the next plug. Objects merge
+        recursively, arrays replace whole arrays, and null deletes a member. Validate the merged
+        profile before accepting it. A rejected edit preserves the previous pending car.
+        On entry to Plugged without an active car, activate the pending snapshot and start a fresh
+        pending car from the installation profile. Pauses and charger restarts keep the snapshot.
+        Disconnection discards it. Patches received while it is active accumulate for the next plug.
+      contentType: application/merge-patch+json
+      payload:
+        $ref: '#/components/schemas/CarProfilePatch'
+      examples:
+        - summary: Leave the accumulated pending car unchanged.
+          payload: {}
+        - summary: Set initial SoC through the car profile.
+          payload: {battery: {initial_soc_pct: 42.5}}
+        - summary: plug_in requests 32 A single-phase basic AC.
+          payload:
+            protocols: [IEC61851]
+            services: [AC]
+            payment: [EIM]
+            ac: {max_current_a: 32, max_charge_power_w: 22080, charging_current_a: 32, phases: 1}
+        - summary: plug_in_ac_iso with external payment.
+          payload:
+            protocols: [ISO15118_2]
+            services: [AC]
+            payment: [EIM]
+            ac: {charging_current_a: 16, phases: 3}
+            session: {departure_time_s: 86400, e_amount_wh: 0}
+        - summary: plug_in_ac_iso with ISO 15118-20.
+          payload:
+            protocols: [ISO15118_20]
+            services: [AC]
+            payment: [EIM]
+            ac: {charging_current_a: 16, phases: 3}
+            session: {departure_time_s: 86400, e_amount_wh: 0}
+        - summary: plug_in_dc_iso with contract payment.
+          payload:
+            protocols: [ISO15118_2]
+            services: [DC]
+            payment: [Contract]
+            session: {departure_time_s: 86400, e_amount_wh: 0}
+        - summary: plug_in_dc_iso with ISO 15118-20.
+          payload:
+            protocols: [ISO15118_20]
+            services: [DC]
+            payment: [EIM]
+            session: {departure_time_s: 86400, e_amount_wh: 0}
+        - summary: plug_in_dc_iso with dc_bpt.
+          payload:
+            protocols: [ISO15118_20]
+            services: [DC_BPT]
+            payment: [EIM]
+            dc: {max_discharge_current_a: 300, max_discharge_power_w: 150000, discharge_target_current_a: 5}
+            battery: {discharge_min_soc_pct: 20}
+            session: {departure_time_s: 86400, e_amount_wh: 0}
+        - summary: DIN-only DC car for a DIN fixture.
+          payload: {protocols: [DIN70121], services: [DC], payment: [EIM]}
+        - summary: Select ISO 15118-20 MCS BPT.
+          payload: {protocols: [ISO15118_20], services: [MCS_BPT], payment: [EIM], inlet: MCS}
+        - summary: AC-only HLC car waiting for 5 percent PWM.
+          payload:
+            protocols: [ISO15118_20, ISO15118_2]
+            services: [AC]
+            payment: [EIM]
+            inlet: AC
+            behaviors: {ac_hlc_trigger: five_percent_only}
+    send_set_behaviors:
+      name: send_set_behaviors
+      title: 'Set EV behaviors'
+      summary: >-
+        With an active car, edit its behaviors. Otherwise edit the pending car's behaviors in
+        arrival order with patch_car. Omitted keys keep their values. Null restores a key's
+        registry default. Validate the edit atomically. Every accepted edit, including a no-op,
+        publishes a command_ack and the complete effective set. A hook reads the new value on
+        its next visit. An armed deadline or a sampled PWM decision keeps its value.
+      contentType: application/merge-patch+json
+      payload:
+        $ref: '#/components/schemas/BehaviorsPatch'
+      examples:
+        - payload: {on_pwm_off_during_iso: drop_to_b}
+        - summary: Disable inlet actuation for the next hook decision.
+          payload: {inlet_lock: none}
+    receive_behaviors:
+      name: receive_behaviors
+      title: 'Current EV behaviors'
+      summary: >-
+        The complete effective behavior set, always including all five keys. While unplugged this
+        is the pending car's set. While plugged this is the active set. Publish after ready, profile
+        activation, accepted edits affecting that set, unplug reset, and query_state. Omitted keys in a patch retain their current values. Messages are serialized by the FSM loop.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/CurrentBehaviors'
+      examples:
+        - payload: {ac_hlc_trigger: nominal_or_fallback, slac_fallback_s: 20, on_pwm_off_during_iso: hold_c, at_target: stop, inlet_lock: lock_on_plug}
+    send_stop_session:
+      name: send_stop_session
+      title: 'Send stop session'
+      summary: >-
+        Requests a clean stop. With an active ISO session, abort true requests an abort instead.
+        After an inlet unlock failure in Done or NoCommonMode, clear the actuator fault.
+        A subsequent stop_session rechecks the electrical conditions before retrying the unlock.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/StopSessionParams'
+      examples:
+        - summary: "Stop the session cleanly."
+          payload:
+            abort: false
+    send_pause_session:
+      name: send_pause_session
+      title: 'Send pause session'
+      summary: Pauses the running session from the EV side.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Empty'
+      examples:
+        - summary: "Pause the session."
+          payload: {}
+    send_resume_session:
+      name: send_resume_session
+      title: 'Send resume session'
+      summary: >-
+        Resumes a session the EV paused. While a resume or BCB toggle is already pending, it is
+        rejected with reason "resume already pending".
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Empty'
+      examples:
+        - summary: "Resume the session."
+          payload: {}
+    send_set_charging_current:
+      name: send_set_charging_current
+      title: 'Send set charging current'
+      summary: >-
+        Sets the AC current the EV draws and its phase count, optionally ramping to it linearly over
+        ramp_ms. Acts during IEC61851 or ISO 15118-2 AC power transfer; while Charging in any other
+        mode it is rejected with reason "set_charging_current not supported in DC/ISO-20 mode". Other
+        states reject it with a reason of their own or ignore it.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/SetChargingCurrentParams'
+      examples:
+        - summary: "Ramp to 16 A on three phases within 2 s."
+          payload:
+            current_a: 16.0
+            three_phases: true
+            ramp_ms: 2000
+    send_set_present_values:
+      name: send_set_present_values
+      title: 'Send set present values'
+      summary: >-
+        Overrides the present values the EV reports over ISO 15118, which otherwise echo what the
+        EVSE delivered. A field left out keeps its current override. Overrides are cleared when a
+        session ends, on a charger fault and on unplug. After DC power withdrawal, present_voltage
+        supplies a simulated inlet sample, timestamped when EvController receives the command.
+        Release requires a sample acquired strictly after withdrawal, with the board power off.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/SetPresentValuesParams'
+      examples:
+        - summary: "Report 400 V and 11 kW."
+          payload:
+            present_voltage: 400.0
+            present_active_power: 11000.0
+    send_bcb_toggle:
+      name: send_bcb_toggle
+      title: 'Send BCB toggle'
+      summary: >-
+        Wakes the charger from an EV pause with a B/C toggle pattern. Rejected with reason
+        "resume already pending" while a resume is pending, "count must be > 0" below the minimum
+        count and "count exceeds 1000" above the maximum count.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/BcbToggleParams'
+      examples:
+        - summary: "Toggle three times."
+          payload:
+            count: 3
+    send_query_state:
+      name: send_query_state
+      title: 'Send query state'
+      summary: Publishes e2m/behaviors and e2m/state.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Empty'
+      examples:
+        - summary: "Query the state."
+          payload: {}
+
+    receive_inlet_lock:
+      name: receive_inlet_lock
+      title: 'EV inlet lock state'
+      summary: >-
+        Published at startup and whenever the lock state, raw feedback, confirmation source or bypass flag changes.
+        inlet_lock_confirmation_timeout_ms is an installation setting. Zero trusts the lock command;
+        positive values wait for lock_state Locked before CP C and DC CableCheck. Timeout and
+        ConnectorLockFailedLock enter the inlet_lock_failed path. Retain the last Locked latch until
+        unlock is issued. Unlock clears known state and waits for a new lock_state Unlocked report.
+        Raw feedback and confirmation source distinguish trusted commands from sensor confirmation.
+        Missing provider and policy none publish explicit bypass. Failures also appear on e2m/fault.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/InletLockReport'
+      examples:
+        - payload: {state: Locked, bypassed: false, lock_state: Locked, confirmation: feedback}
+        - payload: {state: Locked, bypassed: true, lock_state: Unknown, confirmation: bypassed}
+        - payload: {state: Locked, bypassed: false, lock_state: Unknown, confirmation: trusted_command}
+        - payload: {state: LockFailed, bypassed: false, lock_state: Unknown, confirmation: pending, reason: inlet_lock_failed}
+    receive_state:
+      name: receive_state
+      title: 'Receive state'
+      summary: >-
+        The current state and substate, published on transitions and on query_state.
+        Paused, ChargerPaused, BcbToggling and ChargingPwmPaused are Charging substates.
+        A charger pilot fault is reported as Faulted with substate ChargerFault.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/FsmState'
+      examples:
+        - summary: The EV is transferring power.
+          payload: {state: Charging, substate: Transfer}
+        - summary: The EV is negotiating the application protocol.
+          payload: {state: V2GNegotiating, substate: SAP}
+        - summary: The EV is paused.
+          payload: {state: Charging, substate: Paused}
+        - summary: The EV is waking the charger with BCB.
+          payload: {state: Charging, substate: BcbToggling}
+        - summary: PWM has paused power transfer.
+          payload: {state: Charging, substate: ChargingPwmPaused}
+        - summary: The charger requested a pause.
+          payload: {state: Charging, substate: ChargerPaused}
+        - summary: The pilot signals E or F.
+          payload: {state: Faulted, substate: ChargerFault}
+        - summary: The EV is unplugged.
+          payload: {state: Unplugged, substate: null}
+    receive_selected:
+      name: receive_selected
+      title: 'Selected charging mode'
+      summary: >-
+        The agreed protocol, service, and payment. Published once after the SECC accepts the
+        selection. Each AcBasic entry publishes IEC61851, AC and null. Resuming transfer directly
+        from ChargingPwmPaused keeps the earlier selection.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Selected'
+      examples:
+        - payload: {protocol: ISO15118_20, service: DC, payment: EIM}
+    receive_no_common_mode:
+      name: receive_no_common_mode
+      title: 'No common mode'
+      summary: >-
+        Published once on entry to NoCommonMode. Unplug while awaiting an HLC offer publishes
+        no HLC offer as an action before Unplugged, without entering NoCommonMode.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/NoCommonMode'
+      examples:
+        - payload: {reason: no common payment}
+    receive_ev_info:
+      name: receive_ev_info
+      title: 'Receive EV info'
+      summary: The EV's battery state.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EvInfo'
+      examples:
+        - summary: "A half-full 60 kWh battery."
+          payload:
+            soc_pct: 50.0
+            battery_capacity_wh: 60000.0
+            battery_charge_wh: 30000.0
+            target_current_a: 0.0
+            target_voltage_v: 0.0
+            power_flow: NoPath
+    receive_bsp_event:
+      name: receive_bsp_event
+      title: 'Receive BSP event'
+      summary: Events of the EV board, the pilot state and the contactor.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/BspEvent'
+      examples:
+        - summary: "The pilot is in state B."
+          payload:
+            event: B
+    receive_bsp_measurement:
+      name: receive_bsp_measurement
+      title: 'Receive BSP measurement'
+      summary: >-
+        Measurements of the EV board. Published only when the module configuration sets
+        publish_bsp_measurements.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/BspMeasurement'
+      examples:
+        - summary: "A 53 percent PWM duty cycle and 5 mA residual current."
+          payload:
+            cp_pwm_duty_cycle: 53.0
+            rcd_current_mA: 5.0
+    receive_slac_state:
+      name: receive_slac_state
+      title: 'Receive SLAC state'
+      summary: The state of the SLAC peer.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/SlacState'
+      examples:
+        - summary: "SLAC is matched."
+          payload:
+            state: Matched
+    receive_iso_session_event:
+      name: receive_iso_session_event
+      title: 'Receive ISO session event'
+      summary: >-
+        Reports PowerReady, DcPowerOn, StopFromCharger, PauseFromCharger and V2GFinished
+        after FSM dispatch, including events ignored by the current state.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/IsoSessionEvent'
+      examples:
+        - summary: "DC power is on at 400 V and 100 A."
+          payload:
+            kind: DcPowerOn
+            dc_voltage_v: 400.0
+            dc_current_a: 100.0
+    receive_der_negotiated_functions:
+      name: receive_der_negotiated_functions
+      title: 'Receive DER negotiated functions'
+      summary: The DER functions negotiated in an ISO 15118-20 DER session.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DerNegotiatedFunctions'
+      examples:
+        - summary: "Two negotiated IEC functions."
+          payload:
+            flavor: IEC
+            functions:
+              - "DSOQSetpointProvision"
+              - "DSOCosPhiSetpointProvision"
+    receive_der_control:
+      name: receive_der_control
+      title: 'Receive DER control'
+      summary: A DER control the charger sent in an ISO 15118-20 DER session. Absent fields stay absent.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DerControl'
+      examples:
+        - summary: "A charge loop control with a reactive power setpoint."
+          payload:
+            flavor: IEC
+            source: ChargeLoop
+            dso_q_setpoint: 1500.0
+            dso_cos_phi_setpoint: 0.5
+    receive_fault:
+      name: receive_fault
+      title: 'Receive fault'
+      summary: >-
+        A fault report. Published on entry to Faulted; with type ChargerFault and message "pilot E"
+        or "pilot F" when the pilot enters E or F; with type V2GTimeout when the V2G session ends unexpectedly
+        during negotiation; and with type ChargerFault when the ISO peer reports a failed welding
+        detection. Inlet lock and unlock failures publish type InletLock and a machine-readable
+        inlet_lock_failed or inlet_unlock_failed reason even when clean shutdown ends in Done.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/FaultReport'
+      examples:
+        - summary: "The charger signals pilot F."
+          payload:
+            type: ChargerFault
+            message: "pilot F"
+    receive_command_ack:
+      name: receive_command_ack
+      title: 'Receive command acknowledgment'
+      summary: >-
+        The result of a command. A command whose payload the codec rejects, or that the EV's state
+        refuses, is acknowledged as Rejected with a reason; accepted commands are acknowledged where
+        applicable. A command that does not apply to the current state is ignored without an
+        acknowledgment, for example resume_session and bcb_toggle while Charging.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/CommandAck'
+      examples:
+        - summary: "A rejected resume."
+          payload:
+            command: resume_session
+            status: Rejected
+            reason: "resume already pending"
+
+    send_raise_error:
+      name: send_raise_error
+      title: 'Send raise error'
+      summary: >-
+        Asks ev_manager to raise the error; the framework logs and drops it, because ev_manager declares no
+        generic errors, so evse_manager shows no OtherError.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Error'
+      examples:
+        - summary: ""
+          payload:
+            "type": "VendorError"
+            "sub_type": "string"
+            "message": "string"
+    send_clear_error:
+      name: send_clear_error
+      title: 'Send clear error'
+      summary: >-
+        Asks ev_manager to clear the error. No such error is ever active, because raise_error is logged and
+        dropped: with sub_type the clear is rejected with reason "no such error active", and without it, it
+        clears nothing.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Error'
+      examples:
+        - summary: ""
+          payload:
+            "type": "VendorError"
+            "sub_type": "string"
+
+    receive_heartbeat:
+      name: receive_heartbeat
+      title: 'Receive heartbeat'
+      summary: Heartbeat produced by EVerest as configured via cfg_heartbeat_interval_ms in the EVerest configuration
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/HeartBeatId'
+      examples:
+        - summary: "Heartbeat"
+          payload: 42
+
+    send_communication_check:
+      name: send_communication_check
+      title: 'Send communication check'
+      summary: Signal to EVerest that communication is good or check shall be stopped
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/CommunicationCheck'
+      examples:
+        - summary: ""
+          payload:
+            true
+
+
+  schemas:
+    Empty:
+      description: Empty object. Commands without arguments carry it as payload.
+      type: object
+    Enabled:
+      description: 'True: enabled. False: disabled.'
+      type: boolean
+    CarProtocol:
+      type: string
+      enum: [ISO15118_20, ISO15118_2, DIN70121, IEC61851]
+    CarService:
+      type: string
+      enum: [DC, AC, DC_BPT, AC_BPT, MCS, MCS_BPT, AC_DER_IEC, AC_DER_SAE]
+    CarPayment:
+      type: string
+      enum: [Contract, EIM]
+    CarProfile:
+      description: >-
+        Preferences in descending order, first by protocol, then service, then payment.
+        Filter by inlet and pilot before matching against the charger's offer. IEC61851 uses
+        AC and nominal PWM. ISO 15118-2 supports AC and DC. DIN requires DC and EIM.
+        ISO 15118-20 supports all listed services and skips Contract. Require at least one
+        protocol/service pair compatible with the inlet. Check minimum against maximum limits,
+        the DC target voltage against its range, and initial AC draw against the per-phase ceiling.
+        Validate charger offers during negotiation. SAP fixes the protocol and namespace for
+        this V2G session. A service or payment mismatch can fall back only to listed IEC61851 AC
+        on the nominal PWM already present. Otherwise report NoCommonMode with the mismatch reason.
+        A mismatch never starts another V2G session with a different protocol.
+      type: object
+      additionalProperties: false
+      required: [mode, protocols, services, payment, inlet, battery, ac, dc, behaviors]
+      properties:
+        mode:
+          description: >-
+            Conformant automatic negotiation. Later modes may allow fully configurable or scripted
+            EV behavior with larger deviations. The only supported value is conformant.
+          type: string
+          enum: [conformant]
+        protocols:
+          type: array
+          uniqueItems: true
+          minItems: 1
+          items: {$ref: '#/components/schemas/CarProtocol'}
+        services:
+          type: array
+          uniqueItems: true
+          minItems: 1
+          items: {$ref: '#/components/schemas/CarService'}
+        payment:
+          description: ISO payment preferences. Basic AC has no payment exchange.
+          type: array
+          uniqueItems: true
+          minItems: 1
+          items: {$ref: '#/components/schemas/CarPayment'}
+        inlet:
+          description: Combo accepts AC and CCS DC. MCS and MCS_BPT require the MCS inlet.
+          type: string
+          enum: [Combo, AC, DC, MCS]
+        battery:
+          $ref: '#/components/schemas/CarBattery'
+        ac:
+          $ref: '#/components/schemas/CarAc'
+        dc:
+          $ref: '#/components/schemas/CarDc'
+        session:
+          $ref: '#/components/schemas/CarSession'
+        behaviors:
+          $ref: '#/components/schemas/BehaviorSet'
+      examples:
+        - mode: conformant
+          protocols: [ISO15118_20, ISO15118_2, DIN70121, IEC61851]
+          services: [DC, AC]
+          payment: [Contract, EIM]
+          inlet: Combo
+          battery: {capacity_wh: 60000, initial_soc_pct: 30, target_soc_pct: 100,
+                    soc_curve: [{soc_pct: 80, current_fraction: 1}, {soc_pct: 100, current_fraction: 0.2}]}
+          ac: {nominal_voltage: 230, voltage_min: 207, voltage_max: 253, max_current_a: 16, phases: 3}
+          dc: {max_current_a: 300, max_power_w: 150000, voltage_min: 150, voltage_max: 900,
+               target_current_a: 5, target_voltage_v: 200}
+          behaviors: {slac_fallback_s: 20, ac_hlc_trigger: nominal_or_fallback, on_pwm_off_during_iso: hold_c,
+                     at_target: stop, inlet_lock: lock_on_plug}
+          session: {departure_time_s: 86400, e_amount_wh: 0}
+    CarProfilePatch:
+      description: >-
+        Object members have the names and values defined by CarProfile. Any subset can be sent,
+        including nested edits and null deletions. Required fields, nested types, and cross-field
+        limits are checked on the merge result. Optional members with a default use that value
+        when absent.
+      type: object
+      additionalProperties: false
+      properties:
+        protocols: {type: [array, 'null'], items: {$ref: '#/components/schemas/CarProtocol'}}
+        services: {type: [array, 'null'], items: {$ref: '#/components/schemas/CarService'}}
+        payment: {type: [array, 'null'], items: {$ref: '#/components/schemas/CarPayment'}}
+        inlet: {type: [string, 'null']}
+        battery: {type: [object, 'null']}
+        ac: {type: [object, 'null']}
+        dc: {type: [object, 'null']}
+        mode: {type: [string, 'null'], enum: [conformant, null]}
+        session: {type: [object, 'null']}
+        behaviors: {type: [object, 'null']}
+    CarBattery:
+      type: object
+      additionalProperties: false
+      required: [capacity_wh, initial_soc_pct, target_soc_pct]
+      properties:
+        capacity_wh: {type: number, exclusiveMinimum: 0}
+        initial_soc_pct:
+          description: Initial SoC for a new plug. With external SoC, the last board report takes precedence.
+          type: number
+          minimum: 0
+          maximum: 100
+        target_soc_pct: {type: number, minimum: 0, maximum: 100}
+        discharge_min_soc_pct: {type: number, minimum: 0, maximum: 100, default: 20}
+        soc_curve:
+          description: >-
+            Charge current as a fraction of the requested current by SoC. Interpolate linearly
+            between strictly increasing SoC points and hold the nearest endpoint outside the
+            interval. When absent, the current has no SoC taper below the target. EV and charger limits still apply.
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [soc_pct, current_fraction]
+            properties:
+              soc_pct: {type: number, minimum: 0, maximum: 100}
+              current_fraction: {type: number, minimum: 0, maximum: 1}
+    CarAc:
+      description: >-
+        Voltages are phase to neutral, in V. Require voltage_min <= nominal_voltage <= voltage_max.
+        For ISO 15118-20 AC, rank structurally compatible parameter sets first. If the chosen
+        set's EVSE nominal voltage is outside the inclusive range, end cleanly before selection
+        or power. Try another service only when the current service has no structurally compatible
+        parameter set. Voltage rejection takes precedence over trying another service.
+        Current limits apply per phase. Charge powers are
+        three-line totals (one third for one phase). Discharge powers apply across all active lines.
+      type: object
+      additionalProperties: false
+      required: [nominal_voltage, voltage_min, voltage_max, max_current_a, phases]
+      properties:
+        nominal_voltage: {type: number, exclusiveMinimum: 0}
+        voltage_min: {type: number, exclusiveMinimum: 0}
+        voltage_max: {type: number, exclusiveMinimum: 0}
+        max_current_a: {type: number, minimum: 0}
+        phases: {type: integer, enum: [1, 3]}
+        charging_current_a: {type: number, minimum: 0, description: Initial draw in A. Defaults to max_current_a.}
+        min_current_a: {type: number, minimum: 0, default: 10}
+        max_charge_power_w: {type: number, minimum: 0, default: 11040}
+        min_charge_power_w: {type: number, minimum: 0, default: 4140}
+        max_discharge_power_w: {type: number, minimum: 0, default: 11040}
+        min_discharge_power_w: {type: number, minimum: 0, default: 4140}
+        der:
+          type: object
+          additionalProperties: false
+          properties:
+            iec_functions:
+              type: array
+              uniqueItems: true
+              default: [DSOQSetpointProvision, DSOCosPhiSetpointProvision]
+              items:
+                type: string
+                enum: [OverFrequencyWattMode, UnderFrequencyWattMode, VoltWattMode, VoltVarMode,
+                       WattVarMode, WattCosPhiMode, DSOQSetpointProvision, DSOCosPhiSetpointProvision,
+                       DCInjectionRestriction, ZeroCurrentMode, OverVoltageFaultRideThroughMode,
+                       UnderVoltageFaultRideThroughMode]
+            stop_on_unsupported_functions: {type: boolean, default: true}
+            cpd_rounds: {type: integer, minimum: 1, maximum: 65535, default: 1}
+            stop_on_invalid_control: {type: boolean, default: false}
+    CarDc:
+      type: object
+      additionalProperties: false
+      required: [max_current_a, max_power_w, voltage_min, voltage_max, target_current_a, target_voltage_v]
+      properties:
+        max_current_a: {type: number, exclusiveMinimum: 0}
+        max_power_w: {type: number, exclusiveMinimum: 0}
+        voltage_min: {type: number, minimum: 0}
+        voltage_max: {type: number, exclusiveMinimum: 0}
+        target_current_a: {type: number, minimum: 0}
+        target_voltage_v: {type: number, exclusiveMinimum: 0}
+        max_discharge_current_a: {type: number, minimum: 0, default: 300}
+        max_discharge_power_w: {type: number, minimum: 0, default: 150000}
+        min_discharge_power_w: {type: number, minimum: 0, default: 0}
+        discharge_target_current_a: {type: number, minimum: 0, default: 5}
+    BehaviorSet:
+      description: >-
+        One typed value per FSM hook. The behaviors object may be partial in a profile patch.
+        Resolve missing members from the registry defaults when forming the effective set, which
+        always contains all five keys. Evaluate a hook once at its decision point using
+        an immutable snapshot. Runtime patches take effect on the next visit to that hook.
+        AcHlcStart latches awaiting_hlc_offer. Stop and unplug use that latch and do not read
+        ac_hlc_trigger again. A new AC HLC pilot observation invokes the hook once.
+      type: object
+      additionalProperties: false
+      required: [ac_hlc_trigger, slac_fallback_s, on_pwm_off_during_iso, at_target, inlet_lock]
+      properties:
+        inlet_lock:
+          type: string
+          enum: [lock_on_plug, lock_before_power, none]
+          default: lock_on_plug
+          description: InletLockDecision samples the policy at plug, before power, and wake.
+        slac_fallback_s:
+          description: >-
+            Seconds from matching start to abandon PLC. Zero skips the SLAC attempt. With nominal
+            PWM and listed IEC61851 AC, enter basic AC immediately. Otherwise report SLAC failed
+            once HLC is eligible. A strict HLC car still awaits its 5 percent offer before this hook.
+          type: integer
+          minimum: 0
+          default: 20
+        ac_hlc_trigger:
+          description: >-
+            When evaluating an AC HLC offer on a pilot measurement, nominal_or_fallback allows
+            matching without a 5 percent offer. With five_percent_only, wait for the 5 percent
+            offer or take a listed basic AC option on nominal PWM.
+          type: string
+          enum: [nominal_or_fallback, five_percent_only]
+          default: nominal_or_fallback
+        on_pwm_off_during_iso:
+          description: >-
+            On loss of running PWM during ISO transfer, hold_c keeps CP unchanged and drop_to_b
+            enters ChargingPwmPaused. Basic AC pauses whenever PWM leaves the nominal range.
+          type: string
+          enum: [drop_to_b, hold_c]
+          default: hold_c
+        at_target:
+          description: At target SoC stop the session or idle with zero positive current until discharge.
+          type: string
+          enum: [stop, idle]
+          default: stop
+    BehaviorsPatch:
+      description: >-
+        RFC 7386 patch of the current behavior set. An omitted key keeps its value and null resets
+        that key to its registry default. Reject unknown keys or invalid values atomically.
+      type: object
+      additionalProperties: false
+      properties:
+        inlet_lock:
+          type: [string, 'null']
+          enum: [lock_on_plug, lock_before_power, none, null]
+        ac_hlc_trigger:
+          type: [string, 'null']
+          enum: [nominal_or_fallback, five_percent_only, null]
+        slac_fallback_s: {type: [integer, 'null'], minimum: 0}
+        on_pwm_off_during_iso:
+          type: [string, 'null']
+          enum: [hold_c, drop_to_b, null]
+        at_target:
+          type: [string, 'null']
+          enum: [stop, idle, null]
+    CurrentBehaviors:
+      allOf:
+        - $ref: '#/components/schemas/BehaviorSet'
+        - required: [ac_hlc_trigger, slac_fallback_s, on_pwm_off_during_iso, at_target, inlet_lock]
+    CarSession:
+      description: Session data supplied at plug-in. Runtime set_behaviors patches only FSM hook values.
+      type: object
+      additionalProperties: false
+      properties:
+        departure_time_s: {type: integer, minimum: 0, maximum: 2147483647, default: 86400}
+        e_amount_wh: {type: integer, minimum: 0, maximum: 2147483647, default: 0}
+        control_mode: {type: string, enum: [Dynamic, Scheduled], default: Dynamic}
+        pnc_force_cert_install: {type: boolean, default: false}
+        curve:
+          $ref: '#/components/schemas/ChargingCurve'
+    Selected:
+      description: Basic AC publishes IEC61851, AC, and JSON null for payment.
+      type: object
+      additionalProperties: false
+      required: [protocol, service, payment]
+      oneOf:
+        - properties:
+            protocol: {const: IEC61851}
+            service: {const: AC}
+            payment: {type: 'null'}
+        - properties:
+            protocol: {const: ISO15118_2}
+            service: {enum: [AC, DC]}
+            payment: {$ref: '#/components/schemas/CarPayment'}
+        - properties:
+            protocol: {const: DIN70121}
+            service: {const: DC}
+            payment: {const: EIM}
+        - properties:
+            protocol: {const: ISO15118_20}
+            service: {$ref: '#/components/schemas/CarService'}
+            payment: {const: EIM}
+      properties:
+        protocol: {$ref: '#/components/schemas/CarProtocol'}
+        service: {$ref: '#/components/schemas/CarService'}
+        payment: {enum: [Contract, EIM, null]}
+    NoCommonMode:
+      description: >-
+        Terminal mismatch for this plug when listed basic AC cannot use the existing nominal PWM.
+        After SAP selects a protocol, service and payment mismatches never retry another protocol.
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          enum: [no HLC offer, SLAC failed, no common protocol, no common service, no common payment]
+    CurvePoint:
+      description: One point of a charging curve.
+      type: object
+      required:
+        - t_offset_ms
+        - current_a
+        - three_phases
+      properties:
+        t_offset_ms:
+          description: Offset in ms from the start of playback. Later passes retain the spacing between points.
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        current_a:
+          description: Commanded current in A at this point.
+          type: number
+          minimum: 0
+        three_phases:
+          description: 'True: three phases. False: one phase.'
+          type: boolean
+        ramp_ms:
+          description: >-
+            If set, the current ramps linearly from its present value to current_a over ramp_ms.
+            Otherwise it steps at once.
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+    ChargingCurve:
+      description: >-
+        Each point sets the board current for basic AC and ISO 15118-2 AC, or the target current
+        for DIN and ISO 15118-2 DC. For ISO 15118-20 DC, Dynamic and Scheduled control send the
+        charge-current limit, and Scheduled control also sends the target current. DC ignores
+        three_phases and applies car and EVSE limits. Points must have strictly increasing offsets.
+        A looping curve needs at least two points.
+      type: object
+      required:
+        - points
+        - loop
+      properties:
+        points:
+          description: Curve points, strictly increasing in t_offset_ms.
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/CurvePoint'
+        loop:
+          description: >-
+            The initial offset delays the first pass only. After the last point, the first point
+            fires immediately. To hold the final current before repeating, append a point with
+            the same current at the end of the desired dwell.
+          type: boolean
+    StopSessionParams:
+      description: Teardown selector of stop_session.
+      type: object
+      properties:
+        abort:
+          description: 'True: terminate the V2G session at once. False (default): stop it with SessionStop.'
+          type: boolean
+    SetChargingCurrentParams:
+      description: AC current and phase count the EV draws.
+      type: object
+      required:
+        - current_a
+        - three_phases
+      properties:
+        current_a:
+          description: Current in A.
+          type: number
+          minimum: 0
+        three_phases:
+          description: 'True: three phases. False: one phase.'
+          type: boolean
+        ramp_ms:
+          description: If set, ramp linearly to current_a over ramp_ms. Otherwise step at once.
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+    SetPresentValuesParams:
+      description: Per-field override of the present values the EV reports over ISO 15118.
+      type: object
+      properties:
+        present_voltage:
+          description: Present DC voltage in V, overriding the delivered voltage.
+          type: number
+          minimum: 0
+        present_active_power:
+          description: Present active power in W, overriding the integrated active power.
+          type: number
+    BcbToggleParams:
+      description: B/C toggle pattern.
+      type: object
+      properties:
+        count:
+          description: Number of B to C to B round trips, two pilot edges each. Defaults to 3.
+          type: integer
+          minimum: 1
+          maximum: 1000
+    InletLockReport:
+      description: Lock confirmation is logical when bypassed. A failed unlock keeps the connector mated.
+      type: object
+      additionalProperties: false
+      required: [state, bypassed, lock_state, confirmation]
+      properties:
+        state:
+          type: string
+          enum: [Unknown, Unlocked, Locking, Locked, Unlocking, LockFailed, UnlockFailed]
+        lock_state:
+          description: Last provider feedback. Unknown initially and discarded on an unlock command.
+          type: string
+          enum: [Unknown, Unlocked, Locked]
+        confirmation:
+          description: How the current power gate was satisfied, or pending when not satisfied.
+          type: string
+          enum: [pending, trusted_command, feedback, bypassed]
+        bypassed:
+          description: True when no provider is connected or policy none bypasses actuation.
+          type: boolean
+        reason:
+          type: string
+          enum: [inlet_lock_failed, inlet_unlock_failed]
+    FsmState:
+      description: >-
+        State and substate are always present. Unnested states publish a null substate.
+        An EV pause publishes Charging/Paused even while waiting for session end or X1.
+        A charger pause publishes Charging/ChargerPaused while waiting for session end,
+        settling, or waiting for PWM. Entry to the charger fault state publishes Faulted/ChargerFault.
+      type: object
+      additionalProperties: false
+      required: [state, substate]
+      properties:
+        state:
+          type: string
+          enum: [Disabled, Unplugged, Plugged, SlacMatching, V2GNegotiating, AcBasic,
+                 Charging, Stopping, Done, NoCommonMode, Faulted]
+        substate:
+          enum: [null, SAP, Auth20, Discovery20, Detail20, Discovery2, Payment2, CertificateProbe, Selected, AwaitPwm,
+                 Transfer, Paused, BcbToggling, ChargingPwmPaused, ChargerPaused, ChargerFault]
+      oneOf:
+        - properties:
+            state: {const: Charging}
+            substate: {enum: [Transfer, Paused, BcbToggling, ChargingPwmPaused, ChargerPaused]}
+        - properties:
+            state: {const: V2GNegotiating}
+            substate: {enum: [SAP, Auth20, Discovery20, Detail20, Discovery2, Payment2, CertificateProbe, Selected, AwaitPwm]}
+        - properties:
+            state: {const: Faulted}
+            substate: {enum: [null, ChargerFault]}
+        - properties:
+            state: {enum: [Disabled, Unplugged, Plugged, SlacMatching, AcBasic, Stopping, Done, NoCommonMode]}
+            substate: {type: 'null'}
+    EvInfo:
+      description: Battery state of the EV.
+      type: object
+      required:
+        - soc_pct
+        - battery_capacity_wh
+        - battery_charge_wh
+        - target_current_a
+        - target_voltage_v
+        - power_flow
+      properties:
+        soc_pct:
+          description: SoC in percent.
+          type: number
+          minimum: 0
+          maximum: 100
+        battery_capacity_wh:
+          description: Battery capacity in Wh.
+          type: number
+          minimum: 0
+        battery_charge_wh:
+          description: Energy stored in the battery in Wh.
+          type: number
+          minimum: 0
+        target_current_a:
+          description: >-
+            Current in A the EV asks for while power_flow is Charging or Discharging, else 0. Positive
+            charges the battery, negative discharges it, on AC and DC. AC: the current per phase the
+            EV draws. DC charging: the EV's requested current within its own and the EVSE's current
+            and power limits; ISO 15118-2, DIN 70121 and ISO 15118-20 Scheduled send it as
+            EVTargetCurrent, ISO 15118-20 Dynamic sends no target current. DC discharging: the
+            negated discharge current limit the EV sends. 0 also while charging at the target SoC
+            and while discharging at the minimum SoC.
+          type: number
+        target_voltage_v:
+          description: >-
+            DC target voltage in V while target_current_a is not 0, else 0. ISO 15118-2, DIN 70121
+            and ISO 15118-20 Scheduled send it as EVTargetVoltage, ISO 15118-20 Dynamic sends no
+            target voltage. AC has no voltage target and reports 0.
+          type: number
+          minimum: 0
+        power_flow:
+          $ref: '#/components/schemas/PowerFlow'
+    BspEventKind:
+      description: >-
+        Pilot state or contactor event of the EV board. E is a pilot at 0 V, F the charger signaling
+        a fault.
+      type: string
+      enum:
+        - A
+        - B
+        - C
+        - D
+        - E
+        - F
+        - PowerOn
+        - PowerOff
+        - Disconnected
+    BspEvent:
+      description: An event of the EV board.
+      type: object
+      required:
+        - event
+      properties:
+        event:
+          $ref: '#/components/schemas/BspEventKind'
+    BspMeasurement:
+      description: Measurements of the EV board.
+      type: object
+      required:
+        - cp_pwm_duty_cycle
+      properties:
+        cp_pwm_duty_cycle:
+          description: CP PWM duty cycle in percent.
+          type: number
+          minimum: 0
+          maximum: 100
+        rcd_current_mA:
+          description: Residual current in mA.
+          type: number
+          minimum: 0
+    SlacStateKind:
+      description: State of the SLAC peer.
+      type: string
+      enum:
+        - Unmatched
+        - Matching
+        - Matched
+    PowerFlow:
+      description: >-
+        Whether current flows between the charger and the battery. NoPath: no selected service with
+        CP C or D and a running PWM (AC) or a started DC PowerDelivery. AwaitingPower: path up, EV
+        contactor open (no board PowerOn). Charging and Discharging: current flows into or out of
+        the battery. Held: contactor closed, no current.
+      type: string
+      enum:
+        - NoPath
+        - AwaitingPower
+        - Charging
+        - Held
+        - Discharging
+    SlacState:
+      description: SLAC peer state.
+      type: object
+      required:
+        - state
+      properties:
+        state:
+          $ref: '#/components/schemas/SlacStateKind'
+    IsoSessionEventKind:
+      description: An ISO 15118 lifecycle edge.
+      type: string
+      enum:
+        - PowerReady
+        - StopFromCharger
+        - PauseFromCharger
+        - V2GFinished
+        - DcPowerOn
+    IsoSessionEvent:
+      description: An ISO 15118 lifecycle edge with the DC values it carries.
+      type: object
+      required:
+        - kind
+      properties:
+        kind:
+          $ref: '#/components/schemas/IsoSessionEventKind'
+        dc_voltage_v:
+          description: DC voltage in V.
+          type: number
+          minimum: 0
+        dc_current_a:
+          description: DC current in A.
+          type: number
+    DerFlavor:
+      description: DER annex of an ISO 15118-20 DER session.
+      type: string
+      enum:
+        - IEC
+        - SAE
+    DerControlSource:
+      description: The ISO 15118-20 message a DER control came in.
+      type: string
+      enum:
+        - ChargeParameterDiscovery
+        - ChargeLoop
+    DerNegotiatedFunctions:
+      description: DER functions negotiated in the session.
+      type: object
+      required:
+        - flavor
+        - functions
+      properties:
+        flavor:
+          $ref: '#/components/schemas/DerFlavor'
+        functions:
+          description: Names of the negotiated functions.
+          type: array
+          items:
+            type: string
+    DerControl:
+      description: A DER control sent by the charger.
+      type: object
+      required:
+        - flavor
+        - source
+      properties:
+        flavor:
+          $ref: '#/components/schemas/DerFlavor'
+        source:
+          $ref: '#/components/schemas/DerControlSource'
+        permit_service:
+          description: Whether the charger permits the DER service.
+          type: boolean
+        enabled_functions:
+          description: Names of the enabled functions.
+          type: array
+          items:
+            type: string
+        problems:
+          description: Problems the charger reports.
+          type: array
+          items:
+            type: string
+        dso_q_setpoint:
+          description: Reactive power setpoint of the DSO in var.
+          type: number
+        dso_cos_phi_setpoint:
+          description: Power factor setpoint of the DSO.
+          type: number
+    FaultType:
+      description: |
+        Type of a fault report.
+        - V2GTimeout: the V2G session ended during negotiation, or the charger's PWM never came back
+          for a resumed session.
+        - Internal: a software fault of the EV.
+        - InletLock: a failure to confirm inlet locking or unlocking.
+        - ChargerFault: the charger signaled a fault, by pilot E or F or a failed welding detection.
+      type: string
+      enum:
+        - V2GTimeout
+        - Internal
+        - InletLock
+        - ChargerFault
+    FaultReport:
+      description: A fault of the EV or the charger.
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          $ref: '#/components/schemas/FaultType'
+        message:
+          description: Diagnostic text.
+          type: string
+        reason:
+          description: Machine-readable inlet actuator failure reason.
+          type: string
+          enum: [inlet_lock_failed, inlet_unlock_failed]
+        rcd_mA:
+          description: Residual current in mA. EvController does not set it.
+          type: number
+          minimum: 0
+    CommandAckStatus:
+      description: Result of a command.
+      type: string
+      enum:
+        - Accepted
+        - Rejected
+    CommandAck:
+      description: Acknowledgment of a command.
+      type: object
+      required:
+        - command
+        - status
+      properties:
+        command:
+          description: The command suffix, for example patch_car.
+          type: string
+        status:
+          $ref: '#/components/schemas/CommandAckStatus'
+        reason:
+          description: Why the command was rejected, or a note on an accepted one.
+          type: string
+
+
+    ErrorEnum:
+      description: |
+        Type of error
+        - CommunicationFault: The communication to the hardware or underlying driver is lost or has errors.
+        - VendorError: Vendor specific error code.
+        - VendorWarning: Vendor specific error code.
+        On ev_controller every type is logged and dropped, because ev_manager declares no generic errors,
+        so evse_manager shows no OtherError.
+
+      type: string
+      enum:
+        - CommunicationFault
+        - VendorError
+        - VendorWarning
+    Error:
+      description: >-
+        Error object with type, subtype and message.
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          $ref: '#/components/schemas/ErrorEnum'
+        sub_type:
+          description: The subtype of the error
+          type: string
+        message:
+          description: Optional free-text detail about this specific occurrence of the error.
+          type: string
+
+    CommunicationCheck:
+      type: boolean
+      description: >-
+        Send true at least every cfg_communication_check_to_s seconds to signal that the client is alive. A missed
+        check logs "Communication check: FAILURE"; the CommunicationFault it raises is dropped, because ev_manager
+        declares no generic errors, so evse_manager shows no OtherError. Send false to stop the check until the
+        module restarts.
+    HeartBeatId:
+      type: integer
+      minimum: 0
+      description: "64bit unsigned integer. The id of every heartbeat increases by 1 and overflows when the maximum representable value is reached"

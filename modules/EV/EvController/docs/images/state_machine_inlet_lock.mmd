@@ -1,0 +1,33 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    [*] --> Unknown : startup with provider
+    [*] --> Locked : startup without provider / bypass
+    Unknown --> Unlocked : feedback Unlocked
+    state LockDecision <<choice>>
+    Unknown --> LockDecision : lock policy sampled
+    Unlocked --> LockDecision : lock policy sampled
+    LockDecision --> Locked : policy none / bypass
+    LockDecision --> Locked : actuate with retained Locked or timeout zero
+    LockDecision --> Locking : actuate with positive timeout, no retained Locked
+    Locking --> Locked : feedback Locked before deadline
+    Locking --> LockFailed : timeout or lock failure
+    Locked --> LockFailed : lock failure
+    LockFailed --> LockDecision : eligible early DC retry
+    Locked --> Unlocking : release proof / issue physical unlock
+    Locked --> Unlocked : safe release while bypassed, no physical unlock owed
+    LockFailed --> Unlocking : release proof / issue unlock
+    Unlocking --> Unlocked : fresh Unlocked feedback
+    Unlocking --> UnlockFailed : unlock failure
+    UnlockFailed --> Unlocking : stop_session in Done or NoCommonMode, fault cleared and release proof holds
+    note right of LockDecision
+        lock_on_plug actuates on plug. lock_before_power defers the plug action.
+        Before power and at wake, sample the current policy.
+        A lock already in progress or failed keeps its state.
+        Pause and charger restart keep a confirmed lock.
+        After DC session identification, unlock on this plug requires DC release proof
+        even if a later attempt uses AC or fails before transfer.
+        A matching SessionStopRes or FAILED response proves the charger ended
+        the session. Loss of communication alone keeps the lock engaged.
+        Disconnected after pilot presence clears the latch, errors and deadline.
+    end note

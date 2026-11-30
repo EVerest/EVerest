@@ -60,6 +60,7 @@ struct ModeRequest {
 struct VoltageCurrent {
     float voltage_V; ///< Voltage in V
     float current_A; ///< Current in A
+    std::optional<std::string> timestamp{};
 };
 
 enum class ErrorEnum {

@@ -69,4 +69,8 @@ BspMeasurement_External to_external_api(BspMeasurement_Internal const& val) {
     return result;
 }
 
+::types::ev_board_support::DcInletVoltage to_internal_api(DcInletVoltage const& sample) {
+    return {sample.voltage_V, sample.timestamp};
+}
+
 } // namespace everest::lib::API::V1_0::types::ev_board_support

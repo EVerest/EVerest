@@ -23,4 +23,6 @@ using BspMeasurement_External = BspMeasurement;
 BspMeasurement_Internal to_internal_api(BspMeasurement_External const& val);
 BspMeasurement_External to_external_api(BspMeasurement_Internal const& val);
 
+::types::ev_board_support::DcInletVoltage to_internal_api(DcInletVoltage const& sample);
+
 } // namespace everest::lib::API::V1_0::types::ev_board_support

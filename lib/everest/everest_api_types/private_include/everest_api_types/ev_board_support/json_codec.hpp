@@ -16,4 +16,7 @@ void from_json(const json& j, EvCpState& k);
 void to_json(json& j, BspMeasurement const& k) noexcept;
 void from_json(const json& j, BspMeasurement& k);
 
+void to_json(json& j, DcInletVoltage const& k) noexcept;
+void from_json(const json& j, DcInletVoltage& k);
+
 } // namespace everest::lib::API::V1_0::types::ev_board_support

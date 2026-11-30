@@ -15,6 +15,9 @@ std::string serialize(BspMeasurement const& val) noexcept;
 std::ostream& operator<<(std::ostream& os, EvCpState const& val);
 std::ostream& operator<<(std::ostream& os, BspMeasurement const& val);
 
+std::string serialize(DcInletVoltage const& val) noexcept;
+std::ostream& operator<<(std::ostream& os, DcInletVoltage const& val);
+
 #include <everest_api_types/utilities/deserialize_templates.inc>
 
 } // namespace everest::lib::API::V1_0::types::ev_board_support

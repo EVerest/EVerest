@@ -12,3 +12,5 @@ ReplyStartTransaction,transaction_min_stop_time,transaction_max_stop_time
 NextPeriodPrice,timestamp_from
 SessionCostChunk,timestamp_from,timestamp_to
 SessionFilter,started_after
+DcInletVoltage,timestamp
+VoltageCurrent,timestamp

@@ -7,6 +7,7 @@
 #include "ev_board_support/json_codec.hpp"
 #include "evse_board_support/API.hpp"
 #include "nlohmann/json.hpp"
+#include "utilities/date_time.hpp"
 #include "utilities/json_codec_helpers.hpp"
 
 #include <cstdint>
@@ -83,6 +84,15 @@ void from_json(json const& j, BspMeasurement& k) {
     if (j.contains("rcd_current_mA")) {
         k.rcd_current_mA.emplace(json_number<float>(j.at("rcd_current_mA")));
     }
+}
+
+void to_json(json& j, DcInletVoltage const& k) noexcept {
+    j = json{{"voltage_V", k.voltage_V}, {"timestamp", k.timestamp}};
+}
+
+void from_json(const json& j, DcInletVoltage& k) {
+    k.voltage_V = json_number<float>(j.at("voltage_V"));
+    k.timestamp = acquisition_time_from_json(j.at("timestamp"));
 }
 
 } // namespace everest::lib::API::V1_0::types::ev_board_support

@@ -1,0 +1,27 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    [*] --> NoPath
+    NoPath --> AwaitingPower : CP C or D with running PWM (AC) or DC PowerDelivery started
+    NoPath --> Held : path closes after board PowerOn (EV contactor closed), no current
+    NoPath --> Charging : path closes after board PowerOn (EV contactor closed), current above 0
+    AwaitingPower --> NoPath : CP leaves C, PWM stops or session ends
+    AwaitingPower --> Charging : board PowerOn (EV contactor closed), transfer allowed, current above 0
+    AwaitingPower --> Discharging : board PowerOn (EV contactor closed), BPT transfer, current below 0
+    AwaitingPower --> Held : board PowerOn (EV contactor closed), no current
+    Charging --> NoPath : CP leaves C, PWM stops or session ends
+    Charging --> AwaitingPower : board PowerOff (EV contactor open)
+    Charging --> Held : pause, 0 A limit or target SoC
+    Charging --> Discharging : BPT current turns negative
+    Held --> NoPath : CP leaves C, PWM stops or session ends
+    Held --> AwaitingPower : board PowerOff (EV contactor open)
+    Held --> Charging : current above 0 allowed
+    Held --> Discharging : BPT current below 0 allowed
+    Discharging --> NoPath : CP leaves C, PWM stops or session ends
+    Discharging --> AwaitingPower : board PowerOff (EV contactor open)
+    Discharging --> Held : pause, 0 A limit or minimum SoC
+    Discharging --> Charging : current turns positive
+    note right of Held
+        Only Charging and Discharging carry current: they alone integrate the
+        battery charge, set a non-zero board AC draw and report targets.
+    end note
