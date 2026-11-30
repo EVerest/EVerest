@@ -3,7 +3,8 @@
 
 """
 EverestConfigAdjustmentStrategy that rewrites the `device` field in ISO 15118
-modules to use a specific network interface, enabling parallel test execution.
+modules (`hlc_device` in EvController) to use a specific network interface,
+enabling parallel test execution.
 
 Usage:
     @pytest.mark.everest_config_adaptions(NetworkIsolationStrategy("ev_test0"))
@@ -14,12 +15,13 @@ from typing import Dict
 
 from everest.testing.core_utils import EverestConfigAdjustmentStrategy
 
-# All ISO 15118 module types handled by this strategy
-ISO15118_MODULE_TYPES = frozenset({"Ev15118", "EvseV2G", "Evse15118D20"})
+# ISO 15118 module types handled by this strategy, with the config key naming their network device
+_DEVICE_KEYS = {"Ev15118": "device", "EvseV2G": "device", "Evse15118D20": "device", "EvController": "hlc_device"}
+ISO15118_MODULE_TYPES = frozenset(_DEVICE_KEYS)
 
 
 class NetworkIsolationStrategy(EverestConfigAdjustmentStrategy):
-    """Rewrites `device` in ISO 15118 modules to use a dedicated network interface.
+    """Rewrites `device` in ISO 15118 modules (`hlc_device` in EvController) to use a dedicated network interface.
 
     This enables multiple ISO 15118 test sessions to run in parallel by assigning
     each test to a separate virtual ethernet (veth) interface pair, avoiding port
@@ -42,7 +44,8 @@ class NetworkIsolationStrategy(EverestConfigAdjustmentStrategy):
                 continue
 
             config_module = module_def.get("config_module", {})
-            if "device" in config_module:
-                config_module["device"] = self._interface_name
+            key = _DEVICE_KEYS[module_def["module"]]
+            if key in config_module:
+                config_module[key] = self._interface_name
 
         return adjusted_config

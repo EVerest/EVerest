@@ -15,7 +15,7 @@ on:
 
 jobs:
   lint:
-    name: clang-format
+    name: clang-format and Node-RED car pickers
     runs-on: ${{ inputs.runner }}
     permissions:
       contents: read
@@ -32,6 +32,13 @@ jobs:
         with:
           persist-credentials: false
           path: source
+      - name: Check Node-RED car pickers
+        working-directory: source
+        run: |
+          python3 -m venv "$RUNNER_TEMP/picker-venv"
+          . "$RUNNER_TEMP/picker-venv/bin/activate"
+          python -m pip install PyYAML jsonschema
+          node config/nodered/check-flows.cjs
       - name: Run clang-format
         uses: ./everest-ci/github-actions/run-clang-format
         with:
