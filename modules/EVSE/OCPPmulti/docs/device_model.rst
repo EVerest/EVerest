@@ -326,8 +326,23 @@ the integrator places a component configuration of the same component without th
 owner's registration. An owner that registers a standard variable must use the data type the
 standard defines, since libocpp reads it. An owner may not register what the component configuration defines,
 libocpp writes from its own state or EVerest reports, such as ``AvailabilityState``, ``SecurityCtrlr`` /
-``Identity``, a network connection profile or ``EVSE`` / ``Power``; such a variable is rejected and the rest of the
-registration is applied.
+``SecurityProfile`` or ``EVSE`` / ``Power``; such a variable is rejected and the rest of the registration is
+applied.
+
+An owner may register ``SecurityCtrlr`` / ``Identity`` and the variables of ``NetworkConfiguration`` slots. A slot
+needs ``OcppCsmsUrl``, ``SecurityProfile``, ``OcppInterface``, ``OcppTransport`` and ``MessageTimeout`` to be a
+usable profile. Owning them changes what libocpp does:
+
+- SetNetworkProfile.req, a SetVariables.req to a slot, and in OCPP 1.6 a ChangeConfiguration.req of
+  ``SecurityProfile`` or ``AuthorizationKey`` are forwarded to the owner, also for a ``ReadOnly`` variable. A
+  rejection is answered ``Failed`` to SetNetworkProfile.req and ``Rejected`` otherwise. Variables written before
+  the rejected one stay written.
+- libocpp does not copy the Identity of the slot it connects with into an owned ``SecurityCtrlr`` / ``Identity``.
+- libocpp cannot clear an owned variable, so the owner of a slot's ``Identity`` or ``BasicAuthPassword`` clears
+  the active slot's value itself when the CSMS changes the ``SecurityCtrlr`` one (B09.FR.26/27).
+- The owner's own value reports are not checked against B09.FR.22 and are applied one at a time. libocpp reads the
+  slots of ``NetworkConfigurationPriority`` again only at the next start or the next slot or priority write
+  through SetVariables, so an owner fills a slot outside the priority and then adds it with one priority write.
 
 .. _handwritten_ocppmulti_rules-of-composition:
 

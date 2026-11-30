@@ -269,10 +269,12 @@ Keep these rules in mind when choosing names:
   registration ``Invalid``, see `Check the result`_.
 - An attribute without ``mutability`` is ``ReadOnly``.
 - The variables that the OCPP service writes from its own state are rejected with ``ReservedVariable``, for example
-  ``AuthCacheCtrlr.Storage``, the ``AvailabilityState`` of an EVSE and every variable of a ``NetworkConfiguration``
-  slot. The required ones among them must be defined with a value in the component config:
-  ``OCPPCommCtrlr.MessageTimeout``, ``SecurityCtrlr.Identity`` and ``SecurityCtrlr.SecurityProfile``, and
+  ``AuthCacheCtrlr.Storage`` and the ``AvailabilityState`` of an EVSE. The required ones among them must be defined
+  with a value in the component config: ``OCPPCommCtrlr.MessageTimeout`` and ``SecurityCtrlr.SecurityProfile``, and
   ``LocalAuthListCtrlr.Entries`` when ``LocalAuthListCtrlr.Available`` is true.
+- ``SecurityCtrlr.Identity`` and the variables of ``NetworkConfiguration`` slots may be registered, once the
+  component config leaves them out. The OCPP module documentation lists what owning them implies, in
+  :ref:`its device model page <everest_modules_handwritten_OCPPmulti_device_model>`.
 - In OCPP 1.6 mode, a variable whose ``ocpp16_key`` is refused is rejected with ``Ocpp16KeyInUse`` or
   ``Ocpp16KeyInvalid``, see the OCPP 1.6 paragraph at the top of this guide.
 

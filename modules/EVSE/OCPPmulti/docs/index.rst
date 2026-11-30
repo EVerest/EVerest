@@ -217,6 +217,13 @@ previously used with OCPP 2.x, which writes back the negotiated version; OCPP 1.
 leaving the charge point unable to connect. The same fallback applies when the active slot's profile is
 incomplete; in OCPP 2.x an incomplete slot is simply skipped.
 
+The slot in use, which ``CentralSystemURI``, ``ChargePointId``, ``SecurityProfile`` and ``AuthorizationKey``
+read from, is ``OCPPCommCtrlr``/``ActiveNetworkProfile`` while that slot is listed in
+``NetworkConfigurationPriority``, usable for OCPP 1.6 and has an ``OcppCsmsUrl``. Otherwise it is the first listed
+slot that is, and only when no listed slot qualifies is it ``ActiveNetworkProfile`` itself. A slot outside the
+priority, slot ``1`` included, may therefore have an empty ``OcppCsmsUrl``. The integrity check at startup fails
+when the slot in use has no ``OcppCsmsUrl``, which means no listed slot has one.
+
 With ``DelegateNetworkConfigurationToSystem`` set to ``true``, the ``interface_address`` returned by the ``system`` provider's
 **configure_network** *replaces* the static ``Internal``/``IFace`` configuration key when binding the websocket -
 including clearing it when the provider answers ``Ready`` or ``NotSupported`` without an address, so ``IFace`` is

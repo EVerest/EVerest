@@ -414,28 +414,63 @@ void add_to_list(v16::utils::OrderedUniqueStringList& list, const ocpp::v2::Repo
     }
 }
 
+bool is_slot_usable_for_ocpp16(DeviceModelInterface& storage, int32_t slot) {
+    namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
+    const auto ocpp_version = get_optional<std::string>(storage, NC::get_component_variable(slot, NC::OcppVersion),
+                                                        v2::AttributeEnum::Actual);
+    // Unset/empty means no protocol restriction; a slot pinned to any other version is not usable for 1.6.
+    return !ocpp_version.has_value() || ocpp_version->empty() || *ocpp_version == "OCPP16";
+}
+
+bool slot_has_csms_url(DeviceModelInterface& storage, int32_t slot) {
+    namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
+    const auto url = get_optional<std::string>(storage, NC::get_component_variable(slot, NC::OcppCsmsUrl),
+                                               v2::AttributeEnum::Actual);
+    return url.has_value() && !url->empty();
+}
+
+std::vector<int32_t> get_priority_slots(DeviceModelInterface& storage) {
+    std::vector<int32_t> slots;
+    const auto priority =
+        get_optional<std::string>(storage, "OCPPCommCtrlr", "NetworkConfigurationPriority", v2::AttributeEnum::Actual);
+    if (!priority.has_value()) {
+        return slots;
+    }
+    for (const auto& token : v16::utils::split_string(',', *priority)) {
+        try {
+            slots.push_back(std::stoi(token));
+        } catch (const std::exception& e) {
+            EVLOG_warning << "Ignoring non-integer NetworkConfigurationPriority token '" << token << "': " << e.what();
+        }
+    }
+    return slots;
+}
+
+/// \brief The slot the OCPP 1.6 connection keys refer to: ActiveNetworkProfile while it is a listed slot that can
+/// connect, otherwise the first listed slot that can. ActiveNetworkProfile has a value before the first connection, so
+/// on its own it does not tell which slot will be used.
 int32_t get_active_network_slot(DeviceModelInterface& storage) {
-    // use active_network_profile if available
     const auto active_network_profile =
         get_optional<int32_t>(storage, "OCPPCommCtrlr", "ActiveNetworkProfile", v2::AttributeEnum::Actual);
+    const auto priority_slots = get_priority_slots(storage);
+    const auto can_connect = [&storage](int32_t slot) {
+        return is_slot_usable_for_ocpp16(storage, slot) && slot_has_csms_url(storage, slot);
+    };
+
+    if (active_network_profile.has_value() &&
+        std::find(priority_slots.begin(), priority_slots.end(), active_network_profile.value()) !=
+            priority_slots.end() &&
+        can_connect(active_network_profile.value())) {
+        return active_network_profile.value();
+    }
+    const auto first_connectable = std::find_if(priority_slots.begin(), priority_slots.end(), can_connect);
+    if (first_connectable != priority_slots.end()) {
+        return *first_connectable;
+    }
     if (active_network_profile.has_value()) {
         return active_network_profile.value();
     }
-
-    // fallback to use NetworkConfigurationPriority
-    const auto priority =
-        get_optional<std::string>(storage, "OCPPCommCtrlr", "NetworkConfigurationPriority", v2::AttributeEnum::Actual);
-    if (priority.has_value() && !priority->empty()) {
-        const auto comma_pos = priority->find(',');
-        const auto first_token = (comma_pos != std::string::npos) ? priority->substr(0, comma_pos) : *priority;
-        try {
-            return std::stoi(first_token);
-        } catch (const std::exception& e) {
-            EVLOG_warning << "Could not parse NetworkConfigurationPriority value '" << first_token
-                          << "' as integer, defaulting to slot 1: " << e.what();
-        }
-    }
-    return 1;
+    return priority_slots.empty() ? 1 : priority_slots.front();
 }
 
 // TODO(piet): the mutability of a known key is defined twice, in known_keys.cpp and in the component config. Derived
@@ -1337,15 +1372,16 @@ void ChargePointConfigurationDeviceModel::check_integrity(int32_t expected_numbe
     // B09.FR.16: an empty per-slot Identity falls back to the SecurityCtrlr global.
     const auto missing_slot_keys = [&](int32_t slot) {
         std::vector<std::string> missing;
+        const auto slot_suffix = " (NetworkConfiguration slot " + std::to_string(slot) + ")";
         if (!has_non_empty(NC::get_component_variable(slot, NC::OcppCsmsUrl))) {
-            missing.emplace_back("CentralSystemURI");
+            missing.emplace_back("CentralSystemURI" + slot_suffix);
         }
         if (!has_non_empty(NC::get_component_variable(slot, NC::Identity)) &&
             !has_non_empty(CC::SecurityCtrlrIdentity)) {
-            missing.emplace_back("ChargePointId");
+            missing.emplace_back("ChargePointId" + slot_suffix);
         }
         if (!has_non_empty(NC::get_component_variable(slot, NC::SecurityProfile))) {
-            missing.emplace_back("SecurityProfile");
+            missing.emplace_back("SecurityProfile" + slot_suffix);
         }
         return missing;
     };
@@ -1761,11 +1797,7 @@ std::string ChargePointConfigurationDeviceModel::getCentralSystemURI() {
 // Connectivity: device-model-backed multi-slot network profiles
 
 bool ChargePointConfigurationDeviceModel::is_slot_usable_for_ocpp16(int32_t slot) {
-    namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto ocpp_version = get_optional<std::string>(*storage, NC::get_component_variable(slot, NC::OcppVersion),
-                                                        v2::AttributeEnum::Actual);
-    // Unset/empty means no protocol restriction; a slot pinned to any other version is not usable for 1.6.
-    return !ocpp_version.has_value() || ocpp_version->empty() || *ocpp_version == "OCPP16";
+    return ::is_slot_usable_for_ocpp16(*storage, slot);
 }
 
 std::int32_t ChargePointConfigurationDeviceModel::getNetworkProfileConnectionAttempts() {
@@ -1785,20 +1817,10 @@ std::optional<int32_t> ChargePointConfigurationDeviceModel::get_network_config_t
 }
 
 std::string ChargePointConfigurationDeviceModel::get_network_configuration_priority() {
-    const auto priority =
-        get_optional<std::string>(*storage, "OCPPCommCtrlr", "NetworkConfigurationPriority", v2::AttributeEnum::Actual);
     std::vector<std::string> usable_slots;
-    if (priority.has_value()) {
-        for (const auto& token : utils::split_string(',', *priority)) {
-            try {
-                const auto slot = std::stoi(token);
-                if (is_slot_usable_for_ocpp16(slot)) {
-                    usable_slots.push_back(std::to_string(slot));
-                }
-            } catch (const std::exception& e) {
-                EVLOG_warning << "Ignoring non-integer NetworkConfigurationPriority token '" << token
-                              << "': " << e.what();
-            }
+    for (const auto slot : get_priority_slots(*storage)) {
+        if (is_slot_usable_for_ocpp16(slot)) {
+            usable_slots.push_back(std::to_string(slot));
         }
     }
     if (usable_slots.empty()) {

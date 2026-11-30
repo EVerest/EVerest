@@ -174,9 +174,15 @@ it, with its monitors and stored values; owners start in no fixed order, so afte
 The variables that libocpp sets from its own state through `set_read_only_value` are defined by the component config
 or by libocpp, and a registration of one of them is rejected: `AuthCacheCtrlr.Storage`, `LocalAuthListCtrlr.Entries`,
 the `AvailabilityState` of the charging station, the EVSEs and the connectors, `OCPPCommCtrlr.ActiveNetworkProfile`,
-`OCPPCommCtrlr.MessageTimeout`, `SecurityCtrlr.SecurityProfile`, `SecurityCtrlr.Identity` and every variable of a
-`NetworkConfiguration` slot, which `SetNetworkProfile` writes. A component config that leaves out such a variable, for
+`OCPPCommCtrlr.MessageTimeout` and `SecurityCtrlr.SecurityProfile`. A component config that leaves out such a variable, for
 example by leaving out `LocalAuthListCtrlr`, leaves out what libocpp maintains in it.
+
+`SecurityCtrlr.Identity` and the variables of `NetworkConfiguration` slots may be registered. libocpp writes slot
+variables with `set_value` and `allow_read_only_update`, so `SetNetworkProfile` and the OCPP 1.6 connection keys reach
+the owner's `VariableValueProvider` even for a `ReadOnly` attribute, and a rejection fails the write. Writes through
+`set_read_only_value`, such as `set_security_ctrl_identity`, and `clear_value` are rejected for a registered variable,
+so libocpp leaves an owned `SecurityCtrlr.Identity` as the owner reported it and cannot clear an owned slot
+`Identity` or `BasicAuthPassword` (B09.FR.26/27).
 
 libocpp itself registers the `AvailabilityState` of the charging station, the EVSEs and the connectors under
 `OCPP_STACK` where the component config does not define it: the number of EVSEs and connectors is only known at runtime,

@@ -85,24 +85,18 @@ bool is_reserved_owner(const std::string& owner) {
     return owner == VARIABLE_OWNER_COMPONENT_CONFIG or owner == VARIABLE_OWNER_OCPP_STACK;
 }
 
-/// \brief The variables libocpp writes from its own state through set_read_only_value, which rejects a variable of a
-/// runtime owner other than VARIABLE_OWNER_OCPP_STACK
+/// \brief The variables libocpp needs to write from its own state through set_read_only_value, which rejects a variable
+/// of a runtime owner other than VARIABLE_OWNER_OCPP_STACK. NetworkConfiguration slots and SecurityCtrlr.Identity are
+/// not among them: slot writes are forwarded to the owner, and an owned Identity is the owner's to keep.
 bool is_reserved_variable(const Component& component, const Variable& variable) {
-    // B09: the network connection profiles of every slot, which SetNetworkProfile writes
-    if (component.name == "NetworkConfiguration") {
-        return true;
-    }
     if (variable == EvseComponentVariables::AvailabilityState) {
         return component == ControllerComponents::ChargingStation or component.name == "EVSE" or
                component.name == "Connector";
     }
     static const std::vector<ComponentVariable> reserved{
-        ControllerComponentVariables::AuthCacheStorage,
-        ControllerComponentVariables::LocalAuthListCtrlrEntries,
-        ControllerComponentVariables::ActiveNetworkProfile,
-        ControllerComponentVariables::MessageTimeout,
+        ControllerComponentVariables::AuthCacheStorage,     ControllerComponentVariables::LocalAuthListCtrlrEntries,
+        ControllerComponentVariables::ActiveNetworkProfile, ControllerComponentVariables::MessageTimeout,
         ControllerComponentVariables::SecurityProfile,
-        {ControllerComponents::SecurityCtrlr, NetworkConfigurationComponentVariables::Identity},
     };
     return std::any_of(reserved.begin(), reserved.end(), [&component, &variable](const ComponentVariable& entry) {
         return entry.component == component and entry.variable == variable;

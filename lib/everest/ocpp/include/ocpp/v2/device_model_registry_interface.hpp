@@ -80,8 +80,8 @@ enum class RegistrationRejectionReason {
     /// Monitors and stored values key an absent instance as '' and an absent id as 0, so they could not tell them
     /// apart; the component config rejects them for the same reason.
     InvalidNameKey,
-    /// \brief libocpp writes the variable from its own state, AuthCacheCtrlr.Storage, the AvailabilityState of an EVSE
-    /// or any variable of a NetworkConfiguration slot for example, so only the component config or libocpp defines it
+    /// \brief libocpp writes the variable from its own state, AuthCacheCtrlr.Storage or the AvailabilityState of an
+    /// EVSE for example, so only the component config or libocpp defines it
     ReservedVariable,
     /// \brief The OCPP 1.6 key declared for the variable, or the variable itself, belongs to another key: a built-in
     /// key, an entry of the OCPP 1.6 key mapping file or the key of another owner's variable. Not set by the device

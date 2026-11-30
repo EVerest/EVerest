@@ -590,6 +590,46 @@ TEST_F(DeviceModelConnectivityTest, IntegrityFailsWhenNoSlotIsUsable) {
     EXPECT_THROW(config->check_integrity(config->getNumberOfConnectors()), std::runtime_error);
 }
 
+// The shipped ActiveNetworkProfile default (1) must not pin the integrity check and the active-slot getters to a
+// slot outside the priority list.
+TEST_F(DeviceModelConnectivityTest, IntegrityPassesWhenSlot1EmptyAndPriorityPointsElsewhere) {
+    write_slot_profile(2, make_slot_profile("ws://slot2.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
+    clear_actual_value(NC::get_component_variable(1, NC::OcppCsmsUrl));
+    set_priority("2");
+    ASSERT_EQ(dm->get_value<int>(CC::ActiveNetworkProfile), 1) << "fixture precondition: shipped default";
+
+    EXPECT_NO_THROW(config->check_integrity(config->getNumberOfConnectors()));
+    EXPECT_EQ(config->getCentralSystemURI(), "ws://slot2.example.com/ocpp");
+}
+
+TEST_F(DeviceModelConnectivityTest, ActiveSlotIsKeptWhileItIsInThePriority) {
+    write_slot_profile(1, make_slot_profile("ws://slot1.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
+    write_slot_profile(2, make_slot_profile("ws://slot2.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
+    set_priority("1,2");
+
+    config->set_active_network_profile_slot(2, "test");
+
+    EXPECT_EQ(config->getCentralSystemURI(), "ws://slot2.example.com/ocpp");
+}
+
+// An external owner can empty the URL of a slot in the priority list; the next listed slot with a URL is used.
+TEST_F(DeviceModelConnectivityTest, ActiveSlotSkipsPrioritySlotWithoutUrl) {
+    write_slot_profile(2, make_slot_profile("ws://slot2.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
+    clear_actual_value(NC::get_component_variable(1, NC::OcppCsmsUrl));
+    set_priority("1,2");
+
+    EXPECT_NO_THROW(config->check_integrity(config->getNumberOfConnectors()));
+    EXPECT_EQ(config->getCentralSystemURI(), "ws://slot2.example.com/ocpp");
+}
+
+TEST_F(DeviceModelConnectivityTest, IntegrityFailsWhenNoSlotHasUrl) {
+    clear_actual_value(NC::get_component_variable(1, NC::OcppCsmsUrl));
+    clear_actual_value(NC::get_component_variable(2, NC::OcppCsmsUrl));
+    set_priority("1,2");
+
+    EXPECT_THROW(config->check_integrity(config->getNumberOfConnectors()), std::runtime_error);
+}
+
 // ---------------------------------------------------------------------------
 // set_active_network_profile_slot(slot)
 // ---------------------------------------------------------------------------
@@ -598,6 +638,7 @@ TEST_F(DeviceModelConnectivityTest, IntegrityFailsWhenNoSlotIsUsable) {
 TEST_F(DeviceModelConnectivityTest, SetActiveNetworkProfileSlotPersistsAndRedirectsGetters) {
     write_slot_profile(1, make_slot_profile("wss://slot1.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
     write_slot_profile(2, make_slot_profile("wss://slot2.example.com/ocpp", 1, OCPPInterfaceEnum::Wireless0));
+    set_priority("1,2");
 
     config->set_active_network_profile_slot(2, "test");
 
