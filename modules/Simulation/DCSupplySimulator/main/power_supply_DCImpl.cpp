@@ -152,6 +152,7 @@ void power_supply_DCImpl::power_supply_worker(void) {
         std::this_thread::sleep_for(std::chrono::milliseconds(LOOP_SLEEP_MS));
 
         std::scoped_lock access_lock(power_supply_values_mutex);
+        voltage_current.timestamp = date::format("%FT%TZ", date::utc_clock::now());
         voltage_current.voltage_V = static_cast<float>(connector_voltage);
         voltage_current.current_A = static_cast<float>(connector_current);
 

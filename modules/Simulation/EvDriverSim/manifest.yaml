@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright Pionix GmbH and Contributors to EVerest
+description: SIL world driver that gates the EV pilot and injects electrical faults.
+provides:
+  board_support:
+    interface: ev_board_support
+    description: >-
+      Gated board support for the EV controller. While plugged in, it publishes
+      timestamped DC inlet voltage from the wired supply or 0 V if unwired.
+  inlet_lock:
+    interface: connector_lock
+    description: Simulated EV inlet latch.
+requires:
+  ev_board_support:
+    interface: ev_board_support
+    min_connections: 1
+    max_connections: 1
+  dc_supply:
+    interface: power_supply_DC
+    min_connections: 0
+    max_connections: 1
+config:
+  ev_controller_module_id:
+    description: >-
+      Instance ID used for controller heartbeats, scenario commands and patch_car acknowledgments.
+    type: string
+    default: ev_manager
+  plugged_at_startup:
+    description: Pass the pilot at startup.
+    type: boolean
+    default: false
+  heartbeat_wait_s:
+    description: Seconds to wait for the first EV controller heartbeat.
+    type: integer
+    minimum: 0
+    default: 10
+  cfg_heartbeat_interval_ms:
+    description: External API heartbeat interval in milliseconds; zero disables it.
+    type: integer
+    minimum: 0
+    default: 1000
+  cfg_communication_check_to_s:
+    description: External API communication check timeout in seconds; zero disables it.
+    type: integer
+    minimum: 0
+    default: 0
+  inlet_lock_confirmation_delay_ms:
+    description: >-
+      Delay from startup or actuator operation to lock_state publication in publish mode.
+    type: integer
+    minimum: 0
+    default: 0
+  inlet_lock_confirmation_mode:
+    description: >-
+      publish confirms the mechanical latch position. never suppresses feedback, so a normal
+      unplug cannot obtain confirmation that the latch is open.
+    type: string
+    enum: [publish, never]
+    default: publish
+enable_external_mqtt: true
+metadata:
+  license: https://opensource.org/licenses/Apache-2.0
+  authors:
+    - Martin Litre
