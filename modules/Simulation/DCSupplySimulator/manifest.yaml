@@ -2,7 +2,7 @@ description: Implementation of a programmable power supply for DC charging
 provides:
   main:
     interface: power_supply_DC
-    description: Main interface for the power supply
+    description: Publishes connector voltage and current with their UTC acquisition time, including zero readings after shutdown.
     config:
       bidirectional:
         description: Set to true for bidirectional supply
