@@ -51,7 +51,6 @@ double reference_power(api::ChargeMode mode, double current_a, double ac_voltage
     return 0.0;
 }
 
-// Predicate to assert an Event of a given kind was enqueued.
 bool event_kind_enqueued(const std::vector<module::Event>& evs, module::EventKind k) {
     return std::any_of(evs.begin(), evs.end(), [k](const module::Event& ev) { return kind_of(ev) == k; });
 }
@@ -94,7 +93,7 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
         ctx->vars.charging_current_a = tc.current_a;
         ctx->vars.three_phases = tc.three_phases;
         ctx->vars.pwm_duty_cycle = 5;
-        const float initial_charge = ctx->vars.battery_charge_wh; // 18000 (30% of 60000)
+        const float initial_charge = ctx->vars.battery_charge_wh;
 
         const double power =
             reference_power(tc.mode, static_cast<double>(tc.current_a), 230.0, tc.three_phases, 0.0, 0.0);
@@ -116,7 +115,7 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
         fx.cfg.tick_interval_ms = 100;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        const float initial_charge = ctx->vars.battery_charge_wh; // 18000
+        const float initial_charge = ctx->vars.battery_charge_wh;
 
         // Voltage is seeded from cfg.dc_target_voltage; no live present current
         // has arrived yet (optional is nullopt), so emulate the passthrough that
@@ -136,7 +135,6 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
 
         CHECK_THAT(ctx->vars.battery_charge_wh, WithinAbs(expected_charge, kTol));
         CHECK_THAT(ctx->vars.soc_pct, WithinAbs(static_cast<float>(expected_soc), kTol));
-        // iso_update_soc routed through PeerActions (wired in TestFixture).
         CHECK(contains_substr(fx.mocks.iso.records, "update_soc("));
     }
 
@@ -149,11 +147,10 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
         TestFixture fx;
         fx.profile["dc"]["target_current_a"] = 125;
         fx.profile["dc"]["target_voltage_v"] = 400;
-        fx.profile["dc"]["max_current_a"] = 300; // >= dc_target_current, no clamp
+        fx.profile["dc"]["max_current_a"] = 300;
         fx.cfg.tick_interval_ms = 1000;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        // No live present current: fallback uses cfg.dc_target_current = 125 A.
         REQUIRE_FALSE(ctx->vars.evse_dc_present_current_a.has_value());
         REQUIRE(ctx->vars.dc_present_voltage_v == 400.0f);
         const float initial_charge = ctx->vars.battery_charge_wh;
@@ -181,7 +178,6 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
         fx.cfg.tick_interval_ms = 1000;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        // A live present current is reported: it must win over the cfg fallback.
         ctx->vars.evse_dc_present_current_a = 60.0f;
         ctx->vars.dc_present_voltage_v = 500.0f;
         const float initial_charge = ctx->vars.battery_charge_wh;
@@ -202,13 +198,12 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
 
     SECTION("fallback clamps cfg.dc_target_current to dc_max_current_limit") {
         TestFixture fx;
-        fx.profile["dc"]["target_current_a"] = 300; // above the limit
+        fx.profile["dc"]["target_current_a"] = 300;
         fx.profile["dc"]["target_voltage_v"] = 400;
-        fx.profile["dc"]["max_current_a"] = 200; // open-loop ceiling
+        fx.profile["dc"]["max_current_a"] = 200;
         fx.cfg.tick_interval_ms = 1000;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        // No live present current: fallback clamps 300 -> 200 A.
         REQUIRE_FALSE(ctx->vars.evse_dc_present_current_a.has_value());
         const float initial_charge = ctx->vars.battery_charge_wh;
 
@@ -230,8 +225,6 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
         fx.cfg.tick_interval_ms = 1000;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        // Peer EvInfo passthrough (apply_passthrough_vars in EvCtlRuntime)
-        // reports a live present current at runtime; emulate that here.
         ctx->vars.evse_dc_present_current_a = 60.0f;
         ctx->vars.dc_present_voltage_v = 500.0f;
         const float initial_charge = ctx->vars.battery_charge_wh;
@@ -369,16 +362,15 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
         fx.cfg.tick_interval_ms = 1000;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::AcIso2);
-        ctx->vars.charging_current_a = 16.0f; // EV desired
+        ctx->vars.charging_current_a = 16.0f;
         ctx->vars.three_phases = true;
-        ctx->vars.evse_ac_max_current_a = 0.0f; // EVSE ceiling: deliver nothing
+        ctx->vars.evse_ac_max_current_a = 0.0f;
         ctx->vars.pwm_duty_cycle = 5;
         const float initial_charge = ctx->vars.battery_charge_wh;
 
         power_flowing(*ctx);
         soc_step(*ctx);
 
-        // Applied current is min(16, 0) = 0, so no energy is delivered.
         CHECK_THAT(ctx->vars.battery_charge_wh, WithinAbs(initial_charge, kTol));
     }
 
@@ -388,9 +380,9 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
         fx.cfg.tick_interval_ms = 1000;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::AcIso2);
-        ctx->vars.charging_current_a = 16.0f; // EV desired
+        ctx->vars.charging_current_a = 16.0f;
         ctx->vars.three_phases = true;
-        ctx->vars.evse_ac_max_current_a = 8.0f; // EVSE ceiling below desired
+        ctx->vars.evse_ac_max_current_a = 8.0f;
         ctx->vars.pwm_duty_cycle = 5;
         const float initial_charge = ctx->vars.battery_charge_wh;
 
@@ -414,9 +406,9 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
         fx.cfg.tick_interval_ms = 1000;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::AcIso2);
-        ctx->vars.charging_current_a = 8.0f; // EV desired below the ceiling
+        ctx->vars.charging_current_a = 8.0f;
         ctx->vars.three_phases = true;
-        ctx->vars.evse_ac_max_current_a = 16.0f; // ceiling above desired
+        ctx->vars.evse_ac_max_current_a = 16.0f;
         ctx->vars.pwm_duty_cycle = 5;
         const float initial_charge = ctx->vars.battery_charge_wh;
 
@@ -518,9 +510,8 @@ TEST_CASE("SocIntegrator parity with EvManager simulate_soc", "[evctl][soc]") {
         fx.cfg.tick_interval_ms = 1000;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        // EvInfo passthrough delivers the full DC current this tick.
         ctx->vars.evse_dc_present_current_a = 125.0f;
-        ctx->vars.battery_charge_wh = ctx->vars.battery_capacity_wh - 10.0f; // 59990
+        ctx->vars.battery_charge_wh = ctx->vars.battery_capacity_wh - 10.0f;
 
         // delta = 50000 / 3600 ≈ 13.89 Wh -> would push past capacity.
         power_flowing(*ctx);
@@ -737,7 +728,6 @@ TEST_CASE("SocIntegrator on_battery_full policy", "[evctl][soc]") {
         fx.profile["behaviors"]["at_target"] = "stop";
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        // EvInfo passthrough delivers the full DC current this tick.
         ctx->vars.evse_dc_present_current_a = 125.0f;
         // Start just below capacity so the integrator crosses the threshold
         // this tick: delta = 50000 * 1/3600 = 13.89 Wh > 10 Wh headroom.
@@ -778,7 +768,6 @@ TEST_CASE("SocIntegrator on_battery_full policy", "[evctl][soc]") {
         fx.profile["battery"]["target_soc_pct"] = 80.0;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        // EvInfo passthrough delivers the full DC current this tick.
         ctx->vars.evse_dc_present_current_a = 125.0f;
         // 79% start: 47400 Wh of 60000. Cross to 80% (48000) requires +600.
         // Per-tick delta at 50000 W * 1s = 13.89 Wh; need many ticks. Skip
@@ -806,7 +795,6 @@ TEST_CASE("SocIntegrator on_battery_full policy", "[evctl][soc]") {
         fx.profile["battery"]["target_soc_pct"] = 80.0;
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        // EvInfo passthrough delivers the full DC current this tick.
         ctx->vars.evse_dc_present_current_a = 125.0f;
         ctx->vars.battery_charge_wh = 47990.0f;
         ctx->vars.soc_pct = 79.983f;
@@ -815,7 +803,7 @@ TEST_CASE("SocIntegrator on_battery_full policy", "[evctl][soc]") {
         power_flowing(*ctx);
         soc_step(*ctx);
 
-        const float threshold_wh = 0.80f * ctx->vars.battery_capacity_wh; // 48000
+        const float threshold_wh = 0.80f * ctx->vars.battery_capacity_wh;
         CHECK_THAT(ctx->vars.battery_charge_wh, WithinAbs(threshold_wh, kTol));
         CHECK(ctx->vars.battery_charge_wh <= threshold_wh + kTol);
         CHECK_THAT(ctx->vars.soc_pct, WithinAbs(80.0f, 1e-2f));
@@ -830,21 +818,17 @@ TEST_CASE("SocIntegrator on_battery_full policy", "[evctl][soc]") {
         fx.profile["behaviors"]["at_target"] = "stop";
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        // Already full, target_stop_queued latched.
         ctx->vars.battery_charge_wh = ctx->vars.battery_capacity_wh - 5000.0f;
-        ctx->vars.soc_pct = 91.667f; // forced below 100 for the test
+        ctx->vars.soc_pct = 91.667f;
         ctx->vars.target_stop_queued = true;
 
-        // Switch to discharge to drop SoC below threshold this tick.
         ctx->vars.evse_dc_present_current_a = -125.0f;
         power_flowing(*ctx);
         soc_step(*ctx);
 
-        // Edge cleared.
         CHECK_FALSE(ctx->vars.target_stop_queued);
         CHECK(fx.timer.enqueued_events.empty());
 
-        // Now charge again: cross threshold from below.
         ctx->vars.evse_dc_present_current_a = 125.0f;
         ctx->vars.battery_charge_wh = ctx->vars.battery_capacity_wh - 10.0f;
         ctx->vars.soc_pct = 99.983f;
@@ -869,9 +853,7 @@ TEST_CASE("SocIntegrator on_battery_full policy", "[evctl][soc]") {
         fx.profile["behaviors"]["at_target"] = "stop";
         auto ctx = fx.make_ctx();
         set_mode(*ctx, api::ChargeMode::DcIso2);
-        // EvInfo passthrough delivers the full DC current this tick.
         ctx->vars.evse_dc_present_current_a = 125.0f;
-        // Session 1: start just below capacity and cross the threshold.
         ctx->vars.battery_charge_wh = ctx->vars.battery_capacity_wh - 10.0f;
         ctx->vars.target_stop_queued = false;
 
@@ -881,15 +863,10 @@ TEST_CASE("SocIntegrator on_battery_full policy", "[evctl][soc]") {
         REQUIRE(event_kind_enqueued(fx.timer.enqueued_events, module::EventKind::StopSession));
         REQUIRE(ctx->vars.target_stop_queued);
 
-        // Session end: Unplugged::enter is the canonical reset path. After it
-        // runs, target_stop_queued must be cleared so the rising edge can fire again.
         Unplugged unplugged{*ctx};
         unplugged.enter();
         REQUIRE_FALSE(ctx->vars.target_stop_queued);
 
-        // Session 2: re-enter charging context, prime SoC just below capacity
-        // again, clear the recorded events, and tick. The rising edge must
-        // fire a second StopSession.
         set_mode(*ctx, api::ChargeMode::DcIso2);
         ctx->vars.battery_charge_wh = ctx->vars.battery_capacity_wh - 10.0f;
         ctx->vars.soc_pct = 99.983f;
@@ -978,6 +955,20 @@ TEST_CASE("Legacy DC advertises the vehicle current limit independently of its t
     ctx->apply_battery_current();
     CHECK(ctx->vars.applied_dc_current == 20);
     CHECK(ctx->vars.applied_charge_limit == 300);
+}
+
+TEST_CASE("Reported SoC selects the taper without integrating energy", "[evctl][taper][reported]") {
+    TestFixture fx;
+    fx.cfg.soc_source = "external";
+    auto ctx = fx.make_ctx();
+    ensure_session(*ctx).selected =
+        api::Selected{api::CarProtocol::ISO15118_2, api::CarService::DC, api::CarPayment::EIM};
+    ctx->report_external_battery(90, {});
+    power_flowing(*ctx);
+    soc_step(*ctx);
+    REQUIRE(ctx->vars.applied_dc_current);
+    CHECK_THAT(*ctx->vars.applied_dc_current, Catch::Matchers::WithinAbs(ctx->car().dc.target_current_a * 0.6, 0.001));
+    CHECK(ctx->vars.soc_pct == 90);
 }
 
 TEST_CASE("A resumed DC session receives its current limits again", "[evctl][taper-resume]") {

@@ -113,6 +113,8 @@ void FsmContext::report_external_battery(std::optional<float> soc, std::optional
     if (soc && std::isfinite(*soc)) {
         vars.soc_pct = m_reported_soc.emplace(std::clamp(*soc, 0.0F, 100.0F));
         iso_update_soc(vars.soc_pct);
+        if (vars.iso_session_active && !vars.ac_transfer() && offers_dc(car()))
+            apply_dc_current();
     }
     vars.battery_charge_wh = static_cast<double>(vars.battery_capacity_wh) * vars.soc_pct / 100;
 }
@@ -136,8 +138,6 @@ void FsmContext::unplug_car() {
     active_car.reset();
     publish_behaviors();
 }
-
-// ---- CP / power shortcuts ----------------------------------------------
 
 namespace {
 // EvCpState carries no F, so this is total over the five states the BSP side
@@ -192,8 +192,6 @@ void FsmContext::enable_bsp(bool on) {
         peer_actions.bsp.enable(on);
     }
 }
-
-// ---- AC params shortcut ------------------------------------------------
 
 float FsmContext::battery_current(float desired) const {
     const auto& battery = car().battery;
@@ -302,7 +300,7 @@ float FsmContext::limited_dc_current(float desired) const {
 }
 
 void FsmContext::set_desired_ac_params(float desired_a, bool three_phases_) {
-    vars.charging_current_a = desired_a; // EV desired (intent)
+    vars.charging_current_a = desired_a;
     bsp_apply_ac_params_clamped(three_phases_);
 }
 
@@ -384,8 +382,6 @@ void FsmContext::note_evse_ac_target_power(const ::types::iso15118::AcTargetPowe
     vars.evse_ac_max_current_a = static_cast<float>(current);
 }
 
-// ---- ISO 15118 shortcuts ----------------------------------------------
-
 bool FsmContext::iso_start_charging() {
     const auto& session = vars.session;
     const auto& profile = session && session->hlc_offer ? *session->hlc_offer : car();
@@ -451,8 +447,6 @@ void FsmContext::iso_update_soc(float pct) {
     peer_actions.iso.update_soc(pct);
 }
 
-// ---- SLAC shortcut -----------------------------------------------------
-
 void FsmContext::slac_reset() {
     if (peer_actions.slac.present) {
         peer_actions.slac.reset();
@@ -470,16 +464,11 @@ void FsmContext::reset_session_vars() {
     vars.session.reset();
     vars.last_fault.reset();
     vars.target_stop_queued = false;
-    // Clear any pending resume PWM-wait so an aborted resume cannot leak into
-    // the first V2GNegotiating of a fresh session (which must start immediately).
+    // Resume state belongs to the plug that initiated it.
     vars.resume_awaiting_pwm = false;
-    // Clear the SLAC torn-down latch so a teardown observed in a prior session
-    // cannot force a redundant re-match on the first resume of a fresh one.
+    // A SLAC teardown from this session must not force the next session to rematch.
     vars.slac_unmatched = false;
-    // Clear the teardown selector and the present-value overrides so a
-    // scenario that staged an abrupt teardown or a divergent measurement
-    // cannot decide how the next session ends or what it reports. Stopping
-    // has already consumed the selector by the time this runs.
+    // Stop and measurement overrides apply to one session.
     vars.abort_on_stop = false;
     vars.charger_stopped = false;
     vars.evse_ac_max_current_a.reset();
@@ -490,8 +479,6 @@ void FsmContext::reset_session_vars() {
     vars.present_active_power_override.reset();
     curve.reset();
 }
-
-// ---- Out-of-band error raise/clear -------------------------------------
 
 void FsmContext::raise_error(const RaiseErrorCmd& cmd) {
     if (!peer_actions.error.present) {
@@ -554,8 +541,6 @@ void FsmContext::reset_car() {
 void FsmContext::publish_behaviors() {
     publisher_(topics_.everest_to_extern("behaviors"), serialize(behaviors()));
 }
-
-// ---- External publish helpers ------------------------------------------
 
 bool FsmContext::selection_lock_failed() {
     if (inlet_lock.state() != InletLock::State::LockFailed)
@@ -771,8 +756,6 @@ void FsmContext::publish_internal_ev_info() {
     ev_info.battery_capacity = vars.battery_capacity_wh;
     peer_actions.publisher.ev_info(ev_info);
 }
-
-// ---- Free helpers -------------------------------------------------------
 
 StateBase::Result transition_to_fault(FsmContext& ctx, const InternalFault& fault) {
     ctx.vars.last_fault = API_types::ev_controller::FaultReport{fault.type, fault.message, std::nullopt};
