@@ -3728,6 +3728,8 @@ async def test_offline_transaction(
     logging.debug("disconnect the ws connection...")
     test_controller.disconnect_websocket()
 
+    await asyncio.sleep(2)
+
     # start charging session
     test_controller.plug_in()
 
