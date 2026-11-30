@@ -32,6 +32,9 @@ def pytest_configure(config):
     NetworkIsolationPlugin.register(config)
 
     everest_prefix = config.getoption('--everest-prefix')
+    installed_manifest = Path(everest_prefix).resolve() / 'libexec/everest/modules/EvController/manifest.yaml'
+    source_manifest = Path(__file__).resolve().parents[1] / 'modules/EV/EvController/manifest.yaml'
+    pytest.ev_controller_manifest = installed_manifest if installed_manifest.is_file() else source_manifest
     everest_config_path = Path(everest_prefix) / 'etc/everest'
     if not everest_config_path.exists():
         return
