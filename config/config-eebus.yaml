@@ -55,21 +55,36 @@ active_modules:
     module: Auth
   ev_manager:
     config_module:
-      auto_enable: true
-      auto_exec: false
-      auto_exec_commands: sleep 1;iec_wait_pwr_ready;sleep 1;draw_power_regulated 16,3;sleep 30;unplug
+      hlc_device: auto
+      car: >-
+        {"mode":"conformant",
+         "protocols":["ISO15118_2","IEC61851"],
+         "services":["AC"],
+         "payment":["Contract","EIM"],
+         "inlet":"Combo",
+         "battery":{"capacity_wh":60000,"initial_soc_pct":30,"target_soc_pct":100,"soc_curve":[{"soc_pct":80,"current_fraction":1},{"soc_pct":100,"current_fraction":0.2}]},
+         "ac":{"nominal_voltage":230,"voltage_min":207,"voltage_max":253,"max_current_a":16,"phases":3},
+         "dc":{"max_current_a":300,"max_power_w":150000,"voltage_min":150,"voltage_max":900,"target_current_a":5,"target_voltage_v":200},
+         "behaviors":{"slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback","on_pwm_off_during_iso":"hold_c","at_target":"stop","inlet_lock":"lock_on_plug"},
+         "session":{"departure_time_s":86400,"e_amount_wh":0}}
       connector_id: 1
     connections:
-      ev:
-        - implementation_id: ev
-          module_id: iso15118_car
+      inlet_lock:
+        - module_id: ev_manager_driver
+          implementation_id: inlet_lock
       ev_board_support:
-        - implementation_id: ev_board_support
-          module_id: connector_1_powerpath
+        - module_id: ev_manager_driver
+          implementation_id: board_support
       slac:
         - implementation_id: ev
           module_id: slac
-    module: EvManager
+    module: EvController
+  ev_manager_driver:
+    module: EvDriverSim
+    connections:
+      ev_board_support:
+        - module_id: connector_1_powerpath
+          implementation_id: ev_board_support
   energy_manager:
     config_module:
       switch_3ph1ph_while_charging_mode: Both
@@ -134,12 +149,6 @@ active_modules:
         - implementation_id: energy_grid
           module_id: eebus_energy_sink
     module: EnergyNode
-  iso15118_car:
-    config_module:
-      device: auto
-      supported_protocols: ISO15118_2
-    connections: {}
-    module: Ev15118
   iso15118_charger:
     config_module:
       device: auto
