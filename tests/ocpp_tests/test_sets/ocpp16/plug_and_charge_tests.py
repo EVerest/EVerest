@@ -707,18 +707,12 @@ class TestPlugAndCharge:
             "status": "NotFound"}
 
     @pytest.mark.asyncio
+    @pytest.mark.source_certs_dir(Path(__file__).parent.parent / "everest-aux/certs")
     async def test_pnc_install_certificate(
-        self, request, charge_point_v16: ChargePoint16
+        self, tmp_path, charge_point_v16: ChargePoint16
     ):
 
-        v2g_root_ca_path = (
-            Path(request.config.getoption("--everest-prefix"))
-            / "etc/everest/certs/ca/v2g/V2G_ROOT_CA.pem"
-        )
-        try:
-            os.remove(v2g_root_ca_path)
-        except Exception:
-            print(f"Could not remove dir: {v2g_root_ca_path}")
+        (tmp_path / "certs/ca/v2g/V2G_ROOT_CA.pem").unlink()
 
         with open(
             Path(os.path.dirname(__file__)).parent
@@ -755,6 +749,7 @@ class TestPlugAndCharge:
             "status": "Rejected"}
 
     @pytest.mark.asyncio
+    @pytest.mark.source_certs_dir(Path(__file__).parent.parent / "everest-aux/certs")
     async def test_pnc_sign_certificate_and_trigger_message(
         self, test_utility, charge_point_v16: ChargePoint16
     ):
