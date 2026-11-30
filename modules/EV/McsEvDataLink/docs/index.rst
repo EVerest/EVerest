@@ -18,8 +18,8 @@ For MCS, single-pair ethernet (SPE, 10BASE-T1S) replaces HomePlug Green PHY powe
 line communication. **There is no SLAC** - no CM_SET_KEY, no sounding, no
 CM_SLAC_MATCH, no logical network to join. What ISO 15118-10 keeps are the
 **D-LINK service primitives** of ISO 15118-3, which is what the EVerest
-``ev_slac`` interface carries, so this module provides ``ev_slac`` and
-``EvManager`` needs no modification.
+``ev_slac`` interface carries, so an MCS installation can wire
+EvController's ``slac`` requirement to this module.
 
 The interface name is a misnomer here and the states read differently:
 
@@ -35,8 +35,8 @@ Unlike the EVSE side, these three are also the module's *only* states: there is
 no paused state and no restart-guard state, because ``ev_slac`` has no pause or
 error command to enter them from.
 
-Behaviour
-=========
+Behavior
+========
 
 Establishing the link
 ---------------------
@@ -51,11 +51,11 @@ This module sees two of those inputs:
 * the **carrier** of the configured device, and
 * ``trigger_matching``, which is the EV stack saying "I want the data link now".
 
-``trigger_matching`` is therefore the basic-signalling half of V2G10-030. On MCS
-the EV stack is what verifies the three t1 preconditions (link established, EVSE
-closed S S3, CE state B/B_AUX) - the CE reading is not visible to this module -
-so it calls ``trigger_matching`` when its own conditions are met, and this module
-supplies the link half.
+``trigger_matching`` supplies the basic-signaling input. McsEvDataLink has no
+CE or switch feedback. With an MCS inlet and a positive matching timeout,
+EvController waits for its inlet lock to permit power, commands C for four
+seconds, commands B, then calls ``trigger_matching``. McsEvDataLink checks
+the carrier.
 
 * ``trigger_matching`` while the carrier is already up matches immediately. This
   is the common case, not an edge case: SPE is point to point and V2G10-028 has
@@ -84,9 +84,10 @@ EVSE".
 
 So there is no retry counter, no restart-guard timer and no
 ``request_error_routine`` anywhere in this module. After a failure it sits in
-``UNMATCHED`` until the EV stack calls ``trigger_matching`` again, which is how
-the EVSE's restart indication reaches it. Anything else would be the EV
-second-guessing the side that owns the restart.
+``UNMATCHED`` until the EV stack calls ``trigger_matching`` again.
+EvController retries a ``MATCHING`` to ``UNMATCHED`` transition while its
+matching deadline runs. If the pilot permits matching, it resets and triggers
+immediately. Otherwise it defers the retry until the pilot permits it.
 
 Losing the link
 ---------------
@@ -165,18 +166,18 @@ EV liveness
 -----------
 
 With ``neighbor_liveness`` enabled the module also watches the NUD state of the
-device's neighbour entries, exactly as the EVSE side does and for the same
+device's neighbor entries, exactly as the EVSE side does and for the same
 reason: 10BASE-T1S gives no peer signal at the PHY level (autonegotiation is
 mandated off, V2G10-026/-027), so a carrier saying "my PHY is operational" can
 outlive the peer. Here the peer is the **SECC**.
 
-The judgement is ``everest::lib::io::netlink::peer_liveness``, shared with
-McsDataLink: an empty neighbour table is no opinion rather than a loss, a single
+The judgment is ``everest::lib::io::netlink::peer_liveness``, shared with
+McsDataLink: an empty neighbor table is no opinion rather than a loss, a single
 ``NUD_FAILED`` only counts while nothing else on the device is alive, and even
 then only after ``liveness_grace_ms``.
 
 ``ev_mac_address`` (``publish_connector_mac``) is published once per link when a
-neighbour becomes ``NUD_REACHABLE``. Since the peer is the SECC, this is the
+neighbor becomes ``NUD_REACHABLE``. Since the peer is the SECC, this is the
 charging connector's MAC address, which is exactly what the interface documents
 the variable to carry - the mirror of McsDataLink publishing the EV's.
 
@@ -204,7 +205,7 @@ D-LINK_ERROR (V2G10-039)
 
    Two things are missing for that, and adding the command would only fix the
    first. The module never sees the request; and even if it did, the reaction
-   V2G10-039 asks for is "change to state B", which is a basic-signalling
+   V2G10-039 asks for is "change to state B", which is a basic-signaling
    actuator - the EV's S V3 line - that lives in the BSP and the firmware, not
    here. This module has no way to drive CE state at all. All it could ever do on
    a D-LINK_ERROR is tear down its own published state, which is exactly what
@@ -214,28 +215,16 @@ D-LINK_ERROR (V2G10-039)
    If the EV stack needs the module's state torn down at that point, ``reset`` is
    the signal to use.
 
-Withdrawing the basic-signalling condition
+Withdrawing the basic-signaling condition
    There is no ``leave_bcd`` counterpart. The module learns that the EV is no
    longer requesting the link only from ``reset`` (or from the carrier
-   disappearing). ``EvManager`` does call ``reset`` before every matching attempt,
-   so this is harmless in practice, but a consumer that never calls ``reset``
-   would leave the module believing the request still stands. Consumers should
-   call ``reset`` on unplug.
+   disappearing). EvController calls ``reset`` on entry to ``Unplugged``.
 
 ``trigger_matching``'s return value
-   The interface documents it as "False if the transition was unexpected and
-   cannot be handled by the SLAC state machine". Answering that faithfully would
-   mean running the state machine on the caller's thread - which the CCS
-   ``EvSlac`` does, and which this module avoids on purpose, since keeping the
-   machine single-threaded is what makes it testable and race-free - or blocking
-   the framework thread on a round trip through the event loop, which risks
-   deadlocking against the fault path that takes the same monitor. So the boolean
-   here means **"the command was accepted for processing"**: false only when it
-   provably will not be (shutdown in progress, or a command backlog deep enough
-   to prove the loop is not running). A trigger the machine then ignores because
-   it was already matching still returns true. This is strictly more informative
-   than ``EvSlac``, which returns an unconditional true, and the caller's real
-   feedback is the ``state`` variable it already subscribes to.
+   A true result means the command was accepted for processing. The link FSM
+   can ignore it, for example if already matching. If the controller cannot
+   accept the command, the call returns false. Observe ``state`` for the result.
+   EvSlac also queues the trigger and reports the resulting state asynchronously.
 
 Deltas from McsDataLink
 =======================
@@ -247,12 +236,13 @@ much of the interface exists.
 ============================  ==========================================  ==========================================
 Aspect                        McsDataLink (EVSE, ``slac``)                McsEvDataLink (EV, ``ev_slac``)
 ============================  ==========================================  ==========================================
-Basic-signalling input        ``enter_bcd`` / ``leave_bcd``               ``trigger_matching`` only; withdrawal
+Basic-signaling input         ``enter_bcd`` / ``leave_bcd``               ``trigger_matching`` only; withdrawal
                                                                           implied by ``reset``
 Link established              after state B is applied                    after plug-in, **before** state B
                               (V2G10-023)                                 (V2G10-028, V2G10-030)
-Retry on failure              ``C_conn_retry`` budget, plus the           **none** - waits for the EVSE's restart
-                              CC.5.2.3.2 restart request                  indication (V2G10-039)
+Retry on failure              ``C_conn_retry`` budget, plus the           waits for a new ``trigger_matching``
+                              CC.5.2.3.2 restart request                  from the controller, which can retry
+                                                                          while the pilot remains permissive
 Restart request upward        ``request_error_routine``                   no such variable, and nothing to request
 Setup deadline                ``TT_EV_link_detect`` (4 s) plus            one deadline: ``TT_EV_link_detect`` /
                               ``TT_sync_repetition``                      ``T_conn_resume`` (V2G10-035); no
@@ -277,7 +267,7 @@ Configuration
                                             TT_EV_link_detect / T_conn_resume, both
                                             capped at 4000 by Table 8.
 ``neighbor_liveness``            true       Also supervise the link through the kernel
-                                            neighbour table (NUD).
+                                            neighbor table (NUD).
 ``liveness_grace_ms``            1000       Debounce for the above. 0 acts at once.
 ``publish_connector_mac``        true       Publish ``ev_mac_address`` (the SECC's).
 ===============================  =========  ==========================================
@@ -316,13 +306,12 @@ Implementation notes
   and waits for it to return before the module is destroyed.
 * Interface commands arrive on framework threads and only ever append to a
   monitor-guarded FIFO and notify an ``event_fd``. The state machine, the liveness
-  judgement and the timers are touched by exactly one thread. The FIFO preserves
-  command order, which matters here: ``EvManager`` calls ``reset`` and then
-  ``trigger_matching``, and swapping them would leave the module unmatched with
-  nothing pending.
+  judgment and the timers are touched by exactly one thread. The FIFO preserves
+  command order when EvController calls ``reset`` then ``trigger_matching`` to
+  retry a failed match.
 
 If not run as root, this module needs no capabilities: subscribing to rtnetlink
-link and neighbour notifications and dumping them is unprivileged.
+link and neighbor notifications and dumping them is unprivileged.
 
 Debugging notes
 ===============
@@ -332,7 +321,7 @@ Debugging notes
 * Carrier-down can be reported up to about a second late, because the kernel's
   linkwatch work is rate-limited to roughly one run per second. The seconds-scale
   ISO 15118-10 timers tolerate this.
-* ``ip neigh show dev <device>`` shows the NUD states the liveness judgement reads.
+* ``ip neigh show dev <device>`` shows the NUD states the liveness judgment reads.
 * The module logs every state change, every D-LINK primitive and every timer
   verdict at info or warning level.
 

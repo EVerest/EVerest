@@ -28,7 +28,30 @@ Configuration
 External MQTT
 -------------
 
-The module listens to the following MQTT topics:
+The SIL dashboards send car commands to EvController and plug or unplug
+commands to EvDriverSim. **Car Plugin** sends ``reset_car``, then
+``patch_car`` with the selected profile. It waits for each command's
+``Accepted`` acknowledgment before continuing. A rejection or a 10-second
+timeout cancels the plug. **Default car** sends an empty patch and uses
+the installation profile. **Car Stop** stops the session. **Car unplug**
+requests cable removal.
+
+The AC dashboard serves ``config-sil.yaml``. The two-car dashboards for
+``config-sil-two-evse.yaml`` and ``config-sil-energy-management.yaml``
+have independent pickers. Connector 2 has no SLAC connection in these
+configurations. Its picker offers the installation default and the two basic AC presets.
+
+For DC, choose a car the configured charger supports. Examples include
+``config-sil-dc.yaml`` for ISO 15118-2, ``config-sil-dc-d20.yaml`` for
+ISO 15118-20, ``config-sil-dc-bpt-d20.yaml`` for bidirectional DC, and
+``config-sil-mcs.yaml`` for MCS. The AC dashboard sends pilot fault buttons
+to EvDriverSim. Its separate error switches use the legacy ``carsim/error``
+topic.
+
+See :ref:`everest_modules_handwritten_EvController` and
+:ref:`everest_modules_handwritten_EvDriverSim` for the API contracts.
+
+EvManager itself still listens to the following legacy MQTT topics:
 
 ``everest_external/nodered/{connector_id}/carsim/cmd/enable``
     | Used to enable or disable the car simulator.
