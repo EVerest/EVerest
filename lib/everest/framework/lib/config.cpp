@@ -1234,6 +1234,45 @@ std::optional<std::string> validate_config_parameter_value(const json& manifest,
     return std::nullopt;
 }
 
+AvailableManifests load_available_manifests(const fs::path& modules_dir, const fs::path& schemas_dir) {
+    AvailableManifests available;
+
+    std::error_code ec;
+    if (not fs::is_directory(modules_dir, ec)) {
+        EVLOG_warning << fmt::format("Modules directory {} does not exist", modules_dir.string());
+        return available;
+    }
+
+    auto schema_validation = load_schemas(schemas_dir);
+
+    for (const auto& module_dir : fs::directory_iterator(modules_dir)) {
+        const fs::path manifest_path = module_dir.path() / "manifest.yaml";
+        if (not fs::exists(manifest_path)) {
+            continue;
+        }
+        const std::string module_name = module_dir.path().filename().string();
+
+        try {
+            json manifest = load_yaml(manifest_path);
+            const auto patch = schema_validation.validators.manifest.validate(manifest);
+            if (not patch.is_null()) {
+                manifest = manifest.patch(patch);
+            }
+            validate_config_schema(manifest.value("config", json::object()));
+            const json provides = manifest.value("provides", json::object());
+            for (const auto& impl : provides.items()) {
+                validate_config_schema(impl.value().value("config", json::object()));
+            }
+            available.manifests[module_name] = std::move(manifest);
+        } catch (const std::exception& e) {
+            EVLOG_warning << fmt::format("Skipping module {}: its manifest is not valid: {}", module_name, e.what());
+            available.skipped[module_name] = e.what();
+        }
+    }
+
+    return available;
+}
+
 void ManagerConfig::init_schemas() {
     m_manifests = json({});
     m_interfaces = json({});

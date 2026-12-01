@@ -36,6 +36,41 @@ template <class SrcT> auto vecToExternal(std::vector<SrcT> const& src) {
     return srcToTarVec(src, [](SrcT const& val) { return to_external_api(val); });
 }
 
+namespace API_types_ext = ::everest::lib::API::V1_0::types::configuration;
+
+std::vector<API_types_ext::ConfigParameterDefinition> config_map_to_external(nlohmann::json const& config_map) {
+    std::vector<API_types_ext::ConfigParameterDefinition> result;
+    for (auto const& [name, entry] : config_map.items()) {
+        API_types_ext::ConfigParameterDefinition definition;
+        definition.name = name;
+        definition.datatype = to_external_api(::everest::config::string_to_datatype(entry.at("type")));
+        definition.mutability =
+            to_external_api(::everest::config::string_to_mutability(entry.value("mutability", "ReadOnly")));
+        definition.description = entry.value("description", "");
+        definition.schema = entry.dump();
+        if (entry.contains("default")) {
+            auto const& default_value = entry.at("default");
+            definition.default_value =
+                default_value.is_string() ? default_value.get<std::string>() : default_value.dump();
+        }
+        result.push_back(std::move(definition));
+    }
+    return result;
+}
+
+::Mapping mapping_to_internal(API_types_ext::Mapping const& val) {
+    ::Mapping result{val.evse};
+    result.connector = val.connector;
+    return result;
+}
+
+std::vector<::Everest::config::ParameterValue>
+parameters_to_internal(std::vector<API_types_ext::ParameterValue> const& parameters) {
+    return srcToTarVec(parameters, [](API_types_ext::ParameterValue const& parameter) {
+        return ::Everest::config::ParameterValue{parameter.name, parameter.value};
+    });
+}
+
 } // namespace
 
 MarkActiveSlotResultEnum_External to_external_api(MarkActiveSlotResultEnum_Internal const& val) {
@@ -394,6 +429,99 @@ to_external_api(ConfigurationParameterGetValueResult_Internal const& val) {
         result.status =
             ::everest::lib::API::V1_0::types::configuration::ConfigurationParameterGetResultEnum::DoesNotExist;
         result.parameter = std::nullopt;
+    }
+    return result;
+}
+
+ModuleManifest_External to_external_api(std::string const& module_name, nlohmann::json const& manifest) {
+    const auto empty = nlohmann::json::object();
+
+    ModuleManifest_External result;
+    result.module_name = module_name;
+    result.description = manifest.value("description", "");
+
+    auto const metadata = manifest.value("metadata", empty);
+    result.metadata.license = metadata.value("license", "");
+    result.metadata.authors = metadata.value("authors", std::vector<std::string>{});
+    if (metadata.contains("base_license")) {
+        result.metadata.base_license = metadata.at("base_license").get<std::string>();
+    }
+
+    auto const provides = manifest.value("provides", empty);
+    for (auto const& [implementation_id, implementation] : provides.items()) {
+        API_types_ext::Implementation implementation_ext;
+        implementation_ext.implementation_id = implementation_id;
+        implementation_ext.interface = implementation.at("interface").get<std::string>();
+        implementation_ext.description = implementation.value("description", "");
+        implementation_ext.config = config_map_to_external(implementation.value("config", empty));
+        result.provides.push_back(std::move(implementation_ext));
+    }
+
+    auto const requirements = manifest.value("requires", empty);
+    for (auto const& [requirement_id, requirement] : requirements.items()) {
+        API_types_ext::Requirement requirement_ext;
+        requirement_ext.requirement_id = requirement_id;
+        requirement_ext.interface = requirement.at("interface").get<std::string>();
+        requirement_ext.min_connections = requirement.value("min_connections", 1);
+        requirement_ext.max_connections = requirement.value("max_connections", 1);
+        result.requirements.push_back(std::move(requirement_ext));
+    }
+
+    result.config = config_map_to_external(manifest.value("config", empty));
+    result.enable_external_mqtt = manifest.value("enable_external_mqtt", false);
+    result.enable_telemetry = manifest.value("enable_telemetry", false);
+    result.enable_global_errors = manifest.value("enable_global_errors", false);
+    if (manifest.contains("capabilities")) {
+        result.capabilities = manifest.at("capabilities").get<std::vector<std::string>>();
+    }
+    return result;
+}
+
+ModuleDefinition_Internal to_internal_api(ModuleDefinition_External const& val) {
+    ModuleDefinition_Internal result;
+    result.module_id = val.module_id;
+    result.module_name = val.module_name;
+    result.standalone = val.standalone.value_or(false);
+
+    for (auto const& connection : val.connections.value_or(std::vector<API_types_ext::ModuleConnectionDefinition>{})) {
+        ::Everest::config::ConnectionDefinition connection_int;
+        connection_int.requirement_id = connection.requirement_id;
+        for (auto const& target : connection.fulfillments) {
+            connection_int.fulfillments.push_back({target.module_id, target.implementation_id});
+        }
+        result.connections.push_back(std::move(connection_int));
+    }
+
+    if (val.mapping.has_value()) {
+        if (val.mapping->module.has_value()) {
+            result.mapping.module = mapping_to_internal(val.mapping->module.value());
+        }
+        for (auto const& implementation : val.mapping->implementations) {
+            result.mapping.implementations[implementation.implementation_id] =
+                mapping_to_internal(implementation.mapping);
+        }
+    }
+
+    if (val.module_parameters.has_value()) {
+        result.module_parameters = parameters_to_internal(val.module_parameters.value());
+    }
+    for (auto const& implementation :
+         val.implementation_parameters.value_or(std::vector<API_types_ext::ImplementationParameterValues>{})) {
+        result.implementation_parameters.push_back(
+            {implementation.implementation_id, parameters_to_internal(implementation.parameters)});
+    }
+
+    if (val.config_access.has_value() and val.config_access->config.has_value()) {
+        auto const& access = val.config_access->config.value();
+        ::everest::config::ConfigAccess access_int;
+        access_int.allow_global_read = access.allow_global_read;
+        access_int.allow_global_write = access.allow_global_write;
+        access_int.allow_set_read_only = access.allow_set_read_only;
+        for (auto const& module_access : access.module_config_access) {
+            access_int.modules[module_access.module_id] = {module_access.allow_read, module_access.allow_write,
+                                                           module_access.allow_set_read_only};
+        }
+        result.access.config = std::move(access_int);
     }
     return result;
 }

@@ -105,6 +105,10 @@ convenient for ``jq``. The commands are the same in both modes:
       - ``set_description``
     * - ``load FILE [-d DESCRIPTION] [--slot SLOT]``
       - ``load_from_yaml`` (a full config file is reduced to its ``active_modules``)
+    * - ``loadm FILE [-d DESCRIPTION] [--slot SLOT]``
+      - ``load_from_modules`` (a config file is converted to module definitions, a file with a ``modules`` list is sent as it is)
+    * - ``modules [MODULE...] [--names]``
+      - ``get_modules`` for the given modules, or for all installed modules
     * - ``config SLOT [--db]``
       - ``get_configuration``
     * - ``getp SLOT MODULE PARAMETER [--impl IMPL] [--db]``

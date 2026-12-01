@@ -116,6 +116,46 @@ everest::config::ModuleConfig make_populated_module_config() {
     return config;
 }
 
+/// \brief Manifests as the config service hands them out: keyed by module name, with schema defaults applied.
+json make_module_manifests() {
+    return json::parse(R"({
+        "Consumer": {
+            "description": "A consumer",
+            "metadata": {"license": "Apache-2.0", "authors": ["An Author"], "base_license": "MIT"},
+            "config": {
+                "limit": {"type": "integer", "description": "A limit", "mutability": "ReadWrite", "minimum": 1},
+                "mode": {"type": "string", "description": "A mode", "mutability": "ReadOnly",
+                         "enum": ["fast", "slow"], "default": "fast"}
+            },
+            "provides": {
+                "main": {
+                    "interface": "example",
+                    "description": "The main implementation",
+                    "config": {
+                        "enabled": {"type": "boolean", "description": "Enabled", "mutability": "ReadOnly",
+                                    "default": true}
+                    }
+                }
+            },
+            "requires": {"store": {"interface": "kvs", "min_connections": 0, "max_connections": 2}},
+            "enable_external_mqtt": true,
+            "enable_telemetry": false,
+            "enable_global_errors": false,
+            "capabilities": ["CAP_NET_RAW"]
+        },
+        "Provider": {
+            "description": "A provider",
+            "metadata": {"license": "Apache-2.0", "authors": ["An Author"]},
+            "config": {},
+            "provides": {"main": {"interface": "kvs", "description": "A store", "config": {}}},
+            "requires": {},
+            "enable_external_mqtt": false,
+            "enable_telemetry": false,
+            "enable_global_errors": false
+        }
+    })");
+}
+
 } // namespace
 
 // One section per command. Each drives the handler the API registered for that command, so a missing
@@ -423,6 +463,219 @@ TEST_CASE("ConfigurationAPI happy-path reply shapes", "[configuration_api]") {
         CHECK(module_access.at("allow_write") == false);
         CHECK(module_access.at("allow_set_read_only") == true);
     }
+
+    SECTION("get_modules -> the manifest of every installed module") {
+        svc.module_manifests = make_module_manifests();
+
+        ConfigurationAPI api(mock, svc, /*readonly=*/false);
+        mock.clear_published();
+
+        // The payload is optional: without one, all modules are returned
+        json envelope;
+        envelope["headers"]["replyTo"] = REPLY_TO;
+        invoke_command(mock, "get_modules", json(envelope.dump()));
+
+        REQUIRE(svc.get_module_manifests_calls == 1);
+        CHECK(mock.published().back().first == REPLY_TO);
+        const auto reply = last_reply(mock);
+        REQUIRE(reply.at("modules").size() == 2);
+
+        const auto& consumer = reply.at("modules").at(0);
+        CHECK(consumer.at("module_name") == "Consumer");
+        CHECK(consumer.at("description") == "A consumer");
+        CHECK(consumer.at("metadata").at("license") == "Apache-2.0");
+        CHECK(consumer.at("metadata").at("authors") == json::array({"An Author"}));
+        CHECK(consumer.at("metadata").at("base_license") == "MIT");
+        CHECK(consumer.at("enable_external_mqtt") == true);
+        CHECK(consumer.at("enable_telemetry") == false);
+        CHECK(consumer.at("enable_global_errors") == false);
+        CHECK(consumer.at("capabilities") == json::array({"CAP_NET_RAW"}));
+
+        REQUIRE(consumer.at("requirements").size() == 1);
+        const auto& requirement = consumer.at("requirements").at(0);
+        CHECK(requirement.at("requirement_id") == "store");
+        CHECK(requirement.at("interface") == "kvs");
+        CHECK(requirement.at("min_connections") == 0);
+        CHECK(requirement.at("max_connections") == 2);
+
+        REQUIRE(consumer.at("provides").size() == 1);
+        const auto& implementation = consumer.at("provides").at(0);
+        CHECK(implementation.at("implementation_id") == "main");
+        CHECK(implementation.at("interface") == "example");
+        CHECK(implementation.at("description") == "The main implementation");
+        REQUIRE(implementation.at("config").size() == 1);
+        CHECK(implementation.at("config").at(0).at("name") == "enabled");
+        CHECK(implementation.at("config").at(0).at("datatype") == "Boolean");
+        CHECK(implementation.at("config").at(0).at("default_value") == "true");
+
+        REQUIRE(consumer.at("config").size() == 2);
+        const auto& limit = consumer.at("config").at(0);
+        CHECK(limit.at("name") == "limit");
+        CHECK(limit.at("datatype") == "Integer");
+        CHECK(limit.at("mutability") == "ReadWrite");
+        CHECK(limit.at("description") == "A limit");
+        CHECK_FALSE(limit.contains("default_value"));
+        // The schema is the manifest entry as it is, so that no constraint is lost
+        CHECK(limit.at("schema") == svc.module_manifests.at("Consumer").at("config").at("limit"));
+        const auto& mode = consumer.at("config").at(1);
+        CHECK(mode.at("datatype") == "String");
+        CHECK(mode.at("mutability") == "ReadOnly");
+        CHECK(mode.at("default_value") == "fast");
+        CHECK(mode.at("schema").at("enum") == json::array({"fast", "slow"}));
+
+        const auto& provider = reply.at("modules").at(1);
+        CHECK(provider.at("module_name") == "Provider");
+        CHECK(provider.at("requirements").empty());
+        CHECK(provider.at("config").empty());
+        CHECK_FALSE(provider.contains("capabilities"));
+        CHECK_FALSE(provider.at("metadata").contains("base_license"));
+    }
+
+    SECTION("get_modules with module_names -> only the installed modules among them") {
+        svc.module_manifests = make_module_manifests();
+
+        ConfigurationAPI api(mock, svc, /*readonly=*/false);
+        mock.clear_published();
+
+        invoke_command(mock, "get_modules",
+                       make_request(json{{"module_names", json::array({"Provider", "NotInstalled"})}}));
+
+        const auto reply = last_reply(mock);
+        REQUIRE(reply.at("modules").size() == 1);
+        CHECK(reply.at("modules").at(0).at("module_name") == "Provider");
+    }
+
+    SECTION("load_from_modules -> success and the new slot, the module definitions are forwarded") {
+        FakeConfigService::LoadFromYamlResult result;
+        result.success = true;
+        result.slot_id = 4;
+        svc.load_from_modules_result = result;
+
+        ConfigurationAPI api(mock, svc, /*readonly=*/false);
+        mock.clear_published();
+
+        const json consumer = {
+            {"module_id", "consumer"},
+            {"module_name", "Consumer"},
+            {"standalone", true},
+            {"connections",
+             json::array({{{"requirement_id", "store"},
+                           {"fulfillments", json::array({{{"module_id", "first"}, {"implementation_id", "main"}},
+                                                         {{"module_id", "second"}, {"implementation_id", "kvs"}}})}}})},
+            {"mapping",
+             {{"module", {{"evse", 1}}},
+              {"implementations",
+               json::array({{{"implementation_id", "main"}, {"mapping", {{"evse", 1}, {"connector", 2}}}}})}}},
+            {"module_parameters", json::array({{{"name", "limit"}, {"value", "5"}}})},
+            {"implementation_parameters",
+             json::array({{{"implementation_id", "main"},
+                           {"parameters", json::array({{{"name", "enabled"}, {"value", "false"}}})}}})},
+            {"config_access",
+             {{"config",
+               {{"allow_global_read", true},
+                {"allow_global_write", false},
+                {"allow_set_read_only", false},
+                {"module_config_access", json::array({{{"module_id", "first"},
+                                                       {"allow_read", true},
+                                                       {"allow_write", true},
+                                                       {"allow_set_read_only", false}}})}}}}},
+        };
+        const json minimal = {{"module_id", "first"}, {"module_name", "Provider"}};
+        invoke_command(mock, "load_from_modules",
+                       make_request(json{{"description", "Composed"}, {"modules", json::array({minimal, consumer})}}));
+
+        REQUIRE(svc.load_from_modules_calls == 1);
+        CHECK(mock.published().back().first == REPLY_TO);
+        const auto reply = last_reply(mock);
+        CHECK(reply.at("success") == true);
+        CHECK(reply.at("error_message") == "");
+        CHECK(reply.at("slot_id") == 4);
+
+        CHECK(svc.last_load_from_modules_description == "Composed");
+        CHECK_FALSE(svc.last_load_from_modules_slot_id.has_value());
+        REQUIRE(svc.last_loaded_modules.size() == 2);
+
+        const auto& first = svc.last_loaded_modules.at(0);
+        CHECK(first.module_id == "first");
+        CHECK(first.module_name == "Provider");
+        CHECK_FALSE(first.standalone);
+        CHECK(first.connections.empty());
+        CHECK(first.module_parameters.empty());
+        CHECK(first.implementation_parameters.empty());
+        CHECK_FALSE(first.mapping.module.has_value());
+        CHECK_FALSE(first.access.config.has_value());
+
+        const auto& forwarded = svc.last_loaded_modules.at(1);
+        CHECK(forwarded.standalone);
+        REQUIRE(forwarded.connections.size() == 1);
+        CHECK(forwarded.connections.at(0).requirement_id == "store");
+        REQUIRE(forwarded.connections.at(0).fulfillments.size() == 2);
+        CHECK(forwarded.connections.at(0).fulfillments.at(0).module_id == "first");
+        CHECK(forwarded.connections.at(0).fulfillments.at(1).module_id == "second");
+        CHECK(forwarded.connections.at(0).fulfillments.at(1).implementation_id == "kvs");
+        REQUIRE(forwarded.mapping.module.has_value());
+        CHECK(forwarded.mapping.module->evse == 1);
+        CHECK_FALSE(forwarded.mapping.module->connector.has_value());
+        REQUIRE(forwarded.mapping.implementations.at("main").has_value());
+        CHECK(forwarded.mapping.implementations.at("main")->connector == 2);
+        REQUIRE(forwarded.module_parameters.size() == 1);
+        CHECK(forwarded.module_parameters.at(0).name == "limit");
+        CHECK(forwarded.module_parameters.at(0).value == "5");
+        REQUIRE(forwarded.implementation_parameters.size() == 1);
+        CHECK(forwarded.implementation_parameters.at(0).implementation_id == "main");
+        CHECK(forwarded.implementation_parameters.at(0).parameters.at(0).value == "false");
+        REQUIRE(forwarded.access.config.has_value());
+        CHECK(forwarded.access.config->allow_global_read);
+        CHECK(forwarded.access.config->modules.at("first").allow_write);
+    }
+
+    SECTION("load_from_modules with a slot_id -> the slot id is forwarded") {
+        FakeConfigService::LoadFromYamlResult result;
+        result.success = true;
+        result.slot_id = 2;
+        svc.load_from_modules_result = result;
+
+        ConfigurationAPI api(mock, svc, /*readonly=*/false);
+        mock.clear_published();
+
+        const json module = {{"module_id", "first"}, {"module_name", "Provider"}};
+        invoke_command(mock, "load_from_modules",
+                       make_request(json{{"slot_id", 2}, {"modules", json::array({module})}}));
+
+        REQUIRE(svc.load_from_modules_calls == 1);
+        CHECK(svc.last_load_from_modules_slot_id == 2);
+        CHECK(last_reply(mock).at("slot_id") == 2);
+    }
+
+    SECTION("load_from_modules failure -> success=false carries the service's error message") {
+        FakeConfigService::LoadFromYamlResult result;
+        result.success = false;
+        result.error_message = "Validation failed: Unknown module";
+        svc.load_from_modules_result = result;
+
+        ConfigurationAPI api(mock, svc, /*readonly=*/false);
+        mock.clear_published();
+
+        invoke_command(mock, "load_from_modules", make_request(json{{"modules", json::array()}}));
+
+        const auto reply = last_reply(mock);
+        CHECK(reply.at("success") == false);
+        CHECK(reply.at("error_message") == "Validation failed: Unknown module");
+        CHECK_FALSE(reply.contains("slot_id"));
+    }
+
+    SECTION("load_from_modules with a module that lacks its name -> request failure, service untouched") {
+        ConfigurationAPI api(mock, svc, /*readonly=*/false);
+        mock.clear_published();
+
+        invoke_command(mock, "load_from_modules",
+                       make_request(json{{"modules", json::array({{{"module_id", "first"}}})}}));
+
+        CHECK(svc.load_from_modules_calls == 0);
+        const auto reply = last_reply(mock);
+        CHECK(reply.at("success") == false);
+        CHECK(reply.at("error_message") == "Request failed");
+    }
 }
 
 TEST_CASE("ConfigurationAPI read-only mode denies every mutating command", "[configuration_api]") {
@@ -463,6 +716,20 @@ TEST_CASE("ConfigurationAPI read-only mode denies every mutating command", "[con
         const auto reply = last_reply(mock);
         CHECK(reply.at("success") == false);
         CHECK(reply.at("error_message") == "Not Allowed");
+    }
+
+    SECTION("load_from_modules -> success=false with 'Not Allowed', service untouched") {
+        invoke_command(mock, "load_from_modules", make_request(json{{"modules", json::array()}}));
+        CHECK(svc.load_from_modules_calls == 0);
+        const auto reply = last_reply(mock);
+        CHECK(reply.at("success") == false);
+        CHECK(reply.at("error_message") == "Not Allowed");
+    }
+
+    SECTION("get_modules is not a mutating command and is answered") {
+        svc.module_manifests = make_module_manifests();
+        invoke_command(mock, "get_modules", make_request(json::object()));
+        CHECK(last_reply(mock).at("modules").size() == 2);
     }
 
     SECTION("set_config_parameters -> one Rejected per requested update, service untouched") {

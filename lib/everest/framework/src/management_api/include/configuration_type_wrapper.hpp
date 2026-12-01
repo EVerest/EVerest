@@ -11,8 +11,8 @@
 /// configuration API types.
 ///
 /// The conversion is asymmetric on purpose: the manager only ever answers requests, so it converts
-/// internal -> external for every reply and notice, but external -> internal only for the two request
-/// payloads it has to read back (a parameter identifier and a parameter update). The remaining
+/// internal -> external for every reply and notice, but external -> internal only for the request
+/// payloads it has to read back (a parameter identifier, a parameter update and a module definition). The remaining
 /// external -> internal direction was unused and has been removed; a future C++ client library that
 /// needs it should reintroduce it together with its call sites.
 namespace Everest::api::types::configuration {
@@ -177,5 +177,15 @@ using ConfigurationParameterGetValueResult_External =
     ::everest::lib::API::V1_0::types::configuration::ConfigurationParameterGetValueResult;
 
 ConfigurationParameterGetValueResult_External to_external_api(ConfigurationParameterGetValueResult_Internal const& val);
+
+using ModuleManifest_External = ::everest::lib::API::V1_0::types::configuration::ModuleManifest;
+
+/// \brief Converts a module manifest, as loaded from its manifest.yaml with the schema defaults applied.
+ModuleManifest_External to_external_api(std::string const& module_name, nlohmann::json const& manifest);
+
+using ModuleDefinition_Internal = ::Everest::config::ModuleDefinition;
+using ModuleDefinition_External = ::everest::lib::API::V1_0::types::configuration::ModuleDefinition;
+
+ModuleDefinition_Internal to_internal_api(ModuleDefinition_External const& val);
 
 } // namespace Everest::api::types::configuration

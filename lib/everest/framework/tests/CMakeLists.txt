@@ -121,8 +121,16 @@ setup_test_directory(
 setup_test_directory(
     config_service_test
     CONFIG config_service_config.yaml
-    MODULES TESTCSTarget TESTCSNoDefault TESTValidManifest
-    INTERFACE_FILES test_interface
+    MODULES
+        TESTCSTarget
+        TESTCSNoDefault
+        TESTValidManifest
+        TESTModuleA
+        TESTModuleB
+        TESTCycleA
+        TESTCycleB
+        TESTBrokenManifest1
+    INTERFACE_FILES test_interface test_interface_cmd_var
 )
 
 file(COPY ${PROJECT_SOURCE_DIR}/schemas/migrations

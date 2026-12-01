@@ -884,4 +884,245 @@ void from_json(const json& j, GetConfigurationRequest& k) {
     }
 }
 
+void to_json(json& j, ConfigParameterDefinition const& k) noexcept {
+    auto schema = json::parse(k.schema, nullptr, false);
+    if (not schema.is_object()) {
+        schema = json::object();
+    }
+    j = json{{"name", k.name},
+             {"datatype", k.datatype},
+             {"mutability", k.mutability},
+             {"description", k.description},
+             {"schema", std::move(schema)}};
+    if (k.default_value) {
+        j["default_value"] = *k.default_value;
+    }
+}
+
+void from_json(const json& j, ConfigParameterDefinition& k) {
+    k.name = j.at("name");
+    k.datatype = j.at("datatype");
+    k.mutability = j.at("mutability");
+    k.description = j.at("description");
+    const auto& schema = j.at("schema");
+    if (not schema.is_object()) {
+        throw std::out_of_range("Provided schema is not an object: " + schema.dump());
+    }
+    k.schema = schema.dump();
+    if (j.contains("default_value")) {
+        k.default_value = j.at("default_value");
+    }
+}
+
+void to_json(json& j, Implementation const& k) noexcept {
+    j = json{{"implementation_id", k.implementation_id},
+             {"interface", k.interface},
+             {"description", k.description},
+             {"config", k.config}};
+}
+
+void from_json(const json& j, Implementation& k) {
+    k.implementation_id = j.at("implementation_id");
+    k.interface = j.at("interface");
+    k.description = j.at("description");
+    j.at("config").get_to(k.config);
+}
+
+void to_json(json& j, Requirement const& k) noexcept {
+    j = json{{"requirement_id", k.requirement_id},
+             {"interface", k.interface},
+             {"min_connections", k.min_connections},
+             {"max_connections", k.max_connections}};
+}
+
+void from_json(const json& j, Requirement& k) {
+    k.requirement_id = j.at("requirement_id");
+    k.interface = j.at("interface");
+    k.min_connections = j.at("min_connections");
+    k.max_connections = j.at("max_connections");
+}
+
+void to_json(json& j, ModuleMetadata const& k) noexcept {
+    j = json{{"license", k.license}, {"authors", k.authors}};
+    if (k.base_license) {
+        j["base_license"] = *k.base_license;
+    }
+}
+
+void from_json(const json& j, ModuleMetadata& k) {
+    k.license = j.at("license");
+    j.at("authors").get_to(k.authors);
+    if (j.contains("base_license")) {
+        k.base_license = j.at("base_license");
+    }
+}
+
+void to_json(json& j, ModuleManifest const& k) noexcept {
+    j = json{{"module_name", k.module_name},
+             {"description", k.description},
+             {"metadata", k.metadata},
+             {"provides", k.provides},
+             {"requirements", k.requirements},
+             {"config", k.config},
+             {"enable_external_mqtt", k.enable_external_mqtt},
+             {"enable_telemetry", k.enable_telemetry},
+             {"enable_global_errors", k.enable_global_errors}};
+    if (k.capabilities) {
+        j["capabilities"] = *k.capabilities;
+    }
+}
+
+void from_json(const json& j, ModuleManifest& k) {
+    k.module_name = j.at("module_name");
+    k.description = j.at("description");
+    k.metadata = j.at("metadata");
+    j.at("provides").get_to(k.provides);
+    j.at("requirements").get_to(k.requirements);
+    j.at("config").get_to(k.config);
+    k.enable_external_mqtt = j.at("enable_external_mqtt");
+    k.enable_telemetry = j.at("enable_telemetry");
+    k.enable_global_errors = j.at("enable_global_errors");
+    if (j.contains("capabilities")) {
+        k.capabilities = j.at("capabilities").get<std::vector<std::string>>();
+    }
+}
+
+void to_json(json& j, GetModulesRequest const& k) noexcept {
+    j = json::object();
+    if (k.module_names) {
+        j["module_names"] = *k.module_names;
+    }
+}
+
+void from_json(const json& j, GetModulesRequest& k) {
+    if (j.contains("module_names")) {
+        k.module_names = j.at("module_names").get<std::vector<std::string>>();
+    }
+}
+
+void to_json(json& j, GetModulesResult const& k) noexcept {
+    j = json{{"modules", k.modules}};
+}
+
+void from_json(const json& j, GetModulesResult& k) {
+    j.at("modules").get_to(k.modules);
+}
+
+void to_json(json& j, ConnectionTarget const& k) noexcept {
+    j = json{{"module_id", k.module_id}, {"implementation_id", k.implementation_id}};
+}
+
+void from_json(const json& j, ConnectionTarget& k) {
+    k.module_id = j.at("module_id");
+    k.implementation_id = j.at("implementation_id");
+}
+
+void to_json(json& j, ModuleConnectionDefinition const& k) noexcept {
+    j = json{{"requirement_id", k.requirement_id}, {"fulfillments", k.fulfillments}};
+}
+
+void from_json(const json& j, ModuleConnectionDefinition& k) {
+    k.requirement_id = j.at("requirement_id");
+    j.at("fulfillments").get_to(k.fulfillments);
+}
+
+void to_json(json& j, ParameterValue const& k) noexcept {
+    j = json{{"name", k.name}, {"value", k.value}};
+}
+
+void from_json(const json& j, ParameterValue& k) {
+    k.name = j.at("name");
+    k.value = j.at("value");
+}
+
+void to_json(json& j, ImplementationParameterValues const& k) noexcept {
+    j = json{{"implementation_id", k.implementation_id}, {"parameters", k.parameters}};
+}
+
+void from_json(const json& j, ImplementationParameterValues& k) {
+    k.implementation_id = j.at("implementation_id");
+    j.at("parameters").get_to(k.parameters);
+}
+
+void to_json(json& j, ModuleDefinition const& k) noexcept {
+    j = json{{"module_id", k.module_id}, {"module_name", k.module_name}};
+    if (k.connections) {
+        j["connections"] = *k.connections;
+    }
+    if (k.mapping) {
+        j["mapping"] = *k.mapping;
+    }
+    if (k.module_parameters) {
+        j["module_parameters"] = *k.module_parameters;
+    }
+    if (k.implementation_parameters) {
+        j["implementation_parameters"] = *k.implementation_parameters;
+    }
+    if (k.standalone) {
+        j["standalone"] = *k.standalone;
+    }
+    if (k.config_access) {
+        j["config_access"] = *k.config_access;
+    }
+}
+
+void from_json(const json& j, ModuleDefinition& k) {
+    k.module_id = j.at("module_id");
+    k.module_name = j.at("module_name");
+    if (j.contains("connections")) {
+        k.connections = j.at("connections").get<std::vector<ModuleConnectionDefinition>>();
+    }
+    if (j.contains("mapping")) {
+        k.mapping = j.at("mapping").get<ModuleTierMappings>();
+    }
+    if (j.contains("module_parameters")) {
+        k.module_parameters = j.at("module_parameters").get<std::vector<ParameterValue>>();
+    }
+    if (j.contains("implementation_parameters")) {
+        k.implementation_parameters =
+            j.at("implementation_parameters").get<std::vector<ImplementationParameterValues>>();
+    }
+    if (j.contains("standalone")) {
+        k.standalone = j.at("standalone").get<bool>();
+    }
+    if (j.contains("config_access")) {
+        k.config_access = j.at("config_access").get<ConfigAccessControl>();
+    }
+}
+
+void to_json(json& j, LoadFromModulesRequest const& k) noexcept {
+    j = json{{"modules", k.modules}};
+    if (k.slot_id) {
+        j["slot_id"] = *k.slot_id;
+    }
+    if (k.description) {
+        j["description"] = *k.description;
+    }
+}
+
+void from_json(const json& j, LoadFromModulesRequest& k) {
+    j.at("modules").get_to(k.modules);
+    if (j.contains("slot_id")) {
+        k.slot_id = j.at("slot_id");
+    }
+    if (j.contains("description")) {
+        k.description = j.at("description");
+    }
+}
+
+void to_json(json& j, LoadFromModulesResult const& k) noexcept {
+    j = json{{"success", k.success}, {"error_message", k.error_message}};
+    if (k.slot_id) {
+        j["slot_id"] = *k.slot_id;
+    }
+}
+
+void from_json(const json& j, LoadFromModulesResult& k) {
+    k.success = j.at("success");
+    k.error_message = j.at("error_message");
+    if (j.contains("slot_id")) {
+        k.slot_id = j.at("slot_id");
+    }
+}
+
 } // namespace everest::lib::API::V1_0::types::configuration

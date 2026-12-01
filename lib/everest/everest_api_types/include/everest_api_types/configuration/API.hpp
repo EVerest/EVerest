@@ -281,4 +281,97 @@ struct GetConfigurationRequest {
     std::optional<bool> force_read_from_db;
 };
 
+struct ConfigParameterDefinition {
+    std::string name;
+    ConfigurationParameterDatatype datatype;
+    ConfigurationParameterMutability mutability;
+    std::string description;
+    std::string schema; // serialized JSON object; a JSON object on the wire
+    std::optional<std::string> default_value;
+};
+
+struct Implementation {
+    std::string implementation_id;
+    std::string interface;
+    std::string description;
+    std::vector<ConfigParameterDefinition> config;
+};
+
+struct Requirement {
+    std::string requirement_id;
+    std::string interface;
+    int32_t min_connections;
+    int32_t max_connections;
+};
+
+struct ModuleMetadata {
+    std::string license;
+    std::vector<std::string> authors;
+    std::optional<std::string> base_license;
+};
+
+struct ModuleManifest {
+    std::string module_name;
+    std::string description;
+    ModuleMetadata metadata;
+    std::vector<Implementation> provides;
+    std::vector<Requirement> requirements;
+    std::vector<ConfigParameterDefinition> config;
+    bool enable_external_mqtt;
+    bool enable_telemetry;
+    bool enable_global_errors;
+    std::optional<std::vector<std::string>> capabilities;
+};
+
+struct GetModulesRequest {
+    std::optional<std::vector<std::string>> module_names;
+};
+
+struct GetModulesResult {
+    std::vector<ModuleManifest> modules;
+};
+
+struct ConnectionTarget {
+    std::string module_id;
+    std::string implementation_id;
+};
+
+struct ModuleConnectionDefinition {
+    std::string requirement_id;
+    std::vector<ConnectionTarget> fulfillments;
+};
+
+struct ParameterValue {
+    std::string name;
+    std::string value;
+};
+
+struct ImplementationParameterValues {
+    std::string implementation_id;
+    std::vector<ParameterValue> parameters;
+};
+
+struct ModuleDefinition {
+    std::string module_id;
+    std::string module_name;
+    std::optional<std::vector<ModuleConnectionDefinition>> connections;
+    std::optional<ModuleTierMappings> mapping;
+    std::optional<std::vector<ParameterValue>> module_parameters;
+    std::optional<std::vector<ImplementationParameterValues>> implementation_parameters;
+    std::optional<bool> standalone;
+    std::optional<ConfigAccessControl> config_access;
+};
+
+struct LoadFromModulesRequest {
+    std::vector<ModuleDefinition> modules;
+    std::optional<int32_t> slot_id;
+    std::optional<std::string> description;
+};
+
+struct LoadFromModulesResult {
+    bool success;
+    std::string error_message;
+    std::optional<int32_t> slot_id;
+};
+
 } // namespace everest::lib::API::V1_0::types::configuration
