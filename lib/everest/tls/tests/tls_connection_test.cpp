@@ -1002,9 +1002,10 @@ TEST_F(TlsTest, Tls13MultiChainCertificateAuthorities) {
         // SSL_get0_peer_CA_list to pick chains[1].
         //
         // Connection::ssl_context() is marked [[deprecated]] for callers
-        // outside the library (it is only kept for IsoMux); the surrounding
-        // pragmas suppress the deprecation warning here because the test
-        // legitimately needs the raw SSL* to drive SSL_add1_to_CA_list.
+        // outside the library (it is only kept for the libtls and libiso15118
+        // tests); the surrounding pragmas suppress the deprecation warning
+        // here because the test legitimately needs the raw SSL* to drive
+        // SSL_add1_to_CA_list.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
         SSL* ssl = connection->ssl_context();

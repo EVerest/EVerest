@@ -154,7 +154,7 @@ protected:
         interfaces->add_evse_energy_sink("energy_node", 1);
         interfaces->add_evse_manager("evse_manager_1");
         interfaces->add_evse_manager("evse_manager_2");
-        interfaces->add_extensions_15118("evsev2g");
+        interfaces->add_extensions_15118("iso15118_extensions");
         interfaces->add_reservation("reservation");
         chargepoint.load_store("default_store.json");
         EXPECT_CALL(chargepoint, init(_)).Times(1);
@@ -208,7 +208,7 @@ protected:
         interfaces->add_evse_energy_sink("energy_node", 1);
         interfaces->add_evse_manager("evse_manager_1");
         interfaces->add_evse_manager("evse_manager_2");
-        interfaces->add_extensions_15118("evsev2g");
+        interfaces->add_extensions_15118("iso15118_extensions");
         interfaces->add_reservation("reservation");
         chargepoint.load_store("default_store.json");
         EXPECT_CALL(chargepoint, init(_)).Times(1).WillOnce([this](const auto& args) {
