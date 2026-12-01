@@ -190,12 +190,14 @@ CB-EVAL board's EV side:
        connector_id: 1
      connections:
        ev_board_support:
-         - module_id: ev_bsp_1
+         - module_id: ev_bsp
            implementation_id: main
        slac:
          - module_id: ev_slac
            implementation_id: main
 
+``config/config-CB-EVAL-EV.yaml`` ships this wiring with a DC car at 444 V that
+offers ISO15118_20, ISO15118_2 and DIN70121 in that order.
 To select ISO 15118-2 DC at 444 V, send the following ``patch_car``
 before the physical pilot signals presence:
 
@@ -204,7 +206,7 @@ before the physical pilot signals presence:
     {"protocols":["ISO15118_2"],"services":["DC"],"dc":{"target_voltage_v":444}}
 
 For MCS, select ISO 15118-20, the MCS inlet and service, and connect
-``slac`` to ``mcs_ev_datalink``.
+``slac`` to ``mcs_ev_datalink``, as ``config/config-CB-EVAL-MCS-EV.yaml`` does.
 
 Interfaces
 ----------
