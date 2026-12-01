@@ -112,6 +112,20 @@ TEST(evse_manager, session_event_reservation_round_trips) {
     EXPECT_EQ(result.reservation->id_token, "RFID1");
 }
 
+TEST(evse_manager, session_event_transaction_resumed_round_trips) {
+    SessionEvent event{};
+    event.uuid = "session-1";
+    event.timestamp = "2026-10-06T08:00:00.000Z";
+    event.event = SessionEventEnum::TransactionResumed;
+
+    const auto payload = nlohmann::json::parse(serialize(event));
+    EXPECT_EQ(payload.at("event"), "TransactionResumed");
+
+    SessionEvent result;
+    ASSERT_TRUE(everest::lib::API::deserialize(payload.dump(), result));
+    EXPECT_EQ(result.event, SessionEventEnum::TransactionResumed);
+}
+
 TEST(evse_manager, session_resumed_event_round_trips) {
     SessionEvent event{};
     event.uuid = "";
@@ -124,4 +138,29 @@ TEST(evse_manager, session_resumed_event_round_trips) {
     SessionEvent result;
     ASSERT_TRUE(everest::lib::API::deserialize(payload.dump(), result));
     EXPECT_EQ(result.event, SessionEventEnum::SessionResumed);
+}
+
+TEST(evse_manager, transaction_started_id_token_hashes_round_trip) {
+    TransactionStarted started{};
+    started.meter_value.timestamp = "2026-10-06T08:00:00.000Z";
+    started.id_token_hash = "hash-of-token";
+    started.parent_id_token_hash = "hash-of-parent";
+
+    const auto payload = nlohmann::json::parse(serialize(started));
+    EXPECT_EQ(payload.at("id_token_hash"), "hash-of-token");
+    EXPECT_EQ(payload.at("parent_id_token_hash"), "hash-of-parent");
+
+    TransactionStarted result;
+    ASSERT_TRUE(everest::lib::API::deserialize(payload.dump(), result));
+    EXPECT_EQ(result.id_token_hash, "hash-of-token");
+    EXPECT_EQ(result.parent_id_token_hash, "hash-of-parent");
+}
+
+TEST(evse_manager, transaction_started_without_id_token_hashes_omits_them) {
+    TransactionStarted started{};
+    started.meter_value.timestamp = "2026-10-06T08:00:00.000Z";
+
+    const auto payload = nlohmann::json::parse(serialize(started));
+    EXPECT_FALSE(payload.contains("id_token_hash"));
+    EXPECT_FALSE(payload.contains("parent_id_token_hash"));
 }

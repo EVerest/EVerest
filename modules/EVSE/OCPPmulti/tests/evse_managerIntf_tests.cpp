@@ -252,6 +252,26 @@ TEST_F(GenericOcppRequiresTester, callPauseCharging) {
     EXPECT_EQ(received_1[0], json{});
 }
 
+TEST_F(GenericOcppRequiresTester, callSetTransactionResumptionPolicy) {
+    // call_set_transaction_resumption_policy() used in cb_transaction_resumption_policy(): every EVSE Manager
+    std::vector<json> received_0;
+    std::vector<json> received_1;
+    interfaces->subscribe_var(
+        "evse_manager", "call_set_transaction_resumption_policy", 0,
+        [&received_0](const auto&, const auto&, const auto& data) { received_0.push_back(data); });
+    interfaces->subscribe_var(
+        "evse_manager", "call_set_transaction_resumption_policy", 1,
+        [&received_1](const auto&, const auto&, const auto& data) { received_1.push_back(data); });
+
+    ocpp->cb_transaction_resumption_policy(false, 60);
+
+    const json expected{{"allow_energy_transfer", false}, {"max_outage_s", 60}};
+    ASSERT_EQ(received_0.size(), 1);
+    EXPECT_EQ(received_0[0], expected);
+    ASSERT_EQ(received_1.size(), 1);
+    EXPECT_EQ(received_1[0], expected);
+}
+
 TEST_F(GenericOcppRequiresTester, callResumeCharging) {
     // call_resume_charging() used in cb_resume_charging()
 
