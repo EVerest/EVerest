@@ -2778,6 +2778,47 @@ TEST_F(AuthTest, test_deauthorize_on_reswipe_keeps_transaction_at_unreferenced_e
     ASSERT_FALSE(this->auth_receiver->get_authorization(1));
 }
 
+/// \brief Test that swiping a token again at an evse that the swipe waiting for a plug in does not reference keeps
+/// the waiting swipe pending
+TEST_F(AuthTest, test_deauthorize_on_reswipe_keeps_pending_authorization_at_unreferenced_evse) {
+    this->auth_receiver->add_evse_index(2);
+    this->auth_handler->init_evse(3, 2, {Connector(1, types::evse_manager::ConnectorTypeEnum::cCCS2)});
+    this->auth_handler->set_deauthorize_on_reswipe(true);
+
+    const ProvidedIdToken waiting_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    const ProvidedIdToken token_at_evse_3 = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{3});
+
+    std::promise<void> waiting_swipe_accepted;
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, waiting_token.id_token), TokenValidationStatus::Processing));
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, waiting_token.id_token), TokenValidationStatus::Accepted))
+        .WillOnce(Invoke([&waiting_swipe_accepted](const auto&, const auto&) { waiting_swipe_accepted.set_value(); }));
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, waiting_token.id_token), TokenValidationStatus::UsedToStart));
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(_)).Times(0);
+    EXPECT_CALL(mock_stop_transaction_callback, Call(_, _)).Times(0);
+
+    TokenHandlingResult waiting_result{};
+    std::thread waiting_swipe(
+        [this, waiting_token, &waiting_result]() { waiting_result = this->auth_handler->on_token(waiting_token); });
+    // the swipe holds the handler lock until it waits for the plug in, so the reswipe cannot overtake it once the
+    // token is accepted
+    EXPECT_EQ(waiting_swipe_accepted.get_future().wait_for(std::chrono::seconds(CONNECTION_TIMEOUT)),
+              std::future_status::ready);
+
+    const auto reswipe_result = this->auth_handler->on_token(token_at_evse_3);
+    EXPECT_EQ(reswipe_result, TokenHandlingResult::ALREADY_IN_PROCESS);
+
+    this->auth_handler->handle_session_event(
+        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+    waiting_swipe.join();
+
+    EXPECT_EQ(waiting_result, TokenHandlingResult::USED_TO_START_TRANSACTION);
+    EXPECT_TRUE(this->auth_receiver->get_authorization(0));
+    EXPECT_FALSE(this->auth_receiver->get_authorization(2));
+}
+
 /// \brief Test that a master pass token that withdraws a swipe waiting for a plug in does not stop the transaction
 /// the waiting token started at an evse the master pass swipe does not reference
 TEST_F(AuthTest, test_master_pass_keeps_transaction_at_unreferenced_evse) {

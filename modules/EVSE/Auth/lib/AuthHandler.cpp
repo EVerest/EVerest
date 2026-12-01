@@ -602,7 +602,8 @@ bool AuthHandler::is_authorization_pending(const ProvidedIdToken& provided_id_to
                                            const std::vector<int>& referenced_evses) {
     const auto token_in_process = this->tokens_in_process.find(provided_id_token.id_token);
     return (token_in_process != this->tokens_in_process.end() && token_in_process->second.accepted &&
-            !token_in_process->second.withdrawn) ||
+            !token_in_process->second.withdrawn &&
+            this->references_any_evse(token_in_process->second.token, referenced_evses)) ||
            this->is_authorized_without_transaction(provided_id_token.id_token, referenced_evses);
 }
 
@@ -690,7 +691,8 @@ bool AuthHandler::withdraw_pending_authorization(const PendingAuthorization& pen
 
     const auto token_in_process = this->tokens_in_process.find(pending.id_token);
     if (token_in_process != this->tokens_in_process.end() && token_in_process->second.accepted &&
-        !token_in_process->second.withdrawn) {
+        !token_in_process->second.withdrawn &&
+        this->references_any_evse(token_in_process->second.token, referenced_evses)) {
         // The processing thread of the token picks this up in select_evse
         token_in_process->second.withdrawn = true;
         this->cv.notify_all();
