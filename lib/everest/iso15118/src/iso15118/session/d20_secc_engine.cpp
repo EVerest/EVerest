@@ -132,6 +132,18 @@ std::optional<SeccOutgoing> D20SeccEngine::take_outgoing() {
     return SeccOutgoing{payload_size, payload_type, message_type};
 }
 
+uint32_t D20SeccEngine::sequence_timeout() const {
+    switch (fsm.get_current_state_id()) {
+    case d20::StateID::AC_ChargeLoop:
+    case d20::StateID::DC_ChargeLoop:
+    case d20::StateID::AC_DER_IEC_ChargeLoop:
+    case d20::StateID::AC_DER_SAE_ChargeLoop:
+        return d20::TIMEOUT_SEQUENCE_CHARGE_LOOP;
+    default:
+        return d20::TIMEOUT_SEQUENCE;
+    }
+}
+
 bool D20SeccEngine::is_finished() const {
     return (ctx.session_stopped or ctx.session_paused) and not message_exchange.has_response();
 }
