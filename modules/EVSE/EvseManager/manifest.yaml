@@ -635,6 +635,23 @@ config:
       typically the PLC modem interface also used by the SLAC module.
     type: string
     default: ''
+  resume_transaction_alive_interval_s:
+    description: >-
+      Interval in seconds in which the last-alive time of an active transaction is written to storage.
+      Shorter intervals make the last-alive time more precise but cause more writes. 0 disables the
+      periodic writes, the last-alive time is then the start of the transaction.
+    type: integer
+    minimum: 0
+    default: 30
+  resume_transaction_storage_path:
+    description: >-
+      Directory in which EvseManager keeps the record of the active transaction itself, in the file
+      <module id>_session.json, replaced atomically and synced on every write. Use a directory on
+      persistent storage that only EVerest can write to. The record holds hashes of the id tokens, not
+      their values. Empty: the record is kept in the kvs (store). With a directory set, a transaction
+      that an earlier run left in the kvs is still finished at startup.
+    type: string
+    default: ""
 provides:
   evse:
     interface: evse_manager

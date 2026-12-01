@@ -31,6 +31,7 @@ enum class MutexDescription {
     Charger_get_authorized_pnc_ready_for_hlc,
     Charger_get_authorized_eim_ready_for_hlc,
     Charger_authorize,
+    Charger_finish_unresumed_transaction,
     Charger_deauthorize,
     Charger_disable,
     Charger_enable,
@@ -133,6 +134,8 @@ static std::string to_string(MutexDescription d) {
         return "Charger.cpp: get_authorized_eim_ready_for_hlc";
     case MutexDescription::Charger_authorize:
         return "Charger.cpp: authorize";
+    case MutexDescription::Charger_finish_unresumed_transaction:
+        return "Charger.cpp: finish_unresumed_transaction";
     case MutexDescription::Charger_deauthorize:
         return "Charger.cpp: deauthorize";
     case MutexDescription::Charger_disable:

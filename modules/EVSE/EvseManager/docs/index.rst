@@ -450,6 +450,43 @@ states and transitions.
    * - ``Finished`` -> ``Idle``
      - ``SessionFinished``
      - When EV unplugs and ``stop_session()`` is called
+   * - Startup
+     - ``SessionResumed``
+     - A transaction of the previous run was found in storage, see
+       `Transactions of the previous run`_
+
+Transactions of the previous run
+================================
+
+While a transaction is active, EvseManager keeps a record of it: the session ID, the id token, the
+start time, the unsigned start meter value and a last-alive time. Each EvseManager keeps its own
+record, so every EVSE ends its transaction independently.
+
+The record holds no id token value. It keeps the type and authorisation type of the token and a
+SHA-256 hash of the lower-case token value and of the parent id token value. The signed start
+meter value is not stored either: it can contain the id token in plain text (OCMF), and the power
+meter returns it with the stop.
+
+Where the record is kept depends on ``resume_transaction_storage_path``:
+
+* A directory: EvseManager keeps the record in the file ``<module id>_session.json`` in this
+  directory itself, readable by its owner only. Every change replaces the file atomically and is
+  synced to disk, so a power cut leaves the previous or the new record. Use a directory on
+  persistent storage that only EVerest can write to. A transaction that a run without this setting
+  left in the ``kvs`` is moved to the file at startup and then finished as usual. A record left in
+  the ``kvs`` is removed from it at startup, and again when the transaction ends if that failed, so
+  that it is never loaded twice.
+* Empty (the default): the record is kept in the ``kvs`` connected as ``store``, under the key
+  ``<module id>_session``. Without a ``store`` connection nothing is recorded.
+
+The record is written by a thread of its own, so that a slow ``kvs`` provider or file system does
+not hold up the charging state machine; only the latest version of the record is written. The
+last-alive time is written when the transaction starts and then every
+``resume_transaction_alive_interval_s`` (0 disables the periodic writes).
+
+At startup, EvseManager publishes ``SessionResumed`` with the stored session ID and ends the
+transaction: it stops the power meter transaction and publishes ``TransactionFinished`` with
+reason ``PowerLoss`` and the stored session ID.
 
 Authentication
 ==============

@@ -96,6 +96,7 @@ public:
         utils::SessionIdType session_id_type{utils::SessionIdType::UUID};
         int hlc_charge_loop_without_energy_timeout_s{0};
         int connector_lock_confirmation_timeout_ms{0};
+        int resume_transaction_alive_interval_s{30};
     };
 
     enum class EvseState {
@@ -144,6 +145,7 @@ public:
 
     // Returns active session_uuid. Returns empty string if not session is active
     std::string get_session_id() const;
+
     void set_supports_cp_state_E(bool value);
 
     // call when in state WaitingForAuthentication
@@ -294,7 +296,14 @@ public:
 
     std::optional<types::evse_manager::StopTransactionReason> get_last_stop_transaction_reason();
 
-    void cleanup_transactions_on_startup();
+    void cleanup_transactions_on_startup(
+        types::evse_manager::StopTransactionReason reason = types::evse_manager::StopTransactionReason::PowerLoss);
+
+    // A stored transaction of the previous run that is finished
+    struct UnresumedTransaction {
+        StoredTransaction transaction;
+        types::evse_manager::StopTransactionReason reason;
+    };
     EventQueue<CPEvent> bsp_event_queue;
 
 private:
@@ -310,6 +319,7 @@ private:
     float get_max_current_signalled_to_ev_internal();
     bool deauthorize_internal();
     bool pause_charging_wait_for_power_internal();
+    void stop_other_meter_transactions();
 
     void bcb_toggle_reset();
     void bcb_toggle_detect_start_pulse();
@@ -354,7 +364,6 @@ private:
     void start_session(bool authfirst);
     void stop_session();
 
-    bool start_transaction();
     void stop_transaction();
 
     void set_state(EvseState s);
@@ -497,6 +506,8 @@ private:
         // Timeout in seconds that defines for how long the EVSE allows the ISO charge loop (AC: ChargingStatus, DC:
         // CurrentDemand)
         int hlc_charge_loop_without_energy_timeout_s{300};
+        // Interval for refreshing the last-alive time of the stored transaction (0 = disabled)
+        std::chrono::seconds resume_transaction_alive_interval{30};
     } config_context;
 
     ConnectorLockConfirmation connector_lock_confirmation;
@@ -515,6 +526,7 @@ private:
 
     // This struct is only used from main loop thread
     struct InternalContext {
+        std::optional<std::chrono::time_point<std::chrono::steady_clock>> last_alive_written;
         bool hlc_bcb_sequence_started{false};
         int hlc_ev_pause_bcb_count{0};
         std::chrono::time_point<std::chrono::steady_clock> hlc_ev_pause_start_of_bcb;
@@ -694,6 +706,11 @@ protected:
     // provide access for unit tests
     void run_state_machine();
     void process_event(CPEvent event);
+    bool start_transaction();
+    // Called without the state machine lock: stops the meter transactions and reports the transaction finished
+    void finish_unresumed_transaction(const UnresumedTransaction& unresumed);
+    // True when the last-alive time of the stored transaction is due; the caller writes it outside the lock
+    bool update_last_alive(std::chrono::time_point<std::chrono::steady_clock> now);
     constexpr auto& get_shared_context() {
         return shared_context;
     }

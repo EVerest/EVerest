@@ -25,6 +25,7 @@
 #include "everest/logging.hpp"
 #include "scoped_lock_timeout.hpp"
 #include "utils.hpp"
+#include <utils/date.hpp>
 
 namespace module {
 
@@ -113,13 +114,19 @@ void Charger::main_thread() {
             process_event(event);
         }
 
+        bool last_alive_due{false};
         {
             Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_mainloop);
+            last_alive_due = update_last_alive(std::chrono::steady_clock::now());
             // update power limits
             power_available();
             // Run our own state machine update (i.e. run everything that needs
             // to be done on regular intervals independent from events)
             run_state_machine();
+        }
+        // Blocking storage commands must not hold up the state machine
+        if (last_alive_due) {
+            store->touch_last_alive();
         }
     }
 }
@@ -1814,7 +1821,11 @@ bool Charger::start_transaction() {
         }
     }
 
-    store->store_session(shared_context.session_uuid);
+    StoredTransaction stored;
+    stored.session_uuid = shared_context.session_uuid;
+    stored.id_token = to_stored_id_token(shared_context.id_token);
+    stored.transaction_started_at = Everest::Date::to_rfc3339(date::utc_clock::now());
+    store->store_transaction(stored);
     signal_transaction_started_event(shared_context.id_token);
     shared_context.flag_transaction_active = true;
     return true;
@@ -1853,33 +1864,58 @@ void Charger::stop_transaction() {
                                       shared_context.stop_transaction_id_token);
 }
 
-void Charger::cleanup_transactions_on_startup() {
+void Charger::cleanup_transactions_on_startup(types::evse_manager::StopTransactionReason reason) {
     // See if we have an open transaction in persistent storage
-    auto session_uuid = store->get_session();
-    if (not session_uuid.empty()) {
-        EVLOG_info << "Cleaning up transaction with UUID " << session_uuid << " on start up";
+    const auto stored = store->get_transaction();
+    if (stored.has_value() and not stored->session_uuid.empty()) {
+        EVLOG_info << "Cleaning up transaction with UUID " << stored->session_uuid << " on start up";
         store->clear_session();
+        finish_unresumed_transaction({stored.value(), reason});
+        return;
+    }
+    stop_other_meter_transactions();
+}
 
-        // If yes, try to close nicely with the ID we remember and trigger a transaction finished event on success
-        for (const auto& meter : r_powermeter_billing) {
-            const auto response = meter->call_stop_transaction(session_uuid);
-            // If we fail to stop the transaction, it was probably just not active anymore
-            if (response.status == types::powermeter::TransactionRequestStatus::UNEXPECTED_ERROR) {
-                EVLOG_warning << "Failed to stop a transaction on the power meter " << response.error.value_or("");
-                break;
-            } else if (response.status == types::powermeter::TransactionRequestStatus::OK) {
-                // Fill in OCMF from the recovered transaction
-                shared_context.start_signed_meter_value = response.start_signed_meter_value;
-                shared_context.stop_signed_meter_value = response.signed_meter_value;
-                break;
-            }
+void Charger::finish_unresumed_transaction(const UnresumedTransaction& unresumed) {
+    const auto& session_uuid = unresumed.transaction.session_uuid;
+    std::optional<types::units_signed::SignedMeterValue> start_signed_meter_value;
+    std::optional<types::units_signed::SignedMeterValue> stop_signed_meter_value;
+
+    // Try to close nicely with the ID we remember and trigger a transaction finished event on success
+    for (const auto& meter : r_powermeter_billing) {
+        const auto response = meter->call_stop_transaction(session_uuid);
+        // If we fail to stop the transaction, it was probably just not active anymore
+        if (response.status == types::powermeter::TransactionRequestStatus::UNEXPECTED_ERROR) {
+            EVLOG_warning << "Failed to stop a transaction on the power meter " << response.error.value_or("");
+            break;
+        } else if (response.status == types::powermeter::TransactionRequestStatus::OK) {
+            // Fill in OCMF from the recovered transaction
+            start_signed_meter_value = response.start_signed_meter_value;
+            stop_signed_meter_value = response.signed_meter_value;
+            break;
         }
-
-        // Send out event to inform OCPP et al
-        std::optional<types::authorization::ProvidedIdToken> id_token;
-        signal_transaction_finished_event(types::evse_manager::StopTransactionReason::PowerLoss, id_token);
     }
 
+    {
+        Everest::scoped_lock_timeout lock(state_machine_mutex,
+                                          Everest::MutexDescription::Charger_finish_unresumed_transaction);
+        // Consumers read the session ID and the signed meter values of the finished transaction from the charger.
+        // A session started meanwhile gets its own back afterwards.
+        const auto own_session_uuid = std::exchange(shared_context.session_uuid, session_uuid);
+        const auto own_start_signed_meter_value =
+            std::exchange(shared_context.start_signed_meter_value, start_signed_meter_value);
+        const auto own_stop_signed_meter_value =
+            std::exchange(shared_context.stop_signed_meter_value, stop_signed_meter_value);
+        signal_transaction_finished_event(unresumed.reason, std::nullopt);
+        shared_context.session_uuid = own_session_uuid;
+        shared_context.start_signed_meter_value = own_start_signed_meter_value;
+        shared_context.stop_signed_meter_value = own_stop_signed_meter_value;
+    }
+
+    stop_other_meter_transactions();
+}
+
+void Charger::stop_other_meter_transactions() {
     // Now we did what we could to clean up, so if there are still transactions going on in the power meter close them
     // anyway. In this case we cannot generate a transaction finished event for OCPP et al since we cannot match it to
     // our transaction anymore.
@@ -1887,6 +1923,23 @@ void Charger::cleanup_transactions_on_startup() {
     for (const auto& meter : r_powermeter_billing) {
         meter->call_stop_transaction("");
     }
+}
+
+bool Charger::update_last_alive(std::chrono::time_point<std::chrono::steady_clock> now) {
+    const auto interval = config_context.resume_transaction_alive_interval;
+    if (interval.count() <= 0 or not shared_context.flag_transaction_active) {
+        internal_context.last_alive_written.reset();
+        return false;
+    }
+    if (not internal_context.last_alive_written.has_value()) {
+        internal_context.last_alive_written = now;
+        return false;
+    }
+    if (now - internal_context.last_alive_written.value() >= interval) {
+        internal_context.last_alive_written = now;
+        return true;
+    }
+    return false;
 }
 
 std::optional<types::units_signed::SignedMeterValue> Charger::get_stop_signed_meter_value() {
@@ -2002,6 +2055,7 @@ void Charger::setup(const SetupConfig& config) {
     config_context.hlc_charge_loop_without_energy_timeout_s = config.hlc_charge_loop_without_energy_timeout_s;
     connector_lock_confirmation.set_timeout(std::chrono::milliseconds(
         config.charge_mode == ChargeMode::AC ? config.connector_lock_confirmation_timeout_ms : 0));
+    config_context.resume_transaction_alive_interval = std::chrono::seconds(config.resume_transaction_alive_interval_s);
 
     if (config_context.charge_mode == ChargeMode::DC) {
         shared_context.hlc_charging_active = true;

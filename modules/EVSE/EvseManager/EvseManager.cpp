@@ -144,7 +144,12 @@ void EvseManager::init() {
 
     latest_target_current_low_pass_last_update = std::chrono::steady_clock::now();
 
-    store = std::unique_ptr<PersistentStore>(new PersistentStore(r_store, info.id));
+    if (config.resume_transaction_storage_path.empty()) {
+        store = std::make_unique<PersistentStore>(r_store, info.id);
+    } else {
+        store = std::make_unique<PersistentStore>(r_store, info.id,
+                                                  PersistentStore::FileStorage{config.resume_transaction_storage_path});
+    }
 
     random_delay_enabled = config.uk_smartcharging_random_delay_enable;
     random_delay_max_duration = std::chrono::seconds(config.uk_smartcharging_random_delay_max_duration);
@@ -1693,15 +1698,13 @@ void EvseManager::ready() {
                                      [this] { return initial_powermeter_value_received; });
     }
 
-    // Resuming left-over transaction from e.g. powerloss. This information allows other modules like to OCPP to be
-    // informed that the EvseManager is aware of previous sessions so that no individual cleanup is required
-    const auto session_id = store->get_session();
-    if (!session_id.empty()) {
-        charger->signal_session_resumed_event(session_id);
+    // Left-over transaction from e.g. power loss. This information allows other modules like OCPP to be informed
+    // that the EvseManager is aware of previous sessions so that no individual cleanup is required
+    const auto stored_transaction = store->get_transaction();
+    if (stored_transaction.has_value()) {
+        charger->signal_session_resumed_event(stored_transaction->session_uuid);
     }
 
-    // By default cleanup left-over transaction from e.g. power loss
-    // TOOD: Add resume handling
     charger->cleanup_transactions_on_startup();
 
     //  start with a limit of 0 amps. We will get a budget from EnergyManager that is locally limited by hw
@@ -1818,6 +1821,7 @@ Charger::SetupConfig EvseManager::get_charger_setup_config(Charger::ChargeMode c
     charger_setup.hlc_charge_loop_without_energy_timeout_s = config.hlc_charge_loop_without_energy_timeout_s;
     charger_setup.connector_lock_confirmation_timeout_ms =
         r_connector_lock.empty() ? 0 : config.connector_lock_confirmation_timeout_ms;
+    charger_setup.resume_transaction_alive_interval_s = config.resume_transaction_alive_interval_s;
     return charger_setup;
 }
 
