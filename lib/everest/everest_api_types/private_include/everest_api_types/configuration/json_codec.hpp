@@ -172,6 +172,9 @@ void from_json(const json& j, GetModulesRequest& k);
 void to_json(json& j, GetModulesResult const& k) noexcept;
 void from_json(const json& j, GetModulesResult& k);
 
+void to_json(json& j, GetModuleNamesResult const& k) noexcept;
+void from_json(const json& j, GetModuleNamesResult& k);
+
 void to_json(json& j, ConnectionTarget const& k) noexcept;
 void from_json(const json& j, ConnectionTarget& k);
 

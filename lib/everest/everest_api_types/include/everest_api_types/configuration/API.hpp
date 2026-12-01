@@ -331,6 +331,10 @@ struct GetModulesResult {
     std::vector<ModuleManifest> modules;
 };
 
+struct GetModuleNamesResult {
+    std::vector<std::string> module_names;
+};
+
 struct ConnectionTarget {
     std::string module_id;
     std::string implementation_id;

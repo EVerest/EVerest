@@ -53,6 +53,7 @@ ConfigurationAPI::ConfigurationAPI(MQTTAbstraction& mqtt_abstraction,
     generate_api_cmd_get_config_parameters();
     generate_api_cmd_get_configuration();
     generate_api_cmd_get_modules();
+    generate_api_cmd_get_module_names();
     generate_api_cmd_load_from_modules();
 
     generate_api_var_active_slot();
@@ -336,6 +337,24 @@ void ConfigurationAPI::generate_api_cmd_get_modules() {
                 publish_reply(m_mqtt_abstraction, msg, response);
                 return true;
             });
+    });
+}
+
+void ConfigurationAPI::generate_api_cmd_get_module_names() {
+    subscribe_api_topic("get_module_names", [this](std::string const& data) {
+        // GetModuleNamesResult has no failure shape; an empty list is the closest spec-legal reply for the
+        // exception path so a waiting client does not hang.
+        return handle_request(m_mqtt_abstraction, data, "get_module_names", API_types_ext::GetModuleNamesResult{},
+                              [this](API_generic::RequestReply const& msg) {
+                                  const auto manifests = m_config_service.get_module_manifests();
+
+                                  API_types_ext::GetModuleNamesResult response;
+                                  for (const auto& item : manifests.items()) {
+                                      response.module_names.push_back(item.key());
+                                  }
+                                  publish_reply(m_mqtt_abstraction, msg, response);
+                                  return true;
+                              });
     });
 }
 

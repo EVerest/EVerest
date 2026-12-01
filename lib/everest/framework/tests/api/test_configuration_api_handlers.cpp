@@ -545,6 +545,30 @@ TEST_CASE("ConfigurationAPI happy-path reply shapes", "[configuration_api]") {
         CHECK(reply.at("modules").at(0).at("module_name") == "Provider");
     }
 
+    SECTION("get_module_names -> the name of every installed module, without the manifests") {
+        svc.module_manifests = make_module_manifests();
+
+        ConfigurationAPI api(mock, svc, /*readonly=*/false);
+        mock.clear_published();
+
+        json envelope;
+        envelope["headers"]["replyTo"] = REPLY_TO;
+        invoke_command(mock, "get_module_names", json(envelope.dump()));
+
+        REQUIRE(svc.get_module_manifests_calls == 1);
+        CHECK(mock.published().back().first == REPLY_TO);
+        CHECK(last_reply(mock) == json{{"module_names", json::array({"Consumer", "Provider"})}});
+    }
+
+    SECTION("get_module_names without installed modules -> an empty list") {
+        ConfigurationAPI api(mock, svc, /*readonly=*/false);
+        mock.clear_published();
+
+        invoke_command(mock, "get_module_names", make_request(json::object()));
+
+        CHECK(last_reply(mock) == json{{"module_names", json::array()}});
+    }
+
     SECTION("load_from_modules -> success and the new slot, the module definitions are forwarded") {
         FakeConfigService::LoadFromYamlResult result;
         result.success = true;
@@ -730,6 +754,12 @@ TEST_CASE("ConfigurationAPI read-only mode denies every mutating command", "[con
         svc.module_manifests = make_module_manifests();
         invoke_command(mock, "get_modules", make_request(json::object()));
         CHECK(last_reply(mock).at("modules").size() == 2);
+    }
+
+    SECTION("get_module_names is not a mutating command and is answered") {
+        svc.module_manifests = make_module_manifests();
+        invoke_command(mock, "get_module_names", make_request(json::object()));
+        CHECK(last_reply(mock).at("module_names").size() == 2);
     }
 
     SECTION("set_config_parameters -> one Rejected per requested update, service untouched") {

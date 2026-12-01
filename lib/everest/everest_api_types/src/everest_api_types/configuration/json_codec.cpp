@@ -1008,6 +1008,14 @@ void from_json(const json& j, GetModulesResult& k) {
     j.at("modules").get_to(k.modules);
 }
 
+void to_json(json& j, GetModuleNamesResult const& k) noexcept {
+    j = json{{"module_names", k.module_names}};
+}
+
+void from_json(const json& j, GetModuleNamesResult& k) {
+    j.at("module_names").get_to(k.module_names);
+}
+
 void to_json(json& j, ConnectionTarget const& k) noexcept {
     j = json{{"module_id", k.module_id}, {"implementation_id", k.implementation_id}};
 }

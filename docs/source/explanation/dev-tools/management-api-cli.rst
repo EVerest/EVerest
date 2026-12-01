@@ -108,7 +108,7 @@ convenient for ``jq``. The commands are the same in both modes:
     * - ``loadm FILE [-d DESCRIPTION] [--slot SLOT]``
       - ``load_from_modules`` (a config file is converted to module definitions, a file with a ``modules`` list is sent as it is)
     * - ``modules [MODULE...] [--names]``
-      - ``get_modules`` for the given modules, or for all installed modules
+      - ``get_modules`` for the given modules, or for all installed modules; ``--names`` alone sends ``get_module_names``
     * - ``config SLOT [--db]``
       - ``get_configuration``
     * - ``getp SLOT MODULE PARAMETER [--impl IMPL] [--db]``

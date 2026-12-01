@@ -150,6 +150,17 @@ channels:
       receive_reply_get_modules:
         $ref: '#/components/messages/receive_reply_get_modules'
 
+  send_request_get_module_names:
+    address: 'm2e/get_module_names'
+    messages:
+      send_request_get_module_names:
+        $ref: '#/components/messages/send_request_get_module_names'
+  receive_reply_get_module_names:
+    address: null
+    messages:
+      receive_reply_get_module_names:
+        $ref: '#/components/messages/receive_reply_get_module_names'
+
   send_request_load_from_modules:
     address: 'm2e/load_from_modules'
     messages:
@@ -372,6 +383,26 @@ operations:
     action: receive
     channel:
       $ref: '#/channels/receive_reply_get_modules'
+
+  send_request_get_module_names:
+    title: 'Get module names'
+    action: send
+    channel:
+      $ref: '#/channels/send_request_get_module_names'
+    description: >-
+      Request the names of the modules that are installed and can be used in a configuration. The reply is
+      small, so a client can request the manifests by name in several get_modules requests.
+    reply:
+      address:
+        location: "$message.header#/replyTo"
+      channel:
+        $ref: '#/channels/receive_reply_get_module_names'
+
+  receive_reply_get_module_names:
+    title: 'Reply to get_module_names request'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_reply_get_module_names'
 
   send_request_load_from_modules:
     title: 'Load from modules'
@@ -903,6 +934,41 @@ components:
                         allow_write: true
                         allow_set_read_only: false
 
+    send_request_get_module_names:
+      name: send_request_get_module_names
+      title: 'Get module names request'
+      summary: 'Request the names of the installed modules.'
+      contentType: application/json
+      payload:
+        type: object
+        properties:
+          headers:
+            type: object
+            properties:
+              replyTo:
+                type: string
+                minLength: 1
+                description: >-
+                  Address to send the response to. Omit it to discard the response. An invalid address, see
+                  the EVerest API explanation, rejects the request.
+      examples:
+        - summary: "Request the names of the installed modules"
+          payload:
+            headers:
+              replyTo: arbitrary/reply/topic
+    receive_reply_get_module_names:
+      name: receive_reply_get_module_names
+      title: 'Get module names reply'
+      summary: 'Reply containing the names of the installed modules.'
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/GetModuleNamesResult'
+      examples:
+        - summary: "Names of the installed modules"
+          payload:
+            module_names:
+              - "Example"
+              - "Store"
     send_request_get_modules:
       name: send_request_get_modules
       title: 'Get modules request'
@@ -1307,8 +1373,8 @@ components:
       description: >-
         A request for the manifests of the installed modules, optionally restricted to the given module names.
         Without module_names, or with an empty list, the manifests of all installed modules are returned, which
-        is a large message; a request that names the modules keeps the reply small. Names of modules that are
-        not installed are ignored.
+        is a large message. Requesting the names with get_module_names first and then only the manifests that
+        are needed keeps the replies small. Names of modules that are not installed are ignored.
       type: object
       additionalProperties: true
       properties:
@@ -1468,6 +1534,19 @@ components:
             $ref: '#/components/schemas/ModuleManifest'
       required:
         - modules
+    GetModuleNamesResult:
+      description: >-
+        The names of the installed modules, sorted. A module whose manifest is not valid is left out, as it
+        is in GetModulesResult.
+      type: object
+      additionalProperties: true
+      properties:
+        module_names:
+          type: array
+          items:
+            type: string
+      required:
+        - module_names
     ConnectionTarget:
       description: An implementation of a module in the same configuration.
       type: object

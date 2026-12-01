@@ -63,6 +63,7 @@ def test_ro_reads_and_write_rejections(everest_core: EverestCore,
     # reading the installed modules is allowed in read-only mode
     installed = {m["module_name"] for m in configuration_client.get_modules()["modules"]}
     assert {"Example", "ExampleUser", "Store"} <= installed
+    assert set(configuration_client.get_module_names()["module_names"]) == installed
 
     # write commands must all be rejected in read-only mode
     mark_result = configuration_client.mark_active_slot(0)
