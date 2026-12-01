@@ -45,6 +45,25 @@ DIN_PROTOCOL = "DIN70121"
 BPT_CHANNELS = ("Unified", "Separated")
 
 PROBE_CONNECTIONS = {"charger": [Requirement("iso15118_charger", "charger")]}
+DER_PROBE_CONNECTIONS = {
+    **PROBE_CONNECTIONS,
+    "extensions": [Requirement("iso15118_charger", "extensions")],
+    "grid_support": [Requirement("iso15118_charger", "grid_support")],
+    "evse_manager": [Requirement("evse_manager", "evse")],
+}
+
+# The car's AC block from the retired EvManager DER config: it declares more IEC control functions than
+# the SECC offers, so the negotiated set is an intersection rather than a copy.
+IEC_DER_CAR_AC = {
+    "max_charge_power_w": 11040,
+    "min_charge_power_w": 4140,
+    "max_discharge_power_w": 11040,
+    "min_discharge_power_w": 4140,
+    "der": {
+        "stop_on_unsupported_functions": True,
+        "iec_functions": ["VoltVarMode", "WattCosPhiMode", "DSOQSetpointProvision"],
+    },
+}
 
 
 class Session:
@@ -166,38 +185,33 @@ async def test_evctl_inproc_d20_dc_tls_charge_loop(evctl_test_controller, everes
     await session.stop()
 
 
-@inproc(
-    "config-sil-ac-der-d20.yaml",
-    probe={
-        "charger": [Requirement("iso15118_charger", "charger")],
-        "grid_support": [Requirement("iso15118_charger", "grid_support")],
-        "evse_manager": [Requirement("evse_manager", "evse")],
-    },
-)
+@inproc("config-sil-ac-d20-der-iec.yaml", probe=DER_PROBE_CONNECTIONS)
 async def test_evctl_inproc_d20_ac_der_iec_session(evctl_test_controller, everest_core: EverestCore):
-    """AcIsoD20DerIec: AC_DER_IEC is selected and the negotiated set is the offered WattCosPhiMode."""
+    """AcIsoD20DerIec: AC_DER_IEC with the offered WattCosPhiMode negotiated, a DER control and the AC loop."""
     session = Session(everest_core, evctl_test_controller)
     negotiated = observe_controller_variable(evctl_test_controller, "der_negotiated_functions")
+    control = observe_controller_variable(evctl_test_controller, "der_control")
+    needs = Mock()
+    session.probe.subscribe_variable("extensions", "charging_needs", needs)
     assert await session.probe.call_command("evse_manager", "set_der_available", {"available": True}) == "Accepted"
     assert await session.probe.call_command(
         "grid_support", "set_active_directives", {"directives": WATT_PF_DIRECTIVES}
     ) == {"accepted": True}
-    await session.start(["ISO15118_20"], "AC_DER_IEC")
+    await session.start(["ISO15118_20"], "AC_DER_IEC", ac=IEC_DER_CAR_AC)
     await session.expect_protocol(D20_AC_PROTOCOL)
     await session.expect_service("AC_DER_IEC")
+    charging_needs = await wait_for_match(needs, lambda value: "der_charging_parameters" in value)
+    assert charging_needs["requested_energy_transfer"] == "AC_DER_IEC"
+    await session.expect_event("PowerReady")
+    await session.expect_loop("AcDerChargeLoopReq")
+    await wait_for_call(control)
+    assert control.call_args_list[0][0][0] == {"flavor": "IEC", "source": "ChargeParameterDiscovery"}
     functions = await wait_for_match(negotiated, lambda value: value["flavor"] == "IEC")
     assert functions["functions"] == ["WattCosPhiMode"]
     await session.stop()
 
 
-@inproc(
-    "config-sil-ac-d20-der-sae.yaml",
-    probe={
-        "charger": [Requirement("iso15118_charger", "charger")],
-        "grid_support": [Requirement("iso15118_charger", "grid_support")],
-        "evse_manager": [Requirement("evse_manager", "evse")],
-    },
-)
+@inproc("config-sil-ac-d20-der-sae.yaml", probe=DER_PROBE_CONNECTIONS)
 async def test_evctl_inproc_d20_ac_der_sae_session(evctl_test_controller, everest_core: EverestCore):
     """AcIsoD20DerSae: AC_DER_SAE with an EnterService pushed before the mode is advertised.
 
