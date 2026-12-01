@@ -3,9 +3,12 @@
 
 #pragma once
 
+#include <chrono>
 #include <optional>
+#include <set>
 #include <string>
 
+#include <date/tz.h>
 #include <nlohmann/json.hpp>
 
 #include <generated/types/authorization.hpp>
@@ -22,7 +25,13 @@ enum class ResumeSituation {
     Unknown,   ///< a boot ID is missing
 };
 
+using ResumeSituations = std::set<ResumeSituation>;
+
 std::string resume_situation_to_string(ResumeSituation situation);
+
+/// \brief Parse the comma-separated config value resume_transaction_on_startup
+/// \returns the situations in which a transaction is resumed, empty for "Never", std::nullopt if the value is invalid
+std::optional<ResumeSituations> parse_resume_situations(const std::string& value);
 
 /// \brief Id token of a stored transaction. Only hashes of the token values are kept.
 struct StoredIdToken {
@@ -34,6 +43,9 @@ struct StoredIdToken {
 };
 
 StoredIdToken to_stored_id_token(const types::authorization::ProvidedIdToken& token);
+
+/// \brief The token a resumed transaction is announced with: the stored types and an empty value
+types::authorization::ProvidedIdToken to_resumed_id_token(const StoredIdToken& token);
 
 /// \brief Transaction record kept in persistent storage while a transaction is active
 struct StoredTransaction {
@@ -51,6 +63,21 @@ void from_json(const nlohmann::json& j, StoredTransaction& t);
 
 ResumeSituation detect_resume_situation(const StoredTransaction& stored,
                                         const std::optional<std::string>& current_boot_id);
+
+struct ResumeLimits {
+    ResumeSituations situations;
+    /// zero disables the limit
+    std::chrono::seconds max_outage{0};
+    bool valid_configuration{true};
+};
+
+struct ResumeDecision {
+    bool resume{false};
+    std::string reason;
+};
+
+ResumeDecision decide_resume(const StoredTransaction& stored, const std::optional<std::string>& current_boot_id,
+                             const ResumeLimits& limits, std::chrono::time_point<date::utc_clock> now);
 
 /// \brief Boot ID of the running kernel, std::nullopt if it cannot be read
 std::optional<std::string> read_boot_id();

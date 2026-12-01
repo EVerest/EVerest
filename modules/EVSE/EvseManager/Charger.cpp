@@ -29,6 +29,11 @@
 
 namespace module {
 
+namespace {
+// bounds the wait under the state machine lock for a slow kvs
+constexpr std::chrono::milliseconds RECORD_CLEAR_TIMEOUT{2000};
+} // namespace
+
 Charger::Charger(const std::unique_ptr<IECStateMachine>& bsp, const std::unique_ptr<ErrorHandling>& error_handling,
                  const std::vector<std::unique_ptr<powermeterIntf>>& r_powermeter_billing,
                  const std::unique_ptr<PersistentStore>& _store,
@@ -106,6 +111,11 @@ void Charger::main_thread() {
     signal_max_current(get_max_current_internal());
     signal_state(shared_context.current_state);
 
+    {
+        Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_mainloop);
+        arm_resume_deadline(std::chrono::steady_clock::now());
+    }
+
     while (!main_thread_handle.shouldExit()) {
 
         const auto events = bsp_event_queue.wait_for(MAINLOOP_UPDATE_RATE);
@@ -115,18 +125,24 @@ void Charger::main_thread() {
         }
 
         bool last_alive_due{false};
+        std::optional<UnresumedTransaction> unresumed;
         {
             Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_mainloop);
-            last_alive_due = update_last_alive(std::chrono::steady_clock::now());
+            const auto now = std::chrono::steady_clock::now();
+            unresumed = check_resume_deadline(now);
+            last_alive_due = update_last_alive(now);
             // update power limits
             power_available();
             // Run our own state machine update (i.e. run everything that needs
             // to be done on regular intervals independent from events)
             run_state_machine();
         }
-        // Blocking storage commands must not hold up the state machine
+        // Blocking storage and power meter commands must not hold up the state machine
         if (last_alive_due) {
             store->touch_last_alive();
+        }
+        if (unresumed.has_value()) {
+            finish_unresumed_transaction(unresumed.value());
         }
     }
 }
@@ -311,12 +327,21 @@ void Charger::run_state_machine() {
 
                 bsp->allow_power_on(false, types::evse_board_support::Reason::PowerOff);
 
-                // First user interaction was plug in of car? Start session here.
+                // First user interaction was plug in of car? Start session here, or continue the transaction of
+                // the previous run.
+                bool resumed{false};
                 if (not shared_context.session_active) {
-                    start_session(false);
+                    if (internal_context.pending_resume.has_value()) {
+                        resume_session();
+                        resumed = true;
+                    } else {
+                        start_session(false);
+                    }
                 }
-                // External signal on MQTT
-                signal_simple_event(types::evse_manager::SessionEventEnum::AuthRequired);
+                if (not resumed) {
+                    // External signal on MQTT
+                    signal_simple_event(types::evse_manager::SessionEventEnum::AuthRequired);
+                }
 
                 hlc_use_5percent_current_session = false;
 
@@ -345,8 +370,9 @@ void Charger::run_state_machine() {
                         std::chrono::milliseconds(config_context.sleep_before_enabling_pwm_hlc_mode_ms));
 
                     // If already authorized before plugin, do not use 5% PWM on AC HLC
-                    if (shared_context.flag_authorized and config_context.charge_mode == ChargeMode::AC and
-                        ac_hlc_enabled_current_session and not config_context.ac_enforce_hlc) {
+                    if (shared_context.flag_authorized and not resumed and
+                        config_context.charge_mode == ChargeMode::AC and ac_hlc_enabled_current_session and
+                        not config_context.ac_enforce_hlc) {
                         hlc_use_5percent_current_session = false;
                     } else {
                         update_pwm_now(PWM_5_PERCENT);
@@ -1858,6 +1884,7 @@ void Charger::stop_transaction() {
     }
 
     store->clear_session();
+    wait_for_record_cleared();
 
     signal_simple_event(types::evse_manager::SessionEventEnum::ChargingFinished);
     signal_transaction_finished_event(shared_context.last_stop_transaction_reason.value(),
@@ -1876,8 +1903,18 @@ void Charger::cleanup_transactions_on_startup(types::evse_manager::StopTransacti
     stop_other_meter_transactions();
 }
 
+void Charger::wait_for_record_cleared() {
+    // Consumers end the transaction on TransactionFinished. A record still in storage would resume it after a power
+    // cut.
+    if (not store->flush(RECORD_CLEAR_TIMEOUT)) {
+        EVLOG_warning << "The record of the finished transaction is not removed from storage yet; after a power cut "
+                         "it may be resumed";
+    }
+}
+
 void Charger::finish_unresumed_transaction(const UnresumedTransaction& unresumed) {
     const auto& session_uuid = unresumed.transaction.session_uuid;
+    wait_for_record_cleared();
     std::optional<types::units_signed::SignedMeterValue> start_signed_meter_value;
     std::optional<types::units_signed::SignedMeterValue> stop_signed_meter_value;
 
@@ -1906,7 +1943,9 @@ void Charger::finish_unresumed_transaction(const UnresumedTransaction& unresumed
             std::exchange(shared_context.start_signed_meter_value, start_signed_meter_value);
         const auto own_stop_signed_meter_value =
             std::exchange(shared_context.stop_signed_meter_value, stop_signed_meter_value);
+        internal_context.finishing_unresumed_transaction = true;
         signal_transaction_finished_event(unresumed.reason, std::nullopt);
+        internal_context.finishing_unresumed_transaction = false;
         shared_context.session_uuid = own_session_uuid;
         shared_context.start_signed_meter_value = own_start_signed_meter_value;
         shared_context.stop_signed_meter_value = own_stop_signed_meter_value;
@@ -1923,6 +1962,75 @@ void Charger::stop_other_meter_transactions() {
     for (const auto& meter : r_powermeter_billing) {
         meter->call_stop_transaction("");
     }
+}
+
+void Charger::prepare_resume(const StoredTransaction& transaction, std::chrono::milliseconds ev_detect_timeout) {
+    Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_prepare_resume);
+    // Re-stamp the record so that a further restart before the EV is detected is judged by this run.
+    store->store_transaction(transaction);
+    internal_context.pending_resume = transaction;
+    internal_context.pending_resume_timeout = ev_detect_timeout;
+    internal_context.pending_resume_deadline.reset();
+    EVLOG_info << "Waiting up to " << ev_detect_timeout.count() << " ms for the EV to resume transaction with UUID "
+               << transaction.session_uuid;
+}
+
+void Charger::resume_session() {
+    const auto transaction = internal_context.pending_resume.value();
+    internal_context.pending_resume.reset();
+    internal_context.pending_resume_deadline.reset();
+
+    shared_context.session_active = true;
+    shared_context.dlink_established = false;
+    shared_context.flag_externally_cancelled = false;
+    shared_context.session_uuid = transaction.session_uuid;
+    shared_context.last_start_session_reason = types::evse_manager::StartSessionReason::EVConnected;
+    shared_context.id_token = to_resumed_id_token(transaction.id_token.value_or(StoredIdToken{}));
+    shared_context.validation_result = {};
+    shared_context.validation_result.authorization_status = types::authorization::AuthorizationStatus::Accepted;
+    // The new ISO 15118 session offers external payment only, so a Plug and Charge transaction continues as EIM.
+    shared_context.authorized_pnc = false;
+    shared_context.stop_transaction_id_token.reset();
+    shared_context.last_stop_transaction_reason.reset();
+    // the power meter reports the start OCMF with the stop
+    shared_context.start_signed_meter_value.reset();
+    shared_context.stop_signed_meter_value.reset();
+    shared_context.flag_transaction_active = true;
+
+    EVLOG_info << "Resuming transaction with UUID " << transaction.session_uuid;
+    session_log.evse(false, "Resuming transaction " + transaction.session_uuid);
+    signal_transaction_resumed_event(transaction);
+    signal_simple_event(types::evse_manager::SessionEventEnum::Authorized);
+    shared_context.flag_authorized = true;
+}
+
+void Charger::arm_resume_deadline(std::chrono::time_point<std::chrono::steady_clock> now) {
+    if (internal_context.pending_resume.has_value() and not internal_context.pending_resume_deadline.has_value()) {
+        internal_context.pending_resume_deadline = now + internal_context.pending_resume_timeout;
+    }
+}
+
+std::optional<Charger::UnresumedTransaction>
+Charger::check_resume_deadline(std::chrono::time_point<std::chrono::steady_clock> now) {
+    if (not internal_context.pending_resume.has_value() or not internal_context.pending_resume_deadline.has_value() or
+        now < internal_context.pending_resume_deadline.value()) {
+        return std::nullopt;
+    }
+    // A plug-in already reported is turned into the resumed session by the next state machine run.
+    const bool resume_imminent =
+        shared_context.flag_ev_plugged_in and (shared_context.current_state == EvseState::Idle or
+                                               shared_context.current_state == EvseState::WaitingForAuthentication);
+    if (resume_imminent) {
+        return std::nullopt;
+    }
+    EVLOG_info << "No EV detected to resume transaction with UUID " << internal_context.pending_resume->session_uuid;
+    UnresumedTransaction unresumed{std::move(internal_context.pending_resume.value()),
+                                   types::evse_manager::StopTransactionReason::PowerLoss};
+    internal_context.pending_resume.reset();
+    internal_context.pending_resume_deadline.reset();
+    // before a plug-in can start a new transaction that stores its own record
+    store->clear_session();
+    return unresumed;
 }
 
 bool Charger::update_last_alive(std::chrono::time_point<std::chrono::steady_clock> now) {
@@ -2142,6 +2250,10 @@ std::string Charger::get_session_id() const {
     return shared_context.session_uuid;
 }
 
+bool Charger::is_finishing_unresumed_transaction() const {
+    return internal_context.finishing_unresumed_transaction;
+}
+
 bool Charger::authorize(bool a, const types::authorization::ProvidedIdToken& token,
                         const types::authorization::ValidationResult& result) {
     Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_authorize);
@@ -2152,6 +2264,11 @@ bool Charger::authorize(bool a, const types::authorization::ProvidedIdToken& tok
             // Ignore (delayed) authorization responses after an external cancellation or while EVSE is disabled.
             // Without this guard, a delayed auth could restore flag_authorized and prevent the state machine
             // from routing to EvseState::Finished
+            return false;
+        }
+        if (internal_context.pending_resume.has_value() and not shared_context.session_active) {
+            EVLOG_warning << "Received an authorization while waiting for the EV of the transaction to resume. "
+                             "Ignoring this authorization.";
             return false;
         }
         // First user interaction was auth? Then start session already here and not at plug in.

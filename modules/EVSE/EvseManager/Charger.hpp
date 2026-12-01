@@ -145,7 +145,13 @@ public:
 
     // Returns active session_uuid. Returns empty string if not session is active
     std::string get_session_id() const;
+    // True while TransactionFinished is signalled for a transaction of the previous run that was not resumed. It is
+    // not the active session, which may have started meanwhile. For the handlers of that signal only.
+    bool is_finishing_unresumed_transaction() const;
 
+    // Call before run(): keeps the stored transaction open and continues it if an EV is plugged in before the timeout,
+    // which starts with run(). Otherwise it is cleaned up as on any other start up.
+    void prepare_resume(const StoredTransaction& transaction, std::chrono::milliseconds ev_detect_timeout);
     void set_supports_cp_state_E(bool value);
 
     // call when in state WaitingForAuthentication
@@ -184,6 +190,7 @@ public:
     sigslot::signal<types::evse_manager::StartSessionReason, std::optional<types::authorization::ProvidedIdToken>>
         signal_session_started_event;
     sigslot::signal<types::authorization::ProvidedIdToken> signal_transaction_started_event;
+    sigslot::signal<const StoredTransaction&> signal_transaction_resumed_event;
     sigslot::signal<types::evse_manager::StopTransactionReason, std::optional<types::authorization::ProvidedIdToken>>
         signal_transaction_finished_event;
     sigslot::signal<types::evse_manager::ChargingPausedEVSEReasons> signal_charging_paused_evse_event;
@@ -299,7 +306,7 @@ public:
     void cleanup_transactions_on_startup(
         types::evse_manager::StopTransactionReason reason = types::evse_manager::StopTransactionReason::PowerLoss);
 
-    // A stored transaction of the previous run that is finished
+    // A stored transaction whose EV was not detected in time
     struct UnresumedTransaction {
         StoredTransaction transaction;
         types::evse_manager::StopTransactionReason reason;
@@ -362,9 +369,11 @@ private:
     bool power_available();
 
     void start_session(bool authfirst);
+    void resume_session();
     void stop_session();
 
-    void stop_transaction();
+    // Waits a bounded time until the record of the finished transaction is removed from storage
+    void wait_for_record_cleared();
 
     void set_state(EvseState s);
 
@@ -526,7 +535,11 @@ private:
 
     // This struct is only used from main loop thread
     struct InternalContext {
+        std::optional<StoredTransaction> pending_resume;
+        std::chrono::milliseconds pending_resume_timeout{0};
+        std::optional<std::chrono::time_point<std::chrono::steady_clock>> pending_resume_deadline;
         std::optional<std::chrono::time_point<std::chrono::steady_clock>> last_alive_written;
+        bool finishing_unresumed_transaction{false};
         bool hlc_bcb_sequence_started{false};
         int hlc_ev_pause_bcb_count{0};
         std::chrono::time_point<std::chrono::steady_clock> hlc_ev_pause_start_of_bcb;
@@ -707,6 +720,10 @@ protected:
     void run_state_machine();
     void process_event(CPEvent event);
     bool start_transaction();
+    void stop_transaction();
+    void arm_resume_deadline(std::chrono::time_point<std::chrono::steady_clock> now);
+    // Called with the state machine lock held. The caller finishes the returned transaction outside the lock.
+    std::optional<UnresumedTransaction> check_resume_deadline(std::chrono::time_point<std::chrono::steady_clock> now);
     // Called without the state machine lock: stops the meter transactions and reports the transaction finished
     void finish_unresumed_transaction(const UnresumedTransaction& unresumed);
     // True when the last-alive time of the stored transaction is due; the caller writes it outside the lock

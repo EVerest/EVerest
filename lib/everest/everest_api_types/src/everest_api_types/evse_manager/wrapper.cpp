@@ -263,6 +263,8 @@ SessionEventEnum_Internal to_internal_api(SessionEventEnum_External const& val) 
         return TarT::SwitchingPhases;
     case SrcT::SessionResumed:
         return TarT::SessionResumed;
+    case SrcT::TransactionResumed:
+        return TarT::TransactionResumed;
     }
 
     throw std::out_of_range(
@@ -314,6 +316,8 @@ SessionEventEnum_External to_external_api(SessionEventEnum_Internal const& val) 
         return TarT::SwitchingPhases;
     case SrcT::SessionResumed:
         return TarT::SessionResumed;
+    case SrcT::TransactionResumed:
+        return TarT::TransactionResumed;
     }
 
     throw std::out_of_range(
@@ -603,6 +607,8 @@ TransactionStarted_Internal to_internal_api(TransactionStarted_External const& v
     result.meter_value = to_internal_api(val.meter_value);
     result.signed_meter_value = optToInternal(val.signed_meter_value);
     result.reservation_id = val.reservation_id;
+    result.id_token_hash = val.id_token_hash;
+    result.parent_id_token_hash = val.parent_id_token_hash;
     return result;
 }
 
@@ -612,6 +618,8 @@ TransactionStarted_External to_external_api(TransactionStarted_Internal const& v
     result.meter_value = powermeter::to_external_api(val.meter_value);
     result.signed_meter_value = optToExternal(val.signed_meter_value);
     result.reservation_id = val.reservation_id;
+    result.id_token_hash = val.id_token_hash;
+    result.parent_id_token_hash = val.parent_id_token_hash;
     return result;
 }
 

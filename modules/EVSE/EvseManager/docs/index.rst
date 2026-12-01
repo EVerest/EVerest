@@ -453,20 +453,24 @@ states and transitions.
    * - Startup
      - ``SessionResumed``
      - A transaction of the previous run was found in storage, see
-       `Transactions of the previous run`_
+       `Resuming transactions after a restart`_
+   * - ``WaitingForAuthentication``
+     - ``TransactionResumed``
+     - On entry, instead of ``SessionStarted``, ``AuthRequired`` and ``TransactionStarted``,
+       when the EV of a resumed transaction is plugged in
 
-Transactions of the previous run
-================================
+Resuming transactions after a restart
+=====================================
 
 While a transaction is active, EvseManager keeps a record of it: the session ID, the id token, the
 start time, the unsigned start meter value, the boot ID of the kernel
 (``/proc/sys/kernel/random/boot_id``), a last-alive time and whether EvseManager shut down cleanly.
-Each EvseManager keeps its own record, so every EVSE ends its transaction independently.
+Each EvseManager keeps its own record, so every EVSE resumes or ends its transaction independently.
 
 The record holds no id token value. It keeps the type and authorisation type of the token and a
-SHA-256 hash of the lower-case token value and of the parent id token value. The signed start
-meter value is not stored either: it can contain the id token in plain text (OCMF), and the power
-meter returns it with the stop.
+SHA-256 hash of the lower-case token value and of the parent id token value, enough to recognise
+the token that stops the transaction. The signed start meter value is not stored either: it can
+contain the id token in plain text (OCMF), and the power meter returns it with the stop.
 
 Where the record is kept depends on ``resume_transaction_storage_path``:
 
@@ -474,29 +478,36 @@ Where the record is kept depends on ``resume_transaction_storage_path``:
   directory itself, readable by its owner only. Every change replaces the file atomically and is
   synced to disk, so a power cut leaves the previous or the new record. Use a directory on
   persistent storage that only EVerest can write to. A transaction that a run without this setting
-  left in the ``kvs`` is moved to the file at startup and then finished as usual. A record left in
-  the ``kvs`` is removed from it at startup, and again when the transaction ends if that failed, so
-  that it is never loaded twice.
+  left in the ``kvs`` is moved to the file at startup and then finished or resumed as usual. A
+  record left in the ``kvs`` is removed from it at startup, and again when the transaction ends if
+  that failed, so that it is never loaded twice.
 * Empty (the default): the record is kept in the ``kvs`` connected as ``store``, under the key
-  ``<module id>_session``. Without a ``store`` connection nothing is recorded.
+  ``<module id>_session``. Without a ``store`` connection nothing is recorded and nothing can be
+  resumed.
 
-The record is written by a thread of its own, so that a slow ``kvs`` provider or file system does
-not hold up the charging state machine; only the latest version of the record is written. The
-last-alive time is written when the transaction starts and then every
-``resume_transaction_alive_interval_s`` (0 disables the periodic writes).
+At startup, EvseManager publishes ``SessionResumed`` with the stored session ID and then decides
+whether to continue the transaction. By default (``resume_transaction_on_startup: Never``) it ends
+the transaction: it stops the power meter transaction and publishes ``TransactionFinished`` with
+reason ``PowerLoss`` and the stored session ID.
 
-At startup, EvseManager publishes ``SessionResumed`` with the stored session ID and ends the
-transaction: it stops the power meter transaction and publishes ``TransactionFinished`` with
-reason ``PowerLoss`` and the stored session ID. It logs the situation in which the previous run
-ended, derived from the boot ID and the clean-shutdown mark of the stored record:
+``resume_transaction_on_startup`` is a comma-separated list of the situations in which the
+transaction is continued instead. The situation is derived from the boot ID and the
+clean-shutdown mark of the stored record:
 
 .. list-table::
    :header-rows: 1
    :widths: 15 45 40
 
-   * - Situation
-     - Description
+   * - Value
+     - Situation
      - Detected by
+   * - ``Never``
+     - Never resume. Must be the only entry.
+     -
+   * - ``Always``
+     - Every situation below, and also when the situation cannot be determined because a boot ID
+       is missing. Must be the only entry.
+     -
    * - ``PowerLoss``
      - The system rebooted without a clean shutdown: power cut, kernel panic, hardware watchdog.
      - Boot ID changed, no clean shutdown
@@ -512,17 +523,88 @@ ended, derived from the boot ID and the clean-shutdown mark of the stored record
      - The OS was rebooted after EVerest was stopped cleanly.
      - Boot ID changed, clean shutdown
 
-A record without a boot ID gives the situation ``Unknown``.
+Examples: ``PowerLoss``, ``PowerLoss,Crash``, ``Always``. Whitespace around entries is ignored and
+the values are case-sensitive. An unknown entry, an empty value, or ``Never`` or ``Always``
+combined with other entries is logged as an error and treated as ``Never``.
 
-EvseManager marks the record in its ``shutdown()`` handler and waits for the mark to be written.
-The manager only calls it with ``--graceful-shutdown`` (see the manager lifecycle explanation); by
-default it terminates the modules on SIGINT or SIGTERM, so every stop is detected as ``Crash`` (OS
-kept running) or ``PowerLoss`` (OS rebooted), and ``Restart`` and ``Reboot`` never apply. Even with
+EvseManager marks the record in its ``shutdown()`` handler. The manager only calls it with
+``--graceful-shutdown`` (see the manager lifecycle explanation); by default it terminates the
+modules on SIGINT or SIGTERM, so every stop is detected as ``Crash`` (OS kept running) or
+``PowerLoss`` (OS rebooted), and ``Restart`` and ``Reboot`` never apply. Even with
 ``--graceful-shutdown`` the detection is reliable only with ``resume_transaction_storage_path``.
 With the ``kvs`` it is best effort: the manager shuts all modules down at the same time, and a
 ``kvs`` provider without a shutdown handler of its own, such as PersistentStore, stops answering at
 once. If the mark cannot be written, a warning is logged and the stop counts as ``Crash`` or
-``PowerLoss``.
+``PowerLoss``. Where a controlled restart or reboot must resume the transaction with the ``kvs``,
+list ``Crash`` or ``PowerLoss`` as well.
+
+The record is written by a thread of its own, so that a slow ``kvs`` provider or file system does
+not hold up the charging state machine; only the latest version of the record is written.
+``shutdown()`` waits up to 2 s for the clean-shutdown mark to be written, as the manager does not
+wait for the modules for long. When a transaction ends, EvseManager waits up to 2 s for the record
+to be removed before it publishes ``TransactionFinished``: consumers end the transaction on that
+event, and a record left in storage would resume it after a power cut.
+
+In addition, a transaction is only resumed if
+
+* the record contains an id token (records written by earlier versions contain the session ID
+  only, and of a record that cannot be read only the session ID is used; such transactions are
+  always ended), and
+* the outage, the time from the stored last-alive time to the startup, is at most
+  ``resume_transaction_max_outage_s``, 300 s by default (0 disables this check). A longer outage
+  ends the transaction. If the system clock is earlier than
+  the last-alive time, for example on a system without RTC before time synchronisation, the
+  outage is treated as unknown and the transaction is not resumed. On such a system set
+  ``resume_transaction_max_outage_s`` to 0, or make sure the time is synchronised before
+  EvseManager starts. The last-alive time is
+  written when the transaction starts or is resumed and then every
+  ``resume_transaction_alive_interval_s`` (0 disables the periodic writes).
+
+When the transaction is to be resumed, the power meter transaction stays open and EvseManager
+waits up to ``resume_transaction_ev_detect_timeout_ms``, counted from the start of the state
+machine, for an EV:
+
+* EV plugged in: the session continues with the stored session ID. EvseManager publishes
+  ``TransactionResumed`` followed by ``Authorized``, but neither ``SessionStarted``,
+  ``AuthRequired`` nor ``TransactionStarted``, so consumers do not open a second transaction.
+  ``TransactionResumed`` carries ``transaction_started`` with the meter value at the original
+  start of the transaction and the id token as stored: ``id_tag`` with the token type and
+  authorisation type but an empty value, and the hashes in ``id_token_hash`` and
+  ``parent_id_token_hash``. Auth matches a presented token against these hashes, so the token
+  that started the transaction, or one with the same parent id token, stops it. The signed start
+  meter value is reported with ``TransactionFinished``, from the power meter's stop response. The session then continues like an authorised plug-in: ISO 15118 sessions
+  restart with SLAC and a new V2G session (including cable check and pre-charge for DC), basic
+  charging restarts the PWM. The transaction ends through the usual paths, with the original
+  session ID.
+* No EV in time, or the connector is disabled: the transaction ends as above with reason
+  ``PowerLoss``.
+
+Authorisations received while waiting for the EV are ignored.
+
+Limitations:
+
+* The ``powermeter`` interface cannot report whether the meter still has the transaction open. A
+  meter that lost it during the outage reports an error when the transaction is stopped, and the
+  transaction may end without signed meter values. The signed start meter value of a resumed
+  transaction comes from the meter only, so a meter that does not return it with the stop ends
+  the transaction without one. Compliance with calibration law (for example Eichrecht) depends on
+  the meter keeping its transaction, and its signed start value, through the outage; such
+  installations must check whether continuing a transaction across a power loss is permitted with
+  their meter before enabling this feature.
+* Not restored: a pause (by the user, the CSMS or the EVSE), so charging starts again on
+  resumption; the session log; tariff and validation messages of the authorisation; the
+  reservation ID.
+* ISO 15118 needs a new SLAC and V2G session. An EV that ended its session when the EVSE went
+  dark may refuse it; the transaction then ends through the usual paths. The new session offers
+  external payment only, so a transaction started by Plug and Charge continues as authorised by
+  external identification (EIM). Resuming with real EVs has not been tested.
+* When a transaction is resumed, other open power meter transactions are not closed at startup.
+* Consumers of ``session_events`` see ``TransactionResumed`` instead of ``SessionStarted`` and
+  ``TransactionStarted``. The Auth module treats the EVSE as occupied by the transaction, and the
+  token that started it stops it.
+* The timestamp of ``TransactionResumed`` is the start time of the original transaction. The
+  ``evse_manager_consumer_API`` reports it as the transaction start; RpcApi reports the time of
+  the resumption. Both count the energy from the original start.
 
 Authentication
 ==============

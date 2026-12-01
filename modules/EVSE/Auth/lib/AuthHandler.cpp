@@ -54,6 +54,25 @@ bool can_stop_or_deauthorize(const ProvidedIdToken& provided_token) {
     return provided_token.authorization_type == AuthorizationType::RFID ||
            provided_token.authorization_type == AuthorizationType::BankCard;
 }
+
+bool matches_id_token(const Identifier& identifier, const std::string& token) {
+    if (identifier.id_token_hash.has_value()) {
+        return identifier.id_token_hash.value() == everest::helpers::id_token_match_hash(token);
+    }
+    return is_equal_case_insensitive(identifier.id_token.value, token);
+}
+
+bool matches_id_token(const Identifier& identifier, const types::authorization::IdToken& token) {
+    return identifier.id_token.type == token.type and matches_id_token(identifier, token.value);
+}
+
+bool matches_parent_id_token(const Identifier& identifier, const std::string& token) {
+    if (identifier.parent_id_token.has_value()) {
+        return is_equal_case_insensitive(identifier.parent_id_token->value, token);
+    }
+    return identifier.parent_id_token_hash.has_value() and
+           identifier.parent_id_token_hash.value() == everest::helpers::id_token_match_hash(token);
+}
 } // namespace
 
 AuthHandler::AuthHandler(const SelectionAlgorithm& selection_algorithm, const int connection_timeout,
@@ -568,13 +587,7 @@ int AuthHandler::used_for_transaction(const std::vector<int>& evse_ids, const st
     for (const auto evse_id : evse_ids) {
         if (this->evses.at(evse_id)->identifier.has_value()) {
             const auto& identifier = this->evses.at(evse_id)->identifier.value();
-            // check against id_token
-            if (is_equal_case_insensitive(identifier.id_token.value, token)) {
-                return evse_id;
-            }
-            // check against parent_id_token
-            else if (identifier.parent_id_token.has_value() &&
-                     is_equal_case_insensitive(identifier.parent_id_token.value().value, token)) {
+            if (matches_id_token(identifier, token) or matches_parent_id_token(identifier, token)) {
                 return evse_id;
             }
         }
@@ -720,8 +733,9 @@ bool AuthHandler::any_evse_available(const std::vector<int>& evse_ids) {
 
 bool AuthHandler::any_parent_id_present(const std::vector<int>& evse_ids) {
     for (const auto evse_id : evse_ids) {
-        if (this->evses.at(evse_id)->identifier.has_value() and
-            this->evses.at(evse_id)->identifier.value().parent_id_token.has_value()) {
+        const auto& identifier = this->evses.at(evse_id)->identifier;
+        if (identifier.has_value() and
+            (identifier->parent_id_token.has_value() or identifier->parent_id_token_hash.has_value())) {
             EVLOG_debug << "Parent id is currently present";
             return true;
         }
@@ -1111,6 +1125,22 @@ void AuthHandler::handle_session_event(const int evse_id, const SessionEvent& ev
         check_reservations = true;
         break;
     }
+    case SessionEventEnum::TransactionResumed: {
+        // The transaction of the previous run continues: the EVSE is occupied and its token can stop it.
+        auto& evse = this->evses.at(evse_id);
+        evse->plugged_in = true;
+        evse->transaction_active = true;
+        if (event.transaction_started.has_value()) {
+            const auto& transaction_started = event.transaction_started.value();
+            const auto& id_tag = transaction_started.id_tag;
+            evse->identifier.emplace(Identifier{
+                id_tag.id_token, id_tag.authorization_type, AuthorizationStatus::Accepted, std::nullopt,
+                id_tag.parent_id_token, transaction_started.id_token_hash, transaction_started.parent_id_token_hash});
+        }
+        this->submit_event_for_connector(evse_id, connector_id, ConnectorEvent::TRANSACTION_STARTED);
+        check_reservations = true;
+        break;
+    }
     case SessionEventEnum::TransactionFinished:
         this->evses.at(evse_id)->transaction_active = false;
         this->evses.at(evse_id)->identifier.reset();
@@ -1348,8 +1378,7 @@ WithdrawAuthorizationResult AuthHandler::handle_withdraw_authorization(const Wit
         const auto evse_id = request.evse_id.value();
         const auto id_token = request.id_token.value();
         const auto& evse = this->evses.at(evse_id);
-        if (evse->identifier.has_value() &&
-            is_equal_case_insensitive(request.id_token.value(), evse->identifier.value().id_token)) {
+        if (evse->identifier.has_value() && matches_id_token(evse->identifier.value(), request.id_token.value())) {
             withdraw_authorization_or_stop_transaction(*evse);
             result = WithdrawAuthorizationResult::Accepted;
         }
@@ -1368,7 +1397,7 @@ WithdrawAuthorizationResult AuthHandler::handle_withdraw_authorization(const Wit
         // find if there is a granted authorization for id_token
         for (const auto& evse : this->evses) {
             if (evse.second->identifier.has_value() &&
-                is_equal_case_insensitive(request.id_token.value(), evse.second->identifier.value().id_token)) {
+                matches_id_token(evse.second->identifier.value(), request.id_token.value())) {
                 withdraw_authorization_or_stop_transaction(*evse.second);
                 result = WithdrawAuthorizationResult::Accepted;
             }
