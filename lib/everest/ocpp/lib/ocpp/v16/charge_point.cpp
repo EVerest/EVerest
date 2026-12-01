@@ -68,6 +68,10 @@ bool ChargePoint::stop() {
     return this->charge_point->stop();
 }
 
+bool ChargePoint::stop_keeping_transactions() {
+    return this->charge_point->stop_keeping_transactions();
+}
+
 void ChargePoint::connect_websocket() {
     this->charge_point->connect_websocket();
 }
@@ -151,6 +155,10 @@ void ChargePoint::on_session_started(std::int32_t connector, const std::string& 
                                      const std::optional<std::string>& session_logging_path) {
 
     this->charge_point->on_session_started(connector, session_id, reason, session_logging_path);
+}
+
+bool ChargePoint::on_transaction_resumed(std::int32_t connector, const std::string& session_id) {
+    return this->charge_point->on_transaction_resumed(connector, session_id);
 }
 
 void ChargePoint::on_session_stopped(const std::int32_t connector, const std::string& session_id) {
