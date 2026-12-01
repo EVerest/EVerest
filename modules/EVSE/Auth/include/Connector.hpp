@@ -23,6 +23,10 @@ struct Identifier {
     std::optional<types::authorization::AuthorizationStatus> authorization_status;
     std::optional<std::string> expiry_time; ///< Absolute UTC time point when reservation expires in RFC3339 format
     std::optional<types::authorization::IdToken> parent_id_token; ///< Parent id token of the identifier
+    /// With a resumed transaction, whose token values are not stored: everest::helpers::id_token_match_hash() of the
+    /// token value (the value in id_token is empty) and of the parent id token value
+    std::optional<std::string> id_token_hash{};
+    std::optional<std::string> parent_id_token_hash{};
 };
 
 struct Connector {

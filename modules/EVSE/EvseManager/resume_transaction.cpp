@@ -3,13 +3,20 @@
 
 #include "resume_transaction.hpp"
 
+#include <cstdint>
 #include <fstream>
+#include <sstream>
+#include <vector>
 
 #include <everest/helpers/helpers.hpp>
+#include <utils/date.hpp>
 
 namespace module {
 
 namespace {
+
+constexpr auto NEVER = "Never";
+constexpr auto ALWAYS = "Always";
 
 std::string trim(const std::string& value) {
     const auto first = value.find_first_not_of(" \t");
@@ -18,6 +25,16 @@ std::string trim(const std::string& value) {
     }
     const auto last = value.find_last_not_of(" \t");
     return value.substr(first, last - first + 1);
+}
+
+std::optional<ResumeSituation> situation_from_string(const std::string& value) {
+    for (const auto situation :
+         {ResumeSituation::PowerLoss, ResumeSituation::Crash, ResumeSituation::Restart, ResumeSituation::Reboot}) {
+        if (value == resume_situation_to_string(situation)) {
+            return situation;
+        }
+    }
+    return std::nullopt;
 }
 
 template <typename T> void optional_from_json(const nlohmann::json& j, const char* key, std::optional<T>& value) {
@@ -57,6 +74,13 @@ StoredIdToken to_stored_id_token(const types::authorization::ProvidedIdToken& to
     return stored;
 }
 
+types::authorization::ProvidedIdToken to_resumed_id_token(const StoredIdToken& token) {
+    types::authorization::ProvidedIdToken resumed;
+    resumed.id_token.type = token.type;
+    resumed.authorization_type = token.authorization_type;
+    return resumed;
+}
+
 std::string resume_situation_to_string(ResumeSituation situation) {
     switch (situation) {
     case ResumeSituation::PowerLoss:
@@ -71,6 +95,39 @@ std::string resume_situation_to_string(ResumeSituation situation) {
         return "Unknown";
     }
     return "Unknown";
+}
+
+std::optional<ResumeSituations> parse_resume_situations(const std::string& value) {
+    std::vector<std::string> entries;
+    std::stringstream stream(value);
+    std::string entry;
+    while (std::getline(stream, entry, ',')) {
+        entries.push_back(trim(entry));
+    }
+    if (not value.empty() and value.back() == ',') {
+        entries.emplace_back();
+    }
+    if (entries.empty()) {
+        return std::nullopt;
+    }
+
+    if (entries.size() == 1 and entries.front() == NEVER) {
+        return ResumeSituations{};
+    }
+    if (entries.size() == 1 and entries.front() == ALWAYS) {
+        return ResumeSituations{ResumeSituation::PowerLoss, ResumeSituation::Crash, ResumeSituation::Restart,
+                                ResumeSituation::Reboot, ResumeSituation::Unknown};
+    }
+
+    ResumeSituations situations;
+    for (const auto& name : entries) {
+        const auto situation = situation_from_string(name);
+        if (not situation.has_value()) {
+            return std::nullopt;
+        }
+        situations.insert(situation.value());
+    }
+    return situations;
 }
 
 void to_json(nlohmann::json& j, const StoredTransaction& t) {
@@ -123,6 +180,47 @@ ResumeSituation detect_resume_situation(const StoredTransaction& stored,
         return stored.clean_shutdown ? ResumeSituation::Restart : ResumeSituation::Crash;
     }
     return stored.clean_shutdown ? ResumeSituation::Reboot : ResumeSituation::PowerLoss;
+}
+
+ResumeDecision decide_resume(const StoredTransaction& stored, const std::optional<std::string>& current_boot_id,
+                             const ResumeLimits& limits, std::chrono::time_point<date::utc_clock> now) {
+    if (not limits.valid_configuration) {
+        return {false, "resume_transaction_on_startup is invalid"};
+    }
+    if (limits.situations.empty()) {
+        return {false, "resume_transaction_on_startup is Never"};
+    }
+    if (not stored.id_token.has_value()) {
+        return {false, "the stored transaction has no id token"};
+    }
+
+    const auto situation = detect_resume_situation(stored, current_boot_id);
+    if (limits.situations.count(situation) == 0) {
+        return {false, "situation " + resume_situation_to_string(situation) +
+                           " is not listed in resume_transaction_on_startup"};
+    }
+
+    const auto max_outage = limits.max_outage;
+    if (max_outage.count() > 0) {
+        if (not stored.last_alive.has_value()) {
+            return {false, "the outage duration is unknown"};
+        }
+        const auto last_alive = Everest::Date::try_from_rfc3339(stored.last_alive.value());
+        if (not last_alive.has_value()) {
+            return {false, "the outage duration is unknown"};
+        }
+        if (now < last_alive.value()) {
+            return {false, "the system clock is before the last-alive time " + stored.last_alive.value() +
+                               "; without a real-time clock set resume_transaction_max_outage_s to 0"};
+        }
+        const auto outage = std::chrono::duration_cast<std::chrono::seconds>(now - last_alive.value());
+        if (outage > max_outage) {
+            return {false, "the outage of " + std::to_string(outage.count()) + " s exceeds " +
+                               std::to_string(max_outage.count()) + " s (resume_transaction_max_outage_s)"};
+        }
+    }
+
+    return {true, "situation " + resume_situation_to_string(situation)};
 }
 
 std::optional<std::string> read_boot_id() {

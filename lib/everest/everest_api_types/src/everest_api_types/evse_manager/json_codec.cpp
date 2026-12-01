@@ -326,6 +326,9 @@ void to_json(json& j, SessionEventEnum const& k) noexcept {
     case SessionEventEnum::SessionResumed:
         j = "SessionResumed";
         return;
+    case SessionEventEnum::TransactionResumed:
+        j = "TransactionResumed";
+        return;
     }
 
     j = "INVALID_VALUE__everest::lib::API::V1_0::types::evse_manger::SessionEventEnum";
@@ -411,6 +414,10 @@ void from_json(json const& j, SessionEventEnum& k) {
     }
     if (s == "SessionResumed") {
         k = SessionEventEnum::SessionResumed;
+        return;
+    }
+    if (s == "TransactionResumed") {
+        k = SessionEventEnum::TransactionResumed;
         return;
     }
 
@@ -830,6 +837,12 @@ void to_json(json& j, TransactionStarted const& k) noexcept {
     if (k.reservation_id) {
         j["reservation_id"] = k.reservation_id.value();
     }
+    if (k.id_token_hash) {
+        j["id_token_hash"] = k.id_token_hash.value();
+    }
+    if (k.parent_id_token_hash) {
+        j["parent_id_token_hash"] = k.parent_id_token_hash.value();
+    }
 }
 
 void from_json(json const& j, TransactionStarted& k) {
@@ -840,6 +853,12 @@ void from_json(json const& j, TransactionStarted& k) {
     }
     if (j.contains("reservation_id")) {
         k.reservation_id.emplace(j.at("reservation_id"));
+    }
+    if (j.contains("id_token_hash")) {
+        k.id_token_hash.emplace(j.at("id_token_hash"));
+    }
+    if (j.contains("parent_id_token_hash")) {
+        k.parent_id_token_hash.emplace(j.at("parent_id_token_hash"));
     }
 }
 

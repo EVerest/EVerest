@@ -2636,7 +2636,7 @@ components:
           type: object
           $ref: '#/components/schemas/SessionFinished'
         transaction_started:
-          description: data for TransactionStarted event
+          description: data for TransactionStarted and TransactionResumed events
           type: object
           $ref: '#/components/schemas/TransactionStarted'
         transaction_finished:
@@ -2690,7 +2690,8 @@ components:
         - ReservationEnd: Signaled when a reservation ends
         - PluginTimeout: Signaled when an EV has been Plugged in but no authorization is present within specified ConnectionTimeout
         - SwitchingPhases: Signals that 1ph/3ph switching was started on AC charging
-        - SessionResumed: Signaled when a session is resumed at startup (e.g. because of previous powerloss)
+        - SessionResumed: Signaled at startup when a transaction of the previous run (e.g. interrupted by a power loss) was found. It is followed either by TransactionFinished with reason PowerLoss or, if the transaction is continued, by TransactionResumed
+        - TransactionResumed: Signaled instead of SessionStarted and TransactionStarted when the EV of a transaction of the previous run is plugged in and the transaction continues with the same session ID. transaction_started carries the type and the hashes of the id token (id_token_hash, parent_id_token_hash; the token value is empty) and the meter value at the start of the transaction, and the timestamp of the event is the start time of the transaction. The signed start meter value is reported with TransactionFinished, as the power meter returns it with the stop
       type: string
       enum:
         - Authorized
@@ -2713,6 +2714,7 @@ components:
         - PluginTimeout
         - SwitchingPhases
         - SessionResumed
+        - TransactionResumed
     SessionFinished:
       description: Data for the SessionFinished event
       type: object
@@ -2867,6 +2869,17 @@ components:
         reservation_id:
           description: Id of the reservation
           type: integer
+        id_token_hash:
+          description: >-
+            Set with TransactionResumed only. SHA-256 of the lower-case value of the id token of the
+            transaction, in lower-case hex. The value in id_tag is empty then, as id token values are not
+            stored persistently.
+          type: string
+        parent_id_token_hash:
+          description: >-
+            Set with TransactionResumed only, if the id token had a parent id token. Hash of the parent
+            id token value, calculated like id_token_hash.
+          type: string
     TransactionFinished:
       description: Data for TransactionFinished event
       type: object

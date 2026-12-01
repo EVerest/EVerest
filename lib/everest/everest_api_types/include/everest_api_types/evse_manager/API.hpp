@@ -67,6 +67,7 @@ enum class SessionEventEnum {
     PluginTimeout,
     SwitchingPhases,
     SessionResumed,
+    TransactionResumed,
 };
 
 enum class PauseChargingEVSEReasonEnum {
@@ -103,6 +104,8 @@ struct TransactionStarted {
     powermeter::PowermeterValues meter_value;
     std::optional<powermeter::SignedMeterValue> signed_meter_value;
     std::optional<int32_t> reservation_id;
+    std::optional<std::string> id_token_hash;
+    std::optional<std::string> parent_id_token_hash;
 };
 
 struct TransactionFinished {
