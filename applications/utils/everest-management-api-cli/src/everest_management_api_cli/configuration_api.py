@@ -247,6 +247,10 @@ class ConfigurationApiClient:
         payload = {"module_names": module_names} if module_names else {}
         return self.rpc("get_modules", payload, timeout_s)
 
+    def get_module_names(self, timeout_s: float = 10.0) -> dict:
+        """Names of the installed modules."""
+        return self.rpc("get_module_names", {}, timeout_s)
+
     def set_description(self, slot_id: int, description: str, timeout_s: float = 10.0) -> dict:
         return self.rpc("set_description", {"slot_id": slot_id, "description": description}, timeout_s)
 

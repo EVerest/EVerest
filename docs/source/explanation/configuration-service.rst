@@ -413,6 +413,11 @@ check a value against every constraint before sending it. A module whose
 manifest is not valid is left out. ``get_modules`` is a read operation and is
 available in read-only mode.
 
+The manifests of all installed modules together are a large message.
+``get_module_names`` returns only the names of the same modules. A client that
+requests the names first and then only the manifests it needs transfers less
+data and receives smaller messages. It is available in read-only mode as well.
+
 ``load_from_modules`` loads a complete configuration, given as a list of
 modules: each with its module id, the name of an installed module, its
 connections, its mapping and its parameter values. It is the structured

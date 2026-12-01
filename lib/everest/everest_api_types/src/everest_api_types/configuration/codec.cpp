@@ -228,6 +228,10 @@ std::string serialize(GetModulesResult const& val) noexcept {
     return utilities::dump_json(val);
 }
 
+std::string serialize(GetModuleNamesResult const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
 std::string serialize(ConnectionTarget const& val) noexcept {
     return utilities::dump_json(val);
 }
@@ -526,6 +530,11 @@ std::ostream& operator<<(std::ostream& os, GetModulesResult const& val) {
     return os;
 }
 
+std::ostream& operator<<(std::ostream& os, GetModuleNamesResult const& val) {
+    os << serialize(val);
+    return os;
+}
+
 std::ostream& operator<<(std::ostream& os, ConnectionTarget const& val) {
     os << serialize(val);
     return os;
@@ -775,6 +784,10 @@ template <> GetModulesRequest deserialize(std::string_view val) {
 
 template <> GetModulesResult deserialize(std::string_view val) {
     return utilities::parse_json<GetModulesResult>(val);
+}
+
+template <> GetModuleNamesResult deserialize(std::string_view val) {
+    return utilities::parse_json<GetModuleNamesResult>(val);
 }
 
 template <> ConnectionTarget deserialize(std::string_view val) {

@@ -254,6 +254,9 @@ def cmd_load(session: Session, args) -> dict:
 
 
 def cmd_modules(session: Session, args) -> Any:
+    if args.names and not args.module_names:
+        reply = session.configuration.get_module_names(session.timeout_s)
+        return "\n".join(sorted(reply.get("module_names", [])))
     reply = session.configuration.get_modules(args.module_names, session.timeout_s)
     if args.names:
         return "\n".join(sorted(module["module_name"] for module in reply.get("modules", [])))
@@ -439,11 +442,14 @@ def add_commands(subparsers) -> None:
     parser.add_argument("-d", "--description", help="description for the slot")
     parser.add_argument("--slot", type=_slot_id, metavar="SLOT_ID",
                         help="load into this existing slot instead of creating a new one")
-    parser = add("modules", cmd_modules, "Configuration API: get_modules, the manifests of the installed modules.",
-                 "Configuration API: get_modules.\n\nPrint the manifests of the given modules, or of all "
-                 "installed modules, which is a long reply.")
+    parser = add("modules", cmd_modules,
+                 "Configuration API: get_modules and get_module_names, the installed modules.",
+                 "Configuration API: get_modules and get_module_names.\n\nPrint the manifests of the given "
+                 "modules, or of all installed modules, which is a long reply. With --names, print only the "
+                 "names, which get_module_names returns without the manifests.")
     parser.add_argument("module_names", nargs="*", metavar="module_name", help="restrict the reply to these modules")
-    parser.add_argument("--names", action="store_true", help="print only the names of the modules")
+    parser.add_argument("--names", action="store_true",
+                        help="print only the names of the modules; with module names, the installed ones among them")
 
     # generic
     parser = add("raw", cmd_raw, "Send an arbitrary request to either API, e.g. for malformed-payload tests.",

@@ -521,7 +521,7 @@ Composing a configuration from the installed modules
 So far every configuration came from a YAML file. A client that lets a user build a configuration,
 for example in a user interface, needs two more things: the modules that can be used and a way to
 hand over the result. ``modules`` requests the manifests of the installed modules. Without module
-names it returns all of them, which is a long reply; ``modules --names`` only prints their names.
+names it returns all of them, which is a long reply; ``modules --names`` requests only their names.
 
 .. code-block:: text
 

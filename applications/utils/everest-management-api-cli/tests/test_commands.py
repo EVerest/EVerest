@@ -202,11 +202,27 @@ def test_loadm_rejects_a_file_without_modules(rpc_calls, tmp_path, content):
     assert rpc_calls == []
 
 
+@pytest.mark.parametrize("argv,topic,payload", [
+    (["modules", "--names"], CONFIGURATION + "get_module_names", {}),
+    (["modules", "--names", "Example"], CONFIGURATION + "get_modules", {"module_names": ["Example"]}),
+])
+def test_modules_names_sends_expected_request(rpc_calls, argv, topic, payload):
+    run(argv)
+    assert rpc_calls == [(topic, payload, 3.0)]
+
+
 def test_modules_names_prints_the_sorted_module_names(monkeypatch):
     session = FakeSession()
     monkeypatch.setattr(configuration_api, "perform_rpc", lambda *_args, **_kwargs: {
-        "modules": [{"module_name": "Store"}, {"module_name": "Example"}]})
+        "module_names": ["Store", "Example"]})
     assert run(["modules", "--names"], session) == "Example\nStore"
+
+
+def test_modules_names_of_given_modules_prints_the_installed_ones(monkeypatch):
+    session = FakeSession()
+    monkeypatch.setattr(configuration_api, "perform_rpc", lambda *_args, **_kwargs: {
+        "modules": [{"module_name": "Store"}, {"module_name": "Example"}]})
+    assert run(["modules", "--names", "Store", "Example", "NotInstalled"], session) == "Example\nStore"
 
 
 def test_load_as_is_sends_file_unchanged(rpc_calls, tmp_path):
