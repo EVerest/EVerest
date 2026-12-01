@@ -84,6 +84,12 @@ public:
     /// \returns true if successful
     bool change_meter_values_sample_interval(std::int32_t interval);
 
+    /// \brief Takes ownership of \p meter_values_sample_timer, which sends the sampled meter values from now on
+    void set_meter_values_sample_timer(std::unique_ptr<Everest::SteadyTimer> meter_values_sample_timer);
+
+    /// \brief Stops sending sampled meter values while the transaction stays active
+    void stop_sampling_meter_values();
+
     /// \brief Adds the provided \p meter_value to a chronological list of clock aligned powermeter values
     void add_clock_aligned_meter_value(MeterValue meter_value);
 
@@ -201,6 +207,9 @@ public:
     /// \brief Modifies the sample interval of the meter values sample timer on all connectors. The
     /// provided \p interval is expected to be given in seconds.
     void change_meter_values_sample_intervals(std::int32_t interval);
+
+    /// \brief Stops sending sampled meter values for all active transactions, which stay active
+    void stop_sampling_meter_values();
 
     /// \brief Indicates if there is an active transaction at the proveded \p connector
     /// \returns true if a transaction exists

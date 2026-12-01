@@ -182,6 +182,8 @@ private:
     std::map<std::string, TariffMessage> tariff_messages_by_id_token;
 
     std::thread reset_thread;
+    // set while reset_thread has not finished; a further Reset.req is rejected meanwhile
+    std::atomic<bool> reset_running{false};
 
     int log_status_request_id{-1};
 
@@ -331,8 +333,11 @@ private:
     /// initializing it and adding it to the \ref transaction_handler. If the session_id is not part of \p
     /// resuming_session_ids a StopTransaction.req is initiated to properly close the transaction.
     void try_resume_transactions(const std::set<std::string>& resuming_session_ids);
+    /// \brief Timer that sends the sampled meter values of the transaction on \p connector
+    std::unique_ptr<Everest::SteadyTimer> create_meter_values_sample_timer(std::int32_t connector);
     void stop_all_transactions();
     void stop_all_transactions(Reason reason);
+    bool stop_charge_point(bool stop_transactions);
 
     // new transaction handling:
     void start_transaction(std::shared_ptr<Transaction> transaction);
@@ -579,6 +584,10 @@ public:
     /// websocket
     bool stop();
 
+    /// \brief Like stop(), but keeps the ongoing transactions open for resumption after a reset that keeps them
+    /// (internal configuration key ResumeTransactionsOnReset). No StopTransaction.req is sent.
+    bool stop_keeping_transactions();
+
     /// \brief Initializes the websocket and connects to CSMS if it is not yet connected
     void connect_websocket();
 
@@ -686,6 +695,11 @@ public:
     /// \param session_logging_path optional filesystem path to where the session log should be written
     void on_session_started(std::int32_t connector, const std::string& session_id, const SessionStartedReason reason,
                             const std::optional<std::string>& session_logging_path);
+
+    /// \brief Continues the transaction of session \p session_id on \p connector that was kept at start up, see the
+    /// resuming_session_ids of start(). Its sampled meter values are sent from now on.
+    /// \returns false if there is no such open transaction, e.g. because its StopTransaction.req was already queued
+    bool on_transaction_resumed(std::int32_t connector, const std::string& session_id);
 
     /// \brief Notifies chargepoint that a session has been stopped at the given \p connector. This function must be
     /// called when the EV disconnects from the given \p connector .

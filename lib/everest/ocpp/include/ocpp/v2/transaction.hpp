@@ -17,6 +17,7 @@ struct EnhancedTransaction : public Transaction {
     explicit EnhancedTransaction(DatabaseHandler& database_handler, bool database_enabled) :
         database_handler{database_handler}, database_enabled{database_enabled} {
     }
+    virtual ~EnhancedTransaction() = default;
 
     bool id_token_sent = false;
     std::int32_t connector_id = 0;
@@ -42,6 +43,11 @@ struct EnhancedTransaction : public Transaction {
     void update_charging_state(const ChargingStateEnum charging_state);
 
     void set_id_token_sent();
+
+    /// @brief Whether the transaction is kept in the database, so that it can be resumed after a restart
+    virtual bool is_stored() const {
+        return database_enabled;
+    }
 
 private:
     DatabaseHandler& database_handler;

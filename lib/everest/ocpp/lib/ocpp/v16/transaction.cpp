@@ -53,8 +53,21 @@ std::vector<MeterValue> Transaction::get_meter_values() {
 }
 
 bool Transaction::change_meter_values_sample_interval(std::int32_t interval) {
+    if (this->meter_values_sample_timer == nullptr) {
+        return false;
+    }
     this->meter_values_sample_timer->interval(std::chrono::seconds(interval));
     return true;
+}
+
+void Transaction::set_meter_values_sample_timer(std::unique_ptr<Everest::SteadyTimer> meter_values_sample_timer) {
+    this->meter_values_sample_timer = std::move(meter_values_sample_timer);
+}
+
+void Transaction::stop_sampling_meter_values() {
+    if (this->meter_values_sample_timer != nullptr) {
+        this->meter_values_sample_timer->stop();
+    }
 }
 
 std::optional<std::int32_t> Transaction::get_transaction_id() {
@@ -259,8 +272,18 @@ void TransactionHandler::change_meter_values_sample_intervals(std::int32_t inter
     }
 }
 
+void TransactionHandler::stop_sampling_meter_values() {
+    const std::lock_guard<std::mutex> lock(this->active_transactions_mutex);
+    for (auto& transaction : this->active_transactions) {
+        if (transaction != nullptr) {
+            transaction->stop_sampling_meter_values();
+        }
+    }
+}
+
 bool TransactionHandler::transaction_active(std::int32_t connector) {
-    return this->get_transaction(connector) != nullptr && this->get_transaction(connector)->is_active();
+    const auto transaction = this->get_transaction(connector);
+    return transaction != nullptr and transaction->is_active();
 }
 
 } // namespace v16
