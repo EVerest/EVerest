@@ -70,6 +70,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::cb_time_sync;
     using ocpp_multi::GenericOcpp::cb_transaction_event;
     using ocpp_multi::GenericOcpp::cb_transaction_event_response;
+    using ocpp_multi::GenericOcpp::cb_transaction_resumption_policy;
     using ocpp_multi::GenericOcpp::cb_unlock_connector;
     using ocpp_multi::GenericOcpp::cb_update_allowed_energy_transfer_modes;
     using ocpp_multi::GenericOcpp::cb_update_firmware_request;
@@ -87,6 +88,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::init_evse_maps;
     using ocpp_multi::GenericOcpp::init_evse_subscribe;
     using ocpp_multi::GenericOcpp::init_subscribe;
+    using ocpp_multi::GenericOcpp::m_reset_stop_timeout;
     using ocpp_multi::GenericOcpp::process_authorised;
     using ocpp_multi::GenericOcpp::process_charging_paused_ev;
     using ocpp_multi::GenericOcpp::process_charging_paused_evse;
