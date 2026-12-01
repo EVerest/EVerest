@@ -25,5 +25,13 @@ async def test_external_board_forwards_inlet_voltage_and_acquisition_time(everes
 
     sample = {"voltage_V": 0, "timestamp": "2026-01-02T03:04:05.123456789Z"}
     topic = f"{everest_core.mqtt_external_prefix}everest_api/1/ev_board_support/board/m2e/dc_inlet_voltage"
-    connected_mqtt_client.publish(topic, json.dumps(sample), qos=1).wait_for_publish(timeout=5)
-    await wait_for_match(readings, lambda reading: reading == sample, timeout=5)
+    # The adapter subscribes in its ready(), which can run after the probe is ready, so publish until it forwards.
+    for _ in range(20):
+        connected_mqtt_client.publish(topic, json.dumps(sample), qos=1).wait_for_publish(timeout=5)
+        try:
+            await wait_for_match(readings, lambda reading: reading == sample, timeout=0.5)
+            break
+        except TimeoutError:
+            pass
+    else:
+        pytest.fail("dc_inlet_voltage was never forwarded")
