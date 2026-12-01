@@ -40,16 +40,20 @@ public:
 
     /// \brief Keeps the record in the kvs, if one is connected
     PersistentStore(const std::vector<std::unique_ptr<kvsIntf>>& r_store, const std::string& module_id,
-                    Writes writes = Writes::Background);
+                    std::optional<std::string> boot_id = read_boot_id(), Writes writes = Writes::Background);
     /// \brief Keeps the record in a file. A transaction found in the kvs is moved to the file when it is loaded.
     PersistentStore(const std::vector<std::unique_ptr<kvsIntf>>& r_store, const std::string& module_id,
-                    const FileStorage& file, Writes writes = Writes::Background);
+                    const FileStorage& file, std::optional<std::string> boot_id = read_boot_id(),
+                    Writes writes = Writes::Background);
     ~PersistentStore();
     PersistentStore(const PersistentStore&) = delete;
     PersistentStore& operator=(const PersistentStore&) = delete;
 
     /// \brief Wait until all changes are in storage
     void flush();
+    /// \brief Wait at most \p timeout until all changes are in storage
+    /// \returns false if a change was not stored in time, or if storing the latest change failed
+    bool flush(std::chrono::milliseconds timeout);
 
     /// \brief Store the record of the active transaction, stamped with the current boot ID and time
     void store_transaction(StoredTransaction transaction);
@@ -60,6 +64,9 @@ public:
     void touch_last_alive();
     /// \brief Add the meter value at the start of the stored transaction
     void set_start_meter_value(const types::powermeter::Powermeter& meter_value);
+    void mark_clean_shutdown();
+
+    const std::optional<std::string>& get_boot_id() const;
 
 private:
     struct PendingWrite {
@@ -67,15 +74,17 @@ private:
         std::optional<nlohmann::json> value;
         bool writing{false};
         bool stop{false};
+        bool failed{false};
     };
 
     PersistentStore(std::unique_ptr<TransactionStorage> storage, std::unique_ptr<TransactionStorage> earlier_storage,
-                    Writes writes);
+                    std::optional<std::string> boot_id, Writes writes);
 
     std::optional<StoredTransaction> load_from(TransactionStorage& from);
     void write(const StoredTransaction& transaction);
     void write_value(nlohmann::json value);
-    void store(const nlohmann::json& value);
+    /// \returns false if the value could not be stored
+    bool store(const nlohmann::json& value);
     void run_writer();
 
     std::unique_ptr<TransactionStorage> m_storage;
@@ -84,6 +93,7 @@ private:
     // a record in m_earlier_storage could not be cleared yet
     std::atomic<bool> m_earlier_record_left{false};
     bool m_active{false};
+    std::optional<std::string> m_boot_id;
     everest::lib::util::monitor<std::optional<StoredTransaction>> m_record;
     // only the latest value is written, as every write replaces the whole record
     everest::lib::util::monitor<PendingWrite> m_pending;
