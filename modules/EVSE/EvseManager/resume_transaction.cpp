@@ -135,6 +135,16 @@ void to_json(nlohmann::json& j, const StoredTransaction& t) {
         {"session_uuid", t.session_uuid},
         {"clean_shutdown", t.clean_shutdown},
     };
+    if (t.resume_after_reset) {
+        j["resume_after_reset"] = true;
+        j["energy_transfer_paused"] = t.energy_transfer_paused;
+    }
+    if (not t.allow_energy_transfer_resumption) {
+        j["allow_energy_transfer_resumption"] = false;
+    }
+    if (t.max_outage.has_value()) {
+        j["max_outage_s"] = t.max_outage->count();
+    }
     if (t.id_token.has_value()) {
         const auto& token = t.id_token.value();
         j["id_token"] = {
@@ -163,11 +173,35 @@ void to_json(nlohmann::json& j, const StoredTransaction& t) {
 void from_json(const nlohmann::json& j, StoredTransaction& t) {
     t.session_uuid = j.at("session_uuid").get<std::string>();
     t.clean_shutdown = j.value("clean_shutdown", false);
+    t.resume_after_reset = j.value("resume_after_reset", false);
+    t.energy_transfer_paused = j.value("energy_transfer_paused", false);
+    t.allow_energy_transfer_resumption = j.value("allow_energy_transfer_resumption", true);
+    if (j.contains("max_outage_s")) {
+        t.max_outage = std::chrono::seconds(j.at("max_outage_s").get<std::int64_t>());
+    } else {
+        t.max_outage.reset();
+    }
     t.id_token = stored_id_token_from_json(j);
     optional_from_json(j, "start_meter_value", t.start_meter_value);
     optional_from_json(j, "transaction_started_at", t.transaction_started_at);
     optional_from_json(j, "last_alive", t.last_alive);
     optional_from_json(j, "boot_id", t.boot_id);
+}
+
+void apply_resumption_policy(StoredTransaction& transaction, const ResumptionPolicy& policy) {
+    transaction.allow_energy_transfer_resumption = policy.allow_energy_transfer;
+    if (policy.max_outage.count() > 0) {
+        transaction.max_outage = policy.max_outage;
+    } else {
+        transaction.max_outage.reset();
+    }
+}
+
+bool resumes_paused(const StoredTransaction& transaction) {
+    if (transaction.resume_after_reset) {
+        return transaction.energy_transfer_paused;
+    }
+    return not transaction.allow_energy_transfer_resumption;
 }
 
 ResumeSituation detect_resume_situation(const StoredTransaction& stored,
@@ -184,6 +218,13 @@ ResumeSituation detect_resume_situation(const StoredTransaction& stored,
 
 ResumeDecision decide_resume(const StoredTransaction& stored, const std::optional<std::string>& current_boot_id,
                              const ResumeLimits& limits, std::chrono::time_point<date::utc_clock> now) {
+    if (stored.resume_after_reset) {
+        // OCPP 2.1 B13.FR.23: resumed even when the reset took longer than TxResumptionTimeout
+        if (not stored.id_token.has_value()) {
+            return {false, "the stored transaction has no id token"};
+        }
+        return {true, "reset with resumption"};
+    }
     if (not limits.valid_configuration) {
         return {false, "resume_transaction_on_startup is invalid"};
     }
@@ -200,7 +241,11 @@ ResumeDecision decide_resume(const StoredTransaction& stored, const std::optiona
                            " is not listed in resume_transaction_on_startup"};
     }
 
-    const auto max_outage = limits.max_outage;
+    auto max_outage = limits.max_outage;
+    if (stored.max_outage.has_value() and stored.max_outage->count() > 0 and
+        (max_outage.count() == 0 or stored.max_outage.value() < max_outage)) {
+        max_outage = stored.max_outage.value();
+    }
     if (max_outage.count() > 0) {
         if (not stored.last_alive.has_value()) {
             return {false, "the outage duration is unknown"};
@@ -215,8 +260,10 @@ ResumeDecision decide_resume(const StoredTransaction& stored, const std::optiona
         }
         const auto outage = std::chrono::duration_cast<std::chrono::seconds>(now - last_alive.value());
         if (outage > max_outage) {
+            const std::string source = max_outage == limits.max_outage ? "resume_transaction_max_outage_s"
+                                                                       : "the resumption policy of the transaction";
             return {false, "the outage of " + std::to_string(outage.count()) + " s exceeds " +
-                               std::to_string(max_outage.count()) + " s (resume_transaction_max_outage_s)"};
+                               std::to_string(max_outage.count()) + " s (" + source + ")"};
         }
     }
 

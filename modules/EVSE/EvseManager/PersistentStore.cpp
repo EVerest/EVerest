@@ -97,8 +97,13 @@ void PersistentStore::store_transaction(StoredTransaction transaction) {
     }
     transaction.boot_id = m_boot_id;
     transaction.clean_shutdown = false;
+    transaction.resume_after_reset = false;
+    transaction.energy_transfer_paused = false;
     transaction.last_alive = Everest::Date::to_rfc3339(date::utc_clock::now());
     auto handle = m_record.handle();
+    if (m_policy.has_value()) {
+        apply_resumption_policy(transaction, m_policy.value());
+    }
     write(transaction);
     *handle = std::move(transaction);
 }
@@ -197,6 +202,44 @@ void PersistentStore::mark_clean_shutdown() {
     }
     (*handle).value().clean_shutdown = true;
     write((*handle).value());
+}
+
+bool PersistentStore::mark_resume_after_reset(bool energy_transfer_paused) {
+    auto handle = m_record.handle();
+    // without the id token it would not be resumed
+    if (not m_active or not(*handle).has_value() or not(*handle).value().id_token.has_value()) {
+        return false;
+    }
+    (*handle).value().resume_after_reset = true;
+    (*handle).value().energy_transfer_paused = energy_transfer_paused;
+    (*handle).value().last_alive = Everest::Date::to_rfc3339(date::utc_clock::now());
+    write((*handle).value());
+    return true;
+}
+
+void PersistentStore::clear_resume_after_reset() {
+    auto handle = m_record.handle();
+    if (not m_active or not(*handle).has_value() or not(*handle).value().resume_after_reset) {
+        return;
+    }
+    (*handle).value().resume_after_reset = false;
+    (*handle).value().energy_transfer_paused = false;
+    write((*handle).value());
+}
+
+void PersistentStore::set_resumption_policy(const ResumptionPolicy& new_policy) {
+    auto handle = m_record.handle();
+    m_policy = new_policy;
+    if (not m_active or not(*handle).has_value()) {
+        return;
+    }
+    apply_resumption_policy((*handle).value(), new_policy);
+    write((*handle).value());
+}
+
+std::optional<ResumptionPolicy> PersistentStore::get_resumption_policy() {
+    auto handle = m_record.handle();
+    return m_policy;
 }
 
 const std::optional<std::string>& PersistentStore::get_boot_id() const {

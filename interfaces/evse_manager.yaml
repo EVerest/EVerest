@@ -86,6 +86,49 @@ cmds:
     result:
       description: Returns true if successful
       type: boolean
+  prepare_resume_after_reset:
+    description: >-
+      Call before a reset that keeps the active transaction, e.g. an OCPP 2.1 Reset of type
+      ImmediateAndResume. The EVSE stops energy transfer and stores the transaction so that it
+      continues after the restart with the same session ID if the EV is still plugged in, whatever
+      resume_transaction_on_startup and the outage limit say.
+    arguments:
+      allow_energy_transfer:
+        description: >-
+          Whether energy transfer continues when the transaction is resumed. If false, the
+          resumed transaction stays paused by the EVSE (e.g. OCPP 2.1
+          TxCtrlr.AllowEnergyTransferResumption).
+        type: boolean
+    result:
+      description: >-
+        Returns true if no transaction is active or the active transaction is kept for resumption,
+        false if it cannot be kept (e.g. no persistent storage, or the transaction could not be
+        stored in time)
+      type: boolean
+  cancel_resume_after_reset:
+    description: >-
+      Call when a reset prepared with prepare_resume_after_reset does not take place. The
+      transaction is no longer kept for a resumption beyond the usual rules and its energy
+      transfer is no longer paused for the reset.
+  set_transaction_resumption_policy:
+    description: >-
+      Sets the limits a CSMS places on resuming a transaction after an unexpected restart, e.g.
+      OCPP 2.1 TxCtrlr.AllowEnergyTransferResumption and TxCtrlr.ResumptionTimeout (E17). They
+      are stored with the active transaction and with every transaction started later, so that
+      they apply at the next startup before the CSMS is connected. Without a call, only the
+      configuration of the EVSE decides.
+    arguments:
+      allow_energy_transfer:
+        description: >-
+          Whether energy transfer continues when the transaction is resumed. If false, the
+          resumed transaction stays paused by the EVSE.
+        type: boolean
+      max_outage_s:
+        description: >-
+          The longest outage in seconds after which the transaction is still resumed. The lower
+          of this value and the configured limit applies. 0 adds no limit.
+        type: integer
+        minimum: 0
   force_unlock:
     description: >-
       Forces connector to unlock connector now. During normal operation, connector
