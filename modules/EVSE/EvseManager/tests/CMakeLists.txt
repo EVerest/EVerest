@@ -15,6 +15,7 @@ target_include_directories(${TEST_TARGET_NAME} PRIVATE
 )
 
 target_sources(${TEST_TARGET_NAME} PRIVATE
+    AcTargetValuesTest.cpp
     BspCapabilitiesStoreTest.cpp
     ConnectorLockConfirmationTest.cpp
     CpStateFrameEmitterTest.cpp
@@ -36,6 +37,7 @@ target_sources(${TEST_TARGET_NAME} PRIVATE
     ../ErrorHandling.cpp
     ../IECStateMachine.cpp
     ../SessionLog.cpp
+    ../ac_target_values.cpp
     ../backtrace.cpp
     ../energy_transfer_modes.cpp
     ../dc_setpoint.cpp

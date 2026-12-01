@@ -12,6 +12,7 @@ ev_setup_cpp_module()
 target_sources(${MODULE_NAME}
     PRIVATE
         Charger.cpp
+        ac_target_values.cpp
         energy_transfer_modes.cpp
         dc_setpoint.cpp
         powermeter_limits.cpp
