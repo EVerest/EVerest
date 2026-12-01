@@ -66,6 +66,23 @@ WATT_PF_DIRECTIVES = {
     ],
 }
 
+# Evse15118D20 relays EnterService onto the SAE grid code's PermitService, which its default grid code
+# withholds.
+ENTER_SERVICE_DIRECTIVES = {
+    "evse_id": 1,
+    "directives": [
+        {
+            "id": "sil-der-enter-service",
+            "directive_type": "EnterService",
+            "priority": 0,
+            "is_default": False,
+            "source": "SIL probe",
+            "received_at": "2026-01-01T00:00:00Z",
+            "enter_service": {"high_voltage": 253.0, "low_voltage": 207.0, "high_freq": 50.2, "low_freq": 49.8},
+        }
+    ],
+}
+
 
 class EvManagerAdjustmentStrategy(EverestConfigAdjustmentStrategy):
     """Run the car as EvManager on Ev15118, the module pair these tests drive.

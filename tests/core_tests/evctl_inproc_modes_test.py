@@ -25,6 +25,7 @@ from everest.testing.core_utils.everest_core import EverestCore
 from everest.testing.core_utils.probe_module import ProbeModule
 
 from ev_iso15118d20_common import (
+    ENTER_SERVICE_DIRECTIVES,
     WATT_PF_DIRECTIVES,
     observe_controller_variable,
     start_iso_session,
@@ -60,10 +61,16 @@ class Session:
         self.probe.subscribe_variable("charger", "selected_service_parameters", self.service)
         self.probe.subscribe_variable("charger", "v2g_messages", self.messages)
         self.events = None
+        self.is_ready = False
+
+    async def ready(self):
+        if not self.is_ready:
+            self.probe.start()
+            await self.probe.wait_to_be_ready()
+            self.is_ready = True
 
     async def start(self, protocols, service, payment="EIM", **fields):
-        self.probe.start()
-        await self.probe.wait_to_be_ready()
+        await self.ready()
         self.events = await start_iso_session(self.controller, protocols, service, payment, **fields)
 
     async def expect_protocol(self, expected):
@@ -187,22 +194,37 @@ async def test_evctl_inproc_d20_ac_der_iec_session(evctl_test_controller, everes
     "config-sil-ac-d20-der-sae.yaml",
     probe={
         "charger": [Requirement("iso15118_charger", "charger")],
+        "grid_support": [Requirement("iso15118_charger", "grid_support")],
         "evse_manager": [Requirement("evse_manager", "evse")],
     },
 )
 async def test_evctl_inproc_d20_ac_der_sae_session(evctl_test_controller, everest_core: EverestCore):
-    """AcIsoD20DerSae: AC_DER_SAE is selected and the EV reports the SAE modes it enabled.
+    """AcIsoD20DerSae: AC_DER_SAE with an EnterService pushed before the mode is advertised.
 
-    SAE runs the SECC's inert default grid code (grid_support directives reach IEC only), so the
-    gate is the service and the SAE flavor of the negotiated set, not its content.
+    The directive must still reach the SECC's SAE grid code as PermitService, and the dynamic loop
+    must have a target power from its first request.
     """
     session = Session(everest_core, evctl_test_controller)
     negotiated = observe_controller_variable(evctl_test_controller, "der_negotiated_functions")
+    control = observe_controller_variable(evctl_test_controller, "der_control")
+    evse_ready = Mock()
+    session.probe.subscribe_variable("evse_manager", "ready", evse_ready)
+    await session.ready()
+    await wait_for_match(evse_ready, lambda value: value)
+    assert await session.probe.call_command(
+        "grid_support", "set_active_directives", {"directives": ENTER_SERVICE_DIRECTIVES}
+    ) == {"accepted": True}
     assert await session.probe.call_command("evse_manager", "set_der_available", {"available": True}) == "Accepted"
     await session.start(["ISO15118_20"], "AC_DER_SAE")
     await session.expect_protocol(D20_AC_PROTOCOL)
     await session.expect_service("AC_DER_SAE")
     await wait_for_match(negotiated, lambda value: value["flavor"] == "SAE")
+    await wait_for_call(control)
+    assert control.call_args_list[0][0][0] == {
+        "flavor": "SAE", "source": "ChargeParameterDiscovery", "permit_service": True, "enabled_functions": [],
+    }
+    await session.expect_event("PowerReady")
+    await session.expect_loop("AcDerSaeChargeLoopReq")
     await session.stop()
 
 
