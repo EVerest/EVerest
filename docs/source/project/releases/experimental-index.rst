@@ -51,8 +51,9 @@ any experimental option it was given.
        specification
      - 2026.10.0
      - :ref:`Management API <exp_management_apis>` in the manager for
-       configuration slot management, loading raw YAML and updating
-       configuration parameters. The option values, channels, operations and
+       configuration slot management, loading raw YAML, reading the manifests
+       of the installed modules, adding slots from structured configurations
+       and updating configuration parameters. The option values, channels, operations and
        message payloads may change without further notice.
    * - ``manager --lifecycle-api`` and its ``lifecycle_API`` AsyncAPI
        specification

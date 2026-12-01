@@ -151,4 +151,46 @@ void from_json(const json& j, SetDescriptionResult& k);
 void to_json(json& j, GetConfigurationRequest const& k) noexcept;
 void from_json(const json& j, GetConfigurationRequest& k);
 
+void to_json(json& j, ConfigParameterDefinition const& k) noexcept;
+void from_json(const json& j, ConfigParameterDefinition& k);
+
+void to_json(json& j, Implementation const& k) noexcept;
+void from_json(const json& j, Implementation& k);
+
+void to_json(json& j, Requirement const& k) noexcept;
+void from_json(const json& j, Requirement& k);
+
+void to_json(json& j, ModuleMetadata const& k) noexcept;
+void from_json(const json& j, ModuleMetadata& k);
+
+void to_json(json& j, ModuleManifest const& k) noexcept;
+void from_json(const json& j, ModuleManifest& k);
+
+void to_json(json& j, GetModulesRequest const& k) noexcept;
+void from_json(const json& j, GetModulesRequest& k);
+
+void to_json(json& j, GetModulesResult const& k) noexcept;
+void from_json(const json& j, GetModulesResult& k);
+
+void to_json(json& j, ConnectionTarget const& k) noexcept;
+void from_json(const json& j, ConnectionTarget& k);
+
+void to_json(json& j, ModuleConnectionDefinition const& k) noexcept;
+void from_json(const json& j, ModuleConnectionDefinition& k);
+
+void to_json(json& j, ParameterValue const& k) noexcept;
+void from_json(const json& j, ParameterValue& k);
+
+void to_json(json& j, ImplementationParameterValues const& k) noexcept;
+void from_json(const json& j, ImplementationParameterValues& k);
+
+void to_json(json& j, ModuleDefinition const& k) noexcept;
+void from_json(const json& j, ModuleDefinition& k);
+
+void to_json(json& j, LoadFromModulesRequest const& k) noexcept;
+void from_json(const json& j, LoadFromModulesRequest& k);
+
+void to_json(json& j, LoadFromModulesResult const& k) noexcept;
+void from_json(const json& j, LoadFromModulesResult& k);
+
 } // namespace everest::lib::API::V1_0::types::configuration

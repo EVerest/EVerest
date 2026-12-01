@@ -95,6 +95,8 @@ def status_message(payload: dict):
      {"slot_id": 1, "parameter_updates": [{"cfg_param_id": {"module_id": "m", "parameter_name": "p",
                                                             "implementation_id": "main"},
                                            "value": "42"}]}),
+    (["modules"], CONFIGURATION + "get_modules", {}),
+    (["modules", "Example", "Store"], CONFIGURATION + "get_modules", {"module_names": ["Example", "Store"]}),
     (["raw", "lifecycle", "get_everest_version"], LIFECYCLE + "get_everest_version", {}),
     (["raw", "configuration", "mark_active_slot", '{"slot_id": 999}'], CONFIGURATION + "mark_active_slot",
      {"slot_id": 999}),
@@ -113,6 +115,98 @@ def test_load_reduces_full_config_to_active_modules(rpc_calls, tmp_path):
     assert yaml.safe_load(payload["raw_yaml"]) == {"active_modules": {"m": {"module": "Mod"}}}
     assert payload["description"] == "from file"
     assert payload["slot_id"] == 7
+
+
+def test_loadm_converts_a_config_file_to_module_definitions(rpc_calls, tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("""
+settings:
+  prefix: /x
+active_modules:
+  store:
+    module: Store
+  example:
+    module: Example
+    standalone: true
+    config_module:
+      log_interval: 3
+    config_implementation:
+      example:
+        current: 42.5
+        enum_test: one
+        enabled: true
+    connections:
+      kvs:
+        - module_id: store
+          implementation_id: main
+    mapping:
+      module:
+        evse: 1
+      implementations:
+        example:
+          evse: 1
+          connector: 2
+    access:
+      config:
+        allow_global_read: true
+        modules:
+          store:
+            allow_write: true
+""")
+    run(["loadm", str(config), "-d", "from file", "--slot", "7"])
+    topic, payload, _ = rpc_calls[0]
+    assert topic == CONFIGURATION + "load_from_modules"
+    assert payload == {
+        "description": "from file",
+        "slot_id": 7,
+        "modules": [
+            {"module_id": "store", "module_name": "Store"},
+            {
+                "module_id": "example",
+                "module_name": "Example",
+                "standalone": True,
+                "connections": [{"requirement_id": "kvs",
+                                 "fulfillments": [{"module_id": "store", "implementation_id": "main"}]}],
+                "module_parameters": [{"name": "log_interval", "value": "3"}],
+                "implementation_parameters": [
+                    {"implementation_id": "example",
+                     "parameters": [{"name": "current", "value": "42.5"},
+                                    {"name": "enum_test", "value": "one"},
+                                    {"name": "enabled", "value": "true"}]}],
+                "mapping": {"module": {"evse": 1},
+                            "implementations": [{"implementation_id": "example",
+                                                 "mapping": {"evse": 1, "connector": 2}}]},
+                "config_access": {"config": {
+                    "allow_global_read": True, "allow_global_write": False, "allow_set_read_only": False,
+                    "module_config_access": [{"module_id": "store", "allow_read": False, "allow_write": True,
+                                              "allow_set_read_only": False}]}},
+            },
+        ],
+    }
+
+
+def test_loadm_sends_a_file_that_holds_the_request_unchanged(rpc_calls, tmp_path):
+    request = {"description": "in file", "modules": [{"module_id": "store", "module_name": "Store"}]}
+    request_file = tmp_path / "request.json"
+    request_file.write_text(json.dumps(request))
+    run(["loadm", str(request_file)])
+    assert rpc_calls[0][1] == request
+
+
+@pytest.mark.parametrize("content", ["just text", "other: {}", "modules: not a list", "not: [valid"])
+def test_loadm_rejects_a_file_without_modules(rpc_calls, tmp_path, content):
+    config = tmp_path / "config.yaml"
+    config.write_text(content)
+    with pytest.raises(CommandError):
+        run(["loadm", str(config)])
+    assert rpc_calls == []
+
+
+def test_modules_names_prints_the_sorted_module_names(monkeypatch):
+    session = FakeSession()
+    monkeypatch.setattr(configuration_api, "perform_rpc", lambda *_args, **_kwargs: {
+        "modules": [{"module_name": "Store"}, {"module_name": "Example"}]})
+    assert run(["modules", "--names"], session) == "Example\nStore"
 
 
 def test_load_as_is_sends_file_unchanged(rpc_calls, tmp_path):

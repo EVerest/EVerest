@@ -5,8 +5,9 @@
 """Integration tests for the manager's configuration management API.
 
 Covers what docs/source/tutorials/management_apis.rst describes for the
-configuration API: slot listing/metadata, loading module configurations from
-YAML, slot duplication/deletion, marking the next boot slot, configuration
+configuration API: slot listing/metadata, the manifests of the installed
+modules, loading module configurations from YAML or in structured form, slot
+duplication/deletion, marking the next boot slot, configuration
 parameter updates (Applied / WillApplyOnRestart / Rejected) and the
 active_slot / config_updates monitor topics. Driven via raw MQTT.
 
@@ -22,8 +23,12 @@ from everest.testing.core_utils.everest_core import EverestCore
 from everest.testing.core_utils.fixtures import *
 
 from assertions import assert_status_subsequence
-from everest_management_api_cli.configuration_api import ConfigurationApiClient, configuration_command_topic
-from example_config import example_active_modules_yaml
+from everest_management_api_cli.configuration_api import (
+    ConfigurationApiClient,
+    configuration_command_topic,
+    module_definitions_from_config,
+)
+from example_config import example_active_modules, example_active_modules_yaml
 from everest_management_api_cli.mqtt_rpc import perform_rpc
 
 # The configuration API topics are not test-instance specific (no per-test MQTT
@@ -55,6 +60,10 @@ def test_ro_reads_and_write_rejections(everest_core: EverestCore,
     module_ids = {m["module_id"] for m in configuration["module_configurations"]}
     assert {"example", "example_user", "store"} <= module_ids
 
+    # reading the installed modules is allowed in read-only mode
+    installed = {m["module_name"] for m in configuration_client.get_modules()["modules"]}
+    assert {"Example", "ExampleUser", "Store"} <= installed
+
     # write commands must all be rejected in read-only mode
     mark_result = configuration_client.mark_active_slot(0)
     assert mark_result["result"] == "AccessDenied"
@@ -65,6 +74,9 @@ def test_ro_reads_and_write_rejections(everest_core: EverestCore,
     load_result = configuration_client.load_from_yaml("active_modules: {}")
     assert load_result["success"] is False
     assert load_result["error_message"] == "Not Allowed"
+    modules_result = configuration_client.load_from_modules([{"module_id": "store", "module_name": "Store"}])
+    assert modules_result["success"] is False
+    assert modules_result["error_message"] == "Not Allowed"
     set_description_result = configuration_client.set_description(0, "nope")
     assert set_description_result["success"] is False
     update_result = configuration_client.set_config_parameters(
@@ -112,6 +124,76 @@ def test_rw_slot_management(everest_core: EverestCore,
     active_slot = configuration_client.get_active_slot()
     assert active_slot["active_slot_id"] == 0
     assert active_slot["next_boot_slot_id"] == 1
+
+
+@pytest.mark.everest_core_config("config-example.yaml")
+@pytest.mark.everest_manager_args("--configuration-api=rw")
+def test_rw_load_from_modules_composed_from_manifests(everest_core: EverestCore,
+                                                     configuration_client: ConfigurationApiClient):
+    everest_core.start()
+    configuration_client.wait_for_active_slot_status("Running")
+
+    # the manifests carry what a client needs to compose a configuration
+    modules = configuration_client.get_modules(["Example", "Store", "NotInstalled"])["modules"]
+    manifests = {m["module_name"]: m for m in modules}
+    assert set(manifests) == {"Example", "Store"}
+
+    example = manifests["Example"]
+    (kvs_requirement,) = example["requirements"]
+    assert kvs_requirement == {"requirement_id": "kvs", "interface": "kvs",
+                               "min_connections": 1, "max_connections": 1}
+    (store_implementation,) = manifests["Store"]["provides"]
+    assert store_implementation["implementation_id"] == "main"
+    assert store_implementation["interface"] == kvs_requirement["interface"]
+
+    log_interval = next(p for p in example["config"] if p["name"] == "log_interval")
+    assert log_interval["datatype"] == "Integer"
+    assert log_interval["mutability"] == "ReadWrite"
+    assert log_interval["default_value"] == "10"
+    assert log_interval["schema"]["maximum"] == 60
+    example_implementation = next(i for i in example["provides"] if i["implementation_id"] == "example")
+    current = next(p for p in example_implementation["config"] if p["name"] == "current")
+    assert current["datatype"] == "Decimal"
+    assert "default_value" not in current
+
+    # the example configuration, given in structured form instead of as YAML
+    module_definitions = module_definitions_from_config(example_active_modules(everest_core))
+    modules_result = configuration_client.load_from_modules(module_definitions, "Structured example setup")
+    assert modules_result == {"success": True, "error_message": "", "slot_id": 1}
+
+    slots = configuration_client.list_all_slots()["slots"]
+    assert [s["slot_id"] for s in slots] == [0, 1]
+    assert next(s for s in slots if s["slot_id"] == 1)["description"] == "Structured example setup"
+
+    # it is stored exactly like the configuration the manager booted from
+    def comparable(configuration: dict) -> dict:
+        assert configuration["status"] == "Success"
+        return {m["module_id"]: m for m in configuration["module_configurations"]}
+
+    assert comparable(configuration_client.get_configuration(1)) == \
+        comparable(configuration_client.get_configuration(0, force_read_from_db=True))
+
+    # a configuration that is not valid creates no slot
+    unconnected = [m for m in module_definitions if m["module_id"] != "store"]
+    modules_result = configuration_client.load_from_modules(unconnected)
+    assert modules_result["success"] is False
+    assert "store" in modules_result["error_message"]
+
+    mistyped = module_definitions_from_config(example_active_modules(everest_core))
+    next(m for m in mistyped if m["module_id"] == "example")["module_parameters"] = [
+        {"name": "log_intervall", "value": "3"}]
+    modules_result = configuration_client.load_from_modules(mistyped)
+    assert modules_result["success"] is False
+    assert "log_intervall" in modules_result["error_message"]
+
+    assert [s["slot_id"] for s in configuration_client.list_all_slots()["slots"]] == [0, 1]
+
+    # with a slot id the configuration replaces the one of that slot
+    modules_result = configuration_client.load_from_modules(module_definitions, "Replaced example setup", slot_id=1)
+    assert modules_result == {"success": True, "error_message": "", "slot_id": 1}
+    slots = configuration_client.list_all_slots()["slots"]
+    assert [s["slot_id"] for s in slots] == [0, 1]
+    assert next(s for s in slots if s["slot_id"] == 1)["description"] == "Replaced example setup"
 
 
 @pytest.mark.everest_core_config("config-example.yaml")

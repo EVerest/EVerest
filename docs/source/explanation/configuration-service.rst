@@ -224,7 +224,9 @@ On a high level the Configuration API offers the following operations:
 
 - Read module configuration
 - Write module configuration
+- Read the manifests of the installed modules
 - Write configuration slots (from a YAML config)
+- Add configuration slots (from a structured configuration)
 - List configuration slots and duplicate them or set their description
 - Notify on configuration changes
 - Notify on active-slot and module-status changes
@@ -234,15 +236,17 @@ On a high level the Configuration API offers the following operations:
 Starting, stopping and restarting EVerest modules is handled by the Lifecycle
 API, not the Configuration API.
 
-What the Configuration API does **not** cover:
+The Configuration API has no operations that edit the module structure of an
+existing slot, that is:
 
 - Adding a module
 - Deleting a module
 - Renaming a module
 - Connecting a module to another module
 
-All of the above can be achieved by uploading a new YAML configuration
-containing those changes.
+All of the above are achieved by loading a complete configuration that contains
+those changes, either as YAML or in structured form, into a new slot or over the
+existing one, see :ref:`exp-configuration-service-composing`.
 
 ***************
 Manager Startup
@@ -387,6 +391,51 @@ ConfigServiceCore validates the request and returns the requested configuration
 data.
 
 .. mermaid:: images/config_service_read_module.mmd
+
+.. _exp-configuration-service-composing:
+
+*************************
+Composing a Configuration
+*************************
+
+A client such as a configuration editor needs to know which modules it can use
+and how they fit together, and it needs a way to hand the result to EVerest.
+The Configuration API offers one operation for each.
+
+``get_modules`` returns the manifests of the modules installed in the modules
+directory of this EVerest installation, either all of them or the ones named in
+the request. A manifest lists the implementations a module provides with their
+interfaces, its requirements with their interface and the minimum and maximum
+number of connections, and the configuration parameters of the module and of
+each implementation. A parameter comes with its datatype, mutability and default
+value and with its JSON schema as the manifest declares it, so that a client can
+check a value against every constraint before sending it. A module whose
+manifest is not valid is left out. ``get_modules`` is a read operation and is
+available in read-only mode.
+
+``load_from_modules`` loads a complete configuration, given as a list of
+modules: each with its module id, the name of an installed module, its
+connections, its mapping and its parameter values. It is the structured
+counterpart of ``load_from_yaml``: it stores the same kind of slot and takes
+the same optional slot id and description. The configuration is validated as a
+whole against the manifests, exactly like a YAML configuration, and nothing is
+stored unless it is valid, so modules that require each other are given in the
+same request. Two differences to a YAML
+configuration follow from the structured form:
+
+- Parameter values are strings and are converted to the datatype the manifest
+  declares. A value that does not convert is rejected, as is ``1`` or ``yes``
+  for a boolean. A number is given in plain decimal notation, with an optional
+  exponent: ``nan``, ``inf``, hexadecimal numbers, a leading plus sign and
+  surrounding whitespace are rejected.
+- A parameter or an implementation that the manifest of the module does not
+  declare rejects the request. In a YAML configuration an unknown parameter is
+  only logged and ignored.
+
+Both requests store the configuration in a new slot unless a slot id is given.
+With a slot id, an existing slot is replaced and a slot that does not exist is
+created with that id. The active slot is replaced only while the modules are
+stopped.
 
 ****************
 Write Operations

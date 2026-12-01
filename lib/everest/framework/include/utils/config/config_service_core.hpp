@@ -8,6 +8,7 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -15,6 +16,7 @@
 
 #include <everest/util/queue/thread_safe_queue.hpp>
 
+#include <utils/config.hpp>
 #include <utils/config/settings.hpp>
 #include <utils/config/slot_manager.hpp>
 #include <utils/config/storage_sqlite.hpp>
@@ -69,7 +71,13 @@ public:
     DuplicateSlotResult duplicate_slot(int slot_id, std::optional<std::string> description) override;
     LoadFromYamlResult load_from_yaml(const std::string& raw_yaml, std::optional<std::string> description,
                                       std::optional<int> slot_id) override;
+    LoadFromModulesResult load_from_modules(const std::vector<ModuleDefinition>& modules,
+                                            std::optional<std::string> description,
+                                            std::optional<int> slot_id) override;
     bool set_description(int slot_id, const std::string& description) override;
+
+    // --- Installed modules ---
+    nlohmann::json get_module_manifests() override;
 
     // --- Slot-scoped configuration ---
     SetConfigParameterResult set_config_parameters(int slot_id, const std::vector<ConfigParameterUpdate>& updates,
@@ -124,6 +132,9 @@ private:
     everest::config::ModuleConfigurations m_module_configs;
     /// \brief Manifests by module name, taken from every configuration validation and otherwise loaded on first use
     nlohmann::json m_manifests = nlohmann::json::object();
+    /// \brief Manifests of all installed modules by module name. The installed modules do not change while the
+    /// manager runs, so they are enumerated once, on first use.
+    std::optional<nlohmann::json> m_available_manifests;
     ConfigParseSettings m_parse_settings;
     everest::config::SqliteConfigSlotManager m_slot_manager;
     /// \brief Keepalive for the shared connection
@@ -187,6 +198,14 @@ private:
     LoadFromYamlResult internal_load_from_yaml(const std::string& raw_yaml,
                                                const std::optional<std::string>& description,
                                                std::optional<int> slot_id);
+    LoadFromModulesResult internal_load_from_modules(const std::vector<ModuleDefinition>& modules,
+                                                     const std::optional<std::string>& description,
+                                                     std::optional<int> slot_id);
+    /// \brief Store the configuration that \p validate_config returns in \p slot_id, or in a new slot.
+    /// An exception thrown by \p validate_config is reported as a validation failure.
+    LoadFromYamlResult internal_load_config(const std::function<ValidatedModuleConfigurations()>& validate_config,
+                                            const std::optional<std::string>& description, std::optional<int> slot_id);
+    const nlohmann::json& internal_get_module_manifests();
     bool internal_set_description(int slot_id, const std::string& description);
     GetConfigurationResult internal_get_configuration(int slot_id, bool force_read_from_db);
     SetConfigParameterResult internal_set_config_parameters(int slot_id,
