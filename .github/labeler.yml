@@ -3,8 +3,8 @@
 # label is computed by the workflow itself, not by this file.
 #
 # Extend this file when adding a module tree or library. Labels with release
-# semantics (backport *, include-in-release, EVerestAPI *, experimental,
-# deprecation) stay manual and must not appear here.
+# semantics (backport *, no-backport, include-in-release, EVerestAPI *,
+# experimental, deprecation) stay manual and must not appear here.
 
 changed-files-labels-limit: 10
 
