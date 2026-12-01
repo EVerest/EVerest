@@ -1010,6 +1010,42 @@ TEST_F(ChargerEvsePauseTest, UnplugWhilePausedStopsInsteadOfResuming) {
     EXPECT_EQ(slac_starts, 0) << "no SLAC restart for a car that left";
 }
 
+// ----------------------------------------------------------------------------
+// A DC EV that ends the session with SessionStop after PreCharge (no PowerDelivery) and then opens S2.
+// PrepareCharging sees the ended session and goes to ChargingPausedEV before the CarRequestedStopPower is
+// handled, so the switch-off in PrepareCharging's event handling never ran and the DC supply stayed on at
+// the pre-charge voltage.
+
+using ChargerDcSessionStopTest = ChargerDlinkErrorTest;
+
+TEST_F(ChargerDcSessionStopTest, SupplyOffWhenEvStopsBeforeChargeLoop) {
+    charger->get_config_context().charge_mode = Charger::ChargeMode::DC;
+    setup_hlc_session_in(Charger::EvseState::PrepareCharging);
+    charger->get_shared_context().flag_ev_plugged_in = true;
+    int dc_supply_off{0};
+    charger->signal_dc_supply_off.connect([&dc_supply_off] { ++dc_supply_off; });
+
+    charger->notify_session_stop_res_sent(types::iso15118::SessionStopAction::Terminate);
+    charger->process_event(CPEvent::CarRequestedStopPower);
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
+    EXPECT_EQ(dc_supply_off, 1);
+}
+
+TEST_F(ChargerDcSessionStopTest, NoDcSupplySignalInAc) {
+    charger->get_config_context().charge_mode = Charger::ChargeMode::AC;
+    setup_hlc_session_in(Charger::EvseState::PrepareCharging);
+    charger->get_shared_context().flag_ev_plugged_in = true;
+    int dc_supply_off{0};
+    charger->signal_dc_supply_off.connect([&dc_supply_off] { ++dc_supply_off; });
+
+    charger->notify_session_stop_res_sent(types::iso15118::SessionStopAction::Terminate);
+    charger->process_event(CPEvent::CarRequestedStopPower);
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
+    EXPECT_EQ(dc_supply_off, 0);
+}
+
 // [V2G3-M07-27]: after a wake-up from an EV pause the PLC link has to be detected within T_conn_max_comm,
 // else the EVSE applies E/F for T_step_EF and lets a new matching process start. The link lost during the
 // sleep (reported by the matched-state link polling, dlink_established cleared) is the bench case:
