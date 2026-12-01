@@ -21,19 +21,23 @@ std::unique_ptr<TransactionStorage> kvs_storage(const std::vector<std::unique_pt
 } // namespace
 
 PersistentStore::PersistentStore(const std::vector<std::unique_ptr<kvsIntf>>& r_store, const std::string& module_id,
-                                 Writes writes) :
-    PersistentStore(kvs_storage(r_store, module_id), nullptr, writes) {
+                                 std::optional<std::string> boot_id, Writes writes) :
+    PersistentStore(kvs_storage(r_store, module_id), nullptr, std::move(boot_id), writes) {
 }
 
 PersistentStore::PersistentStore(const std::vector<std::unique_ptr<kvsIntf>>& r_store, const std::string& module_id,
-                                 const FileStorage& file, Writes writes) :
+                                 const FileStorage& file, std::optional<std::string> boot_id, Writes writes) :
     PersistentStore(std::make_unique<FileTransactionStorage>(file.directory / (module_id + "_session.json")),
-                    kvs_storage(r_store, module_id), writes) {
+                    kvs_storage(r_store, module_id), std::move(boot_id), writes) {
 }
 
 PersistentStore::PersistentStore(std::unique_ptr<TransactionStorage> _storage,
-                                 std::unique_ptr<TransactionStorage> _earlier_storage, Writes writes) :
-    m_storage(std::move(_storage)), m_earlier_storage(std::move(_earlier_storage)), m_active(m_storage != nullptr) {
+                                 std::unique_ptr<TransactionStorage> _earlier_storage,
+                                 std::optional<std::string> _boot_id, Writes writes) :
+    m_storage(std::move(_storage)),
+    m_earlier_storage(std::move(_earlier_storage)),
+    m_active(m_storage != nullptr),
+    m_boot_id(std::move(_boot_id)) {
     if (m_active and writes == Writes::Background) {
         m_writer = std::thread([this]() { run_writer(); });
     }
@@ -55,6 +59,15 @@ void PersistentStore::flush() {
     handle.wait([&handle]() { return not handle->value.has_value() and not handle->writing; });
 }
 
+bool PersistentStore::flush(std::chrono::milliseconds timeout) {
+    if (not m_writer.joinable()) {
+        return not m_pending.handle()->failed;
+    }
+    auto handle = m_pending.handle();
+    return handle.wait_for([&handle]() { return not handle->value.has_value() and not handle->writing; }, timeout) and
+           not handle->failed;
+}
+
 void PersistentStore::run_writer() {
     while (true) {
         nlohmann::json value;
@@ -68,8 +81,12 @@ void PersistentStore::run_writer() {
             handle->value.reset();
             handle->writing = true;
         }
-        store(value);
-        m_pending.handle()->writing = false;
+        const bool stored = store(value);
+        {
+            auto handle = m_pending.handle();
+            handle->writing = false;
+            handle->failed = not stored;
+        }
         m_pending.notify_all();
     }
 }
@@ -78,6 +95,8 @@ void PersistentStore::store_transaction(StoredTransaction transaction) {
     if (not m_active) {
         return;
     }
+    transaction.boot_id = m_boot_id;
+    transaction.clean_shutdown = false;
     transaction.last_alive = Everest::Date::to_rfc3339(date::utc_clock::now());
     auto handle = m_record.handle();
     write(transaction);
@@ -171,6 +190,19 @@ void PersistentStore::set_start_meter_value(const types::powermeter::Powermeter&
     write((*handle).value());
 }
 
+void PersistentStore::mark_clean_shutdown() {
+    auto handle = m_record.handle();
+    if (not m_active or not(*handle).has_value()) {
+        return;
+    }
+    (*handle).value().clean_shutdown = true;
+    write((*handle).value());
+}
+
+const std::optional<std::string>& PersistentStore::get_boot_id() const {
+    return m_boot_id;
+}
+
 void PersistentStore::write(const StoredTransaction& transaction) {
     write_value(nlohmann::json(transaction));
 }
@@ -178,27 +210,34 @@ void PersistentStore::write(const StoredTransaction& transaction) {
 // Called with the record locked, so that writes reach the queue in the order of the changes
 void PersistentStore::write_value(nlohmann::json value) {
     if (not m_writer.joinable()) {
-        store(value);
+        const bool stored = store(value);
+        m_pending.handle()->failed = not stored;
         return;
     }
     m_pending.handle()->value = std::move(value);
     m_pending.notify_all();
 }
 
-void PersistentStore::store(const nlohmann::json& value) {
+bool PersistentStore::store(const nlohmann::json& value) {
     try {
         if (value.is_null()) {
             m_storage->clear();
-            if (m_earlier_record_left) {
-                m_earlier_storage->clear();
-                m_earlier_record_left = false;
-            }
         } else {
             m_storage->save(value);
         }
     } catch (const std::exception& e) {
         EVLOG_warning << "Could not store the transaction: " << e.what();
+        return false;
     }
+    if (value.is_null() and m_earlier_record_left) {
+        try {
+            m_earlier_storage->clear();
+            m_earlier_record_left = false;
+        } catch (const std::exception& e) {
+            EVLOG_warning << "Could not remove the transaction left in the kvs: " << e.what();
+        }
+    }
+    return true;
 }
 
 } // namespace module

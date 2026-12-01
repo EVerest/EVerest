@@ -459,8 +459,9 @@ Transactions of the previous run
 ================================
 
 While a transaction is active, EvseManager keeps a record of it: the session ID, the id token, the
-start time, the unsigned start meter value and a last-alive time. Each EvseManager keeps its own
-record, so every EVSE ends its transaction independently.
+start time, the unsigned start meter value, the boot ID of the kernel
+(``/proc/sys/kernel/random/boot_id``), a last-alive time and whether EvseManager shut down cleanly.
+Each EvseManager keeps its own record, so every EVSE ends its transaction independently.
 
 The record holds no id token value. It keeps the type and authorisation type of the token and a
 SHA-256 hash of the lower-case token value and of the parent id token value. The signed start
@@ -486,7 +487,42 @@ last-alive time is written when the transaction starts and then every
 
 At startup, EvseManager publishes ``SessionResumed`` with the stored session ID and ends the
 transaction: it stops the power meter transaction and publishes ``TransactionFinished`` with
-reason ``PowerLoss`` and the stored session ID.
+reason ``PowerLoss`` and the stored session ID. It logs the situation in which the previous run
+ended, derived from the boot ID and the clean-shutdown mark of the stored record:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 15 45 40
+
+   * - Situation
+     - Description
+     - Detected by
+   * - ``PowerLoss``
+     - The system rebooted without a clean shutdown: power cut, kernel panic, hardware watchdog.
+     - Boot ID changed, no clean shutdown
+   * - ``Crash``
+     - EVerest stopped without a clean shutdown while the OS kept running: crash, ``kill -9``,
+       software watchdog.
+     - Same boot ID, no clean shutdown
+   * - ``Restart``
+     - EVerest was stopped cleanly and restarted while the OS kept running, for example
+       ``systemctl restart``.
+     - Same boot ID, clean shutdown
+   * - ``Reboot``
+     - The OS was rebooted after EVerest was stopped cleanly.
+     - Boot ID changed, clean shutdown
+
+A record without a boot ID gives the situation ``Unknown``.
+
+EvseManager marks the record in its ``shutdown()`` handler and waits for the mark to be written.
+The manager only calls it with ``--graceful-shutdown`` (see the manager lifecycle explanation); by
+default it terminates the modules on SIGINT or SIGTERM, so every stop is detected as ``Crash`` (OS
+kept running) or ``PowerLoss`` (OS rebooted), and ``Restart`` and ``Reboot`` never apply. Even with
+``--graceful-shutdown`` the detection is reliable only with ``resume_transaction_storage_path``.
+With the ``kvs`` it is best effort: the manager shuts all modules down at the same time, and a
+``kvs`` provider without a shutdown handler of its own, such as PersistentStore, stops answering at
+once. If the mark cannot be written, a warning is logged and the stop counts as ``Crash`` or
+``PowerLoss``.
 
 Authentication
 ==============

@@ -648,8 +648,9 @@ config:
       Directory in which EvseManager keeps the record of the active transaction itself, in the file
       <module id>_session.json, replaced atomically and synced on every write. Use a directory on
       persistent storage that only EVerest can write to. The record holds hashes of the id tokens, not
-      their values. Empty: the record is kept in the kvs (store). With a directory set, a transaction
-      that an earlier run left in the kvs is still finished at startup.
+      their values. Empty: the record is kept in the kvs (store), which may already be stopping when the
+      clean-shutdown mark is written, so that a controlled stop can count as Crash or PowerLoss. With a
+      directory set, a transaction that an earlier run left in the kvs is still finished at startup.
     type: string
     default: ""
 provides:

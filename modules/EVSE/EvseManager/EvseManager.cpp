@@ -22,6 +22,7 @@ namespace module {
 
 namespace {
 const std::vector<std::unique_ptr<powermeterIntf>> EMPTY_POWERMETER_VECTOR;
+constexpr std::chrono::milliseconds SHUTDOWN_FLUSH_TIMEOUT{2000};
 
 types::power_supply_DC::Capabilities get_sane_default_power_supply_capabilities() {
     // Init power supply capabilities with safe defaults
@@ -334,6 +335,17 @@ void EvseManager::init() {
 }
 
 void EvseManager::shutdown() {
+    try {
+        if (store) {
+            store->mark_clean_shutdown();
+            // the manager stops waiting for the shutdown after a few seconds, and the kvs may already be gone
+            if (not store->flush(SHUTDOWN_FLUSH_TIMEOUT)) {
+                EVLOG_warning << "The clean shutdown mark of the stored transaction was not stored in time";
+            }
+        }
+    } catch (const std::exception& e) {
+        EVLOG_warning << "Could not mark the stored transaction as cleanly shut down: " << e.what();
+    }
     invoke_shutdown(*p_evse);
     invoke_shutdown(*p_energy_grid);
     invoke_shutdown(*p_token_provider);
@@ -1705,6 +1717,11 @@ void EvseManager::ready() {
         charger->signal_session_resumed_event(stored_transaction->session_uuid);
     }
 
+    if (stored_transaction.has_value()) {
+        EVLOG_info << "Transaction with UUID " << stored_transaction->session_uuid << " of the previous run ended in "
+                   << resume_situation_to_string(
+                          detect_resume_situation(stored_transaction.value(), store->get_boot_id()));
+    }
     charger->cleanup_transactions_on_startup();
 
     //  start with a limit of 0 amps. We will get a budget from EnergyManager that is locally limited by hw
