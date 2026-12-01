@@ -65,6 +65,15 @@ public:
     /// \brief Add the meter value at the start of the stored transaction
     void set_start_meter_value(const types::powermeter::Powermeter& meter_value);
     void mark_clean_shutdown();
+    /// \brief Keep the stored transaction for resumption after an OCPP reset
+    /// \param energy_transfer_paused the resumed transaction stays paused by the EVSE
+    /// \returns false if there is no stored transaction, or none that can be resumed
+    bool mark_resume_after_reset(bool energy_transfer_paused);
+    /// \brief Undo mark_resume_after_reset() for a reset that did not take place
+    void clear_resume_after_reset();
+    /// \brief Applies to the stored transaction and to all transactions stored later in this run
+    void set_resumption_policy(const ResumptionPolicy& policy);
+    std::optional<ResumptionPolicy> get_resumption_policy();
 
     const std::optional<std::string>& get_boot_id() const;
 
@@ -95,6 +104,8 @@ private:
     bool m_active{false};
     std::optional<std::string> m_boot_id;
     everest::lib::util::monitor<std::optional<StoredTransaction>> m_record;
+    // guarded by the lock of m_record
+    std::optional<ResumptionPolicy> m_policy;
     // only the latest value is written, as every write replaces the whole record
     everest::lib::util::monitor<PendingWrite> m_pending;
     std::thread m_writer;

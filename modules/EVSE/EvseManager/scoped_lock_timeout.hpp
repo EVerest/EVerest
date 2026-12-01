@@ -32,7 +32,12 @@ enum class MutexDescription {
     Charger_get_authorized_eim_ready_for_hlc,
     Charger_authorize,
     Charger_prepare_resume,
+    Charger_prepare_resume_after_reset,
+    Charger_cancel_resume_after_reset,
     Charger_finish_unresumed_transaction,
+    Charger_pause_charging,
+    Charger_resume_charging,
+    Charger_set_transaction_resumption_policy,
     Charger_deauthorize,
     Charger_disable,
     Charger_enable,
@@ -137,8 +142,18 @@ static std::string to_string(MutexDescription d) {
         return "Charger.cpp: authorize";
     case MutexDescription::Charger_prepare_resume:
         return "Charger.cpp: prepare_resume";
+    case MutexDescription::Charger_prepare_resume_after_reset:
+        return "Charger.cpp: prepare_resume_after_reset";
+    case MutexDescription::Charger_cancel_resume_after_reset:
+        return "Charger.cpp: cancel_resume_after_reset";
     case MutexDescription::Charger_finish_unresumed_transaction:
         return "Charger.cpp: finish_unresumed_transaction";
+    case MutexDescription::Charger_pause_charging:
+        return "Charger.cpp: pause_charging";
+    case MutexDescription::Charger_resume_charging:
+        return "Charger.cpp: resume_charging";
+    case MutexDescription::Charger_set_transaction_resumption_policy:
+        return "Charger.cpp: set_transaction_resumption_policy";
     case MutexDescription::Charger_deauthorize:
         return "Charger.cpp: deauthorize";
     case MutexDescription::Charger_disable:

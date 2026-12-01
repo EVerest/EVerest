@@ -671,7 +671,8 @@ config:
   resume_transaction_ev_detect_timeout_ms:
     description: >-
       Time in milliseconds after startup to wait for the EV of a transaction to resume. If no EV is
-      detected in this time, the transaction ends with reason PowerLoss.
+      detected in this time, the transaction ends with reason PowerLoss, or with reason
+      EVDisconnected after a reset with resumption.
     type: integer
     minimum: 0
     default: 10000

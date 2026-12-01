@@ -177,7 +177,13 @@ public:
     bool start_reinit();
 
     bool pause_charging();
+    // Stops energy transfer and keeps the active transaction for resumption after the coming OCPP reset.
+    // Returns false if the transaction cannot be kept.
+    bool prepare_resume_after_reset(bool allow_energy_transfer);
+    void cancel_resume_after_reset();
     bool resume_charging();
+    // Applies to the stored transaction, to one waiting for its EV and to all transactions started later
+    void set_transaction_resumption_policy(const ResumptionPolicy& policy);
 
     bool cancel_transaction(const types::evse_manager::StopTransactionRequest&
                                 request); // cancel transaction ahead of time when car is still plugged
@@ -533,13 +539,22 @@ private:
     // HLC failed for the current plug-in session. AC falls back to nominal PWM after this.
     std::atomic_bool hlc_failed{false};
 
+    struct ResetPreparation {
+        // the pause to restore if the reset does not take place; follows pause and resume requests meanwhile
+        bool paused_by_evse{false};
+    };
+
     // This struct is only used from main loop thread
     struct InternalContext {
         std::optional<StoredTransaction> pending_resume;
         std::chrono::milliseconds pending_resume_timeout{0};
         std::optional<std::chrono::time_point<std::chrono::steady_clock>> pending_resume_deadline;
         std::optional<std::chrono::time_point<std::chrono::steady_clock>> last_alive_written;
+        // set while the transaction is kept for a reset; holds what the reset preparation changed
+        std::optional<ResetPreparation> reset_preparation;
         bool finishing_unresumed_transaction{false};
+        // an ISO 15118 session was told to stop as the EVSE paused before charging started
+        bool hlc_paused_before_charging{false};
         bool hlc_bcb_sequence_started{false};
         int hlc_ev_pause_bcb_count{0};
         std::chrono::time_point<std::chrono::steady_clock> hlc_ev_pause_start_of_bcb;

@@ -33,6 +33,13 @@ std::string resume_situation_to_string(ResumeSituation situation);
 /// \returns the situations in which a transaction is resumed, empty for "Never", std::nullopt if the value is invalid
 std::optional<ResumeSituations> parse_resume_situations(const std::string& value);
 
+/// \brief Limits a CSMS sets on resuming a transaction after an unexpected restart (e.g. OCPP 2.1 E17)
+struct ResumptionPolicy {
+    bool allow_energy_transfer{true};
+    /// zero adds no limit to resume_transaction_max_outage_s
+    std::chrono::seconds max_outage{0};
+};
+
 /// \brief Id token of a stored transaction. Only hashes of the token values are kept.
 struct StoredIdToken {
     /// everest::helpers::id_token_match_hash() of the token value
@@ -56,10 +63,22 @@ struct StoredTransaction {
     std::optional<std::string> last_alive;
     std::optional<std::string> boot_id;
     bool clean_shutdown{false};
+    /// set when an OCPP reset that keeps the transaction is about to restart the system
+    bool resume_after_reset{false};
+    /// with resume_after_reset: the resumed transaction stays paused by the EVSE
+    bool energy_transfer_paused{false};
+    /// ResumptionPolicy in force when the record was written
+    bool allow_energy_transfer_resumption{true};
+    std::optional<std::chrono::seconds> max_outage;
 };
 
 void to_json(nlohmann::json& j, const StoredTransaction& t);
 void from_json(const nlohmann::json& j, StoredTransaction& t);
+
+void apply_resumption_policy(StoredTransaction& transaction, const ResumptionPolicy& policy);
+
+/// \brief Whether the resumed transaction starts paused by the EVSE
+bool resumes_paused(const StoredTransaction& transaction);
 
 ResumeSituation detect_resume_situation(const StoredTransaction& stored,
                                         const std::optional<std::string>& current_boot_id);

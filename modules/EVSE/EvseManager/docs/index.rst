@@ -551,8 +551,9 @@ In addition, a transaction is only resumed if
   only, and of a record that cannot be read only the session ID is used; such transactions are
   always ended), and
 * the outage, the time from the stored last-alive time to the startup, is at most
-  ``resume_transaction_max_outage_s``, 300 s by default (0 disables this check). A longer outage
-  ends the transaction. If the system clock is earlier than
+  ``resume_transaction_max_outage_s``, 300 s by default (0 disables this check), and at most the
+  limit of the resumption policy stored with the transaction, if it has one (see
+  `Resumption policy of the CSMS`_). A longer outage ends the transaction. If the system clock is earlier than
   the last-alive time, for example on a system without RTC before time synchronisation, the
   outage is treated as unknown and the transaction is not resumed. On such a system set
   ``resume_transaction_max_outage_s`` to 0, or make sure the time is synchronised before
@@ -592,19 +593,88 @@ Limitations:
   installations must check whether continuing a transaction across a power loss is permitted with
   their meter before enabling this feature.
 * Not restored: a pause (by the user, the CSMS or the EVSE), so charging starts again on
-  resumption; the session log; tariff and validation messages of the authorisation; the
+  resumption unless the resumption policy keeps it paused; the session log; tariff and validation messages of the authorisation; the
   reservation ID.
 * ISO 15118 needs a new SLAC and V2G session. An EV that ended its session when the EVSE went
   dark may refuse it; the transaction then ends through the usual paths. The new session offers
   external payment only, so a transaction started by Plug and Charge continues as authorised by
   external identification (EIM). Resuming with real EVs has not been tested.
+* The CSMS gets no explicit notification that the transaction continues, except with OCPP 2.1
+  and ``TxCtrlr.ResumptionTimeout`` set (trigger reason ``TxResumed``). OCPP 1.6 reports the
+  connector as ``Preparing`` again; OCPP 2.0.1 sends a **TransactionEvent.req** only if the
+  charging state changes.
 * When a transaction is resumed, other open power meter transactions are not closed at startup.
 * Consumers of ``session_events`` see ``TransactionResumed`` instead of ``SessionStarted`` and
   ``TransactionStarted``. The Auth module treats the EVSE as occupied by the transaction, and the
-  token that started it stops it.
+  token that started it stops it. OCPP 1.6 keeps the transaction open at startup and reports the
+  connector as ``Preparing`` again. OCPP 2.x continues the transaction only with
+  ``InternalCtrlr.ResumeTransactionsOnBoot`` set to ``true`` or ``TxCtrlr.ResumptionTimeout``
+  greater than zero, see the OCPPmulti documentation.
 * The timestamp of ``TransactionResumed`` is the start time of the original transaction. The
   ``evse_manager_consumer_API`` reports it as the transaction start; RpcApi reports the time of
   the resumption. Both count the energy from the original start.
+
+Resumption policy of the CSMS
+-----------------------------
+
+A CSMS can limit the resumption after an unexpected restart, for example with the OCPP 2.1
+variables ``TxCtrlr.ResumptionTimeout`` and ``TxCtrlr.AllowEnergyTransferResumption`` (E17).
+EvseManager decides at startup, before the CSMS is connected, so the limits are passed to it in
+advance with the command ``set_transaction_resumption_policy``. EvseManager writes them into the
+record of the active transaction and of every transaction started later in the same run; a record
+loaded at startup keeps the policy it was written with until the command is called again. A
+policy set before the stored transaction is resumed applies to it as well.
+
+* ``max_outage_s``: the lower of this value and ``resume_transaction_max_outage_s`` limits the
+  outage. 0 adds no limit.
+* ``allow_energy_transfer``: if ``false``, the resumed transaction starts paused by the EVSE, as
+  after a reset with ``allow_energy_transfer`` set to ``false``, so no contactor closes before
+  ``resume_charging`` is called.
+
+Without the command only ``resume_transaction_on_startup`` and ``resume_transaction_max_outage_s``
+decide, and the resumed transaction is not paused. A reset with resumption carries its own decision
+on energy transfer and is not limited by the outage.
+
+Resuming transactions after a reset
+-----------------------------------
+
+A reset that keeps the transactions, such as the OCPP 2.1 reset type ``ImmediateAndResume``, calls
+the command ``prepare_resume_after_reset`` before the system restarts. EvseManager then pauses
+energy transfer (as ``pause_charging`` does) and marks the stored record. At the next startup a
+marked transaction is resumed whatever ``resume_transaction_on_startup`` and
+``resume_transaction_max_outage_s`` say, as OCPP 2.1 B13.FR.23 requires; only the id token must be
+stored. With ``allow_energy_transfer`` set to ``false`` the resumed transaction starts paused by
+the EVSE, so no energy is transferred until ``resume_charging`` is called (OCPP 2.1
+``TxCtrlr.AllowEnergyTransferResumption``). An EVSE pause that is set before charging starts, by
+the reset, the resumption policy or a ``pause_charging`` from any source, moves the session from
+``PrepareCharging`` straight to ``ChargingPausedEVSE``, so no contactor closes and no DC power is
+switched on. Without an ISO 15118 data link the PWM is switched off (X1); in an
+ISO 15118 session that is already under way the EV is told first (``stop_charging``, or
+``pause_charging`` with ISO 15118-20) and the PWM stays on so that the EV ends the session in
+order. The EV must still be plugged in within
+``resume_transaction_ev_detect_timeout_ms``; if it is not, the transaction ends with reason
+``EVDisconnected`` instead of ``PowerLoss``.
+
+The command returns ``true`` once the mark is in storage, as the system may reset straight
+after. It returns ``false`` if a transaction is active but cannot be kept, which is the case
+without a ``store`` connection, for a transaction without an id token, for a transaction that is
+already being stopped (for example by OCPP for the same reset), or if the mark could not be
+written within 5 s; the command is then undone and OCPPmulti stops that transaction instead and
+waits for it to end. It returns ``true`` if no transaction is active. A transaction that is still waiting for its EV after a restart is
+kept as well, and a transaction resumed after a reset with resumption stays marked until its EV
+is back, so a further restart in between does not lose it. Once the EV is back the mark is
+removed, so a later restart of the same transaction is judged by ``resume_transaction_on_startup``
+and the outage limits again, unless a further reset is being prepared at that moment. The connector stays locked until the
+restart: the cable is not unlocked before the reset.
+
+If the reset does not take place after all, ``cancel_resume_after_reset`` undoes the command: the
+mark is removed from the stored record and the EVSE pause of the transaction returns to the state
+requested last. That is the state before the first ``prepare_resume_after_reset``, unless
+``pause_charging`` or ``resume_charging`` was called in between; ``resume_charging`` takes effect
+only then, as energy transfer stays paused while the reset is prepared.
+
+A resumed transaction is already authorised, so a new ISO 15118 session offers only external
+payment, as for a session that started authorised; a Plug and Charge transaction continues as EIM.
 
 Authentication
 ==============

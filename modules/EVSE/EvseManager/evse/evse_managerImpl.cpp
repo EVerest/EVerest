@@ -17,6 +17,10 @@ namespace module {
 
 namespace evse {
 
+namespace {
+constexpr std::chrono::milliseconds RESET_MARK_FLUSH_TIMEOUT{5000};
+} // namespace
+
 bool str_to_bool(const std::string& data) {
     if (data == "true") {
         return true;
@@ -549,6 +553,28 @@ bool evse_managerImpl::handle_resume_charging() {
 
 bool evse_managerImpl::handle_stop_transaction(types::evse_manager::StopTransactionRequest& request) {
     return mod->charger->cancel_transaction(request);
+};
+
+bool evse_managerImpl::handle_prepare_resume_after_reset(bool& allow_energy_transfer) {
+    if (not mod->charger->prepare_resume_after_reset(allow_energy_transfer)) {
+        return false;
+    }
+    // the reset follows straight after, so the mark has to be in storage
+    if (mod->store != nullptr and not mod->store->flush(RESET_MARK_FLUSH_TIMEOUT)) {
+        EVLOG_warning << "The transaction could not be stored in time to be kept for resumption after the reset";
+        mod->charger->cancel_resume_after_reset();
+        return false;
+    }
+    return true;
+};
+
+void evse_managerImpl::handle_cancel_resume_after_reset() {
+    mod->charger->cancel_resume_after_reset();
+};
+
+void evse_managerImpl::handle_set_transaction_resumption_policy(bool& allow_energy_transfer, int& max_outage_s) {
+    mod->charger->set_transaction_resumption_policy(
+        ResumptionPolicy{allow_energy_transfer, std::chrono::seconds(std::max(max_outage_s, 0))});
 };
 
 bool evse_managerImpl::handle_external_ready_to_start_charging() {
