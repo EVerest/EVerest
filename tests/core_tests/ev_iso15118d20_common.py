@@ -38,8 +38,8 @@ except ImportError:
 
 # The one grid_support directive the probe pushes into the SECC. Evse15118D20 relays WattPF onto the
 # IEC WattCosPhiMode control function, so WattCosPhiMode is the only bit the SECC's AC_DER_IEC
-# DERControlFunctions offer carries. The AC DER configs declare WattCosPhiMode on the EV, so the
-# offer is within what the EV supports and the strict der_stop_on_unsupported_functions path
+# DERControlFunctions offer carries. The AC DER IEC test declares WattCosPhiMode on the EV, so the
+# offer is within what the EV supports and the car's strict ac.der.stop_on_unsupported_functions path
 # accepts it instead of stopping the session.
 #
 # x is a percentage of the EVSE maximum charge power, y a cos phi (its sign selects the excitation),
@@ -120,12 +120,6 @@ class EvManagerAdjustmentStrategy(EverestConfigAdjustmentStrategy):
                 if name in ("max_charge_power_w", "min_charge_power_w", "max_discharge_power_w",
                             "min_discharge_power_w", "max_discharge_current_a"):
                     car_keys[f"{section}_{name}"] = value
-        der = profile.get("ac", {}).get("der", {})
-        for key in ("stop_on_unsupported_functions", "stop_on_invalid_control"):
-            if key in der:
-                car_keys[f"der_{key}"] = der[key]
-        if "cpd_rounds" in der:
-            car_keys["cpd_rounds"] = der["cpd_rounds"]
         ev15118_keys = {
             key: value
             for key, value in car_keys.items()
