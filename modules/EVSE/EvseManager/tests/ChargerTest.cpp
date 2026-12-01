@@ -1507,6 +1507,101 @@ TEST_F(ChargerDlinkErrorTest, ErrorRoutineIgnoredDuringPauseStillClearsDataLink)
     EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
 }
 
+// A link lost while basic charging at nominal PWM is paused runs the same sequence as in PrepareCharging
+// ([V2G3-M07-05]) and returns to the pause.
+TEST_F(ChargerDlinkErrorTest, ErrorRoutineDuringBasicPauseAtNominalPwmGoesThroughX1) {
+    for (const auto paused : {Charger::EvseState::ChargingPausedEV, Charger::EvseState::ChargingPausedEVSE}) {
+        auto& ctx = charger->get_shared_context();
+        charger->get_config_context().charge_mode = Charger::ChargeMode::AC;
+        ctx.current_state = paused;
+        ctx.hlc_charging_active = false;
+        charger->get_hlc_use_5percent_current_session() = false;
+        charger->set_dlink_ready(true);
+
+        charger->request_error_sequence();
+
+        EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_X1);
+        EXPECT_TRUE(charger->get_internal_context().t_step_X1_until_unmatched);
+        EXPECT_EQ(charger->get_internal_context().t_step_EF_return_state, paused);
+        EXPECT_FALSE(ctx.dlink_established);
+    }
+}
+
+// CM_VALIDATE at a nominal duty cycle: the EV toggles B-C-B while the matching runs. These edges are no charge
+// requests; taken as such they closed the contactor and left the charger paused, where a lost link went unnoticed
+// (ISO 15118-5 TC_SECC_AC_VTB_PLCLinkStatus_006).
+struct ChargerValidationToggleTest : public ChargerDlinkErrorTest {
+    void setup_authorized_at_nominal_pwm() {
+        auto& ctx = charger->get_shared_context();
+        auto& cfg = charger->get_config_context();
+        cfg.charge_mode = Charger::ChargeMode::AC;
+        cfg.ac_hlc_enabled = true;
+        ctx.current_state = Charger::EvseState::PrepareCharging;
+        ctx.flag_ev_plugged_in = true;
+        ctx.flag_transaction_active = true;
+        ctx.flag_authorized = true;
+        ctx.hlc_charging_active = false;
+        ctx.max_current_cable = 32.0f;
+        charger->get_hlc_use_5percent_current_session() = false;
+        charger->set_max_current(16.0f, std::chrono::steady_clock::now() + std::chrono::hours(1));
+        charger->run_state_machine();
+        ASSERT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    }
+
+    void bcb_toggle() {
+        charger->process_event(CPEvent::CarRequestedPower);
+        EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+        charger->process_event(CPEvent::CarRequestedStopPower);
+        EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    }
+};
+
+TEST_F(ChargerValidationToggleTest, TogglesDuringMatchingStayInPrepareCharging) {
+    setup_authorized_at_nominal_pwm();
+    charger->set_matching_started(true);
+
+    bcb_toggle();
+    bcb_toggle();
+
+    charger->set_slac_matched(true);
+    charger->set_dlink_ready(true);
+    charger->request_error_sequence();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_X1) << "[V2G3-M07-05]";
+}
+
+// IEC 61851-1 Table A.6 sequence 4: a state C that outlasts a toggle is a charge request, also during the matching.
+TEST_F(ChargerValidationToggleTest, StateCLongerThanAToggleStartsChargingDuringMatching) {
+    setup_authorized_at_nominal_pwm();
+    charger->set_matching_started(true);
+    charger->process_event(CPEvent::CarRequestedPower);
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+
+    charger->get_internal_context().car_requested_power_at -= std::chrono::seconds(1);
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Charging);
+}
+
+TEST_F(ChargerValidationToggleTest, StateCStartsChargingOnceMatched) {
+    setup_authorized_at_nominal_pwm();
+    charger->set_matching_started(true);
+    charger->process_event(CPEvent::CarRequestedPower);
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+
+    charger->set_slac_matched(true);
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Charging);
+}
+
+TEST_F(ChargerValidationToggleTest, StateCWithoutMatchingStartsChargingAtOnce) {
+    setup_authorized_at_nominal_pwm();
+
+    charger->process_event(CPEvent::CarRequestedPower);
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Charging);
+}
+
 // The HLC reports the lost link while the EVSE is still in the X1 of the error sequence; the reinit it requests
 // replaces T_step_X1 without running its exit. The next ordinary T_step_X1 must not inherit the link-loss handling.
 TEST_F(ChargerDlinkErrorTest, LinkLossX1DoesNotOutliveReinit) {
@@ -1979,3 +2074,103 @@ std::string PersistentStore::get_session() {
 }
 
 } // namespace module
+
+// DC current demand: the EVSE limits are re-applied to the power supply periodically, and at once on request.
+struct ChargerDcEnforceLimitsTest : public ChargerTest {
+    std::unique_ptr<evse_board_supportIntf> bsp_if;
+    int enforce_count{0};
+
+    void SetUp() override {
+        charger_bsp = std::make_unique<IECStateMachine>(bsp_if, true, false, false, 0);
+        ChargerTest::SetUp();
+        charger->signal_dc_enforce_target_limits.connect([this](const auto&) { ++enforce_count; });
+        charger->get_config_context().charge_mode = Charger::ChargeMode::DC;
+        auto& ctx = charger->get_shared_context();
+        ctx.current_state = Charger::EvseState::Charging;
+        ctx.session_active = true;
+        ctx.flag_ev_plugged_in = true;
+        ctx.flag_transaction_active = true;
+        ctx.flag_authorized = true;
+        ctx.iec_allow_close_contactor = true;
+        ctx.hlc_charging_active = true;
+        ctx.contactor_open = false;
+        ctx.max_current_valid_until = std::chrono::steady_clock::now() + std::chrono::hours(1);
+        ctx.current_evse_max_limits.evse_maximum_current_limit = 100.;
+        ctx.current_evse_max_limits.evse_maximum_power_limit = 50000.;
+        charger->reset_dc_enforce_target_limits_timer();
+    }
+};
+
+TEST_F(ChargerDcEnforceLimitsTest, PeriodicEnforcementWaitsForTheInterval) {
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Charging);
+    EXPECT_EQ(enforce_count, 0);
+}
+
+TEST_F(ChargerDcEnforceLimitsTest, RequestedEnforcementFiresOnTheNextIterationOnce) {
+    charger->request_dc_enforce_target_limits();
+
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Charging);
+    EXPECT_EQ(enforce_count, 1);
+
+    charger->run_state_machine();
+    EXPECT_EQ(enforce_count, 1);
+}
+
+// Finished stops the powermeter transaction, but not while welding detection holds the meter.
+struct ChargerTransactionStopTest : public ChargerTest {
+    std::unique_ptr<evse_board_supportIntf> bsp_if;
+    std::vector<std::unique_ptr<kvsIntf>> kvs;
+
+    void SetUp() override {
+        charger_bsp = std::make_unique<IECStateMachine>(bsp_if, true, false, false, 0);
+        charger_store = std::make_unique<PersistentStore>(kvs, "EVSETEST");
+        ChargerTest::SetUp();
+    }
+
+    void finished_with_open_transaction() {
+        auto& ctx = charger->get_shared_context();
+        ctx.current_state = Charger::EvseState::Finished;
+        ctx.session_active = true;
+        ctx.flag_ev_plugged_in = true;
+        ctx.flag_transaction_active = true;
+    }
+};
+
+TEST_F(ChargerTransactionStopTest, FinishedStopsTheTransactionAtOnceWithoutAHold) {
+    finished_with_open_transaction();
+
+    charger->run_state_machine();
+
+    EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_EQ(last_event, SessionEventEnum::ChargingFinished);
+}
+
+TEST_F(ChargerTransactionStopTest, FinishedWaitsForWeldingDetectionBeforeStoppingTheTransaction) {
+    bool welding_detection_running = true;
+    charger->set_transaction_stop_hold([&welding_detection_running] { return welding_detection_running; });
+    finished_with_open_transaction();
+
+    charger->run_state_machine();
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Finished);
+
+    welding_detection_running = false;
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_EQ(last_event, SessionEventEnum::ChargingFinished);
+}
+
+TEST_F(ChargerTransactionStopTest, UnplugStopsTheTransactionDespiteTheHold) {
+    charger->set_transaction_stop_hold([] { return true; });
+    finished_with_open_transaction();
+    charger->run_state_machine();
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+
+    charger->get_shared_context().flag_ev_plugged_in = false;
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Idle);
+}

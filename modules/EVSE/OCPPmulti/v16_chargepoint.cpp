@@ -521,7 +521,9 @@ void ChargePointV16::configure_callbacks() {
         [this](auto&&... args) { cb_generic_configuration_key_changed(args...); });
 }
 
-void ChargePointV16::configure_data_model(const config_info_t& config) {
+void ChargePointV16::configure_data_model(const config_info_t& config,
+                                          ocpp_module_common::device_model::EverestDeviceModel* everest_device_model,
+                                          ocpp_module_common::device_model::ConfigServiceAccess* config_service) {
     const auto ocpp_share_path = fs::path(config.ocpp_share_path);
 
     const module::config_factory_v16::Ocpp16DeviceModelParams params{
@@ -533,12 +535,16 @@ void ChargePointV16::configure_data_model(const config_info_t& config) {
         config.enable_legacy_config_migration,       // EnableLegacyConfigMigration
         config.chargepoint_config_path,              // ChargePointConfigPath
         config.user_config_path,                     // UserConfigPath
+        config.fail_on_device_model_conflicts,       // FailOnDeviceModelConflicts
     };
 
+    end_device_model_registrations();
     auto factory_result = module::config_factory_v16::create_charge_point_configuration(
-        ocpp_share_path, params, static_cast<int32_t>(config.number_of_connectors), config.everest_device_model);
+        ocpp_share_path, params, static_cast<int32_t>(config.number_of_connectors),
+        config.everest_device_model_database_path, everest_device_model, config_service);
     m_charge_point_configuration = std::move(factory_result.configuration);
     m_custom_mappings = std::move(factory_result.custom_mappings);
+    m_device_model_registrations = std::move(factory_result.registrations);
 
     // m_charge_point is constructed later in init(); the lambdas resolve it at call time.
     // check_configured() guards get/set_variables until then.
@@ -597,10 +603,11 @@ void ChargePointV16::init(init_args_t& args) {
         args.v16_ocpp16_key_mappings_path,
         args.v16_ocpp16_network_config_slot,
         args.v16_enable_legacy_config_migration,
-        args.everest_device_model,
+        args.everest_device_model_database_path.string(),
+        args.fail_on_device_model_conflicts,
     };
 
-    configure_data_model(config);
+    configure_data_model(config, args.everest_device_model, args.config_service);
 
     // clang-format off
     m_charge_point = std::make_unique<ocpp::v16::ChargePoint>(
@@ -945,7 +952,7 @@ void ChargePointV16::on_faulted(std::int32_t evse_id, std::int32_t connector_id)
 
 void ChargePointV16::on_firmware_update_status_notification(std::int32_t request_id,
                                                             ocpp::v2::FirmwareStatusEnum firmware_update_status,
-                                                            bool disable_connectors_during_install) {
+                                                            std::optional<bool> disable_connectors_during_install) {
     check_configured("on_firmware_update_status_notification");
     m_charge_point->on_firmware_update_status_notification(request_id, convert(firmware_update_status),
                                                            disable_connectors_during_install);
@@ -1007,14 +1014,10 @@ void ChargePointV16::register_variable_listener(const ocpp::v2::Component& compo
         }
     }
     const auto reverse = m_variable_resolver->cv_to_key(component, variable);
-    if (reverse.usable()) {
+    if (reverse.has_value()) {
         // register outside the lock: libocpp may fire the callback synchronously
         m_charge_point->register_configuration_key_changed_callback(
-            reverse.key.value(), [this](auto&&... args) { cb_variable_listener(args...); });
-    } else if (reverse.ambiguous) {
-        // writes to ambiguous CVs are rejected, so this monitor can never fire
-        EVLOG_warning << "register_variable_listener: ambiguous custom key mapping for " << component.name << '/'
-                      << variable.name << "; fix Ocpp16KeyMappingsPath";
+            reverse.value(), [this](auto&&... args) { cb_variable_listener(args...); });
     }
     // no 1.6 key: nothing to hook; direct writes are covered by synthesized monitor events
 }

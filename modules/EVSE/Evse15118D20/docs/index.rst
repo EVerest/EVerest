@@ -439,11 +439,32 @@ are omitted, since they end the session rather than move it to another state.
 On a DC ``PowerDeliveryReq`` with ``Stop``, or any ``PowerDeliveryReq`` while a
 shutdown is requested, ``current_demand_finished`` and ``dc_open_contactor`` are
 published before the response, and the response is held
-until ``ac_contactor_closed(false)`` reports the power path off, for at most 500 ms.
-The EV leaves state C as soon as it has the response, so this withdraws the power
+until ``contactor_closed(false)`` reports the power path off, for at most 1.4 s
+(1.5 s performance time), then it is sent anyway with a warning. Side B is disabled
+before the EV learns of it (IEC 61851-23:2023 Table CC.9, t103 before t104), and the
+EV leaves state C as soon as it has the response, so this withdraws the power
 permissive first (IEC 61851-23-3 Table CC.111, t103 before t105). An MCS board
 support treats a C exit under a standing permissive as an emergency shutdown
-(CC.4.3).
+(CC.4.3). The ISO 15118-2 and DIN 70121 engines hold their PowerDeliveryRes the same
+way, for at most 3 s and 1.4 s. An emergency shutdown reported meanwhile answers the
+held response FAILED at once.
+
+Welding detection
+-----------------
+
+The same DC stop publishes ``welding_detection`` ``Started``. ``Finished`` follows on the
+``SessionStopReq``, on a renegotiation (ISO 15118-2 ``ChargeParameterDiscoveryReq``
+after the stop), on a failed response or on session teardown, also when the EV sends
+no ``WeldingDetectionReq`` at all. In ISO 15118-20, ISO 15118-2 and DIN 70121 alike,
+every ``WeldingDetectionRes`` is held until ``update_dc_present_values`` delivered two
+values with ``welding_detection`` set after the request, for at most 1.4 s (1.5 s
+performance time), concurrently with the wait for CP state B. This makes sure the
+response reports the voltage source EvseManager selected for welding detection, measured
+after the request (IEC 61851-23:2023 CC.6.3, CC.7.6.17, Table CC.9 t105 to t106): the
+first value after the request can still be a measurement taken just before it, the
+second was taken after it. With one value at the deadline the response carries it
+(info), with none the last present voltage (warning). A request parked when the session
+ends gets no answer.
 
 In scheduled control mode, a ``PowerDeliveryReq`` with ``Start`` whose EV power
 profile asks for more charge or discharge power than the selected schedule offers
@@ -452,6 +473,40 @@ in any slot it overlaps is answered with ``FAILED_EVPowerProfileInvalid``
 ([V2G20-1811]). Each profile entry may overlap the neighbouring slots by 5 s, for
 an EV clock that is slightly off the SECC's; at least one second of every entry is
 checked, so entries of 10 s or less are not exempt.
+
+On an AC ``PowerDeliveryReq`` with ``Start``, ``ac_close_contactor`` is published
+and the response is held until ``ac_contactor_closed(true)`` arrives
+([V2G20-861]). If it does not arrive within ``ac_close_contactor_timeout_ms``
+(default 1400 ms), counted from receipt of the request ([V2G20-858]), the
+response is ``FAILED_ContactorError`` and the session stops ([V2G20-862]). That
+window covers the EV switching to state C, which may take up to 250 ms
+([V2G20-847]), as well as the contactor closing and reporting back. The default
+keeps 100 ms of the 1.5 s performance time for sending the response.
+
+The setting accepts 100 to 10000 ms. Only part of that range conforms to
+ISO 15118-20 (Table 215, transport time of up to 250 ms per round trip):
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``ac_close_contactor_timeout_ms``
+     - Effect
+   * - up to 1400 (recommended)
+     - Conformant. The response leaves within the 1.5 s performance time. Values
+       below about 1000 ms leave the contactor too little time once the EV has
+       taken its 250 ms to reach state C.
+   * - 1401 to 1500
+     - Not conformant. The response may miss the performance time but normally
+       reaches the EV before its 2 s message timeout.
+   * - 1501 to about 1750
+     - Not conformant. The response misses the performance time and arrives close
+       to the EV's 2 s message timeout, so some EVs abort first ([V2G20-438]).
+   * - above about 1750, up to 10000
+     - Not conformant. A conformant EV has usually timed out before the response
+       arrives. Only useful with EVs that wait longer than the specification
+       requires.
+
+A value above 1400 logs a warning at startup.
 
 A pause requested with ``pause_charging`` is sent as ``EVSENotification`` ``Pause``
 with ``NotificationMaxDelay`` 60 s ([V2G20-1850]). In scheduled control mode it may

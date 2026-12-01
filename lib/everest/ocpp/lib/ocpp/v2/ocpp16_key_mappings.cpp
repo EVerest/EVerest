@@ -4,13 +4,17 @@
 #include <ocpp/v2/ocpp16_key_mappings.hpp>
 
 #include <fstream>
+#include <map>
 #include <sstream>
 
 #include <nlohmann/json-schema.hpp>
 #include <ryml.hpp>
 #include <ryml_std.hpp>
 
+#include <everest/logging.hpp>
+#include <ocpp/v16/known_keys.hpp>
 #include <ocpp/v16/variable_resolver.hpp>
+#include <ocpp/v2/comparators.hpp>
 
 namespace ocpp::v2 {
 
@@ -36,6 +40,50 @@ namespace {
 
     error_message.write(msg.str, static_cast<std::streamsize>(msg.len));
     throw Ocpp16KeyMappingsError(error_message.str());
+}
+
+/// Entries for known OCPP 1.6 keys override the built-in mapping; only OCPP16LegacyCtrlr keys may be overridden.
+/// Every target is the storage of exactly one key, so no entry may target the built-in mapping of another key or
+/// the target of another entry. A target whose value the OCPP 1.6 stack computes, such as the maxLimit CV of a
+/// max-limit key, is not storage.
+void validate_targets(const Ocpp16KeyMappings& mappings, const std::filesystem::path& mapping_file_path) {
+    const auto error_prefix = "Invalid custom mapping in '" + mapping_file_path.string() + "': key '";
+
+    std::map<std::pair<Component, Variable>, std::string> key_by_target;
+    for (const auto& [ocpp16_key, cv] : mappings) {
+        const auto& [component, variable] = cv;
+
+        // a key that cannot be overridden is the more useful error than a problem with its target
+        if (const auto key = v16::keys::convert(ocpp16_key); key.has_value() && !v16::is_overridable_key(key.value())) {
+            const auto builtin = v16::keys::convert_v2(key.value());
+            const auto builtin_target = builtin.has_value() ? describe_mapping_target(builtin->first, builtin->second)
+                                                            : std::string{"no variable"};
+            throw Ocpp16KeyMappingsError(
+                error_prefix + ocpp16_key + "' is a built-in OCPP 1.6 key mapped to " + builtin_target +
+                "; only built-in keys mapped to OCPP16LegacyCtrlr can be custom-mapped, except NumberOfConnectors, "
+                "SupportedFeatureProfiles, MeterPublicKeys and DefaultPriceText");
+        }
+
+        if (v16::is_read_only_derived_cv(component, variable)) {
+            throw Ocpp16KeyMappingsError(error_prefix + ocpp16_key + "' targets " +
+                                         describe_mapping_target(component, variable) +
+                                         ", whose value the OCPP 1.6 stack computes at runtime");
+        }
+
+        // the built-in table on purpose: a variable freed by an override in the same file is not reused
+        if (const auto owner = v16::keys::convert_v2(component, variable, AttributeEnum::Actual);
+            owner.has_value() && owner.value() != ocpp16_key) {
+            throw Ocpp16KeyMappingsError(error_prefix + ocpp16_key + "' targets " +
+                                         describe_mapping_target(component, variable) +
+                                         ", which is the built-in mapping of OCPP 1.6 key '" + owner.value() + "'");
+        }
+
+        if (const auto [it, inserted] = key_by_target.emplace(cv, ocpp16_key); !inserted) {
+            throw Ocpp16KeyMappingsError(error_prefix + ocpp16_key + "' targets " +
+                                         describe_mapping_target(component, variable) +
+                                         ", which is also the target of key '" + it->second + "'");
+        }
+    }
 }
 
 [[noreturn]] void yaml_error_basic(c4::csubstr msg, const ryml::ErrorDataBasic& err, void*) {
@@ -118,6 +166,25 @@ nlohmann::ordered_json load_yaml(const std::filesystem::path& path) {
 }
 
 } // namespace
+
+std::string describe_mapping_target(const Component& component, const Variable& variable) {
+    std::string result = component.name.get();
+    if (component.instance.has_value()) {
+        result += '[' + component.instance->get() + ']';
+    }
+    if (component.evse.has_value()) {
+        result += " (EVSE " + std::to_string(component.evse->id);
+        if (component.evse->connectorId.has_value()) {
+            result += ", connector " + std::to_string(component.evse->connectorId.value());
+        }
+        result += ')';
+    }
+    result += '/' + variable.name.get();
+    if (variable.instance.has_value()) {
+        result += '[' + variable.instance->get() + ']';
+    }
+    return result;
+}
 
 nlohmann::json get_ocpp16_key_mapping_schema() {
     return nlohmann::json::parse(R"json(
@@ -228,6 +295,12 @@ Ocpp16KeyMappings load_ocpp16_key_mappings_from_yaml(const std::filesystem::path
             variable.instance = entry.at("variable").at("instance").get<std::string>();
         }
 
+        // a duplicate key is the more useful error than a problem with its target
+        if (mappings.find(ocpp16_key) != mappings.end()) {
+            throw Ocpp16KeyMappingsError("Duplicate ocpp16_key in key mapping file '" + mapping_file_path.string() +
+                                         "': " + ocpp16_key);
+        }
+
         // Connection config is managed by the standardized OCPP 1.6 keys (with their reboot/reconnect
         // semantics) or direct canonical CV access; a custom key would write it without either.
         if (v16::is_connection_config_cv(component, variable)) {
@@ -238,12 +311,10 @@ Ocpp16KeyMappings load_ocpp16_key_mappings_from_yaml(const std::filesystem::path
                 "custom-mapped");
         }
 
-        if (!mappings.emplace(ocpp16_key, std::make_pair(component, variable)).second) {
-            throw Ocpp16KeyMappingsError("Duplicate ocpp16_key in key mapping file '" + mapping_file_path.string() +
-                                         "': " + ocpp16_key);
-        }
+        mappings.emplace(ocpp16_key, std::make_pair(component, variable));
     }
 
+    validate_targets(mappings, mapping_file_path);
     return mappings;
 }
 

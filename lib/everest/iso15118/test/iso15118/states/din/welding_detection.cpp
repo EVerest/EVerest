@@ -15,7 +15,7 @@ SCENARIO("DIN SECC WeldingDetection state handling") {
         req.header.session_id = session;
 
         const auto res = din::state::handle_request(req, 42.0f, session);
-        THEN("The present voltage is reported with EVSE_Ready") {
+        THEN("The present voltage is reported with EVSE_Ready [V2G-DC-638]") {
             REQUIRE(res.response_code == dt::ResponseCode::OK);
             REQUIRE(res.evse_present_voltage == 42.0);
             REQUIRE(res.dc_evse_status.evse_status_code == dt::DcEvseStatusCode::EVSE_Ready);
@@ -35,7 +35,7 @@ SCENARIO("DIN SECC WeldingDetection state handling") {
     GIVEN("An EVSE-initiated stop during welding detection") {
         message_din::WeldingDetectionRequest req;
         req.header.session_id = session;
-        // A stop reaches the EV in every state; notification None for DC [V2G-DC-500].
+        // A stop reaches the EV in every state [V2G-DC-663]; notification None for DC [V2G-DC-500].
         const auto res = din::state::handle_request(req, 42.0f, session, std::nullopt, /*charger_stop=*/true);
         THEN("the response signals EVSE_Shutdown") {
             REQUIRE(res.response_code == dt::ResponseCode::OK);

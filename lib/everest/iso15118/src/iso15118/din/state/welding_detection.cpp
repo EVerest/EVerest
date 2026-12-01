@@ -21,7 +21,8 @@ message_din::WeldingDetectionResponse handle_request([[maybe_unused]] const mess
     setup_header(res.header, session_id);
 
     // Mandatory in WeldingDetectionRes even on a FAILED_UnknownSession response, so populate them first.
-    // EVSE_Shutdown on a stop, EVSE_Ready otherwise, and a module fault overrides both.
+    // [V2G-DC-638]: EVSE_Ready, unless the EVSE itself stops the session [V2G-DC-663] or a module fault
+    // overrides both. IEC 61851-23:2023 Table CC.9 asks for EVSE_Shutdown in PowerDeliveryRes only.
     res.dc_evse_status.evse_status_code = error_status_code.value_or(charger_stop ? dt::DcEvseStatusCode::EVSE_Shutdown
                                                                                   : dt::DcEvseStatusCode::EVSE_Ready);
     res.dc_evse_status.evse_isolation_status = dt::IsolationLevel::Valid;
@@ -44,19 +45,61 @@ void WeldingDetection::process_request([[maybe_unused]] const message_din::Weldi
     }
 }
 
+// Answered once CP State B is measured and values of the welding detection voltage source measured after
+// the request arrived, or waiting for them expired [IEC 61851-23:2023 CC.6.3, Table CC.9 t105 to t106].
+void WeldingDetection::answer_pending_req() {
+    if (not pending_req.has_value()) {
+        return;
+    }
+    // A session that ended meanwhile (CP State A, error) gets no answer to a parked request.
+    if (m_ctx.session_stopped) {
+        pending_req.reset();
+        m_ctx.clear_cp_state_timeout();
+        m_ctx.clear_welding_voltage_timeout();
+        return;
+    }
+    if (m_ctx.power_delivery_stopped and m_ctx.evse().current_cp_state != d20::CpState::B) {
+        return;
+    }
+    if (not m_ctx.welding_detection.has_fresh_voltage() and not welding_voltage_wait_expired) {
+        return;
+    }
+
+    m_ctx.clear_cp_state_timeout();
+    m_ctx.clear_welding_voltage_timeout();
+    const auto req = pending_req.value();
+    pending_req.reset();
+    process_request(req);
+}
+
+// With every update outstanding the source stalled; with one in, the value is at worst one poll interval
+// older than the request.
+void WeldingDetection::log_welding_voltage_timeout() const {
+    if (m_ctx.welding_detection.updates_since_request() == 0) {
+        logf_warning("No value from the welding detection voltage source within %d ms of the WeldingDetectionReq, "
+                     "answering with the last present voltage",
+                     d20::TIMEOUT_WELDING_VOLTAGE);
+    } else {
+        logf_info("Only one value from the welding detection voltage source within %d ms of the "
+                  "WeldingDetectionReq, answering with it",
+                  d20::TIMEOUT_WELDING_VOLTAGE);
+    }
+}
+
 Result WeldingDetection::on_event(Event ev) {
     if (ev == Event::CONTROL_MESSAGE) {
         if (const auto* control_data = m_ctx.get_control_event<d20::PresentVoltageCurrent>()) {
             m_ctx.set_present_voltage(control_data->voltage);
+            m_ctx.welding_detection.observe(*control_data);
         }
-        // Parked while waiting for CP State B ([V2G-DC-988]): resume as soon as it is reported.
+        // Parked while waiting for CP State B ([V2G-DC-988]) or the welding detection voltage: resume as
+        // soon as both are there.
+        if (pending_req.has_value()) {
+            answer_pending_req();
+            return {};
+        }
         if (m_ctx.evse().current_cp_state == d20::CpState::B) {
-            if (pending_req.has_value()) {
-                m_ctx.stop_timeout(d20::TimeoutType::CPSTATE);
-                const auto req = pending_req.value();
-                pending_req.reset();
-                process_request(req);
-            } else if (pending_stop.has_value()) {
+            if (pending_stop.has_value()) {
                 const auto req = pending_stop.value();
                 pending_stop.reset();
                 return process_session_stop(m_ctx, req);
@@ -70,6 +113,10 @@ Result WeldingDetection::on_event(Event ev) {
         if (timeout and *timeout == d20::TimeoutType::ONGOING) {
             logf_warning("WeldingDetection timeout reached, terminating session");
             m_ctx.session_stopped = true;
+        } else if (timeout and *timeout == d20::TimeoutType::WELDING_VOLTAGE and pending_req.has_value()) {
+            log_welding_voltage_timeout();
+            welding_voltage_wait_expired = true;
+            answer_pending_req();
         } else if (timeout and *timeout == d20::TimeoutType::CPSTATE and pending_stop.has_value()) {
             // [V2G-DC-556]: same window, but a SessionStopReq was parked -- answer its own type with FAILED.
             logf_warning("no CP State B within V2G_SECC_CPState_Detection_Timeout, SessionStop -> FAILED");
@@ -83,6 +130,7 @@ Result WeldingDetection::on_event(Event ev) {
             // (oscillator off without delay + SECC-side TCP close).
             logf_warning("no CP State B within V2G_SECC_CPState_Detection_Timeout, WeldingDetection -> FAILED");
             pending_req.reset();
+            m_ctx.clear_welding_voltage_timeout();
             message_din::WeldingDetectionResponse res;
             setup_header(res.header, m_ctx.get_session_id());
             res.dc_evse_status.evse_status_code = m_ctx.error_status_code().value_or(
@@ -110,14 +158,16 @@ Result WeldingDetection::on_request(const message_din::Variant& received) {
             welding_started = true;
         }
 
+        pending_req = *req;
+        m_ctx.welding_detection.request_received();
+        welding_voltage_wait_expired = false;
+        m_ctx.arm_welding_voltage_timeout();
         // [V2G-DC-988]: give the EV V2G_SECC_CPState_Detection_Timeout from the request before failing.
         if (m_ctx.power_delivery_stopped and m_ctx.evse().current_cp_state != d20::CpState::B) {
-            pending_req = *req;
             m_ctx.arm_cp_state_timeout(TIMEOUT_CPSTATE_DETECTION_MS);
-            return {};
         }
 
-        process_request(*req);
+        answer_pending_req();
         return {};
     }
 
