@@ -23,6 +23,8 @@ target_sources(${MODULE_NAME}
         ErrorHandling.cpp
         backtrace.cpp
         PersistentStore.cpp
+        resume_transaction.cpp
+        transaction_storage.cpp
         cable_check/PowerSupplyMeasurementWaiter.cpp
         over_voltage/OverVoltageMonitor.cpp
         voltage_plausibility/VoltagePlausibilityMonitor.cpp

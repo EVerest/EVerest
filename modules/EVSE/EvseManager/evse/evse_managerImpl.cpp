@@ -208,6 +208,7 @@ void evse_managerImpl::ready() {
         }
 
         transaction_started.id_tag = id_token;
+        mod->store->set_start_meter_value(transaction_started.meter_value);
 
         double energy_import = transaction_started.meter_value.energy_Wh_import.total;
 

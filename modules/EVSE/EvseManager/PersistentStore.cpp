@@ -3,42 +3,202 @@
 
 #include "PersistentStore.hpp"
 
+#include <everest/logging.hpp>
+#include <utils/date.hpp>
+
 namespace module {
 
-PersistentStore::PersistentStore(const std::vector<std::unique_ptr<kvsIntf>>& _r_store, const std::string module_id) :
-    r_store(_r_store) {
+namespace {
 
-    if (r_store.size() > 0) {
-        active = true;
+std::unique_ptr<TransactionStorage> kvs_storage(const std::vector<std::unique_ptr<kvsIntf>>& r_store,
+                                                const std::string& module_id) {
+    if (r_store.empty()) {
+        return nullptr;
     }
-
-    session_key = module_id + "_session";
+    return std::make_unique<KvsTransactionStorage>(*r_store[0], module_id + "_session");
 }
 
-void PersistentStore::store_session(const std::string& session_uuid) {
-    if (active) {
-        r_store[0]->call_store(session_key, session_uuid);
+} // namespace
+
+PersistentStore::PersistentStore(const std::vector<std::unique_ptr<kvsIntf>>& r_store, const std::string& module_id,
+                                 Writes writes) :
+    PersistentStore(kvs_storage(r_store, module_id), nullptr, writes) {
+}
+
+PersistentStore::PersistentStore(const std::vector<std::unique_ptr<kvsIntf>>& r_store, const std::string& module_id,
+                                 const FileStorage& file, Writes writes) :
+    PersistentStore(std::make_unique<FileTransactionStorage>(file.directory / (module_id + "_session.json")),
+                    kvs_storage(r_store, module_id), writes) {
+}
+
+PersistentStore::PersistentStore(std::unique_ptr<TransactionStorage> _storage,
+                                 std::unique_ptr<TransactionStorage> _earlier_storage, Writes writes) :
+    m_storage(std::move(_storage)), m_earlier_storage(std::move(_earlier_storage)), m_active(m_storage != nullptr) {
+    if (m_active and writes == Writes::Background) {
+        m_writer = std::thread([this]() { run_writer(); });
     }
+}
+
+PersistentStore::~PersistentStore() {
+    if (m_writer.joinable()) {
+        m_pending.handle()->stop = true;
+        m_pending.notify_all();
+        m_writer.join();
+    }
+}
+
+void PersistentStore::flush() {
+    if (not m_writer.joinable()) {
+        return;
+    }
+    auto handle = m_pending.handle();
+    handle.wait([&handle]() { return not handle->value.has_value() and not handle->writing; });
+}
+
+void PersistentStore::run_writer() {
+    while (true) {
+        nlohmann::json value;
+        {
+            auto handle = m_pending.handle();
+            handle.wait([&handle]() { return handle->value.has_value() or handle->stop; });
+            if (not handle->value.has_value()) {
+                return;
+            }
+            value = std::move(handle->value.value());
+            handle->value.reset();
+            handle->writing = true;
+        }
+        store(value);
+        m_pending.handle()->writing = false;
+        m_pending.notify_all();
+    }
+}
+
+void PersistentStore::store_transaction(StoredTransaction transaction) {
+    if (not m_active) {
+        return;
+    }
+    transaction.last_alive = Everest::Date::to_rfc3339(date::utc_clock::now());
+    auto handle = m_record.handle();
+    write(transaction);
+    *handle = std::move(transaction);
 }
 
 void PersistentStore::clear_session() {
-    if (active) {
-        r_store[0]->call_store(session_key, "");
+    if (not m_active) {
+        return;
     }
+    auto handle = m_record.handle();
+    (*handle).reset();
+    write_value(nullptr);
 }
 
-std::string PersistentStore::get_session() {
-    if (active) {
-        auto r = r_store[0]->call_load(session_key);
-        try {
-            if (std::holds_alternative<std::string>(r)) {
-                return std::get<std::string>(r);
+std::optional<StoredTransaction> PersistentStore::get_transaction() {
+    if (not m_active) {
+        return std::nullopt;
+    }
+    flush();
+    auto loaded = load_from(*m_storage);
+    if (m_earlier_storage != nullptr) {
+        auto earlier = load_from(*m_earlier_storage);
+        if (earlier.has_value()) {
+            // cleared also when the file holds the record, so that it cannot be loaded again once that ends
+            m_earlier_record_left = true;
+            try {
+                if (not loaded.has_value()) {
+                    loaded = std::move(earlier);
+                    m_storage->save(nlohmann::json(loaded.value()));
+                }
+                m_earlier_storage->clear();
+                m_earlier_record_left = false;
+            } catch (const std::exception& e) {
+                EVLOG_warning << "Could not move the stored transaction from the kvs: " << e.what();
             }
-        } catch (...) {
-            return {};
         }
     }
-    return {};
+    *m_record.handle() = loaded;
+    return loaded;
+}
+
+std::optional<StoredTransaction> PersistentStore::load_from(TransactionStorage& from) {
+    try {
+        const auto value = from.load();
+        if (value.is_string()) {
+            const auto session_uuid = value.get<std::string>();
+            if (session_uuid.empty()) {
+                return std::nullopt;
+            }
+            StoredTransaction legacy;
+            legacy.session_uuid = session_uuid;
+            return legacy;
+        }
+        if (value.is_object()) {
+            try {
+                return value.get<StoredTransaction>();
+            } catch (const std::exception& e) {
+                // e.g. written by another version: the transaction is still finished, but not resumed
+                const auto session_uuid = value.value("session_uuid", nlohmann::json{});
+                if (not session_uuid.is_string() or session_uuid.get<std::string>().empty()) {
+                    throw;
+                }
+                EVLOG_warning << "Only the session ID of the stored transaction could be loaded: " << e.what();
+                StoredTransaction partial;
+                partial.session_uuid = session_uuid.get<std::string>();
+                return partial;
+            }
+        }
+    } catch (const std::exception& e) {
+        EVLOG_warning << "Could not load the stored transaction: " << e.what();
+    }
+    return std::nullopt;
+}
+
+void PersistentStore::touch_last_alive() {
+    auto handle = m_record.handle();
+    if (not m_active or not(*handle).has_value()) {
+        return;
+    }
+    (*handle).value().last_alive = Everest::Date::to_rfc3339(date::utc_clock::now());
+    write((*handle).value());
+}
+
+void PersistentStore::set_start_meter_value(const types::powermeter::Powermeter& meter_value) {
+    auto handle = m_record.handle();
+    if (not m_active or not(*handle).has_value()) {
+        return;
+    }
+    (*handle).value().start_meter_value = meter_value;
+    write((*handle).value());
+}
+
+void PersistentStore::write(const StoredTransaction& transaction) {
+    write_value(nlohmann::json(transaction));
+}
+
+// Called with the record locked, so that writes reach the queue in the order of the changes
+void PersistentStore::write_value(nlohmann::json value) {
+    if (not m_writer.joinable()) {
+        store(value);
+        return;
+    }
+    m_pending.handle()->value = std::move(value);
+    m_pending.notify_all();
+}
+
+void PersistentStore::store(const nlohmann::json& value) {
+    try {
+        if (value.is_null()) {
+            m_storage->clear();
+            if (m_earlier_record_left) {
+                m_earlier_storage->clear();
+                m_earlier_record_left = false;
+            }
+        } else {
+            m_storage->save(value);
+        }
+    } catch (const std::exception& e) {
+        EVLOG_warning << "Could not store the transaction: " << e.what();
+    }
 }
 
 } // namespace module

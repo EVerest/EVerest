@@ -176,6 +176,8 @@ struct Conf {
     std::string phase_rotation_grid_side;
     bool debug_emit_cp_state_hpav_frames;
     std::string debug_cp_state_hpav_device;
+    int resume_transaction_alive_interval_s;
+    std::string resume_transaction_storage_path;
 
     const bool& keep_cable_locked;
 
