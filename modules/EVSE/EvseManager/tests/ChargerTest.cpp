@@ -1011,35 +1011,64 @@ TEST_F(ChargerEvsePauseTest, UnplugWhilePausedStopsInsteadOfResuming) {
 }
 
 // ----------------------------------------------------------------------------
-// A DC EV that ends the session with SessionStop after PreCharge (no PowerDelivery) and then opens S2.
-// PrepareCharging sees the ended session and goes to ChargingPausedEV before the CarRequestedStopPower is
-// handled, so the switch-off in PrepareCharging's event handling never ran and the DC supply stayed on at
-// the pre-charge voltage.
+// The DC supply is switched off on entry to the pause states, whatever the route there. A DC EV that ends the
+// session with SessionStop after PreCharge (no PowerDelivery) reaches ChargingPausedEV from the PrepareCharging
+// guard, before its C->B is handled, so no other switch-off runs.
 
-using ChargerDcSessionStopTest = ChargerDlinkErrorTest;
-
-TEST_F(ChargerDcSessionStopTest, SupplyOffWhenEvStopsBeforeChargeLoop) {
-    charger->get_config_context().charge_mode = Charger::ChargeMode::DC;
-    setup_hlc_session_in(Charger::EvseState::PrepareCharging);
-    charger->get_shared_context().flag_ev_plugged_in = true;
+struct ChargerDcPauseTest : public ChargerDlinkErrorTest {
     int dc_supply_off{0};
-    charger->signal_dc_supply_off.connect([&dc_supply_off] { ++dc_supply_off; });
 
-    charger->notify_session_stop_res_sent(types::iso15118::SessionStopAction::Terminate);
+    void SetUp() override {
+        ChargerDlinkErrorTest::SetUp();
+        charger->signal_dc_supply_off.connect([this] { ++dc_supply_off; });
+    }
+
+    void session_stop_in_prepare_charging(Charger::ChargeMode mode) {
+        charger->get_config_context().charge_mode = mode;
+        setup_hlc_session_in(Charger::EvseState::PrepareCharging);
+        charger->get_shared_context().flag_ev_plugged_in = true;
+        charger->notify_session_stop_res_sent(types::iso15118::SessionStopAction::Terminate);
+    }
+};
+
+TEST_F(ChargerDcPauseTest, SupplyOffWhenEvStopsBeforeChargeLoop) {
+    session_stop_in_prepare_charging(Charger::ChargeMode::DC);
     charger->process_event(CPEvent::CarRequestedStopPower);
 
     EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
     EXPECT_EQ(dc_supply_off, 1);
 }
 
-TEST_F(ChargerDcSessionStopTest, NoDcSupplySignalInAc) {
-    charger->get_config_context().charge_mode = Charger::ChargeMode::AC;
-    setup_hlc_session_in(Charger::EvseState::PrepareCharging);
-    charger->get_shared_context().flag_ev_plugged_in = true;
-    int dc_supply_off{0};
-    charger->signal_dc_supply_off.connect([&dc_supply_off] { ++dc_supply_off; });
+TEST_F(ChargerDcPauseTest, SupplyOffBeforeTheEvLeavesStateC) {
+    session_stop_in_prepare_charging(Charger::ChargeMode::DC);
+    charger->run_state_machine();
 
-    charger->notify_session_stop_res_sent(types::iso15118::SessionStopAction::Terminate);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
+    EXPECT_EQ(dc_supply_off, 1);
+}
+
+TEST_F(ChargerDcPauseTest, SupplyOffOnEnteringEvsePause) {
+    charger->get_config_context().charge_mode = Charger::ChargeMode::DC;
+    setup_hlc_session_in(Charger::EvseState::ChargingPausedEVSE);
+    charger->get_shared_context().flag_ev_plugged_in = true;
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_EQ(dc_supply_off, 1);
+}
+
+TEST_F(ChargerDcPauseTest, SupplyOffOnceWhileStayingPaused) {
+    session_stop_in_prepare_charging(Charger::ChargeMode::DC);
+    charger->run_state_machine();
+    charger->run_state_machine();
+    charger->run_state_machine();
+
+    EXPECT_EQ(dc_supply_off, 1);
+}
+
+TEST_F(ChargerDcPauseTest, NoDcSupplySignalInAc) {
+    session_stop_in_prepare_charging(Charger::ChargeMode::AC);
     charger->process_event(CPEvent::CarRequestedStopPower);
 
     EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
