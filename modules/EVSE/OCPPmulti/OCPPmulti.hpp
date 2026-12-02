@@ -53,6 +53,7 @@ public:
     [[nodiscard]] std::string getCustomErrorMappingPath() const override;
     [[nodiscard]] std::string getDatabasePath() const override;
     [[nodiscard]] int getDelayOcppStart() const override;
+    [[nodiscard]] int getErrorReportHoldTimeMs() const override;
     [[nodiscard]] bool getDelegateNetworkConfigurationToSystem() const override;
     [[nodiscard]] std::string getOcpp16KeyMappingsPath() const override;
     [[nodiscard]] std::string getDeviceModelConfigPath() const override;
@@ -91,6 +92,7 @@ struct Conf {
     bool EnableLegacyConfigMigration;
     std::string Ocpp16KeyMappingsPath;
     bool EnableExternalWebsocketControl;
+    int ErrorReportHoldTimeMs;
     std::string EverestDeviceModelDatabasePath;
     bool FailOnDeviceModelConflicts;
     int GridSupportHeartbeatS;

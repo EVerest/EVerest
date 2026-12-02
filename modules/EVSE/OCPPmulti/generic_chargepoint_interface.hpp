@@ -171,6 +171,9 @@ struct GenericChargePointCallbacks {
     ///          file is configured
     virtual std::shared_ptr<const ocpp_module_common::custom_error_mapping::CustomFileErrorMapping>
     custom_error_mapping() const = 0;
+    /// \returns how long an error is held back before it is reported over OCPP 1.6. Above zero, the errors that make
+    ///          an EVSE inoperative are reported as its fault, see V16ErrorReporter
+    virtual std::chrono::milliseconds error_report_hold_time() const = 0;
     virtual void transaction_add(std::int32_t evse_id,
                                  const std::shared_ptr<ocpp_module_common::TransactionData>& transaction_data) = 0;
     virtual std::shared_ptr<ocpp_module_common::TransactionData> transaction_data(std::int32_t evse_id) = 0;
@@ -194,6 +197,8 @@ struct GenericChargePointInterface {
         std::int32_t evse_id;
         bool event_cleared;
         std::optional<Everest::error::Error> error;
+        // the error is still active and was updated
+        bool event_updated{false};
     };
 
     using SessionResult = bool;
