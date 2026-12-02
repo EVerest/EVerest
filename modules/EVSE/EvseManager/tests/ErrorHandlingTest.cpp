@@ -98,7 +98,14 @@ struct EvseManagerModuleAdapterStub : public module::stub::EvseManagerModuleAdap
                 error_clear[error.type](error);
                 active_errors.remove(error);
             },
-            false);
+            false,
+            [this](const Everest::error::Error& error) {
+                for (auto& active : active_errors) {
+                    if (active.uuid == error.uuid) {
+                        active = error;
+                    }
+                }
+            });
     }
 
     virtual std::shared_ptr<Everest::error::ErrorManagerReq> get_error_manager_req_fn(const Requirement& req) {
@@ -481,6 +488,7 @@ TEST_F(ErrorHandlingTesting, SameCausesDoNotRefresh) {
     // The same set of causes must not clear / re-raise: the existing Inoperative error keeps its original fields
     // (and, in production, its uuid + timestamp).
     Everest::error::Error same_cause{};
+    same_cause.uuid = first_error.uuid;
     same_cause.type = "module/type";
     same_cause.sub_type = "sub-type";
     same_cause.message = "different-message";
@@ -641,6 +649,84 @@ TEST_F(ErrorHandlingTesting, RefreshWhenACauseClears) {
     EXPECT_EQ(error.message, cause_b.type);
     EXPECT_EQ(error.vendor_id, cause_b.vendor_id);
     EXPECT_EQ(error.description, "type-b/sub-b");
+}
+
+// subscribers must not see evse_manager/Inoperative end while charging stays blocked
+TEST_F(ErrorHandlingTesting, InoperativeStaysTheSameErrorWhenItsCausesChange) {
+    Everest::error::Error cause_a{};
+    cause_a.type = "module/type-a";
+    Everest::error::Error cause_b{};
+    cause_b.type = "module/type-b";
+    int cleared = 0;
+
+    construct(true);
+    error_handler->raise_inoperative_error({cause_a}, inoperative_causes);
+    ASSERT_EQ(adapter.active_errors.size(), 1);
+    const auto raised = adapter.active_errors.front();
+    const auto count_clear = adapter.error_clear.at("evse_manager/Inoperative");
+    adapter.error_clear["evse_manager/Inoperative"] = [&cleared, count_clear](const Everest::error::Error& error) {
+        cleared++;
+        count_clear(error);
+    };
+
+    error_handler->raise_inoperative_error({cause_a, cause_b}, inoperative_causes);
+    error_handler->raise_inoperative_error({cause_b}, inoperative_causes);
+
+    ASSERT_EQ(adapter.active_errors.size(), 1);
+    const auto& updated = adapter.active_errors.front();
+    EXPECT_EQ(cleared, 0);
+    EXPECT_EQ(updated.uuid, raised.uuid);
+    EXPECT_EQ(updated.timestamp, raised.timestamp);
+    EXPECT_EQ(updated.message, cause_b.type);
+    EXPECT_EQ(updated.description, "type-b");
+    EXPECT_EQ(updated.caused_by, (std::vector<Everest::error::UUID>{cause_b.uuid}));
+}
+
+TEST_F(ErrorHandlingTesting, CausedByNamesEveryCauseInOrder) {
+    Everest::error::Error cause_a{};
+    cause_a.type = "module/type-a";
+    Everest::error::Error cause_b{};
+    cause_b.type = "module/type-b";
+
+    construct(true);
+    error_handler->raise_inoperative_error({cause_a, cause_b}, inoperative_causes);
+    ASSERT_EQ(adapter.active_errors.size(), 1);
+    EXPECT_EQ(adapter.active_errors.front().caused_by, (std::vector<Everest::error::UUID>{cause_a.uuid, cause_b.uuid}));
+
+    error_handler->raise_inoperative_error({cause_b}, inoperative_causes);
+    ASSERT_EQ(adapter.active_errors.size(), 1);
+    EXPECT_EQ(adapter.active_errors.front().caused_by, (std::vector<Everest::error::UUID>{cause_b.uuid}));
+}
+
+TEST_F(ErrorHandlingTesting, CausesAreOrderedByTheTimeTheyWereRaised) {
+    Everest::error::Error earlier{};
+    earlier.type = "module/type-earlier";
+    Everest::error::Error later{};
+    later.type = "module/type-later";
+    later.timestamp = earlier.timestamp + std::chrono::seconds(1);
+
+    construct(true);
+    error_handler->raise_inoperative_error({later, earlier}, inoperative_causes);
+    ASSERT_EQ(adapter.active_errors.size(), 1);
+    const auto& error = adapter.active_errors.front();
+    EXPECT_EQ(error.caused_by, (std::vector<Everest::error::UUID>{earlier.uuid, later.uuid}));
+    EXPECT_EQ(error.message, earlier.type);
+    EXPECT_EQ(error.description, "type-earlier, type-later");
+}
+
+// two requirements can raise an error of the same type
+TEST_F(ErrorHandlingTesting, RefreshWhenACauseOfTheSameTypeIsAdded) {
+    Everest::error::Error cause_a{};
+    cause_a.type = "generic/VendorError";
+    Everest::error::Error cause_b{};
+    cause_b.type = "generic/VendorError";
+    ASSERT_NE(cause_a.uuid, cause_b.uuid);
+
+    construct(true);
+    error_handler->raise_inoperative_error({cause_a}, inoperative_causes);
+    error_handler->raise_inoperative_error({cause_a, cause_b}, inoperative_causes);
+    ASSERT_EQ(adapter.active_errors.size(), 1);
+    EXPECT_EQ(adapter.active_errors.front().caused_by, (std::vector<Everest::error::UUID>{cause_a.uuid, cause_b.uuid}));
 }
 
 } // namespace

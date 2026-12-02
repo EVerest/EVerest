@@ -677,6 +677,12 @@ charging stops a running charging session and prevents new sessions from being s
 active, the EvseManager is Inoperative and raises ``evse_manager/Inoperative``. Charging is possible again, and
 ``evse_manager/Inoperative`` is cleared, when the last blocking error is cleared.
 
+``evse_manager/Inoperative`` names the errors that block charging in its ``caused_by`` attribute, see
+:doc:`the error framework </explanation/error-framework>`, ordered by the time they were raised. Its message is the
+type of the earliest of them. When the set of blocking errors changes, ``evse_manager/Inoperative`` stays active and
+is updated: it keeps its uuid and timestamp, and its message, description, vendor id and ``caused_by`` follow the
+errors that block charging now. It is only cleared when no error blocks charging any more.
+
 The EvseManager subscribes to all errors of the following requirements and re-evaluates the Inoperative state on every raise
 and clear. It does the same whenever it raises or clears one of its own ``evse_manager/*`` errors.
 
