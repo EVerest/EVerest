@@ -36,6 +36,9 @@
 namespace {
 std::optional<std::filesystem::path> keylog_file;
 
+/// \brief How often a failure that repeats on every reconnect attempt is logged as an error again
+constexpr std::chrono::minutes CONNECTION_FAILURE_REMINDER_INTERVAL{10};
+
 void keylog_callback(const SSL* /*ssl*/, const char* line) {
     if (keylog_file.has_value()) {
         std::ofstream keylog_ofs;
@@ -377,7 +380,8 @@ WebsocketLibwebsockets::WebsocketLibwebsockets(const WebsocketConnectionOptions&
                                                std::shared_ptr<EvseSecurity> evse_security) :
     WebsocketBase(), // NOLINT(readability-redundant-member-init): explicitly call base class ctor here for readability
     evse_security(evse_security),
-    connected_ocpp_version{OcppProtocolVersion::Unknown} {
+    connected_ocpp_version{OcppProtocolVersion::Unknown},
+    m_connection_failure_log{CONNECTION_FAILURE_REMINDER_INTERVAL} {
 
     set_connection_options(connection_options);
 
@@ -504,7 +508,7 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
     auto rc = SSL_CTX_set_cipher_list(ctx, this->connection_options.supported_ciphers_12.c_str());
     if (rc != 1) {
         EVLOG_debug << "SSL_CTX_set_cipher_list return value: " << rc;
-        EVLOG_error << "Could not set TLSv1.2 cipher list: " << openssl_failure_reason();
+        report_connection_failure("Could not set TLSv1.2 cipher list: " + openssl_failure_reason());
 
         return false;
     }
@@ -518,14 +522,15 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
 
     if (this->connection_options.security_profile == 3) {
         if ((path_chain.empty()) || (path_key.empty())) {
-            EVLOG_error << "Cert chain: [" << path_chain << "] key: " << path_key << "]";
-            EVLOG_error << "No certificate or key found for SSL";
+            report_connection_failure("No certificate or key found for SSL, cert chain: [" + path_chain + "] key: [" +
+                                      path_key + "]");
 
             return false;
         }
 
         if (1 != SSL_CTX_use_certificate_chain_file(ctx, path_chain.c_str())) {
-            EVLOG_error << "Could not use client certificate file within SSL context: " << openssl_failure_reason();
+            report_connection_failure("Could not use client certificate file within SSL context: " +
+                                      openssl_failure_reason());
 
             return false;
         }
@@ -536,13 +541,13 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
         }
 
         if (1 != SSL_CTX_use_PrivateKey_file(ctx, path_key.c_str(), SSL_FILETYPE_PEM)) {
-            EVLOG_error << "Could not set private key file within SSL context: " << openssl_failure_reason();
+            report_connection_failure("Could not set private key file within SSL context: " + openssl_failure_reason());
 
             return false;
         }
 
         if (0 == SSL_CTX_check_private_key(ctx)) {
-            EVLOG_error << "Could not check private key within SSL context: " << openssl_failure_reason();
+            report_connection_failure("Could not check private key within SSL context: " + openssl_failure_reason());
 
             return false;
         }
@@ -551,7 +556,7 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
     if (this->evse_security->is_ca_certificate_installed(ocpp::CaCertificateType::CSMS)) {
         std::string ca_csms = this->evse_security->get_verify_location(ocpp::CaCertificateType::CSMS);
 
-        EVLOG_info << "Loading CA csms bundle to verify server certificate: " << ca_csms;
+        log_connection_progress("Loading CA csms bundle to verify server certificate: " + ca_csms);
 
         if (std::filesystem::is_directory(ca_csms)) {
             rc = SSL_CTX_load_verify_locations(ctx, nullptr, ca_csms.c_str());
@@ -560,7 +565,7 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
         }
 
         if (rc != 1) {
-            EVLOG_error << "Could not load CA verify locations, error: " << openssl_failure_reason();
+            report_connection_failure("Could not load CA verify locations, error: " + openssl_failure_reason());
             return false;
         }
     }
@@ -568,7 +573,7 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
     if (this->connection_options.use_ssl_default_verify_paths) {
         rc = SSL_CTX_set_default_verify_paths(ctx);
         if (rc != 1) {
-            EVLOG_error << "Could not load default CA verify path, error: " << openssl_failure_reason();
+            report_connection_failure("Could not load default CA verify path, error: " + openssl_failure_reason());
             return false;
         }
     }
@@ -649,7 +654,7 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
     info.protocols = protocols.data();
 
     if (this->connection_options.iface.has_value()) {
-        EVLOG_info << "Using network iface: " << this->connection_options.iface.value().c_str();
+        log_connection_progress("Using network iface: " + this->connection_options.iface.value());
 
         info.iface = this->connection_options.iface.value().c_str();
         info.bind_iface = 1;
@@ -677,7 +682,8 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
 
             if (certificate_response.status != ocpp::GetCertificateInfoStatus::Accepted or
                 !certificate_response.info.has_value()) {
-                EVLOG_error << "Connecting with security profile 3 but no client side certificate is present or valid";
+                report_connection_failure(
+                    "Connecting with security profile 3 but no client side certificate is present or valid");
                 return false;
             }
 
@@ -688,7 +694,8 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
             } else if (certificate_info.certificate_single_path.has_value()) {
                 path_chain = certificate_info.certificate_single_path.value();
             } else {
-                EVLOG_error << "Connecting with security profile 3 but no client side certificate is present or valid";
+                report_connection_failure(
+                    "Connecting with security profile 3 but no client side certificate is present or valid");
                 return false;
             }
 
@@ -704,7 +711,7 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
         ssl_ctx.reset(SSL_CTX_new_ex(provider, provider.propquery_default(), method));
 
         if (ssl_ctx == nullptr) {
-            EVLOG_error << "Unable to create ssl context: " << openssl_failure_reason();
+            report_connection_failure("Unable to create ssl context: " + openssl_failure_reason());
             return false;
         }
 
@@ -716,7 +723,7 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
 
         // Init TLS data
         if (!tls_init(ssl_ctx.get(), path_chain, path_key, private_key_password)) {
-            EVLOG_error << "Unable to init tls security options for websocket";
+            EVLOG_debug << "Unable to init tls security options for websocket";
             return false;
         }
 
@@ -726,7 +733,7 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
 
     lws_context* lws_ctx = lws_create_context(&info);
     if (nullptr == lws_ctx) {
-        EVLOG_error << "lws create context failed";
+        report_connection_failure("lws create context failed");
         return false;
     }
 
@@ -746,7 +753,7 @@ void WebsocketLibwebsockets::thread_websocket_client_loop(std::shared_ptr<Connec
 
     do {
         if (!initialize_connection_options(local_data)) {
-            EVLOG_error << "Could not initialize connection options.";
+            EVLOG_debug << "Could not initialize connection options.";
 
             local_data->update_state(EConnectionState::ERROR);
             on_conn_fail(local_data.get());
@@ -801,14 +808,13 @@ void WebsocketLibwebsockets::thread_websocket_client_loop(std::shared_ptr<Connec
                 i.iface = this->connection_options.iface.value().c_str();
             }
 
-            // Print data for debug
-            EVLOG_info << "LWS connect with info "
-                       << "port: [" << i.port << "] address: [" << i.address << "] path: [" << i.path << "] protocol: ["
-                       << i.protocol << "]"
-                       << " security profile: [" << this->connection_options.security_profile << "]";
+            log_connection_progress("LWS connect with info port: [" + std::to_string(i.port) + "] address: [" +
+                                    i.address + "] path: [" + i.path + "] protocol: [" + i.protocol +
+                                    "] security profile: [" +
+                                    std::to_string(this->connection_options.security_profile) + "]");
 
             if (lws_client_connect_via_info(&i) == nullptr) {
-                EVLOG_error << "LWS connect failed!";
+                report_connection_failure("LWS connect failed");
                 // This condition can occur when connecting fails to an IP address
                 // retries need to be attempted
                 local_data->update_state(EConnectionState::ERROR);
@@ -862,14 +868,14 @@ void WebsocketLibwebsockets::thread_websocket_client_loop(std::shared_ptr<Connec
                 // Increment reconn attempts
                 this->connection_attempts += 1;
 
-                EVLOG_info << "Connection not successful, attempting internal reconnect in: " << reconnect_delay
-                           << "ms";
+                log_connection_progress("Connection not successful, attempting internal reconnect in: " +
+                                        std::to_string(reconnect_delay) + "ms");
             } else {
                 local_data->update_state(EConnectionState::FINALIZED);
                 try_reconnect = false;
 
-                EVLOG_info << "Connection reconnect attempts exhausted, exiting websocket loop, passing back control "
-                              "to the application logic";
+                log_connection_progress("Connection reconnect attempts exhausted, exiting websocket loop, passing back "
+                                        "control to the application logic");
             }
         }
 
@@ -889,7 +895,7 @@ void WebsocketLibwebsockets::thread_websocket_client_loop(std::shared_ptr<Connec
                 try_reconnect = false;
                 EVLOG_info << "Interrupted or suppressed reconnect attempt, not reconnecting!";
             } else {
-                EVLOG_info << "Attempting reconnect after a wait of: " << reconnect_delay << "ms";
+                EVLOG_debug << "Attempting reconnect after a wait of: " << reconnect_delay << "ms";
             }
         }
     } while (try_reconnect); // End trying to connect
@@ -912,7 +918,7 @@ void WebsocketLibwebsockets::thread_websocket_client_loop(std::shared_ptr<Connec
     }
 
     // Client loop finished for our tid
-    EVLOG_info << "Exit websocket client loop with ID: " << std::hex << std::this_thread::get_id();
+    EVLOG_debug << "Exit websocket client loop with ID: " << std::hex << std::this_thread::get_id();
     local_data->bind_thread_client(std::thread::id{});
 }
 
@@ -1012,9 +1018,9 @@ bool WebsocketLibwebsockets::start_connecting() {
     // reset, mirroring the connection_attempts reset below.
     this->clear_reconnect_suppression();
 
-    EVLOG_info << "Starting connection attempts to uri: " << this->connection_options.csms_uri.string()
-               << " with security-profile " << this->connection_options.security_profile
-               << (this->connection_options.use_tpm_tls ? " with TPM keys" : "");
+    log_connection_progress("Starting connection attempts to uri: " + this->connection_options.csms_uri.string() +
+                            " with security-profile " + std::to_string(this->connection_options.security_profile) +
+                            (this->connection_options.use_tpm_tls ? " with TPM keys" : ""));
 
     this->connected_ocpp_version = OcppProtocolVersion::Unknown;
 
@@ -1360,9 +1366,8 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed for appropriate type
         std::string error_message = ((in != nullptr) ? reinterpret_cast<char*>(in) : "(null)");
         const auto openssl_errors = drain_openssl_errors();
-        EVLOG_error << "CLIENT_CONNECTION_ERROR: [" << error_message << "]"
-                    << (openssl_errors.empty() ? "" : ", OpenSSL errors: [" + openssl_errors + "]")
-                    << ". Attempting reconnect";
+        report_connection_failure("CLIENT_CONNECTION_ERROR: [" + error_message + "]" +
+                                  (openssl_errors.empty() ? "" : ", OpenSSL errors: [" + openssl_errors + "]"));
 
         if (error_message.find("HS: ws upgrade unauthorized") != std::string::npos) {
             this->push_deferred_callback([this]() {
@@ -1621,7 +1626,9 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
 
 void WebsocketLibwebsockets::on_conn_connected(ConnectionData* conn_data) {
     // Called on the websocket client thread
-    EVLOG_info << "OCPP client successfully connected to server with version: " << this->connected_ocpp_version;
+    const auto failed_attempts = this->m_connection_failure_log.handle()->on_success();
+    EVLOG_info << "OCPP client successfully connected to server with version: " << this->connected_ocpp_version
+               << (failed_attempts > 0 ? " after " + std::to_string(failed_attempts) + " failed attempts" : "");
 
     this->connection_attempts = 1; // reset connection attempts
     this->m_is_connected = true;
@@ -1684,11 +1691,35 @@ void WebsocketLibwebsockets::on_conn_close(ConnectionData* conn_data) {
     conn_data->mark_stop_executed();
 }
 
+void WebsocketLibwebsockets::report_connection_failure(const std::string& failure) {
+    const auto description = "Connecting to " + this->connection_options.csms_uri.string() + " failed: " + failure;
+    const auto decision =
+        this->m_connection_failure_log.handle()->on_failure(description, ConnectionFailureLog::clock::now());
+
+    if (not decision.report) {
+        EVLOG_debug << description;
+    } else if (decision.unreported_repeats > 0) {
+        EVLOG_error << description << " (repeated " << decision.unreported_repeats << " times since last reported)";
+    } else {
+        EVLOG_error << description;
+    }
+}
+
+void WebsocketLibwebsockets::log_connection_progress(const std::string& message) {
+    if (this->m_connection_failure_log.handle()->is_failing()) {
+        EVLOG_debug << message;
+    } else {
+        EVLOG_info << message;
+    }
+}
+
 void WebsocketLibwebsockets::on_conn_fail(ConnectionData* conn_data) {
     // Called on the websocket client thread
-    EVLOG_error << "OCPP client connection to server failed";
-
-    if (this->m_is_connected) {
+    if (not this->m_is_connected) {
+        // The caller already logged why the connection attempt failed
+        EVLOG_debug << "OCPP client connection to server failed";
+    } else {
+        EVLOG_error << "OCPP client connection to server failed";
         this->push_deferred_callback([this]() {
             if (this->disconnected_callback) {
                 this->disconnected_callback();
