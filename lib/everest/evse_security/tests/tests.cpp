@@ -119,6 +119,8 @@ protected:
     void install_certs() override {
         std::system("./generate_test_certs_leaf_dual_algorithm.sh");
     }
+};
+
 class EvseSecurityTestsWithRules : public EvseSecurityTests {
 protected:
     void SetUp() override {
@@ -128,13 +130,6 @@ protected:
 
     bool enforce_cert_profiles() const override {
         return true;
-    }
-};
-
-class EvseSecurityTestsDualAlgorithmLeaf : public EvseSecurityTests {
-protected:
-    void install_certs() override {
-        std::system("./generate_test_certs_leaf_dual_algorithm.sh");
     }
 };
 
