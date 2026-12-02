@@ -336,6 +336,11 @@ void install_ctl_trust_list_internal(const ctl::TrustList& tl,
             bool changed = false;
             for (auto& cert : certs) {
                 if (!bundle.contains_certificate(cert)) {
+                    if (bundle.is_using_directory()) {
+                        fs::path cert_file = bundle_path / (conversions::ca_certificate_type_to_string(ca_type) + "_ROOT_" +
+                                                            filesystem_utils::get_random_file_name(PEM_EXTENSION.string()));
+                        cert.set_file(cert_file);
+                    }
                     bundle.add_certificate(std::move(cert));
                     changed = true;
                 }
@@ -345,12 +350,14 @@ void install_ctl_trust_list_internal(const ctl::TrustList& tl,
                 EVLOG_error << "CTL: failed to persist certificates to " << bundle_path;
             } else if (changed) {
                 EVLOG_info << "CTL: installed certificates into " << conversions::ca_certificate_type_to_string(ca_type)
-                           << " (" << bundle_path << ")";
+                            << " (" << bundle_path << ")";
             }
         } catch (const std::out_of_range&) {
             EVLOG_error << "CTL: unsupported CA type in TrustList: " << static_cast<int>(ca_type);
         } catch (const CertificateLoadException& e) {
             EVLOG_error << "CTL: could not load bundle " << bundle_path << ": " << e.what();
+        } catch (const std::exception& e) {
+            EVLOG_error << "CTL: failed to install certificates into " << bundle_path << ": " << e.what();
         }
     }
 }
@@ -366,28 +373,31 @@ void install_ctl_from_directory(const fs::path& ctl_dir,
         if (!entry.is_regular_file()) {
             continue;
         }
+        try {
+            std::string bytes;
+            if (!filesystem_utils::read_from_file(entry.path(), bytes)) {
+                EVLOG_warning << "CTL: could not read " << entry.path();
+                continue;
+            }
 
-        std::string bytes;
-        if (!filesystem_utils::read_from_file(entry.path(), bytes)) {
-            EVLOG_warning << "CTL: could not read " << entry.path();
-            continue;
+            ctl::TrustList tl;
+            if (!CryptoSupplier::decode_ctl(bytes, tl)) {
+                EVLOG_warning << "CTL: parse failure on " << entry.path();
+                continue;
+            }
+
+            if (auto err = ctl::validate(tl); err != ctl::ValidationError::None) {
+                EVLOG_warning << "CTL: validation failure on " << entry.path() << ": " << ctl::to_string(err);
+                continue;
+            }
+
+            EVLOG_info << "CTL: applying " << entry.path() << " (seq=" << tl.sequence_number
+                       << ", roots=" << tl.roots.size() << ")";
+
+            install_ctl_trust_list_internal(tl, ca_bundle_path_map);
+        } catch (const std::exception& e) {
+            EVLOG_error << "CTL: failed to process " << entry.path() << ": " << e.what();
         }
-
-        ctl::TrustList tl;
-        if (!CryptoSupplier::decode_ctl(bytes, tl)) {
-            EVLOG_warning << "CTL: parse failure on " << entry.path();
-            continue;
-        }
-
-        if (auto err = ctl::validate(tl); err != ctl::ValidationError::None) {
-            EVLOG_warning << "CTL: validation failure on " << entry.path() << ": " << ctl::to_string(err);
-            continue;
-        }
-
-        EVLOG_info << "CTL: applying " << entry.path() << " (seq=" << tl.sequence_number
-                   << ", roots=" << tl.roots.size() << ")";
-
-        install_ctl_trust_list_internal(tl, ca_bundle_path_map);
     }
 }
 } // namespace
