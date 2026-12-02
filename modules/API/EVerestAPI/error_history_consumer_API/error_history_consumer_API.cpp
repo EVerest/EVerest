@@ -91,7 +91,8 @@ void error_history_consumer_API::generate_api_var_error_events() {
         return [ftor](auto&& elem) { return ftor(error_converter::framework_to_internal_api(elem)); };
     };
     subscribe_global_all_errors(convert(forward_and_cache_api_var("error_raised")),
-                                convert(forward_and_cache_api_var("error_cleared")));
+                                convert(forward_and_cache_api_var("error_cleared")),
+                                convert(forward_and_cache_api_var("error_updated")));
 }
 
 } // namespace module

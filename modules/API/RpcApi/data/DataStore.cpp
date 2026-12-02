@@ -53,6 +53,19 @@ void ChargerErrorsStore::add_error(const types::json_rpc_api::ErrorObj& error) {
     this->notify_data_changed();
 }
 
+void ChargerErrorsStore::update_error(const types::json_rpc_api::ErrorObj& error) {
+    std::unique_lock<std::mutex> data_lock(this->data_mutex);
+    for (auto& existing_error : this->dataobj) {
+        if (existing_error.uuid == error.uuid) {
+            existing_error = error;
+            data_lock.unlock();
+            this->notify_data_changed();
+            return;
+        }
+    }
+    throw std::runtime_error("Error with UUID " + error.uuid + " does not exist in the store.");
+}
+
 void ChargerErrorsStore::clear_error(const types::json_rpc_api::ErrorObj& error) {
     std::unique_lock<std::mutex> data_lock(this->data_mutex);
     // Find and remove the error from the vector

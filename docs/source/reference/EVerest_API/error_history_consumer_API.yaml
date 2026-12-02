@@ -3,7 +3,7 @@ asyncapi: 3.0.0
 id: 'pionix:de:everest:error_history_consumer_API'
 info:
   title: 'EVerest API definition for error history (consumer)'
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     API for EVerest API clients for error status and history.
 
@@ -79,6 +79,23 @@ channels:
     messages:
       receive_reply_get_error_cleared:
         $ref: '#/components/messages/receive_reply_get_error_cleared'
+
+  receive_error_updated:
+    address: 'e2m/error_updated'
+    messages:
+      receive_error_updated:
+        $ref: '#/components/messages/receive_error_updated'
+
+  send_request_get_error_updated:
+    address: 'm2e/error_updated/get'
+    messages:
+      send_request_get_error_updated:
+        $ref: '#/components/messages/send_request_get_error_updated'
+  receive_reply_get_error_updated:
+    address: null
+    messages:
+      receive_reply_get_error_updated:
+        $ref: '#/components/messages/receive_reply_get_error_updated'
 
   receive_heartbeat:
     address: 'e2m/heartbeat'
@@ -178,6 +195,31 @@ operations:
     action: receive
     channel:
       $ref: '#/channels/receive_reply_get_error_cleared'
+
+  receive_error_updated:
+    title: 'Receive updated error'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_error_updated'
+  send_request_get_error_updated:
+    title: 'Request updated errors'
+    action: send
+    channel:
+      $ref: '#/channels/send_request_get_error_updated'
+    description: >-
+      Request the most recently published (latched) error updated.
+      The reply will be sent to the replyTo address specified in the message headers.
+      If no latched value is available yet, a null payload will be sent.
+    reply:
+      address:
+        location: "$message.header#/replyTo"
+      channel:
+        $ref: '#/channels/receive_reply_get_error_updated'
+  receive_reply_get_error_updated:
+    title: 'Reply to get error updated request'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_reply_get_error_updated'
   
 
   receive_heartbeat:
@@ -322,6 +364,47 @@ components:
       name: receive_reply_get_error_cleared
       title: 'Reply to get cleared error request'
       summary: 'The most recently published cleared errors.'
+      contentType: application/json
+      payload:
+        oneOf:
+          - $ref: '#/components/schemas/ErrorObject'
+          - type: 'null'
+
+    receive_error_updated:
+      name: receive_error_updated
+      title: 'Receive updated error'
+      summary: >-
+        Notifies when an active error is updated. The error keeps its uuid and timestamp and stays active; its
+        message, description and vendor_id are the updated ones.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/ErrorObject'
+    send_request_get_error_updated:
+      name: send_request_get_error_updated
+      title: 'Request current updated errors'
+      summary: 'Request the most recently published (latched) updated errors.'
+      contentType: application/json
+      payload:
+        type: object
+        properties:
+          headers:
+            type: object
+            properties:
+              replyTo:
+                type: string
+                minLength: 1
+                description: >-
+                  Address to send the response to. Omit it to discard the response. An invalid address, see
+                  the EVerest API explanation, rejects the request.
+      examples:
+        - summary: ""
+          payload:
+            headers:
+              replyTo: everest_api/1/{interface_type}/{module_id}/e2m/{operation_name}/{uuid}
+    receive_reply_get_error_updated:
+      name: receive_reply_get_error_updated
+      title: 'Reply to get updated error request'
+      summary: 'The most recently published updated errors.'
       contentType: application/json
       payload:
         oneOf:
