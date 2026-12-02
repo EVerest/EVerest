@@ -127,6 +127,10 @@ bool WebSocketTestClient::connect() {
         return false;
     }
     stop_lws_service_thread(); // Stop any existing service thread, otherwise the connect will fail
+    {
+        std::lock_guard<std::mutex> lock(m_cv_mutex);
+        m_pending_sends.clear();
+    }
 
     m_wsi = lws_client_connect_via_info(&m_ccinfo);
 
@@ -168,14 +172,12 @@ bool WebSocketTestClient::is_connected() {
 
 void WebSocketTestClient::send(const std::string& message) {
     try {
-        {
-            std::lock_guard<std::mutex> lock(m_cv_mutex);
-            if (!m_connected) {
-                return;
-            }
-            auto& buffer = m_pending_sends.emplace_back(LWS_PRE + message.size());
-            memcpy(buffer.data() + LWS_PRE, message.data(), message.size());
+        std::lock_guard<std::mutex> lock(m_cv_mutex);
+        if (!m_connected) {
+            return;
         }
+        auto& buffer = m_pending_sends.emplace_back(LWS_PRE + message.size());
+        memcpy(buffer.data() + LWS_PRE, message.data(), message.size());
         lws_cancel_service(m_context);
     } catch (const std::exception& e) {
         EVLOG_error << "Error while sending message: " << e.what();
@@ -188,12 +190,18 @@ const std::string& WebSocketTestClient::receive() const {
 
 void WebSocketTestClient::close() {
     stop_lws_service_thread();
-    m_wsi = nullptr;
-    if (m_context) {
-        lws_context_destroy(m_context);
+    struct lws_context* context;
+    {
+        std::lock_guard<std::mutex> lock(m_cv_mutex);
+        m_wsi = nullptr;
+        m_connected = false;
+        m_pending_sends.clear();
+        context = m_context;
         m_context = nullptr;
     }
-    m_connected = false;
+    if (context) {
+        lws_context_destroy(context);
+    }
 
     EVLOG_info << "WebSocket client closed";
 }

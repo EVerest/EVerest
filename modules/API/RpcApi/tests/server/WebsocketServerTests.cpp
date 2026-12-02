@@ -20,6 +20,7 @@ protected:
     static constexpr std::chrono::seconds CLIENT_DISCONNECTION_TIMEOUT{10};
     static constexpr std::chrono::seconds MESSAGE_RECEIVE_TIMEOUT{10};
     static constexpr std::chrono::seconds LARGE_MESSAGE_RECEIVE_TIMEOUT{10};
+    static constexpr std::chrono::milliseconds PAUSED_SEND_OBSERVATION_TIMEOUT{50};
 
     std::unique_ptr<WebSocketServer> ws_server;
     int test_port = 0;
@@ -60,7 +61,7 @@ protected:
             // Handle data available logic here
             std::lock_guard<std::mutex> lock(cv_mutex);
             try {
-                received_data[client_id] = std::string(data.begin(), data.end());
+                received_data[client_id].emplace_back(data.begin(), data.end());
                 cv.notify_all();
             } catch (const std::exception& e) {
                 EVLOG_error << "Exception occurred while handling data available: " << e.what();
@@ -89,9 +90,13 @@ protected:
         return ::testing::AssertionSuccess();
     }
 
-    bool wait_for_received_data(const TransportInterface::ClientId& client_id, std::chrono::seconds timeout) {
+    bool wait_for_received_data(const TransportInterface::ClientId& client_id, std::chrono::milliseconds timeout,
+                                std::size_t count = 1) {
         std::unique_lock<std::mutex> lock(cv_mutex);
-        return cv.wait_for(lock, timeout, [&] { return received_data.count(client_id) != 0; });
+        return cv.wait_for(lock, timeout, [&] {
+            const auto messages = received_data.find(client_id);
+            return messages != received_data.end() && messages->second.size() >= count;
+        });
     }
 
     std::vector<TransportInterface::ClientId> get_connected_clients() {
@@ -144,7 +149,7 @@ protected:
     }
 
     // Received data with client id
-    std::unordered_map<TransportInterface::ClientId, std::string> received_data;
+    std::unordered_map<TransportInterface::ClientId, std::vector<std::string>> received_data;
 
     void TearDown() override {
         resume_server();
@@ -195,7 +200,40 @@ TEST_F(WebSocketServerTest, ClientCanSendAndReceiveData) {
 
     ASSERT_EQ(ws_server->connections_count(), 1);
     std::lock_guard<std::mutex> lock(cv_mutex);
-    ASSERT_EQ(received_data[id], "Hello World!");
+    ASSERT_EQ(received_data.at(id).back(), "Hello World!");
+}
+
+TEST_F(WebSocketServerTest, PausedClientSendsAfterServiceRestarts) {
+    WebSocketTestClient client("localhost", test_port);
+    TransportInterface::ClientId id;
+    ASSERT_TRUE(connect_client(client, id));
+
+    client.stop_lws_service_thread();
+    client.send("queued frame");
+    ASSERT_FALSE(wait_for_received_data(id, PAUSED_SEND_OBSERVATION_TIMEOUT));
+
+    client.start_lws_service_thread();
+    ASSERT_TRUE(wait_for_received_data(id, MESSAGE_RECEIVE_TIMEOUT));
+    std::lock_guard<std::mutex> lock(cv_mutex);
+    EXPECT_EQ(received_data.at(id), std::vector<std::string>{"queued frame"});
+}
+
+TEST_F(WebSocketServerTest, PausedClientSendsAllQueuedFramesInOrder) {
+    WebSocketTestClient client("localhost", test_port);
+    TransportInterface::ClientId id;
+    ASSERT_TRUE(connect_client(client, id));
+
+    const std::vector<std::string> frames{"first", "second", "third"};
+    client.stop_lws_service_thread();
+    for (const auto& frame : frames) {
+        client.send(frame);
+    }
+    ASSERT_FALSE(wait_for_received_data(id, PAUSED_SEND_OBSERVATION_TIMEOUT));
+
+    client.start_lws_service_thread();
+    ASSERT_TRUE(wait_for_received_data(id, MESSAGE_RECEIVE_TIMEOUT, frames.size()));
+    std::lock_guard<std::mutex> lock(cv_mutex);
+    EXPECT_EQ(received_data.at(id), frames);
 }
 
 // Test: Server can send data to client
@@ -253,7 +291,7 @@ TEST_F(WebSocketServerTest, ServerCanKillClientConnection) {
     ASSERT_EQ(ws_server->connections_count(), 1);
     {
         std::lock_guard<std::mutex> lock(cv_mutex);
-        ASSERT_EQ(received_data[id], "Hello World!");
+        ASSERT_EQ(received_data.at(id).back(), "Hello World!");
     }
 
     ws_server->kill_client_connection(id, "Test kill");
