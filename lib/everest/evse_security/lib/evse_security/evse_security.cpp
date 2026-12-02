@@ -96,8 +96,6 @@ bool is_keyfile(const fs::path& file_path) {
 }
 
 /// @brief Searches for the private key linked to the provided certificate or nullopt if none was found
-<<<<<<< HEAD
-<<<<<<< HEAD
 /// @brief ISO 15118-20 mandates a secp521r1 or Ed448 key for the SECC TLS leaf, ISO 15118-2 a
 /// prime256v1 key. That key algorithm is what tells a V2G20 leaf from a V2G leaf in the shared SECC store
 bool is_v2g20_key_algorithm(const std::string& public_key_algorithm) {
@@ -123,16 +121,6 @@ bool is_secc_leaf_type(LeafCertificateType certificate_type) {
 std::optional<fs::path> get_private_key_path_of_certificate(const X509Wrapper& certificate,
                                                             const fs::path& key_path_directory,
                                                             const std::optional<std::string> password) {
-=======
-static std::optional<fs::path> get_private_key_path_of_certificate(const X509Wrapper& certificate,
-                                                                   const fs::path& key_path_directory,
-                                                                   const std::optional<std::string> password) {
->>>>>>> 97b6623c0 (Add evse_security changes from CTL-verification)
-=======
-std::optional<fs::path> get_private_key_path_of_certificate(const X509Wrapper& certificate,
-                                                            const fs::path& key_path_directory,
-                                                            const std::optional<std::string> password) {
->>>>>>> 2e9493705 (cut down on unneeded changes in modified files)
     // Before iterating the whole dir check by the filename first 'key_path'.key/.tkey
     if (certificate.get_file().has_value()) {
         // Check normal keyfile & tpm filename
@@ -1295,16 +1283,8 @@ void EvseSecurity::update_ocsp_cache(const CertificateHashData& certificate_hash
         // If we already have the hash, over-write, else create a new one
         try {
             // Find the certificates, can me multiple if we have SUBcas in multiple bundles
-<<<<<<< HEAD
-<<<<<<< HEAD
             const std::vector<X509Wrapper> certs =
                 certificate_hierarchy.find_certificates_multi(certificate_hash_data, true);
-=======
-            std::vector<X509Wrapper> certs = certificate_hierarchy.find_certificates_multi(certificate_hash_data);
->>>>>>> 97b6623c0 (Add evse_security changes from CTL-verification)
-=======
-            const std::vector<X509Wrapper> certs = certificate_hierarchy.find_certificates_multi(certificate_hash_data);
->>>>>>> 2e9493705 (cut down on unneeded changes in modified files)
 
             for (auto& cert : certs) {
                 EVLOG_debug << "Writing OCSP Response to filesystem";
@@ -2186,17 +2166,8 @@ CertificateValidationResult EvseSecurity::verify_certificate(const std::string& 
 CertificateValidationResult
 EvseSecurity::verify_certificate(const std::string& certificate_chain,
                                  const std::vector<LeafCertificateType>& certificate_types) {
-<<<<<<< HEAD
-<<<<<<< HEAD
     const std::lock_guard<std::mutex> guard(EvseSecurity::security_mutex);
     return verify_certificate_internal(certificate_chain, certificate_types, false);
-=======
-    std::lock_guard<std::mutex> guard(EvseSecurity::security_mutex);
-=======
-    const std::lock_guard<std::mutex> guard(EvseSecurity::security_mutex);
->>>>>>> 2e9493705 (cut down on unneeded changes in modified files)
-    return verify_certificate_internal(certificate_chain, certificate_types);
->>>>>>> 97b6623c0 (Add evse_security changes from CTL-verification)
 }
 
 CertificateValidationResult

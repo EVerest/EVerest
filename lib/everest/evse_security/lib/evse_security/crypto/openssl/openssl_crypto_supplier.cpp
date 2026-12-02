@@ -70,7 +70,6 @@ CertificateValidationResult to_certificate_error(const int ec) {
         return CertificateValidationResult::Unknown;
     }
 }
-} // namespace
 
 // A leaf that is not yet valid is verified at its notBefore, so every other certificate in the chain still has to be
 // valid at that time

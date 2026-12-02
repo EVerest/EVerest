@@ -36,7 +36,6 @@ set(LIBEVSE_SECURITY_TEST_DIR "${CMAKE_BINARY_DIR}")
 if (BUILD_TESTING)
     set(LIBEVSE_SECURITY_TEST_DIR "${CMAKE_BINARY_DIR}/lib/everest/evse_security")
 endif()
-add_test(${TEST_TARGET_NAME} ${TEST_TARGET_NAME})
 
 add_test(
     NAME ${TEST_TARGET_NAME}
