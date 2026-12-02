@@ -4,7 +4,10 @@
 #include <ocpp/v2/functional_blocks/provisioning.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <set>
+#include <string>
+#include <string_view>
 
 #include <ocpp/common/connectivity_manager.hpp>
 #include <ocpp/common/constants.hpp>
@@ -38,6 +41,13 @@ const auto DEFAULT_BOOT_NOTIFICATION_RETRY_INTERVAL = std::chrono::seconds(30);
 namespace ocpp::v2 {
 
 namespace {
+template <std::size_t MaxLength> std::optional<CiString<MaxLength>> make_bounded_ci_string(std::string_view value) {
+    if (value.empty() || value.size() > MaxLength) {
+        return std::nullopt;
+    }
+    return CiString<MaxLength>(std::string{value});
+}
+
 std::optional<std::vector<int>> parse_network_configuration_priority(const std::string& value,
                                                                      bool skip_invalid_tokens);
 
@@ -103,43 +113,38 @@ void Provisioning::handle_message(const ocpp::EnhancedMessage<MessageType>& mess
 }
 
 void Provisioning::boot_notification_req(const BootReasonEnum& reason, const bool initiated_by_trigger_message) {
-    EVLOG_debug << "Sending BootNotification";
-    BootNotificationRequest req;
+    const auto model = make_bounded_ci_string<20>(
+        this->context.device_model.get_value<std::string>(ControllerComponentVariables::ChargePointModel));
+    const auto vendor_name = make_bounded_ci_string<50>(
+        this->context.device_model.get_value<std::string>(ControllerComponentVariables::ChargePointVendor));
+    if (!model.has_value() || !vendor_name.has_value()) {
+        EVLOG_error << "Not sending BootNotification: required ChargingStation model or vendorName has an invalid "
+                       "length.";
+        return;
+    }
 
     ChargingStation charging_station;
-    charging_station.model =
-        this->context.device_model.get_value<std::string>(ControllerComponentVariables::ChargePointModel);
-    charging_station.vendorName =
-        this->context.device_model.get_value<std::string>(ControllerComponentVariables::ChargePointVendor);
-    charging_station.firmwareVersion.emplace(
+    charging_station.model = model.value();
+    charging_station.vendorName = vendor_name.value();
+    charging_station.firmwareVersion = make_bounded_ci_string<50>(
         this->context.device_model.get_value<std::string>(ControllerComponentVariables::FirmwareVersion));
-    charging_station.serialNumber.emplace(
+    charging_station.serialNumber = make_bounded_ci_string<25>(
         this->context.device_model.get_value<std::string>(ControllerComponentVariables::ChargeBoxSerialNumber));
 
-    auto iccid = this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::ICCID);
-    auto imsi = this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::IMSI);
-
-    if (iccid.has_value() && iccid->empty()) {
-        iccid.reset();
-    }
-    if (imsi.has_value() && imsi->empty()) {
-        imsi.reset();
-    }
-
-    if (iccid.has_value() || imsi.has_value()) {
-        Modem modem;
-        if (iccid.has_value()) {
-            modem.iccid.emplace(iccid.value());
-        }
-        if (imsi.has_value()) {
-            modem.imsi.emplace(imsi.value());
-        }
-        charging_station.modem.emplace(modem);
+    Modem modem;
+    modem.iccid = make_bounded_ci_string<20>(
+        this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::ICCID).value_or(""));
+    modem.imsi = make_bounded_ci_string<20>(
+        this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::IMSI).value_or(""));
+    if (modem.iccid.has_value() || modem.imsi.has_value()) {
+        charging_station.modem = modem;
     }
 
+    BootNotificationRequest req;
     req.reason = reason;
     req.chargingStation = charging_station;
 
+    EVLOG_debug << "Sending BootNotification";
     const ocpp::Call<BootNotificationRequest> call(req);
     this->context.message_dispatcher.dispatch_call(call, initiated_by_trigger_message);
 }

@@ -103,7 +103,8 @@ public:
                                         const std::optional<std::string>& chargebox_serialnumber,
                                         const std::optional<std::string>& firmware_version);
 
-    /// \brief Allow to update the ChargePoint's modem information which will be sent in BootNotification.req
+    /// \brief Allow to update the ChargePoint's modem information. None-empty values will be included in any sent
+    /// BootNotification.req, while empty values or std::nullopt will be omitted.
     /// Passing `std::nullopt` keeps the current existing value, i.e. does not touch the current value at all.
     /// Passing other strings replace the corresponding current value.
     void update_modem_information(const std::optional<std::string>& iccid, const std::optional<std::string>& imsi);

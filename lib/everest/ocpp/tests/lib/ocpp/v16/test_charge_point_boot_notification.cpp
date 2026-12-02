@@ -11,8 +11,7 @@ namespace v16 {
 
 class ChargePointBootNotificationTest : public ChargePointTestBase {
 protected:
-    nlohmann::json boot_payload_for_modem(const std::string& iccid, const std::string& imsi) {
-        this->configuration->setChargepointModemInformation(iccid, imsi);
+    nlohmann::json boot_payload() {
         auto charge_point = make_charge_point();
         charge_point->init({{0, ChargePointStatus::Available}, {1, ChargePointStatus::Available}}, {});
         charge_point->start({}, BootReasonEnum::PowerUp, {});
@@ -21,24 +20,56 @@ protected:
         EXPECT_TRUE(wait_for_all_answered());
         const auto payload = last_payload("BootNotification");
         charge_point->stop();
+        EXPECT_TRUE(payload.has_value());
         return payload.value_or(nlohmann::json::object());
     }
 };
 
-TEST_F(ChargePointBootNotificationTest, ModemInformationIsSent) {
-    const auto payload = boot_payload_for_modem("8914800000000000000", "262012345678901");
-    EXPECT_EQ(payload.value("iccid", ""), "8914800000000000000");
-    EXPECT_EQ(payload.value("imsi", ""), "262012345678901");
+TEST_F(ChargePointBootNotificationTest, EmptyOptionalInformationIsOmitted) {
+    configuration->setChargepointInformation("vendor", "model", "", "", "");
+    configuration->setChargepointMeterInformation("", "");
+    configuration->setChargepointModemInformation("", "");
+    const auto payload = boot_payload();
+    for (const auto* field : {"chargePointSerialNumber", "chargeBoxSerialNumber", "firmwareVersion", "iccid", "imsi",
+                              "meterType", "meterSerialNumber"}) {
+        EXPECT_FALSE(payload.contains(field)) << field;
+    }
+    EXPECT_EQ(payload.at("chargePointVendor"), "vendor");
+    EXPECT_EQ(payload.at("chargePointModel"), "model");
 }
 
-TEST_F(ChargePointBootNotificationTest, EmptyModemInformationIsOmitted) {
-    const auto payload = boot_payload_for_modem("", "");
-    EXPECT_FALSE(payload.contains("iccid"));
-    EXPECT_FALSE(payload.contains("imsi"));
+TEST_F(ChargePointBootNotificationTest, MissingOptionalInformationIsOmitted) {
+    ASSERT_FALSE(configuration->getChargePointSerialNumber().has_value());
+    ASSERT_FALSE(configuration->getICCID().has_value());
+    ASSERT_FALSE(configuration->getIMSI().has_value());
+    ASSERT_FALSE(configuration->getMeterSerialNumber().has_value());
+    ASSERT_FALSE(configuration->getMeterType().has_value());
+
+    const auto payload = boot_payload();
+    for (const auto* field : {"chargePointSerialNumber", "iccid", "imsi", "meterType", "meterSerialNumber"}) {
+        EXPECT_FALSE(payload.contains(field)) << field;
+    }
+    EXPECT_EQ(payload.at("chargeBoxSerialNumber"), "cp001");
+    EXPECT_EQ(payload.at("firmwareVersion"), "0.1");
+}
+
+TEST_F(ChargePointBootNotificationTest, NonEmptyOptionalInformationIsSent) {
+    configuration->setChargepointInformation("vendor", "model", "point", "box", "firmware");
+    configuration->setChargepointMeterInformation("meter", "type");
+    configuration->setChargepointModemInformation("iccid", "imsi");
+    const auto payload = boot_payload();
+    EXPECT_EQ(payload.at("chargePointSerialNumber"), "point");
+    EXPECT_EQ(payload.at("chargeBoxSerialNumber"), "box");
+    EXPECT_EQ(payload.at("firmwareVersion"), "firmware");
+    EXPECT_EQ(payload.at("iccid"), "iccid");
+    EXPECT_EQ(payload.at("imsi"), "imsi");
+    EXPECT_EQ(payload.at("meterSerialNumber"), "meter");
+    EXPECT_EQ(payload.at("meterType"), "type");
 }
 
 TEST_F(ChargePointBootNotificationTest, OnlyEmptyModemFieldIsOmitted) {
-    const auto payload = boot_payload_for_modem("8914800000000000000", "");
+    configuration->setChargepointModemInformation("8914800000000000000", "");
+    const auto payload = boot_payload();
     EXPECT_EQ(payload.value("iccid", ""), "8914800000000000000");
     EXPECT_FALSE(payload.contains("imsi"));
 }

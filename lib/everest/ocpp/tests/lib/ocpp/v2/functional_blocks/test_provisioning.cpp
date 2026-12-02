@@ -512,7 +512,7 @@ TEST_F(ProvisioningItemsPerMessageTest, GetReportOverItemsPerMessageIsAnsweredWi
 
 class ProvisioningBootNotificationTest : public ProvisioningResetTest {
 protected:
-    void set_modem_value(const ComponentVariable& cv, const std::string& value) {
+    void set_device_model_value(const ComponentVariable& cv, const std::string& value) {
         ASSERT_EQ(dm->set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, value, "test", true),
                   SetVariableStatusEnum::Accepted);
     }
@@ -526,8 +526,8 @@ protected:
 };
 
 TEST_F(ProvisioningBootNotificationTest, ModemInformationIsSent) {
-    set_modem_value(ControllerComponentVariables::ICCID, "8914800000000000000");
-    set_modem_value(ControllerComponentVariables::IMSI, "262012345678901");
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::ICCID, "8914800000000000000"));
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::IMSI, "262012345678901"));
     const auto modem = send_boot_notification().at(3).at("chargingStation").at("modem");
     EXPECT_EQ(modem.at("iccid"), "8914800000000000000");
     EXPECT_EQ(modem.at("imsi"), "262012345678901");
@@ -538,17 +538,64 @@ TEST_F(ProvisioningBootNotificationTest, UndefinedModemInformationIsOmitted) {
 }
 
 TEST_F(ProvisioningBootNotificationTest, EmptyModemInformationIsOmitted) {
-    set_modem_value(ControllerComponentVariables::ICCID, "");
-    set_modem_value(ControllerComponentVariables::IMSI, "");
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::ICCID, ""));
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::IMSI, ""));
     EXPECT_FALSE(send_boot_notification().at(3).at("chargingStation").contains("modem"));
 }
 
 TEST_F(ProvisioningBootNotificationTest, OnlyEmptyModemFieldIsOmitted) {
-    set_modem_value(ControllerComponentVariables::ICCID, "8914800000000000000");
-    set_modem_value(ControllerComponentVariables::IMSI, "");
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::ICCID, "8914800000000000000"));
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::IMSI, ""));
     const auto modem = send_boot_notification().at(3).at("chargingStation").at("modem");
     EXPECT_EQ(modem.at("iccid"), "8914800000000000000");
     EXPECT_FALSE(modem.contains("imsi"));
+}
+
+TEST_F(ProvisioningBootNotificationTest, MaximumLengthFieldsAreSent) {
+    ASSERT_NO_FATAL_FAILURE(
+        set_device_model_value(ControllerComponentVariables::ChargePointModel, std::string(20, 'm')));
+    ASSERT_NO_FATAL_FAILURE(
+        set_device_model_value(ControllerComponentVariables::ChargePointVendor, std::string(50, 'v')));
+    ASSERT_NO_FATAL_FAILURE(
+        set_device_model_value(ControllerComponentVariables::FirmwareVersion, std::string(50, 'f')));
+    ASSERT_NO_FATAL_FAILURE(
+        set_device_model_value(ControllerComponentVariables::ChargeBoxSerialNumber, std::string(25, 's')));
+
+    const auto charging_station = send_boot_notification().at(3).at("chargingStation");
+    EXPECT_EQ(charging_station.at("model").get<std::string>().size(), 20);
+    EXPECT_EQ(charging_station.at("vendorName").get<std::string>().size(), 50);
+    EXPECT_EQ(charging_station.at("firmwareVersion").get<std::string>().size(), 50);
+    EXPECT_EQ(charging_station.at("serialNumber").get<std::string>().size(), 25);
+}
+
+TEST_F(ProvisioningBootNotificationTest, InvalidModelPreventsBootNotification) {
+    ASSERT_NO_FATAL_FAILURE(
+        set_device_model_value(ControllerComponentVariables::ChargePointModel, std::string(21, 'm')));
+
+    EXPECT_CALL(mock_dispatcher, dispatch_call(::testing::_, ::testing::_)).Times(0);
+    provisioning->boot_notification_req(BootReasonEnum::PowerUp);
+}
+
+TEST_F(ProvisioningBootNotificationTest, InvalidVendorNamePreventsBootNotification) {
+    ASSERT_NO_FATAL_FAILURE(
+        set_device_model_value(ControllerComponentVariables::ChargePointVendor, std::string(51, 'v')));
+
+    EXPECT_CALL(mock_dispatcher, dispatch_call(::testing::_, ::testing::_)).Times(0);
+    provisioning->boot_notification_req(BootReasonEnum::PowerUp);
+}
+
+TEST_F(ProvisioningBootNotificationTest, InvalidOptionalFieldsAreOmitted) {
+    ASSERT_NO_FATAL_FAILURE(
+        set_device_model_value(ControllerComponentVariables::FirmwareVersion, std::string(51, 'f')));
+    ASSERT_NO_FATAL_FAILURE(
+        set_device_model_value(ControllerComponentVariables::ChargeBoxSerialNumber, std::string(26, 's')));
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::ICCID, std::string(21, 'i')));
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::IMSI, std::string(21, 'm')));
+
+    const auto charging_station = send_boot_notification().at(3).at("chargingStation");
+    EXPECT_FALSE(charging_station.contains("firmwareVersion"));
+    EXPECT_FALSE(charging_station.contains("serialNumber"));
+    EXPECT_FALSE(charging_station.contains("modem"));
 }
 
 } // namespace
