@@ -400,6 +400,10 @@ TimePoint const& Session::poll() {
     }
 
     for (const auto timeout : timeouts.check()) {
+        if (timeout == d20::TimeoutType::SEQUENCE and packet.is_complete()) {
+            // The request arrived before the deadline; only this poll ran late.
+            continue;
+        }
         visit_engine([timeout](auto& e) { e.on_timeout(timeout); });
         timeouts.reset_timeout(timeout);
         if (session_over() and not clean_session_end and not error_termination) {
@@ -653,7 +657,10 @@ void Session::send_response() {
     last_response_tx_time = get_current_time_point();
     last_response_type = response_type;
 
-    timeouts.start_timeout(d20::TimeoutType::SEQUENCE, sequence_timeout_after_response(response_type));
+    const auto* d20_engine = std::get_if<D20SeccEngine>(&engine);
+    timeouts.start_timeout(d20::TimeoutType::SEQUENCE, d20_engine != nullptr
+                                                           ? d20_engine->sequence_timeout()
+                                                           : sequence_timeout_after_response(response_type));
 
     feedback.v2g_message(response_type, {response_buffer, response_size});
 

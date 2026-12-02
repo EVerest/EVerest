@@ -111,7 +111,7 @@ void D20SeccEngine::on_control_event(const d20::ControlEvent& event) {
 
 void D20SeccEngine::on_timeout(d20::TimeoutType timeout) {
     if (timeout == d20::TimeoutType::SEQUENCE) {
-        logf_error("Sequence Timeout 40secs is reached. Stopping the session");
+        logf_error("Sequence timeout is reached. Stopping the session");
         ctx.session_stopped = true;
         return;
     }
@@ -130,6 +130,18 @@ std::optional<SeccOutgoing> D20SeccEngine::take_outgoing() {
         return std::nullopt;
     }
     return SeccOutgoing{payload_size, payload_type, message_type};
+}
+
+uint32_t D20SeccEngine::sequence_timeout() const {
+    switch (fsm.get_current_state_id()) {
+    case d20::StateID::AC_ChargeLoop:
+    case d20::StateID::DC_ChargeLoop:
+    case d20::StateID::AC_DER_IEC_ChargeLoop:
+    case d20::StateID::AC_DER_SAE_ChargeLoop:
+        return d20::TIMEOUT_SEQUENCE_CHARGE_LOOP;
+    default:
+        return d20::TIMEOUT_SEQUENCE;
+    }
 }
 
 bool D20SeccEngine::is_finished() const {
