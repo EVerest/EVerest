@@ -214,8 +214,14 @@ jobs:
       - name: Tar build tree
         id: tar_build_tree
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          CATCH2_DIR: cache/cpm/catch2
         run: |
-          sudo tar -I 'zstd -T0 -3' --exclude='*.o' --exclude='*.a.tmp' -cf build-tree.tar.zst build
+          if [ ! -d "$CATCH2_DIR" ]; then
+            echo "::error title=Tar build tree::$CATCH2_DIR is missing, the unit tests cannot discover Catch2 tests without it"
+            exit 1
+          fi
+          sudo tar -I 'zstd -T0 -3' --exclude='*.o' --exclude='*.a.tmp' -cf build-tree.tar.zst build "$CATCH2_DIR"
           sudo chown "$(id -u):$(id -g)" build-tree.tar.zst
       - name: Upload build tree
         id: upload_build_tree
