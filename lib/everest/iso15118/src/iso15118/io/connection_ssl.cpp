@@ -141,7 +141,7 @@ Ipv6EndPoint ConnectionSSL::get_public_endpoint() const {
 }
 
 bool ConnectionSSL::is_tls_1_3() const {
-    return handshake_complete and ssl->connection != nullptr and ssl->connection->protocol_version() == TLS1_3_VERSION;
+    return handshake_complete and ssl->connection != nullptr and ssl->connection->protocol_version() >= TLS1_3_VERSION;
 }
 
 std::optional<sha512_hash_t> ConnectionSSL::get_vehicle_cert_hash() const {

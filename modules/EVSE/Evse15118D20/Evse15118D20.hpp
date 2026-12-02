@@ -69,7 +69,7 @@ public:
         p_grid_support(std::move(p_grid_support)),
         r_security(std::move(r_security)),
         r_iso15118_vas(std::move(r_iso15118_vas)),
-        config(config) {};
+        config(config){};
 
     const std::unique_ptr<ISO15118_chargerImplBase> p_charger;
     const std::unique_ptr<iso15118_extensionsImplBase> p_extensions;

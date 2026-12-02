@@ -27,6 +27,10 @@ public:
         return false;
     }
 
+    bool is_tls_1_3() const final {
+        return false;
+    }
+
     [[nodiscard]] std::optional<sha512_hash_t> get_vehicle_cert_hash() const final {
         return vehicle_cert_hash;
     }

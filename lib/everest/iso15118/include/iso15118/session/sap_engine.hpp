@@ -36,12 +36,15 @@ public:
               session::feedback::Callbacks callbacks, bool tls_active);
 
     bool on_packet(v2gtp::PayloadType, const io::StreamInputView&);
-    void exclude_iso15118_20() {
+    bool exclude_iso15118_20() {
+        const auto previous_size = supported_protocols.size();
         supported_protocols.erase(
             std::remove(supported_protocols.begin(), supported_protocols.end(), ProtocolId::ISO15118_20),
             supported_protocols.end());
         // A custom namespace also uses the ISO 15118-20 engine.
+        const bool excluded = supported_protocols.size() != previous_size or custom_protocol.has_value();
         custom_protocol.reset();
+        return excluded;
     }
 
     void on_control_event(const d20::ControlEvent&);

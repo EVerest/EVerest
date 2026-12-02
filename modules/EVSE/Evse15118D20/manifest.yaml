@@ -46,10 +46,10 @@ config:
     default: false
   iso15118_20_enforce_tls_1_3:
     description: >-
-      Select ISO 15118-20 only after a successful TLS 1.3 handshake. This policy
-      applies to protocol selection and leaves the transport available to other
-      protocols unchanged. Leave false to permit unsecured ISO 15118-20 for lab
-      bring-up.
+      Select ISO 15118-20 only after a successful TLS 1.3 or later handshake
+      ([V2G20-2356], [V2G20-1521]). Applies to AC and DC protocol selection and leaves
+      the transport available to other protocols unchanged. Leave false to permit
+      ISO 15118-20 over TCP without TLS or TLS 1.2 for non-conformant lab bring-up.
     type: boolean
     default: false
   supported_DIN70121:

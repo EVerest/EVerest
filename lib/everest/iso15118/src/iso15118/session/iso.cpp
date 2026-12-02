@@ -253,7 +253,8 @@ Session::Session(std::unique_ptr<io::IConnection> connection_, session::SessionC
     throttle_same_type_only = throttle_same_type_only_;
     if (skip_app_protocol_negotiation) {
         if (config.iso15118_20_enforce_tls_1_3 and not connection->is_tls_1_3()) {
-            logf_error("Cannot start a pre-negotiated ISO 15118-20 session without verifiable TLS 1.3 transport");
+            logf_error(
+                "Cannot start a pre-negotiated ISO 15118-20 session without verifiable TLS 1.3 or later transport");
             driver_stopped = true;
             return;
         }
@@ -698,7 +699,9 @@ void Session::handle_connection_event(io::ConnectionEvent event) {
     case Event::OPEN:
         assert(state.connected);
         if (in_sap_phase() and config.iso15118_20_enforce_tls_1_3 and not connection->is_tls_1_3()) {
-            std::get<SapEngine>(engine).exclude_iso15118_20();
+            if (std::get<SapEngine>(engine).exclude_iso15118_20()) {
+                logf_info("Excluding ISO 15118-20: the connection does not have verified TLS 1.3 or later");
+            }
         }
         if (const auto new_vehicle_cert_hash = connection->get_vehicle_cert_hash()) {
             logf_info("Vehicle Cert is available");

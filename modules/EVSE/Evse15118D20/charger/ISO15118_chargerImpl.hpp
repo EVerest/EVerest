@@ -5,7 +5,7 @@
 
 //
 // AUTO GENERATED - MARKED REGIONS WILL BE KEPT
-// template version 4
+// template version 7
 //
 
 #include <generated/interfaces/ISO15118_charger/Implementation.hpp>
