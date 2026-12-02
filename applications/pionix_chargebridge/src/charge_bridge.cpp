@@ -1021,6 +1021,10 @@ void charge_bridge::manage(everest::lib::io::event::fd_event_handler& handler, s
             runtime_stop_in_progress = false;
             m_internal_runtime_started = false;
             m_was_connected = false;
+            // The re-connect of update_attempt_policy: the runtime was up and has been torn down, and
+            // from here on update_firmware() is called again. A module that comes back gets its three
+            // attempts anew. Refusals alone never lead here, because the runtime is not up then.
+            m_fw_update_policy.reset();
             m_liveness_probe_failures = 0;
             m_next_liveness_probe.reset();
             m_next_bridge_retry.reset();

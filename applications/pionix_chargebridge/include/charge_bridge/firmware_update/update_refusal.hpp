@@ -65,8 +65,9 @@ inline std::string not_activated_text(std::string const& installed, std::string 
 
 inline std::string given_up_text(std::string const& bundle) {
     return "Firmware update to \"" + bundle +
-           "\" is not tried again: the module refused it. The module keeps the installed firmware; restart this "
-           "tool to try again.";
+           "\" is not tried again: the module refused it. The module keeps the installed firmware. It is tried again "
+           "when "
+           "this tool connects to the module again or is restarted.";
 }
 
 // --- how often a refused update is tried ----------------------------------------------------------
@@ -83,6 +84,17 @@ enum class update_outcome {
 // costs nothing and has a cause that passes (a relay still on), so it is tried max_start_refusals
 // times; an update that was uploaded and then not activated is not tried again. Counted per bundle
 // version: another bundle, or a successful installation, starts anew.
+//
+// A re-connect starts anew as well (reset()): a module that was connected, was lost and comes back
+// gets the full number of attempts again, like after a restart of the tool. "Connected" is the
+// state in which the manager of charge_bridge has its runtime up; the re-connect is the moment it
+// has torn the runtime down after the loss, which is the event that makes it call the update again.
+// Attempts made before the runtime was up - the refusals themselves - are not a re-connect, so a
+// module cannot earn new attempts by refusing. What a module that refuses and drops the link in a
+// loop gets is therefore one cycle of attempts per established and lost connection: at most one
+// upload of the image per such connection (an update that was uploaded gives up at once), which is
+// what the tool did before this policy existed, and at most max_start_refusals start requests,
+// which carry no image.
 class update_attempt_policy {
 public:
     static constexpr int max_start_refusals = 3;
@@ -112,6 +124,14 @@ public:
         case update_outcome::failed:
             break;
         }
+    }
+
+    // The connection to the module was established and lost: what was counted belongs to the
+    // connection before.
+    void reset() {
+        m_bundle.clear();
+        m_refusals = 0;
+        m_given_up = false;
     }
 
     int refusals() const {

@@ -71,6 +71,7 @@ TEST(update_refusal, the_texts_name_the_refusal_and_its_causes) {
     EXPECT_TRUE(contains(not_activated, "60 s"));
 
     EXPECT_TRUE(contains(given_up_text("v1.0"), "not tried again"));
+    EXPECT_TRUE(contains(given_up_text("v1.0"), "connects to the module again"));
 }
 
 TEST(update_refusal, a_refusal_at_the_start_is_tried_a_bounded_number_of_times) {
@@ -97,6 +98,47 @@ TEST(update_refusal, another_bundle_starts_anew) {
     policy.record("v2", update_outcome::refused);
     EXPECT_TRUE(policy.may_attempt("v2"));
     EXPECT_EQ(policy.refusals(), 1);
+}
+
+TEST(update_refusal, a_re_connect_gives_the_full_number_of_attempts_again) {
+    update_attempt_policy policy;
+    for (int i = 0; i < update_attempt_policy::max_start_refusals; ++i) {
+        policy.record("v1", update_outcome::refused);
+    }
+    ASSERT_FALSE(policy.may_attempt("v1"));
+
+    policy.reset();
+    EXPECT_EQ(policy.refusals(), 0);
+    for (int i = 0; i < update_attempt_policy::max_start_refusals; ++i) {
+        EXPECT_TRUE(policy.may_attempt("v1")) << i;
+        policy.record("v1", update_outcome::refused);
+    }
+    EXPECT_FALSE(policy.may_attempt("v1"));
+}
+
+TEST(update_refusal, a_re_connect_allows_one_more_upload_of_an_update_that_was_not_activated) {
+    update_attempt_policy policy;
+    policy.record("v1", update_outcome::not_activated);
+    ASSERT_FALSE(policy.may_attempt("v1"));
+    policy.reset();
+    EXPECT_TRUE(policy.may_attempt("v1"));
+    // One upload per connection, not three: it gives up at once again.
+    policy.record("v1", update_outcome::not_activated);
+    EXPECT_FALSE(policy.may_attempt("v1"));
+}
+
+TEST(update_refusal, without_a_re_connect_nothing_gives_new_attempts) {
+    // Neither asking again nor failures without an answer between the refusals: only reset(), which
+    // the manager calls when a connection that was up has been lost.
+    update_attempt_policy policy;
+    for (int i = 0; i < update_attempt_policy::max_start_refusals; ++i) {
+        policy.record("v1", update_outcome::refused);
+        policy.record("v1", update_outcome::failed);
+    }
+    for (int i = 0; i < 100; ++i) {
+        EXPECT_FALSE(policy.may_attempt("v1"));
+        policy.record("v1", update_outcome::failed);
+    }
 }
 
 TEST(update_refusal, a_failure_without_an_answer_and_a_success_do_not_count_as_refusals) {
