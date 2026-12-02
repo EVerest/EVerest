@@ -295,10 +295,10 @@ The operations are then augmented with a reply property holding the
 reply channel and a dynamic reply address.
 
 If the client receives a request, it has to reply to the topic provided
-in the header's *replyTo* property within *cfg_communication_check_to_s*
+in the header's *replyTo* property within *cfg_request_reply_to_s*
 seconds. If it does not, a default response is given by the API to
-EVerest and an error is raised. Requests sent by EVerest always carry
-*replyTo*.
+EVerest and the missed reply is logged; no error is raised. Requests
+sent by EVerest always carry *replyTo*.
 
 If the client sends a request, it specifies the reply topic, where it
 expects the answer, in the *replyTo* property of the headers object. It
