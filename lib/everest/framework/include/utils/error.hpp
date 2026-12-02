@@ -98,6 +98,10 @@ struct Error {
     std::vector<UUID> caused_by;
 };
 
+/// \brief Replaces the attributes of \p error that describe it by those of \p update: message, description,
+/// vendor_id, trigger_value and caused_by. What identifies the error stays.
+void update_error_attributes(Error& error, const Error& update);
+
 using ErrorHandle = UUID;
 using ErrorPtr = std::shared_ptr<Error>;
 using ErrorCallback = std::function<void(Error)>;

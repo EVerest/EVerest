@@ -37,23 +37,25 @@ ErrorManagerReq::ErrorManagerReq(std::shared_ptr<ErrorTypeMap> error_type_map_,
 }
 
 ErrorManagerReq::Subscription::Subscription(const ErrorType& type_, const ErrorCallback& callback_,
-                                            const ErrorCallback& clear_callback_) :
-    type(type_), callback(callback_), clear_callback(clear_callback_) {
+                                            const ErrorCallback& clear_callback_,
+                                            const ErrorCallback& update_callback_) :
+    type(type_), callback(callback_), clear_callback(clear_callback_), update_callback(update_callback_) {
 }
 
 void ErrorManagerReq::subscribe_error(const ErrorType& type, const ErrorCallback& callback,
-                                      const ErrorCallback& clear_callback) {
+                                      const ErrorCallback& clear_callback, const ErrorCallback& update_callback) {
     if (error_subscriptions.count(type) != 1) {
         EVLOG_error << "Type " << type << " is not known, ignore subscription";
         return;
     }
-    const Subscription sub(type, callback, clear_callback);
+    const Subscription sub(type, callback, clear_callback, update_callback);
     error_subscriptions.at(type).push_back(sub);
 }
 
-void ErrorManagerReq::subscribe_all_errors(const ErrorCallback& callback, const ErrorCallback& clear_callback) {
+void ErrorManagerReq::subscribe_all_errors(const ErrorCallback& callback, const ErrorCallback& clear_callback,
+                                           const ErrorCallback& update_callback) {
     for (const ErrorType& type : allowed_error_types) {
-        const Subscription sub(type, callback, clear_callback);
+        const Subscription sub(type, callback, clear_callback, update_callback);
         error_subscriptions.at(type).push_back(sub);
     }
 }
@@ -77,6 +79,13 @@ void ErrorManagerReq::on_error_raised(const Error& error) {
     std::list<ErrorPtr> errors =
         database->get_errors({ErrorFilter(TypeFilter(error.type)), ErrorFilter(SubTypeFilter(error.sub_type)),
                               ErrorFilter(OriginFilter(error.origin))});
+    if (errors.size() == 1 and errors.front()->uuid == error.uuid) {
+        // the error that is already active is published again when it is updated
+        database->edit_errors({ErrorFilter(HandleFilter(error.uuid))},
+                              [&error](const ErrorPtr& active) { update_error_attributes(*active, error); });
+        on_error_updated(error);
+        return;
+    }
     if (!errors.empty()) {
         std::stringstream ss;
         ss << "Error is already raised, type: " << error.type << ", sub_type: ";
@@ -113,6 +122,14 @@ void ErrorManagerReq::on_error_cleared(const Error& error) {
     }
 
     on_error(error, false);
+}
+
+void ErrorManagerReq::on_error_updated(const Error& error) const {
+    for (const Subscription& sub : error_subscriptions.at(error.type)) {
+        if (sub.update_callback != nullptr) {
+            sub.update_callback(error);
+        }
+    }
 }
 
 void ErrorManagerReq::on_error(const Error& error, const bool raised) const {

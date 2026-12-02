@@ -73,16 +73,18 @@ public:
     void subscribe_error(
         const Everest::error::ErrorType& type,
         const Everest::error::ErrorCallback& callback,
-        const Everest::error::ErrorCallback& clear_callback
+        const Everest::error::ErrorCallback& clear_callback,
+        const Everest::error::ErrorCallback& update_callback = nullptr
     ) {
-        error_manager->subscribe_error(type, callback, clear_callback);
+        error_manager->subscribe_error(type, callback, clear_callback, update_callback);
     }
 
     void subscribe_all_errors(
         const Everest::error::ErrorCallback& callback,
-        const Everest::error::ErrorCallback& clear_callback
+        const Everest::error::ErrorCallback& clear_callback,
+        const Everest::error::ErrorCallback& update_callback = nullptr
     ) {
-        error_manager->subscribe_all_errors(callback, clear_callback);
+        error_manager->subscribe_all_errors(callback, clear_callback, update_callback);
     }
 
 {% if not u.cmds %}

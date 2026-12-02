@@ -29,7 +29,8 @@ std::vector<Everest::cmd> everest_register(const RequirementInitialization& requ
 
 void subscribe_global_all_errors(
     const Everest::error::ErrorCallback& callback,
-    const Everest::error::ErrorCallback& clear_callback
+    const Everest::error::ErrorCallback& clear_callback,
+    const Everest::error::ErrorCallback& update_callback = nullptr
 );
 std::shared_ptr<Everest::error::ErrorStateMonitor> get_global_error_state_monitor();
 

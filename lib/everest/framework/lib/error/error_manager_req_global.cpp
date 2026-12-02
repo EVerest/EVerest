@@ -24,14 +24,15 @@ ErrorManagerReqGlobal::ErrorManagerReqGlobal(std::shared_ptr<ErrorTypeMap> error
 }
 
 void ErrorManagerReqGlobal::subscribe_global_all_errors(const ErrorCallback& callback,
-                                                        const ErrorCallback& clear_callback) {
-    const Subscription sub(callback, clear_callback);
+                                                        const ErrorCallback& clear_callback,
+                                                        const ErrorCallback& update_callback) {
+    const Subscription sub(callback, clear_callback, update_callback);
     subscriptions.push_back(sub);
 }
 
-ErrorManagerReqGlobal::Subscription::Subscription(const ErrorCallback& callback_,
-                                                  const ErrorCallback& clear_callback_) :
-    callback(callback_), clear_callback(clear_callback_) {
+ErrorManagerReqGlobal::Subscription::Subscription(const ErrorCallback& callback_, const ErrorCallback& clear_callback_,
+                                                  const ErrorCallback& update_callback_) :
+    callback(callback_), clear_callback(clear_callback_), update_callback(update_callback_) {
 }
 
 void ErrorManagerReqGlobal::on_error_raised(const Error& error) {
@@ -45,6 +46,17 @@ void ErrorManagerReqGlobal::on_error_raised(const Error& error) {
     std::list<ErrorPtr> errors =
         database->get_errors({ErrorFilter(TypeFilter(error.type)), ErrorFilter(SubTypeFilter(error.sub_type)),
                               ErrorFilter(OriginFilter(error.origin))});
+    if (errors.size() == 1 and errors.front()->uuid == error.uuid) {
+        // the error that is already active is published again when it is updated
+        database->edit_errors({ErrorFilter(HandleFilter(error.uuid))},
+                              [&error](const ErrorPtr& active) { update_error_attributes(*active, error); });
+        for (const Subscription& sub : subscriptions) {
+            if (sub.update_callback != nullptr) {
+                sub.update_callback(error);
+            }
+        }
+        return;
+    }
     if (!errors.empty()) {
         std::stringstream ss;
         ss << "Error of type '" << error.type << "' and sub type '" << error.sub_type
