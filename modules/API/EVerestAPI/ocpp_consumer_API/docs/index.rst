@@ -23,6 +23,8 @@ accepted (see :ref:`handwritten_ocppmulti_requires-remote_start_validator`):
 #. EVerest publishes ``e2m/remote_start_validation_outcome`` with the ``request_id`` of the request, the result this
    module returned to EVerest and its ``source``.
 
+``config/config-sil-ocpp-API.yaml`` connects the two modules and leaves the validation switched off.
+
 OCPP communication is blocked until the reply arrives. The application therefore has to answer from state it
 already has and must not send a command of this API, such as ``data_transfer_outgoing``, and wait for its reply
 before answering: that reply cannot arrive while the remote start is being validated.
