@@ -50,6 +50,11 @@ required to handle the error. Data members include:
   would print it, including a unit where one applies (e.g. `85.3 degC`). It
   is passed on as is and never parsed by the framework. Raising an error
   truncates `text_repr` to 2500 characters.
+- optional causes: the UUIDs of the errors this error is a consequence of. A
+  module that raises an error in reaction to errors of its requirements names
+  them in `caused_by`, so that a subscriber can tell which errors led to it.
+  The framework passes the list on as is; it does not check that the errors
+  exist or are still active.
 
 Raise an error
 --------------
