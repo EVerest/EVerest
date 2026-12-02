@@ -5,7 +5,7 @@
 
 //
 // AUTO GENERATED - MARKED REGIONS WILL BE KEPT
-// template version 3
+// template version 7
 //
 
 #include "ld-ev.hpp"
@@ -36,6 +36,7 @@ struct Conf {
     std::string logging_path;
     std::string tls_negotiation_strategy;
     bool enforce_tls_1_3;
+    bool iso15118_20_enforce_tls_1_3;
     bool supported_DIN70121;
     bool supported_ISO15118_2;
     bool supported_ISO15118_20;

@@ -32,6 +32,22 @@ The following table shows the current support for the listed EVSE ISO15118-20 fe
 | Internet Service                   |                    |
 | Parking Status Service             |                    |
 
+ISO 15118-20 transport policy
+----------------------------
+
+Set `iso15118::session::EvseSetupConfig::iso15118_20_enforce_tls_1_3` to `true`
+to select ISO 15118-20 only after a successful TLS 1.3 or later handshake
+([V2G20-2356], [V2G20-1521]). The policy applies to AC and DC and leaves
+ISO 15118-2 and DIN SPEC 70121 transport eligibility unchanged. It defaults
+to `false` for lab bring-up; ISO 15118-20 over plain TCP or TLS 1.2 is not
+standard-conformant.
+
+`io::IConnection` implementations must implement `is_tls_1_3()` and return
+`true` only for an open connection with a completed TLS 1.3 or later handshake.
+The raw socket accepted by `TbdController::start_session()` carries no TLS
+version information. With the policy enabled, pre-negotiated ISO 15118-20
+sessions using `StartSessionOptions::skip_app_protocol_negotiation` are rejected.
+
 Response timing
 ---------------
 

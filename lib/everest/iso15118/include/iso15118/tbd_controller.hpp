@@ -38,6 +38,8 @@ enum class StartSessionResult : std::uint8_t {
 
 struct StartSessionOptions {
     std::optional<io::sha512_hash_t> vehicle_cert_hash{std::nullopt};
+    // Start ISO 15118-20 after external SAP. With iso15118_20_enforce_tls_1_3 enabled,
+    // start_session() rejects this mode: the handed-over socket cannot verify its TLS version.
     bool skip_app_protocol_negotiation{false};
 };
 

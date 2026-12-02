@@ -252,6 +252,13 @@ Session::Session(std::unique_ptr<io::IConnection> connection_, session::SessionC
     Session(std::move(connection_), std::move(session_config), callbacks_, pause_ctx_, d2_pause_ctx_) {
     throttle_same_type_only = throttle_same_type_only_;
     if (skip_app_protocol_negotiation) {
+        if (config.iso15118_20_enforce_tls_1_3 and not connection->is_tls_1_3()) {
+            logf_error(
+                "Cannot start a pre-negotiated ISO 15118-20 session without verifiable TLS 1.3 or later transport");
+            driver_stopped = true;
+            return;
+        }
+
         // External SAP on a handed-over socket: the handshake already ran, so start directly on the -20
         // engine, which expects a SessionSetupReq first. The vehicle certificate hash arrives with the
         // connection instead of the TLS OPEN event.
@@ -691,11 +698,15 @@ void Session::handle_connection_event(io::ConnectionEvent event) {
 
     case Event::OPEN:
         assert(state.connected);
+        if (in_sap_phase() and config.iso15118_20_enforce_tls_1_3 and not connection->is_tls_1_3()) {
+            if (std::get<SapEngine>(engine).exclude_iso15118_20()) {
+                logf_info("Excluding ISO 15118-20: the connection does not have verified TLS 1.3 or later");
+            }
+        }
         if (const auto new_vehicle_cert_hash = connection->get_vehicle_cert_hash()) {
             logf_info("Vehicle Cert is available");
             vehicle_cert_hash = new_vehicle_cert_hash;
         }
-        // NOTE (aw): for now, we don't really need this information ...
         return;
 
     case Event::CLOSED:

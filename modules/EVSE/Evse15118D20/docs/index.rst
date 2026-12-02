@@ -44,6 +44,15 @@ if a protocol is offered without a leaf on its mandated curve. The chain list
 is rebuilt on every ``certificate_store_update`` event, so a renewed leaf of
 either type is served from the next connection on without a restart.
 
+For mixed ISO 15118-2 and ISO 15118-20 deployments, set
+``iso15118_20_enforce_tls_1_3: true`` with ``ACCEPT_CLIENT_OFFER`` and
+leave ``enforce_tls_1_3: false``. The policy applies to both AC and DC.
+Protocol selection considers ISO 15118-20 only after TLS 1.3 or later has
+been negotiated, as required by [V2G20-2356] and permitted by [V2G20-1521].
+ISO 15118-2 remains eligible on plain TCP and TLS 1.2. The policy defaults
+to false to preserve ISO 15118-20 over plain TCP or TLS 1.2 for lab bring-up;
+those ISO 15118-20 sessions are not standard-conformant.
+
 The two DER flavors are mutually exclusive per EVSE, so at most one is ever
 advertised. EvseManager enforces that when it builds the energy transfer mode
 set; see "DER flavor selection" below.

@@ -299,6 +299,49 @@ bool poll_until(iso15118::io::PollManager& pm, Predicate done, std::chrono::mill
 
 } // namespace
 
+SCENARIO("ConnectionSSL reports TLS 1.3 only after a successful handshake on an open connection") {
+    for (const bool tls_1_3 : {false, true}) {
+        INFO((tls_1_3 ? "TLS 1.3" : "TLS 1.2"));
+        iso15118::io::set_logging_callback([](iso15118::LogLevel, const std::string&) {});
+
+        iso15118::io::PollManager poll_manager;
+        const auto ssl_cfg = make_ssl_config(false, "/tmp", false);
+        iso15118::io::ConnectionSSL connection(poll_manager, LOOPBACK_IFACE, ssl_cfg, SERVER_PORT);
+
+        REQUIRE_FALSE(connection.is_tls_1_3());
+
+        bool handshake_open{false};
+        bool tls_1_3_before_handshake{true};
+        bool tls_1_3_on_open{false};
+        connection.set_event_callback([&](iso15118::io::ConnectionEvent event) {
+            if (event == iso15118::io::ConnectionEvent::ACCEPTED) {
+                tls_1_3_before_handshake = connection.is_tls_1_3();
+            } else if (event == iso15118::io::ConnectionEvent::OPEN) {
+                tls_1_3_on_open = connection.is_tls_1_3();
+                handshake_open = true;
+            }
+        });
+
+        auto client_future =
+            std::async(std::launch::async, [&]() { return run_tls_client({}, 0, tls_1_3, tls_1_3, not tls_1_3); });
+
+        const bool got_open = poll_until(
+            poll_manager, [&]() { return handshake_open; }, 5s);
+        const auto client_result = client_future.get();
+
+        REQUIRE(client_result.error.empty());
+        REQUIRE(client_result.handshake_ok);
+        REQUIRE(client_result.tls_1_3 == tls_1_3);
+        REQUIRE(got_open);
+        REQUIRE_FALSE(tls_1_3_before_handshake);
+        REQUIRE(tls_1_3_on_open == tls_1_3);
+        REQUIRE(connection.is_tls_1_3() == tls_1_3);
+
+        connection.close();
+        REQUIRE_FALSE(connection.is_tls_1_3());
+    }
+}
+
 SCENARIO("ConnectionSSL completes a TLS handshake against a real client") {
 
     GIVEN("A ConnectionSSL configured with a single SECC chain") {
