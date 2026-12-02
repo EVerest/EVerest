@@ -751,6 +751,18 @@ The remaining **eventData** properties are filled as follows:
   over OCPP 2.1. It is a static value per entry, unrelated to the severity the EVerest error is raised with.
 * ``actualValue`` is ``"true"`` when the error is raised and ``"false"`` when it is cleared. The ``cleared``
   property is set accordingly.
+* ``cause`` is only set for **evse_manager/Inoperative**. It is the ``eventId`` of the event that reported the first
+  error named in its ``caused_by`` attribute, that is the earliest error that blocks charging, see
+  :ref:`the EvseManager error handling <everest_modules_handwritten_EvseManager>`. The event that clears
+  **evse_manager/Inoperative** carries the same ``cause``. ``cause`` only ever names an event the module reported: an
+  error that is already cleared is named by the event it was raised with, and an error the module has not reported
+  when **evse_manager/Inoperative** is raised is skipped in favour of the next one named. ``cause`` is left out if
+  none of the named errors was reported, for example because **evse_manager/Inoperative** reaches the module before
+  its cause, or because it names no cause.
+* An update of **evse_manager/Inoperative**, which the EvseManager makes when the set of errors that block charging
+  changes, is not reported: OCPP 2.x has no message for an event that changed. ``cause`` therefore names the earliest
+  error that blocked charging when **evse_manager/Inoperative** was raised. The errors that block charging are
+  reported as events of their own.
 
 The ``v2`` section of the error's custom error mapping entry then replaces each of ``techCode``, ``techInfo``,
 ``severity`` and the component and variable names and instances that it sets. Since ``actualValue`` is always ``"true"`` or
