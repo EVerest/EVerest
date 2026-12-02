@@ -24,11 +24,14 @@ std::optional<uint32_t> departure_time_offset(const std::optional<uint64_t>& dep
 bool validate_and_setup_header(message_20::Header&, const Session&, const decltype(message_20::Header::session_id)&);
 
 void setup_header(message_20::Header&, const Session&);
+void setup_header(message_20::Header&, const message_20::datatypes::SessionId&);
 
 // [V2G20-2202]: schema-mandatory content for a locally built response; dhPublicKeyType and
 // secp521_EncryptedPrivateKeyType are fixed-length, so the placeholders carry the full size.
 void set_certificate_installation_placeholders(message_20::CertificateInstallationResponse&);
 
 void send_sequence_error(const message_20::Type, d20::Context&);
+// The response header carries the given SessionID instead of the one of the current session.
+void send_sequence_error(const message_20::Type, d20::Context&, const message_20::datatypes::SessionId&);
 
 } // namespace iso15118::d20
