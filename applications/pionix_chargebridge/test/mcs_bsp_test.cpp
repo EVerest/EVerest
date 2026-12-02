@@ -74,6 +74,7 @@ TEST(mcs_bsp, every_mask_matches_its_wire_bitfield) {
     CHECK_MASK(external_allow_power_on);
     CHECK_MASK(config_mem_error);
     CHECK_MASK(dc_hv_ov_emergency);
+    CHECK_MASK(dc_hv_ov_error);
     CHECK_MASK(rcd_error);
     CHECK_MASK(ce_fault);
     CHECK_MASK(id_fault);
@@ -102,6 +103,7 @@ TEST(mcs_bsp, no_two_masks_share_a_bit) {
         safety_error_mask::external_allow_power_on,
         safety_error_mask::config_mem_error,
         safety_error_mask::dc_hv_ov_emergency,
+        safety_error_mask::dc_hv_ov_error,
         safety_error_mask::rcd_error,
         safety_error_mask::ce_fault,
         safety_error_mask::id_fault,
@@ -120,8 +122,10 @@ TEST(mcs_bsp, no_two_masks_share_a_bit) {
         EXPECT_EQ(seen & bit, 0u) << "two masks share bit " << bit;
         seen |= bit;
     }
-    // Bit 15 (dc_hv_ov_error) is deliberately absent - the OVM interface owns both HV bits.
-    EXPECT_EQ(seen & (1u << 15), 0u);
+    // Bit 15 (dc_hv_ov_error) used to be absent, because the OVM interface owns both HV bits. It is
+    // named now for the "Relays off due to" line only (see mcs_bsp.hpp); that it raises nothing on
+    // the BSP interface is pinned in safety_flag_api_test. All 24 named bits of the wire header.
+    EXPECT_EQ(seen, 0x00FFFFFFu);
 }
 
 // --- board class -----------------------------------------------------------------------------

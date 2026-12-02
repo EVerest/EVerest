@@ -32,10 +32,13 @@ enum class safety_error_mask : std::uint32_t {
     external_allow_power_on = (1u << 12),
     config_mem_error = (1u << 13),
     dc_hv_ov_emergency = (1u << 14),
-    // Bit 15 is dc_hv_ov_error. Deliberately absent: the over-voltage module owns both HV bits and
-    // publishes them on the OVM interface from the named bitfields (ovm_api.cpp), so naming it here
-    // would invite a second, duplicate publication on the BSP interface. Bit 14 is listed only
-    // because the BSP table already published it before OVM existed, with a FIXME saying so.
+    // Bit 15, dc_hv_ov_error (slow overvoltage limit). The over-voltage module owns both HV bits and
+    // publishes them on the OVM interface from the named bitfields (ovm_api.cpp). It is named here
+    // for the "Relays off due to" line only and must not get an entry in a table that raises errors
+    // on the BSP interface: that would be a second, duplicate publication. (Bit 14 has such an entry
+    // because the BSP table already published it before OVM existed.) Without the name, a latched
+    // slow limit left that line empty, which reads as "Relays can be switched on."
+    dc_hv_ov_error = (1u << 15),
     rcd_error = (1u << 16),
     // MCS basic signalling (IEC 61851-23-3 Annex CC). Both are emergency-shutdown causes on their
     // own conductor: CE is the Charge Enable line (the MCS analogue of CP) and ID is Insertion

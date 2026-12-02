@@ -92,7 +92,8 @@ add_custom_command(
 
 
 if(BUILD_TESTING)
-    # Most tests cover pure functions in headers; parse_config_test links the config parser.
+    # Most tests cover pure functions in headers; parse_config_test links the config parser, and
+    # safety_flag_api_test runs the EVerest API adapters against a recorded MQTT sink.
     add_executable(pionix_chargebridge_tests
       test/bsp_status_test.cpp
       test/carrier_policy_test.cpp
@@ -102,6 +103,14 @@ if(BUILD_TESTING)
       test/mcu_uptime_test.cpp
       test/parse_config_test.cpp
       test/plc_keepalive_test.cpp
+      test/safety_flag_text_test.cpp
+      test/safety_flag_api_test.cpp
+      test/update_refusal_test.cpp
+      # The three API adapters under test in safety_flag_api_test, with the logging they print to.
+      src/everest_api/evse_bsp_api.cpp
+      src/everest_api/ev_bsp_api.cpp
+      src/everest_api/ovm_api.cpp
+      src/utilities/logging.cpp
     )
 
     target_include_directories(pionix_chargebridge_tests

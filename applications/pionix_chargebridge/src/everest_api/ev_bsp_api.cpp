@@ -5,6 +5,7 @@
 #include "protocol/evse_bsp_cb_to_host.h"
 #include <charge_bridge/everest_api/ev_bsp_api.hpp>
 #include <charge_bridge/mcs_bsp.hpp>
+#include <charge_bridge/safety_flag_text.hpp>
 #include <charge_bridge/utilities/logging.hpp>
 #include <charge_bridge/utilities/string.hpp>
 #include <chrono>
@@ -33,9 +34,11 @@ namespace {
 constexpr auto comm_fault_subtype = "";
 } // namespace
 
-ev_bsp_api::ev_bsp_api([[maybe_unused]] evse_ev_bsp_config const& config, std::string const& cb_identifier,
+ev_bsp_api::ev_bsp_api(evse_ev_bsp_config const& config, std::string const& cb_identifier,
                        evse_bsp_host_to_cb& host_status) :
-    host_status(host_status), m_cb_identifier(cb_identifier) {
+    host_status(host_status),
+    m_cb_identifier(cb_identifier),
+    m_config_fault_message(safety_text::config_fault_message(config.rejected_config_values)) {
 
     last_everest_heartbeat = std::chrono::steady_clock::time_point();
 }
@@ -224,8 +227,10 @@ static constexpr FlagSpec error_specs[] = {
     {safety_error_mask::vdd_12V_out_of_range, "Supply 12V (CCS) / 5V front end (MCS) voltage out of range"},
     {safety_error_mask::vdd_N12V_out_of_range, "Internal supply -12V voltage out of range"},
     {safety_error_mask::vdd_refint_out_of_range, "Internal supply VREF voltage out of range"},
-    {safety_error_mask::config_mem_error, "Internal config memory error"},
-    {safety_error_mask::dc_hv_ov_emergency, "DC HV OVM. FIXME: This should be on OVM not EVSE interface"},
+    // Placeholder: the text of the configuration fault is built per bridge, see message_of().
+    {safety_error_mask::config_mem_error,
+     "Configuration rejected by the module, or internal fault of the ChargeBridge"},
+    {safety_error_mask::dc_hv_ov_emergency, safety_text::overvoltage_emergency},
     {safety_error_mask::rcd_error, "RCD error detected"},
     // MCS basic signalling. Without these two the log line for a CE or ID emergency came out empty,
     // and an empty line is read below as "nothing wrong" - so an MCS emergency printed "Relays can be
@@ -234,9 +239,18 @@ static constexpr FlagSpec error_specs[] = {
     {safety_error_mask::id_fault, "MCS Insertion Detection lost"},
     // Monitors of the safety firmware that exist on every board type. (The CP and PP self-tests and
     // the open temperature input are CCS EVSE only and never set on an EV board.)
-    {safety_error_mask::clock_fault, "ChargeBridge clock fault"},
-    {safety_error_mask::relay_output_fault, "ChargeBridge relay output stuck on, latched until reset"},
+    {safety_error_mask::clock_fault, safety_text::clock_fault},
+    {safety_error_mask::relay_output_fault, safety_text::relay_output_fault},
 };
+
+// The text of a flag: the one of the table, except for the configuration fault, whose text names
+// what the host found in the configuration of this bridge.
+static std::string message_of(safety_error_mask mask, const char* message, std::string const& config_fault_message) {
+    if (mask == safety_error_mask::config_mem_error) {
+        return config_fault_message;
+    }
+    return message;
+}
 
 struct PublishedFlagSpec {
     safety_error_mask mask;
@@ -249,15 +263,22 @@ static constexpr PublishedFlagSpec published_error_specs[] = {
     {safety_error_mask::emergency_input_latched, API_GENERIC::ErrorEnum::VendorError, "EMGINPUT",
      "Emergency input latched"},
     {safety_error_mask::relay_health_latched, API_GENERIC::ErrorEnum::VendorError, "RELAYS", "Relay welded error"},
-    {safety_error_mask::clock_fault, API_GENERIC::ErrorEnum::VendorError, "CLOCK", "ChargeBridge clock fault"},
-    {safety_error_mask::relay_output_fault, API_GENERIC::ErrorEnum::VendorError, "RELAYOUTPUT",
-     "ChargeBridge relay output stuck on, latched until reset"},
+    {safety_error_mask::clock_fault, API_GENERIC::ErrorEnum::VendorError, safety_text::clock_fault_subtype,
+     safety_text::clock_fault},
+    {safety_error_mask::relay_output_fault, API_GENERIC::ErrorEnum::VendorError, safety_text::relay_output_subtype,
+     safety_text::relay_output_fault},
+    // A rejected configuration keeps the relays off for good, and without this the EV side showed it
+    // in the console only. Same sub_type as on the EVSE interface.
+    {safety_error_mask::config_mem_error, API_GENERIC::ErrorEnum::VendorError, safety_text::config_subtype,
+     "Configuration rejected by the module, or internal fault of the ChargeBridge"},
 };
 
 static constexpr FlagSpec print_warning_specs[] = {
     {safety_error_mask::cp_not_state_c, "CP is not state C"},
     {safety_error_mask::pwm_not_enabled, "PWM not enabled"},
     {safety_error_mask::external_allow_power_on, "Allow power on from EVerest missing"},
+    // Console only: raised towards EVerest on the OVM interface (ovm_api.cpp), see mcs_bsp.hpp.
+    {safety_error_mask::dc_hv_ov_error, safety_text::overvoltage_error},
 };
 
 // prev = 0 re-raises every active error without clearing any.
@@ -265,7 +286,7 @@ void ev_bsp_api::publish_error_flag_edges(std::uint32_t prev, std::uint32_t next
     for (const auto& s : published_error_specs) {
         auto const bit = static_cast<std::uint32_t>(s.mask);
         if ((next & bit) and not(prev & bit)) {
-            send_raise_error(s.error, s.subtype, s.message);
+            send_raise_error(s.error, s.subtype, message_of(s.mask, s.message, m_config_fault_message));
         }
         if ((prev & bit) and not(next & bit)) {
             send_clear_error(s.error, s.subtype);
@@ -288,7 +309,7 @@ void ev_bsp_api::handle_error(const SafetyErrorFlags& data) {
 
     for (const auto& s : error_specs) {
         if (next & static_cast<std::uint32_t>(s.mask)) {
-            log << "[" << s.message << "] ";
+            log << "[" << message_of(s.mask, s.message, m_config_fault_message) << "] ";
         }
     }
 

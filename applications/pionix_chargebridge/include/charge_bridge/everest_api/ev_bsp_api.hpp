@@ -16,6 +16,7 @@
 #include <protocol/evse_bsp_cb_to_host.h>
 #include <protocol/evse_bsp_host_to_cb.h>
 #include <string>
+#include <vector>
 
 namespace charge_bridge::evse_bsp {
 namespace API_EVSE_BSP = everest::lib::API::V1_0::types::evse_board_support;
@@ -27,6 +28,8 @@ namespace API_GENERIC = everest::lib::API::V1_0::types::generic;
 struct evse_ev_bsp_config {
     bool enabled{false};
     std::string module_id;
+    // As in evse_bsp_config: what the host's own check found in the configuration it sends.
+    std::vector<std::string> rejected_config_values;
 };
 
 class ev_bsp_api : public everest::lib::io::event::fd_event_register_interface {
@@ -97,6 +100,8 @@ private:
     bool m_cb_initial_comm_check{true};
     bool m_bc_initial_comm_check{true};
     std::string m_cb_identifier;
+    // Text of the configuration fault (config_mem_error), see safety_text::config_fault_message.
+    std::string m_config_fault_message;
     std::chrono::steady_clock::time_point last_everest_heartbeat;
 
     mqtt_ftor m_mqtt_tx;

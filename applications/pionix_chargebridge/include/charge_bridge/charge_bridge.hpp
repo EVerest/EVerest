@@ -184,6 +184,8 @@ private:
 
     everest::lib::io::event::fd_event_handler* m_event_handler{nullptr};
     bool m_force_firmware_update{false};
+    // Keeps an update the module refuses from being started again with every connection cycle.
+    firmware_update::update_attempt_policy m_fw_update_policy;
     bool m_was_connected{false};
     bool m_discovery_active{false};
     bool m_internal_runtime_started{false};

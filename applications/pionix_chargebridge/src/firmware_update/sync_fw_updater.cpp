@@ -203,23 +203,56 @@ bool sync_fw_updater::check_reply(utilities::sync_udp_client::reply const& val) 
     return false;
 }
 
-bool sync_fw_updater::upload_fw() {
+status_reply sync_fw_updater::classify(utilities::sync_udp_client::reply const& val) {
+    if (not val) {
+        return status_reply::none;
+    }
+    return classify_status_reply(val->buffer.data(), val->buffer.size());
+}
+
+std::string sync_fw_updater::bundle_version() {
+    charge_bridge::filesystem_utils::CryptSignedHeader hdr;
+    std::uint32_t offset;
+    if (not read_crypt_signed_header(m_config.fw_path, hdr, offset)) {
+        return {};
+    }
+    return hdr.firmware_version;
+}
+
+std::optional<std::string> sync_fw_updater::installed_fw_differs_from_bundle() {
+    auto const installed = get_fw_version();
+    auto const bundle = bundle_version();
+    if (not installed.has_value() or bundle.empty() or installed.value() == bundle) {
+        return std::nullopt;
+    }
+    return installed;
+}
+
+upload_result sync_fw_updater::upload_fw() {
     utilities::print_error(m_config.cb, "FIRMWARE", 0) << "Upload in progress" << std::endl;
 
-    switch (upload_firmware()) {
+    auto const result = upload_firmware();
+    switch (result) {
     case upload_result::ok:
+        utilities::print_error(m_config.cb, "FIRMWARE", 0) << "Upload completed" << std::endl;
         break;
     case upload_result::aborted:
         utilities::print_error(m_config.cb, "FIRMWARE", 1)
             << "Upload of firmware image aborted on request" << std::endl;
-        return false;
+        break;
     case upload_result::failed:
-        utilities::print_error(m_config.cb, "FIRMWARE", 1) << "Upload of firmware image: " << std::endl;
-        return false;
+        utilities::print_error(m_config.cb, "FIRMWARE", 1)
+            << "Upload of firmware image failed: no answer from the ChargeBridge, or the file could not be read"
+            << std::endl;
+        break;
+    case upload_result::refused_at_start:
+        utilities::print_error(m_config.cb, "FIRMWARE", 1) << refused_at_start_text << std::endl;
+        break;
+    case upload_result::refused_at_finish:
+        utilities::print_error(m_config.cb, "FIRMWARE", 1) << refused_at_finish_text << std::endl;
+        break;
     }
-
-    utilities::print_error(m_config.cb, "FIRMWARE", 0) << "Upload completed" << std::endl;
-    return true;
+    return result;
 }
 
 upload_result sync_fw_updater::upload_firmware() {
@@ -239,7 +272,13 @@ upload_result sync_fw_updater::upload_firmware() {
     std::uint32_t offset;
     charge_bridge::filesystem_utils::CryptSignedHeader hdr;
 
-    if (not upload_init(path, offset, hdr)) {
+    switch (upload_init(path, offset, hdr)) {
+    case status_reply::ok:
+        break;
+    case status_reply::bad:
+        // The module answered and did not erase: its flash gate (a relay is on) or a failed erase.
+        return upload_result::refused_at_start;
+    case status_reply::none:
         return is_abort_requested() ? upload_result::aborted : upload_result::failed;
     }
 
@@ -252,6 +291,10 @@ upload_result sync_fw_updater::upload_firmware() {
     case upload_result::aborted:
         utilities::print_error(m_config.cb, "FIRMWARE", 1) << "Upload aborted at sector: " << sector << std::endl;
         return upload_result::aborted;
+    case upload_result::refused_at_start:
+    case upload_result::refused_at_finish:
+        // Not results of the transfer of the chunks; a chunk the module answers with AUR_Bad is a
+        // failed transfer. Listed for the compiler, and treated like one.
     case upload_result::failed:
         utilities::print_error(m_config.cb, "FIRMWARE", 1) << "Upload failed at sector: " << sector << std::endl;
         return upload_result::failed;
@@ -260,7 +303,12 @@ upload_result sync_fw_updater::upload_firmware() {
     // transferred by then and finishing takes seconds, while aborting here would throw away a
     // multi-minute transfer without any benefit.
 
-    if (not upload_finish(path, total_bytes, hdr)) {
+    switch (upload_finish(path, total_bytes, hdr)) {
+    case status_reply::ok:
+        break;
+    case status_reply::bad:
+        return upload_result::refused_at_finish;
+    case status_reply::none:
         return upload_result::failed;
     }
 
@@ -277,14 +325,14 @@ upload_result sync_fw_updater::upload_firmware() {
 # ... rest of the file is assembled firmware image: secure part...padding...non secure part (encrypted)
 */
 
-bool sync_fw_updater::upload_init(const fs::path& file_path, std::uint32_t& offset,
-                                  charge_bridge::filesystem_utils::CryptSignedHeader& hdr) {
+status_reply sync_fw_updater::upload_init(const fs::path& file_path, std::uint32_t& offset,
+                                          charge_bridge::filesystem_utils::CryptSignedHeader& hdr) {
     everest::lib::io::udp::udp_payload payload;
 
     if (not read_crypt_signed_header(file_path, hdr, offset)) {
         utilities::print_error(m_config.cb, "FIRMWARE", 1)
             << "Could not read header for file: " << file_path << std::endl;
-        return false;
+        return status_reply::none;
     }
 
     utilities::print_error(m_config.cb, "FIRMWARE", 0)
@@ -305,7 +353,7 @@ bool sync_fw_updater::upload_init(const fs::path& file_path, std::uint32_t& offs
     utilities::struct_to_vector(msg, payload.buffer);
     auto result = m_udp.request_reply(payload, m_abort_requested, status_reply_filter());
 
-    return check_reply(result);
+    return classify(result);
 }
 
 upload_result sync_fw_updater::upload_transfer(const fs::path& file_path, std::uint16_t& sector, std::uint32_t offset,
@@ -369,8 +417,8 @@ upload_result sync_fw_updater::upload_transfer(const fs::path& file_path, std::u
     return processed_file ? upload_result::ok : upload_result::failed;
 }
 
-bool sync_fw_updater::upload_finish([[maybe_unused]] const fs::path& file_path, std::uint32_t total_bytes,
-                                    const charge_bridge::filesystem_utils::CryptSignedHeader& hdr) {
+status_reply sync_fw_updater::upload_finish([[maybe_unused]] const fs::path& file_path, std::uint32_t total_bytes,
+                                            const charge_bridge::filesystem_utils::CryptSignedHeader& hdr) {
     CbManagementPacket<CbFirmwareEnd> fw_check_packet;
 
     fw_check_packet.type = CbStructType::CST_CbFirmwareFinish;
@@ -378,7 +426,7 @@ bool sync_fw_updater::upload_finish([[maybe_unused]] const fs::path& file_path, 
     fw_check_packet.data.watermark_secure_end = hdr.num_sectors;
 
     if (hdr.sig_len > sizeof(fw_check_packet.data.fw_signature) || hdr.sig_len > hdr.signature.size()) {
-        return false;
+        return status_reply::none;
     }
     memcpy(fw_check_packet.data.fw_signature, hdr.signature.data(), hdr.sig_len);
     fw_check_packet.data.fw_signature_len = hdr.sig_len;
@@ -393,7 +441,7 @@ bool sync_fw_updater::upload_finish([[maybe_unused]] const fs::path& file_path, 
     static const std::uint16_t rr_retires_ms = 1;
     auto result = m_udp.request_reply(payload, rr_timeout_ms, rr_retires_ms, {}, status_reply_filter());
 
-    return check_reply(result);
+    return classify(result);
 }
 
 udp_payload sync_fw_updater::make_fw_chunk(std::uint16_t sector, std::uint8_t last_chunk,

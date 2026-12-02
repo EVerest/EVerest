@@ -4,6 +4,7 @@
 #include "protocol/cb_common.h"
 #include "protocol/evse_bsp_cb_to_host.h"
 #include <charge_bridge/everest_api/ovm_api.hpp>
+#include <charge_bridge/safety_flag_text.hpp>
 #include <charge_bridge/utilities/logging.hpp>
 #include <charge_bridge/utilities/string.hpp>
 #include <chrono>
@@ -118,7 +119,8 @@ void ovm_api::clear_raised_errors() {
 void ovm_api::handle_dc_hv_ov_emergency(bool high) {
     static const std::string subtype = "Emergency";
     if (high) {
-        send_raise_error(API_OVM::ErrorEnum::MREC5OverVoltage, subtype, "", API_OVM::ErrorSeverityEnum::High);
+        send_raise_error(API_OVM::ErrorEnum::MREC5OverVoltage, subtype, safety_text::overvoltage_emergency,
+                         API_OVM::ErrorSeverityEnum::High);
     } else {
         send_clear_error(API_OVM::ErrorEnum::MREC5OverVoltage, subtype);
     }
@@ -127,7 +129,8 @@ void ovm_api::handle_dc_hv_ov_emergency(bool high) {
 void ovm_api::handle_dc_hv_ov_error(bool high) {
     static const std::string subtype = "Error";
     if (high) {
-        send_raise_error(API_OVM::ErrorEnum::MREC5OverVoltage, subtype, "", API_OVM::ErrorSeverityEnum::Medium);
+        send_raise_error(API_OVM::ErrorEnum::MREC5OverVoltage, subtype, safety_text::overvoltage_error,
+                         API_OVM::ErrorSeverityEnum::Medium);
     } else {
         send_clear_error(API_OVM::ErrorEnum::MREC5OverVoltage, subtype);
     }
@@ -162,9 +165,21 @@ void ovm_api::receive_stop() {
     tx(host_status);
 }
 
+// The overvoltage latches of the module cannot be cleared by the host: the firmware ignores
+// ovm_reset_errors, and a latch clears when the vehicle is unplugged (CP state A) or the module is
+// reset (safety document, SR-OV-6). The field is therefore never set. The MREC5OverVoltage errors
+// follow the flags of the module as before: they are cleared when the module drops the flag, which
+// is at the unplug at which EvseManager sends this command. A command that arrives while a latch is
+// still reported changes nothing, and says so instead of leaving the caller to believe it did.
 void ovm_api::receive_reset_over_voltage_error() {
-    host_status.ovm_reset_errors = 1;
-    tx(host_status);
+    host_status.ovm_reset_errors = 0;
+    auto const& flags = m_cb_status.error_flags.flags;
+    if (flags.dc_hv_ov_emergency not_eq 0 or flags.dc_hv_ov_error not_eq 0) {
+        utilities::print_error(m_cb_identifier, "OVM/EVEREST", 1)
+            << "reset_over_voltage_error: the overvoltage fault is latched in the ChargeBridge and cannot be reset "
+               "by the host. It clears when the vehicle is unplugged (CP state A) or the ChargeBridge is reset."
+            << std::endl;
+    }
 }
 
 void ovm_api::receive_heartbeat(std::string const& pl) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 #include "c4/yml/node.hpp"
+#include <charge_bridge/safety_flag_text.hpp>
 #include <charge_bridge/utilities/parse_config.hpp>
 #include <charge_bridge/utilities/string.hpp>
 #include <charge_bridge/utilities/type_converters.hpp>
@@ -550,6 +551,24 @@ void parse_config_impl(c4::yml::NodeRef& config, charge_bridge_config& c, std::f
 
         cfg.cb_config.config_version = CB_CONFIG_VERSION;
     });
+
+    // The module rejects a configuration with a value outside its range as a whole, keeps the relays
+    // off and reports one shared flag without saying which value it was. The same check is made
+    // here, so that the value is named at start-up and in the error the BSP raises when the module
+    // reports the flag. Not fatal: the module decides, and the rest of the bridge works without the
+    // relays.
+    if (c.heartbeat.has_value()) {
+        auto const rejected = safety_text::find_rejected_config_values(c.heartbeat->cb_config);
+        if (not rejected.empty()) {
+            std::cerr << "Configuration error: " << safety_text::config_rejection_notice(rejected) << std::endl;
+        }
+        for (auto* bsp : {&c.bsp, &c.bsp_alternate}) {
+            if (bsp->has_value()) {
+                (*bsp)->api.evse.rejected_config_values = rejected;
+                (*bsp)->api.ev.rejected_config_values = rejected;
+            }
+        }
+    }
 
     // The link status rides inside the heartbeat reply, and the carrier is gated on the
     // heartbeat-verified connection state: without a heartbeat block there is no transport for the

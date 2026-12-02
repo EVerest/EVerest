@@ -1354,19 +1354,54 @@ bool charge_bridge::update_firmware(bool force, std::function<bool()> abort_requ
     if (not do_update) {
         return true;
     }
+    // An update the module has refused is not started again with every connection cycle (see
+    // update_attempt_policy). The bridge then runs with the firmware the module has, as it does
+    // with fw_update_on_start switched off, and says so. This holds for a forced update as well: the
+    // policy starts empty, so the one call of the update mode is always made.
+    auto const bundle = updater.bundle_version();
+    if (not m_fw_update_policy.may_attempt(bundle)) {
+        utilities::print_error(m_config.cb_name, "FIRMWARE", 1) << firmware_update::given_up_text(bundle) << std::endl;
+        return true;
+    }
     // Never start a multi-minute flash when a shutdown is already pending.
     if (is_aborted()) {
         utilities::print_error(m_config.cb_name, "FIRMWARE", 1)
             << "Firmware update skipped: shutdown requested" << std::endl;
         return false;
     }
-    auto result = updater.upload_fw() && updater.check_connection();
+    using firmware_update::update_outcome;
+    using firmware_update::upload_result;
+    auto const uploaded = updater.upload_fw();
+    if (uploaded == upload_result::refused_at_start or uploaded == upload_result::refused_at_finish) {
+        // The reason was printed by upload_fw(). A refusal at the end is not tried again: the image
+        // was transferred and judged, and the same image gets the same answer.
+        m_fw_update_policy.record(bundle, uploaded == upload_result::refused_at_start ? update_outcome::refused
+                                                                                      : update_outcome::not_activated);
+        if (not m_fw_update_policy.may_attempt(bundle)) {
+            utilities::print_error(m_config.cb_name, "FIRMWARE", 1)
+                << firmware_update::given_up_text(bundle) << std::endl;
+        }
+        return false;
+    }
+    auto result = (uploaded == upload_result::ok) && updater.check_connection();
     if (not result) {
+        m_fw_update_policy.record(bundle, update_outcome::failed);
         utilities::print_error(m_config.cb_name, "FIRMWARE", 1)
             << (is_aborted() ? "Firmware update aborted: shutdown requested"
                              : "Could not install correct firmware version")
             << std::endl;
+        return result;
     }
+    // The module acknowledged the upload and answers again. The bank swap came after its last reply
+    // and has no reply of its own, so a module that did not activate the bundle (a relay on, or a
+    // bundle its Secure firmware does not permit) can only be found by asking for the version.
+    if (auto const installed = updater.installed_fw_differs_from_bundle(); installed.has_value()) {
+        m_fw_update_policy.record(bundle, update_outcome::not_activated);
+        utilities::print_error(m_config.cb_name, "FIRMWARE", 1)
+            << firmware_update::not_activated_text(installed.value(), bundle) << std::endl;
+        return false;
+    }
+    m_fw_update_policy.record(bundle, update_outcome::installed);
     return result;
 }
 

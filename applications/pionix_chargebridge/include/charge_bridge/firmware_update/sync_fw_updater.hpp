@@ -2,6 +2,7 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 #pragma once
 
+#include <charge_bridge/firmware_update/update_refusal.hpp>
 #include <charge_bridge/utilities/filesystem.hpp>
 #include <charge_bridge/utilities/sync_udp_client.hpp>
 
@@ -21,10 +22,16 @@ constexpr std::uint16_t default_udp_timeout_ms = 3000;
 /// Outcome of an upload step. A cancelled upload is reported separately from a failed one because
 /// the two are indistinguishable to the caller otherwise, while only \ref aborted is an expected,
 /// non-error result (see the abort_requested note on \ref sync_fw_updater).
+///
+/// \ref refused_at_start and \ref refused_at_finish mean that the module answered and said no
+/// (AUR_Bad), as opposed to not answering: that is how a refusal of the update is signalled on the
+/// wire, see update_refusal.hpp.
 enum class upload_result {
     ok,
     failed,
     aborted,
+    refused_at_start,
+    refused_at_finish,
 };
 
 struct fw_update_config {
@@ -58,7 +65,15 @@ public:
     /// The defaults are the slow firmware budget (3 x 3000 ms = 9 s); a caller on a fixed cadence
     /// must pass a budget that fits its cycle.
     bool ping(std::uint16_t timeout_ms = default_udp_timeout_ms, std::uint16_t retries = default_udp_retries);
-    bool upload_fw();
+    /// Uploads the bundle and reports the outcome on the console. ok means that the module
+    /// acknowledged the whole upload, not that it runs the bundle: the bank swap follows the last
+    /// reply, see installed_fw_differs_from_bundle().
+    upload_result upload_fw();
+    /// The version in the header of the bundle file; empty if the file cannot be read.
+    std::string bundle_version();
+    /// The version the module runs, if it answers and it is not the version of the bundle. Used
+    /// after an acknowledged upload to find an update the module did not activate.
+    std::optional<std::string> installed_fw_differs_from_bundle();
 
     void print_fw_version();
     bool print_switch_bank();
@@ -68,17 +83,18 @@ public:
 
 private:
     bool check_reply(utilities::sync_udp_client::reply const& val);
+    status_reply classify(utilities::sync_udp_client::reply const& val);
     bool is_abort_requested() const;
     std::string connection_result_message(bool connected) const;
 
     upload_result upload_firmware();
 
-    bool upload_init(const fs::path& file_path, std::uint32_t& offset,
-                     charge_bridge::filesystem_utils::CryptSignedHeader& hdr);
+    status_reply upload_init(const fs::path& file_path, std::uint32_t& offset,
+                             charge_bridge::filesystem_utils::CryptSignedHeader& hdr);
     upload_result upload_transfer(const fs::path& file_path, std::uint16_t& sector, std::uint32_t offset,
                                   std::uint32_t& total_bytes);
-    bool upload_finish(const fs::path& file_path, std::uint32_t total_bytes,
-                       const charge_bridge::filesystem_utils::CryptSignedHeader& hdr);
+    status_reply upload_finish(const fs::path& file_path, std::uint32_t total_bytes,
+                               const charge_bridge::filesystem_utils::CryptSignedHeader& hdr);
 
     everest::lib::io::udp::udp_payload make_fw_chunk(std::uint16_t sector, std::uint8_t last_chunk,
                                                      std::vector<std::uint8_t> const& data);

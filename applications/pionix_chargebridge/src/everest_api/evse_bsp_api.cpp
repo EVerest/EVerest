@@ -4,6 +4,7 @@
 #include "protocol/evse_bsp_cb_to_host.h"
 #include <charge_bridge/everest_api/evse_bsp_api.hpp>
 #include <charge_bridge/mcs_bsp.hpp>
+#include <charge_bridge/safety_flag_text.hpp>
 #include <charge_bridge/utilities/logging.hpp>
 #include <charge_bridge/utilities/string.hpp>
 #include <chrono>
@@ -46,18 +47,22 @@ constexpr auto ce_fault_subtype = "CEFAULT";
 constexpr auto id_fault_subtype = "IDFAULT";
 
 // Self-tests and monitors of the safety firmware. One sub_type each: they point at different
-// parts of the hardware, and the remedy differs.
-constexpr auto cp_selftest_subtype = "CPSELFTEST";
-constexpr auto pp_selftest_subtype = "PPSELFTEST";
-constexpr auto clock_fault_subtype = "CLOCK";
-constexpr auto relay_output_subtype = "RELAYOUTPUT";
+// parts of the hardware, and the remedy differs. The sub_types and the texts are in
+// safety_flag_text.hpp, shared with the EV API.
+using charge_bridge::safety_text::clock_fault_subtype;
+using charge_bridge::safety_text::cp_selftest_subtype;
+using charge_bridge::safety_text::pp_selftest_subtype;
+using charge_bridge::safety_text::relay_output_subtype;
 // A temperature input that is used for over-temperature detection and is not connected.
-constexpr auto temp_input_open_subtype = "TEMPSENSOROPEN";
+using charge_bridge::safety_text::temp_input_open_subtype;
 } // namespace
 
 evse_bsp_api::evse_bsp_api(evse_bsp_config const& config, std::string const& cb_identifier,
                            evse_bsp_host_to_cb& host_status) :
-    host_status(host_status), m_capabilities(config.capabilities), m_cb_identifier(cb_identifier) {
+    host_status(host_status),
+    m_capabilities(config.capabilities),
+    m_cb_identifier(cb_identifier),
+    m_config_fault_message(safety_text::config_fault_message(config.rejected_config_values)) {
 
     last_everest_heartbeat = std::chrono::steady_clock::time_point();
 
@@ -376,9 +381,15 @@ static constexpr FlagSpec error_specs[] = {
      "Internal supply -12V voltage out of range"},
     {safety_error_mask::vdd_refint_out_of_range, API_BSP::ErrorEnum::VendorError, "VCCREF",
      "Internal supply VREF voltage out of range"},
-    {safety_error_mask::config_mem_error, API_BSP::ErrorEnum::VendorError, "CONFIGMEM", "Internal config memory error"},
+    // config_mem_error stands for a rejected configuration and seven other causes. Its text depends
+    // on the configuration of this bridge and is built once in the constructor; message_of()
+    // replaces the placeholder here.
+    {safety_error_mask::config_mem_error, API_BSP::ErrorEnum::VendorError, safety_text::config_subtype,
+     "Configuration rejected by the module, or internal fault of the ChargeBridge"},
+    // Also published on the OVM interface, as MREC5OverVoltage (ovm_api.cpp); kept here because a
+    // setup without an OVM module would otherwise not see why the relays are off.
     {safety_error_mask::dc_hv_ov_emergency, API_BSP::ErrorEnum::VendorError, "DV_HV",
-     "DC HV OVM. FIXME: This should be on OVM not EVSE interface"},
+     safety_text::overvoltage_emergency},
     {safety_error_mask::rcd_error, API_BSP::ErrorEnum::MREC2GroundFailure, "", "RCD error detected"},
     // Self-tests and monitors of the safety firmware. VendorError like the other internal faults of
     // the ChargeBridge above. relay_output_fault is close to MREC17EVSEContactorFault by its
@@ -387,17 +398,17 @@ static constexpr FlagSpec error_specs[] = {
     // convention. It says that a relay control output of the ChargeBridge is stuck high, which is a
     // fault of the module and not of the contactor.
     {safety_error_mask::cp_selftest_failed, API_BSP::ErrorEnum::VendorError, cp_selftest_subtype,
-     "ChargeBridge CP circuit self-test failed"},
+     safety_text::cp_selftest_failed},
     {safety_error_mask::pp_selftest_failed, API_BSP::ErrorEnum::VendorError, pp_selftest_subtype,
-     "ChargeBridge PP circuit self-test failed"},
-    {safety_error_mask::clock_fault, API_BSP::ErrorEnum::VendorError, clock_fault_subtype, "ChargeBridge clock fault"},
+     safety_text::pp_selftest_failed},
+    {safety_error_mask::clock_fault, API_BSP::ErrorEnum::VendorError, clock_fault_subtype, safety_text::clock_fault},
     {safety_error_mask::relay_output_fault, API_BSP::ErrorEnum::VendorError, relay_output_subtype,
-     "ChargeBridge relay output stuck on, latched until reset"},
+     safety_text::relay_output_fault},
     // A plug temperature sensor that is not connected. Not MREC19CableOverTempStop: nothing is too
     // hot, the temperature is unknown, and the remedy is a wiring check and not waiting for the
     // cable to cool down. The ChargeBridge keeps the relays off while this is set.
     {safety_error_mask::temp_input_open, API_BSP::ErrorEnum::VendorError, temp_input_open_subtype,
-     "Plug temperature sensor not connected"},
+     safety_text::temp_input_open},
     // MCS basic signalling. VendorError with a distinct sub_type, which is what 11 of the 13 entries
     // above already do for a condition the standard error set does not name.
     //
@@ -422,7 +433,18 @@ static constexpr FlagSpec print_warning_specs[] = {
     {safety_error_mask::pwm_not_enabled, API_BSP::ErrorEnum::VendorWarning, "", "PWM not enabled"},
     {safety_error_mask::external_allow_power_on, API_BSP::ErrorEnum::VendorWarning, "",
      "Allow power on from EVerest missing"},
+    // Console only: raised towards EVerest on the OVM interface (ovm_api.cpp), see mcs_bsp.hpp.
+    {safety_error_mask::dc_hv_ov_error, API_BSP::ErrorEnum::VendorWarning, "", safety_text::overvoltage_error},
 };
+
+// The text of an entry: the one of the table, except for the configuration fault, whose text names
+// what the host found in the configuration of this bridge.
+static std::string message_of(FlagSpec const& spec, std::string const& config_fault_message) {
+    if (spec.mask == safety_error_mask::config_mem_error) {
+        return config_fault_message;
+    }
+    return spec.message;
+}
 
 // Raise/clear all errors whose flag changed between 'prev' and 'next'.
 // Passing prev = 0 turns every active flag into a rising edge and therefore re-raises all
@@ -433,7 +455,7 @@ void evse_bsp_api::publish_error_flag_edges(std::uint32_t prev, std::uint32_t ne
 
     for (const auto& s : error_specs) {
         if (became_active & static_cast<std::uint32_t>(s.mask)) {
-            send_raise_error(s.error, s.subtype, s.message);
+            send_raise_error(s.error, s.subtype, message_of(s, m_config_fault_message));
         }
         if (became_inactive & static_cast<std::uint32_t>(s.mask)) {
             send_clear_error(s.error, s.subtype, "");
@@ -457,7 +479,7 @@ void evse_bsp_api::handle_error(const SafetyErrorFlags& data) {
 
     for (const auto& s : error_specs) {
         if (next & static_cast<std::uint32_t>(s.mask)) {
-            log << "[" << s.message << "] ";
+            log << "[" << message_of(s, m_config_fault_message) << "] ";
         }
     }
 

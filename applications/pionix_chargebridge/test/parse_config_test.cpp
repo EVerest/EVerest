@@ -390,6 +390,58 @@ TEST(ParseConfigSafety, EmergencyInputNonLatchingIsPassedOn) {
     EXPECT_EQ(configs.front().heartbeat->cb_config.safety.emergency_input_non_latching, 1);
 }
 
+// The shipped config with one text replaced, loaded.
+std::vector<charge_bridge::charge_bridge_config> load_with_edit(std::string const& from, std::string const& to) {
+    auto config = shipped_config();
+    EXPECT_EQ(count(config, from), 1u) << from;
+    config.replace(config.find(from), from.size(), to);
+
+    auto dir = (std::filesystem::path(testing::TempDir()) / "parse_config_XXXXXX").string();
+    EXPECT_NE(mkdtemp(dir.data()), nullptr);
+    auto path = std::filesystem::path(dir) / "config.yaml";
+    std::ofstream(path) << config;
+    auto configs = charge_bridge::utilities::parse_config_multi(path.string());
+    std::filesystem::remove_all(dir);
+    return configs;
+}
+
+// A value the module will reject (safety document, 5.6) does not stop the tool: the module decides.
+// It is named at start-up and handed to the BSP, which puts it into the error it raises when the
+// module reports the rejection.
+TEST(ParseConfigSafety, AValueTheModuleRejectsIsNamedAndHandedToTheBsp) {
+    testing::internal::CaptureStderr();
+    auto configs = load_with_edit("  cp_avg_ms: 10\n", "  cp_avg_ms: 5\n");
+    auto const err = testing::internal::GetCapturedStderr();
+    ASSERT_EQ(configs.size(), 1u);
+    EXPECT_NE(err.find("Configuration rejected by the module"), std::string::npos) << err;
+    EXPECT_NE(err.find("safety.cp_avg_ms is 5, permitted 10 to 50"), std::string::npos) << err;
+
+    ASSERT_TRUE(configs.front().bsp.has_value());
+    for (auto const* values :
+         {&configs.front().bsp->api.ev.rejected_config_values, &configs.front().bsp->api.evse.rejected_config_values}) {
+        ASSERT_EQ(values->size(), 1u);
+        EXPECT_NE(values->front().find("safety.cp_avg_ms"), std::string::npos);
+    }
+}
+
+TEST(ParseConfigSafety, TheShippedConfigsHaveNoValueTheModuleRejects) {
+    for (auto const* name :
+         {"config-CB-EVAL.yaml", "config-CB-EVAL-EV.yaml", "config-CB-EVAL-SIM.yaml", "config-CB-MCS-EV.yaml",
+          "config-CB-MCS-EVSE.yaml", "config-CB-SAT-AC.yaml", "config-multi-bridge.yaml"}) {
+        testing::internal::CaptureStderr();
+        auto configs = charge_bridge::utilities::parse_config_multi(std::string(CB_CONFIG_DIR) + "/" + name);
+        auto const err = testing::internal::GetCapturedStderr();
+        EXPECT_FALSE(configs.empty()) << name;
+        EXPECT_EQ(err.find("Configuration rejected by the module"), std::string::npos) << name << ": " << err;
+        for (auto const& config : configs) {
+            if (config.bsp.has_value()) {
+                EXPECT_TRUE(config.bsp->api.evse.rejected_config_values.empty()) << name;
+                EXPECT_TRUE(config.bsp->api.ev.rejected_config_values.empty()) << name;
+            }
+        }
+    }
+}
+
 TEST(ParseConfigFile, MissingFileNamesTheReason) {
     testing::internal::CaptureStderr();
     auto configs = charge_bridge::utilities::parse_config_multi("/nonexistent/config.yaml");
