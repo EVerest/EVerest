@@ -10,6 +10,7 @@
 #include <libwebsockets.h>
 #pragma GCC diagnostic pop
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -19,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 
+#include <openssl/err.h>
 #include <openssl/opensslv.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -41,6 +43,26 @@ void keylog_callback(const SSL* /*ssl*/, const char* line) {
         keylog_ofs << line << std::endl;
         keylog_ofs.close();
     }
+}
+
+/// \brief Drains this thread's OpenSSL error queue into a "; "-joined string, empty when the queue was empty
+std::string drain_openssl_errors() {
+    std::string errors;
+    std::array<char, 256> buffer{};
+    while (const auto error = ERR_get_error()) {
+        ERR_error_string_n(error, buffer.data(), buffer.size());
+        if (not errors.empty()) {
+            errors += "; ";
+        }
+        errors += buffer.data();
+    }
+    return errors;
+}
+
+/// \brief The OpenSSL reasons for a failed OpenSSL call, for appending to its log message
+std::string openssl_failure_reason() {
+    const auto errors = drain_openssl_errors();
+    return errors.empty() ? "no OpenSSL error reported" : errors;
 }
 } // namespace
 
@@ -482,7 +504,7 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
     auto rc = SSL_CTX_set_cipher_list(ctx, this->connection_options.supported_ciphers_12.c_str());
     if (rc != 1) {
         EVLOG_debug << "SSL_CTX_set_cipher_list return value: " << rc;
-        EVLOG_error << "Could not set TLSv1.2 cipher list";
+        EVLOG_error << "Could not set TLSv1.2 cipher list: " << openssl_failure_reason();
 
         return false;
     }
@@ -503,8 +525,7 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
         }
 
         if (1 != SSL_CTX_use_certificate_chain_file(ctx, path_chain.c_str())) {
-            ERR_print_errors_fp(stderr);
-            EVLOG_error << "Could not use client certificate file within SSL context";
+            EVLOG_error << "Could not use client certificate file within SSL context: " << openssl_failure_reason();
 
             return false;
         }
@@ -515,15 +536,13 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
         }
 
         if (1 != SSL_CTX_use_PrivateKey_file(ctx, path_key.c_str(), SSL_FILETYPE_PEM)) {
-            ERR_print_errors_fp(stderr);
-            EVLOG_error << "Could not set private key file within SSL context";
+            EVLOG_error << "Could not set private key file within SSL context: " << openssl_failure_reason();
 
             return false;
         }
 
         if (0 == SSL_CTX_check_private_key(ctx)) {
-            ERR_print_errors_fp(stderr);
-            EVLOG_error << "Could not check private key within SSL context";
+            EVLOG_error << "Could not check private key within SSL context: " << openssl_failure_reason();
 
             return false;
         }
@@ -541,7 +560,7 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
         }
 
         if (rc != 1) {
-            EVLOG_error << "Could not load CA verify locations, error: " << ERR_error_string(ERR_get_error(), nullptr);
+            EVLOG_error << "Could not load CA verify locations, error: " << openssl_failure_reason();
             return false;
         }
     }
@@ -549,8 +568,7 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
     if (this->connection_options.use_ssl_default_verify_paths) {
         rc = SSL_CTX_set_default_verify_paths(ctx);
         if (rc != 1) {
-            EVLOG_error << "Could not load default CA verify path, error: "
-                        << ERR_error_string(ERR_get_error(), nullptr);
+            EVLOG_error << "Could not load default CA verify path, error: " << openssl_failure_reason();
             return false;
         }
     }
@@ -678,13 +696,15 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
             private_key_password = certificate_info.password;
         }
 
+        // Errors left over from earlier calls on this thread would be reported as reasons for this attempt
+        ERR_clear_error();
+
         OpenSSLProvider provider;
         const SSL_METHOD* method = SSLv23_client_method();
         ssl_ctx.reset(SSL_CTX_new_ex(provider, provider.propquery_default(), method));
 
         if (ssl_ctx == nullptr) {
-            ERR_print_errors_fp(stderr);
-            EVLOG_error << "Unable to create ssl context";
+            EVLOG_error << "Unable to create ssl context: " << openssl_failure_reason();
             return false;
         }
 
@@ -1339,8 +1359,10 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
     case LWS_CALLBACK_CLIENT_CONNECTION_ERROR: {
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed for appropriate type
         std::string error_message = ((in != nullptr) ? reinterpret_cast<char*>(in) : "(null)");
-        EVLOG_error << "CLIENT_CONNECTION_ERROR: [" << error_message << "]. Attempting reconnect";
-        ERR_print_errors_fp(stderr);
+        const auto openssl_errors = drain_openssl_errors();
+        EVLOG_error << "CLIENT_CONNECTION_ERROR: [" << error_message << "]"
+                    << (openssl_errors.empty() ? "" : ", OpenSSL errors: [" + openssl_errors + "]")
+                    << ". Attempting reconnect";
 
         if (error_message.find("HS: ws upgrade unauthorized") != std::string::npos) {
             this->push_deferred_callback([this]() {
