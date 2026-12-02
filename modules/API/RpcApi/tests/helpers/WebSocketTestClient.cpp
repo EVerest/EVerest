@@ -52,6 +52,33 @@ int WebSocketTestClient::callback(struct lws* wsi, enum lws_callback_reasons rea
     case LWS_CALLBACK_CLIENT_ESTABLISHED:
         client->set_connected(true);
         break;
+    case LWS_CALLBACK_EVENT_WAIT_CANCELLED: {
+        std::lock_guard<std::mutex> lock(client->m_cv_mutex);
+        if (client->m_wsi && client->m_connected && !client->m_pending_sends.empty()) {
+            lws_callback_on_writable(client->m_wsi);
+        }
+        break;
+    }
+    case LWS_CALLBACK_CLIENT_WRITEABLE: {
+        std::lock_guard<std::mutex> lock(client->m_cv_mutex);
+        auto& pending = client->m_pending_sends;
+        if (pending.empty()) {
+            break;
+        }
+
+        auto& buffer = pending.front();
+        const auto size = buffer.size() - LWS_PRE;
+        const int written = lws_write(wsi, buffer.data() + LWS_PRE, size, LWS_WRITE_TEXT);
+        if (written < 0 || static_cast<std::size_t>(written) < size) {
+            EVLOG_error << "Failed to send message: requested " << size << " bytes, lws_write returned " << written;
+            return -1;
+        }
+        pending.pop_front();
+        if (!pending.empty()) {
+            lws_callback_on_writable(wsi);
+        }
+        break;
+    }
     case LWS_CALLBACK_CLIENT_RECEIVE: {
         std::lock_guard<std::mutex> lock(client->m_cv_mutex);
         try {
@@ -87,6 +114,9 @@ void WebSocketTestClient::set_connected(bool connected) {
     {
         std::lock_guard<std::mutex> lock(m_cv_mutex);
         m_connected = connected;
+        if (!connected) {
+            m_pending_sends.clear();
+        }
     }
     m_cv.notify_all();
 }
@@ -137,13 +167,16 @@ bool WebSocketTestClient::is_connected() {
 }
 
 void WebSocketTestClient::send(const std::string& message) {
-    if (!m_connected)
-        return;
-
     try {
-        std::vector<unsigned char> buf(LWS_PRE + message.size());
-        memcpy(buf.data() + LWS_PRE, message.c_str(), message.size());
-        lws_write(m_wsi, buf.data() + LWS_PRE, message.size(), LWS_WRITE_TEXT);
+        {
+            std::lock_guard<std::mutex> lock(m_cv_mutex);
+            if (!m_connected) {
+                return;
+            }
+            auto& buffer = m_pending_sends.emplace_back(LWS_PRE + message.size());
+            memcpy(buffer.data() + LWS_PRE, message.data(), message.size());
+        }
+        lws_cancel_service(m_context);
     } catch (const std::exception& e) {
         EVLOG_error << "Error while sending message: " << e.what();
     }

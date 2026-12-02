@@ -94,6 +94,7 @@ private:
     std::string m_received_data;
     std::string m_partial_message;
     std::deque<std::string> m_received_messages;
+    std::deque<std::vector<unsigned char>> m_pending_sends;
 
 public:
     // Condition variable to wait for response
