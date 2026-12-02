@@ -551,6 +551,19 @@ TEST_F(ProvisioningBootNotificationTest, OnlyEmptyModemFieldIsOmitted) {
     EXPECT_FALSE(modem.contains("imsi"));
 }
 
+TEST_F(ProvisioningBootNotificationTest, EmptyRequiredFieldsAreSentAndEmptyOptionalFieldsAreOmitted) {
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::ChargePointModel, ""));
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::ChargePointVendor, ""));
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::FirmwareVersion, ""));
+    ASSERT_NO_FATAL_FAILURE(set_device_model_value(ControllerComponentVariables::ChargeBoxSerialNumber, ""));
+
+    const auto charging_station = send_boot_notification().at(3).at("chargingStation");
+    EXPECT_EQ(charging_station.at("model"), "");
+    EXPECT_EQ(charging_station.at("vendorName"), "");
+    EXPECT_FALSE(charging_station.contains("firmwareVersion"));
+    EXPECT_FALSE(charging_station.contains("serialNumber"));
+}
+
 TEST_F(ProvisioningBootNotificationTest, MaximumLengthFieldsAreSent) {
     ASSERT_NO_FATAL_FAILURE(
         set_device_model_value(ControllerComponentVariables::ChargePointModel, std::string(20, 'm')));

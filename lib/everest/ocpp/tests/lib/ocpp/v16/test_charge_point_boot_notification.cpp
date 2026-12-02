@@ -20,6 +20,10 @@ protected:
         EXPECT_TRUE(wait_for_all_answered());
         const auto payload = last_payload("BootNotification");
         charge_point->stop();
+        {
+            const std::lock_guard<std::mutex> lock(mtx);
+            EXPECT_TRUE(escaped_exceptions.empty());
+        }
         EXPECT_TRUE(payload.has_value());
         return payload.value_or(nlohmann::json::object());
     }
