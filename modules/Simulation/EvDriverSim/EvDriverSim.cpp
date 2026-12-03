@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 #include "EvDriverSim.hpp"
+#include <algorithm>
 #include <date/tz.h>
 #include <everest_api_types/ev_controller/codec.hpp>
 #include <everest_api_types/ev_driver_sim/codec.hpp>
 #include <everest_api_types/evse_board_support/wrapper.hpp>
 #include <everest_api_types/generic/codec.hpp>
 #include <utility>
+#include <variant>
 
 namespace module {
 namespace {
@@ -33,6 +35,44 @@ std::optional<ScenarioRunner::Clock::time_point> EvDriverSim::State::next_deadli
     return deadline;
 }
 
+static std::string plugged_key(std::string module_id) {
+    std::replace(module_id.begin(), module_id.end(), '-', '_');
+    return "ev_driver_sim." + module_id + ".plugged";
+}
+
+void EvDriverSim::store_plugged(bool plugged) {
+    if (r_kvs.empty()) {
+        return;
+    }
+    try {
+        r_kvs.front()->call_store(plugged_key(info.id), plugged);
+    } catch (const std::exception& e) {
+        EVLOG_warning << "EvDriverSim plug state not stored: " << e.what();
+    } catch (...) {
+        EVLOG_warning << "EvDriverSim plug state not stored";
+    }
+}
+
+bool EvDriverSim::stored_plug() {
+    if (r_kvs.empty()) {
+        return false;
+    }
+    try {
+        const auto value = r_kvs.front()->call_load(plugged_key(info.id));
+        if (const auto* plugged = std::get_if<bool>(&value)) {
+            return *plugged;
+        }
+        if (!std::holds_alternative<std::nullptr_t>(value)) {
+            EVLOG_warning << "EvDriverSim ignores a stored plug state that is not a boolean";
+        }
+    } catch (const std::exception& e) {
+        EVLOG_warning << "EvDriverSim plug state not loaded: " << e.what();
+    } catch (...) {
+        EVLOG_warning << "EvDriverSim plug state not loaded";
+    }
+    return false;
+}
+
 void EvDriverSim::set_plugged(State& state, bool plugged) {
     if (plugged && r_dc_supply.empty()) {
         state.next_unwired_voltage_sample = ScenarioRunner::Clock::now() + dc_supply_sample_interval;
@@ -41,6 +81,21 @@ void EvDriverSim::set_plugged(State& state, bool plugged) {
     }
     m_state.notify_all();
     apply(plugged ? state.gate.plug() : state.gate.unplug());
+    state.unstored_plug = plugged;
+}
+
+void EvDriverSim::flush_plug(everest::lib::util::monitor_handle<State, std::mutex>& state) {
+    if (!state->unstored_plug) {
+        return;
+    }
+    state.unlock();
+    {
+        const std::lock_guard store(m_store_mutex);
+        if (const auto plugged = std::exchange(m_state.handle()->unstored_plug, std::nullopt)) {
+            store_plugged(*plugged);
+        }
+    }
+    state.lock();
 }
 
 void EvDriverSim::actuate_inlet(bool lock) {
@@ -79,7 +134,6 @@ void EvDriverSim::publish_inlet(State& state) {
 void EvDriverSim::init() {
     {
         auto state = m_state.handle();
-        state->gate = PilotGate{config.plugged_at_startup};
         state->inlet = SimulatedInlet{std::chrono::milliseconds{config.inlet_lock_confirmation_delay_ms},
                                       config.inlet_lock_confirmation_mode == "publish"};
     }
@@ -119,6 +173,7 @@ void EvDriverSim::init() {
             fail_scenario(*state, "unknown exception in configuration acknowledgement");
         }
         m_state.notify_all();
+        flush_plug(state);
     }));
     r_ev_board_support->subscribe_bsp_event([this](const auto& event) {
         auto state = m_state.handle();
@@ -154,8 +209,13 @@ void EvDriverSim::init() {
 void EvDriverSim::ready() {
     invoke_ready(*p_board_support);
     invoke_ready(*p_inlet_lock);
+    const auto stored = stored_plug();
     auto state = m_state.handle();
-    set_plugged(*state, state->gate.passed());
+    apply(state->gate.unplug());
+    if (stored) {
+        set_plugged(*state, true);
+        flush_plug(state);
+    }
     state->ready = true;
     state->inlet.start();
     if (config.inlet_lock_confirmation_delay_ms == 0 && state->inlet.deadline()) {
@@ -208,6 +268,7 @@ void EvDriverSim::ready() {
                 } catch (...) {
                     fail_scenario(*state, "unknown exception in scenario timer");
                 }
+                flush_plug(state);
             }
         }
     });
@@ -301,6 +362,7 @@ void EvDriverSim::command(const std::string& name, const std::string& payload) {
             m_state.notify_all();
         }
     }
+    flush_plug(state);
     mqtt.publish(m_topics.everest_to_extern("command_ack"),
                  API_driver::serialize(API_driver::CommandAck{
                      name, rejection ? API_driver::CommandAckStatus::Rejected : API_driver::CommandAckStatus::Accepted,

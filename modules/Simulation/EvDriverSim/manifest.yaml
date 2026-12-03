@@ -21,12 +21,11 @@ requires:
     max_connections: 1
   ev_controller:
     interface: ev_manager
+  kvs:
+    interface: kvs
+    min_connections: 0
+    max_connections: 1
 config:
-  plugged_at_startup:
-    description: >-
-      Pass the pilot at startup.
-    type: boolean
-    default: false
   heartbeat_wait_s:
     description: >-
       Seconds to wait for the first EV controller heartbeat.
