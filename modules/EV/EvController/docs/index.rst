@@ -30,7 +30,8 @@ The ISO session runs on a worker thread. Five file descriptors drive the loop.
   watchdog + 15 s deferred-resume fallback + 15 s bound, from the end of
   an EV-paused session, on the wait for the charger's X1 + 2 s settle
   after a charger pause,
-  Stopping 10 s fallback, BcbToggling 250 ms step).
+  Stopping 10 s fallback, or 66 s while a CableCheck lock fault report may
+  run, BcbToggling 250 ms step).
 - ``tick_fd``: periodic ``tick_interval_ms`` while ``Charging``; drives
   ``RampInterpolator`` and ``SocIntegrator``.
 - ``curve_timer_fd``: one-shot used by ``CurvePlayer`` to advance
@@ -135,6 +136,41 @@ Configuration
     ``allow_pnc_without_tls``. Without either, the car logs a warning and
     selects its payment normally. Each ISO session start samples
     the value, so ``m2e/set_behaviors`` changes it for the next start.
+
+``behaviors.lock_fault_report`` (car profile)
+    How a DC car on ISO 15118-2 or DIN SPEC 70121 reports an inlet lock
+    failure that latches before or during CableCheck. The default is
+    ``session_stop``, and a behaviors object without the key means
+    ``session_stop``, so no shipped car lists it. ``session_stop`` sends
+    SessionStopReq, which has no DC_EVStatus, so the charger never sees
+    EVErrorCode FAILED_ChargerConnectorLockFault. That departs from IEC
+    61851-23 Table CC.8 t3-t4, which requires the code in the next message.
+    IEC 61851-23 CC.11 NOTE 1, which is informative and names DIN SPEC
+    70121:2014, notes that with DIN an error before energy transfer proceeds
+    to t305 by SessionStopReq, which supports ``session_stop`` there.
+
+    ``cable_check`` stays in CP B and sends CableCheckReq with EVReady false
+    and that code, which requires CP C or D first, against [V2G2-912] on
+    ISO 15118-2 and [V2G-DC-880] on DIN. An Ongoing answer to a CableCheckReq
+    sent before the fault does not count: the next CableCheckReq carries the
+    code. A fault that latches after the last CableCheckReq, which the charger
+    answers Finished, is reported as with ``session_stop``. On ISO 15118-2
+    the charger answers FAILED [V2G2-918], which ends the session. A charger
+    that answers OK and Ongoing instead, against [V2G2-918], makes the car
+    resend until a Finished answer or a timeout. On DIN the charger may answer
+    Ongoing ([V2G-DC-886] and [V2G-DC-898] in DIN/TS 70121:2024-11), so the car
+    keeps sending CableCheckReq in CP B until the charger ends the session or
+    finishes the test. With ``cable_check`` and a failed inlet lock,
+    ``Stopping`` waits up to 66 s for the session to end, the ISO stack's
+    minimum stop grace, instead of 10 s.
+
+    From PreCharge on, both values report the code in the DC_EVStatus of
+    PreChargeReq, PowerDeliveryReq and CurrentDemandReq. A stop that arrives
+    while a PreChargeReq is in flight goes out as SessionStopReq after the
+    PreChargeRes, so that code does not reach the charger. ISO 15118-20
+    reports the fault in SessionStopReq through EVTerminationCode and
+    EVTerminationExplanation, so the behavior has no effect there. Each ISO
+    session start samples the value.
 
 ``cfg_heartbeat_interval_ms``
     Heartbeat publish interval in milliseconds. Default: ``1000``.
@@ -577,7 +613,8 @@ runtime receives lock feedback and publishes lock reports.
 During BCB the EV checks the retained gate at each C edge. A normal EV stop requests
 release in ``Done`` once the electrical conditions below are satisfied.
 
-The inlet lock gates every CP C transition and DC CableCheck.
+The inlet lock gates every CP C transition and, unless ``lock_fault_report``
+is ``cable_check``, DC CableCheck.
 Pause, standby and charger restart retain the Locked latch until unlock.
 After DC power withdrawal and board power-off, release requires an inlet voltage below
 60 V in magnitude acquired strictly after power withdrawal. The controller

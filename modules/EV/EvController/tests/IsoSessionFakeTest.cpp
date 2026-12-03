@@ -35,8 +35,8 @@ using iso15118::ProtocolId;
 using Service = iso15118::message_20::datatypes::ServiceCategory;
 using Iso2Mode = iso15118::shared_datatypes::EnergyTransferMode;
 
-bool start(IsoSession& iso, const CarProfile& car, car_api::ProtocolFault fault = car_api::ProtocolFault::Off) {
-    return iso.start_charging(car, fault);
+bool start(IsoSession& iso, const CarProfile& car) {
+    return iso.start_charging(car, {});
 }
 
 IsoSession::Settings test_settings() {
@@ -109,9 +109,9 @@ struct Fixture {
 
     // Starts `start`, lets the fake run `body` as its loop, and returns the session's events.
     std::vector<Event> run(const CarProfile& start, fake_controller::LoopBody body = nullptr,
-                           car_api::ProtocolFault fault = car_api::ProtocolFault::Off) {
+                           IsoStartBehaviors behaviors = {}) {
         fake_controller::set_loop_body(std::move(body));
-        REQUIRE(iso.start_charging(start, fault));
+        REQUIRE(iso.start_charging(start, behaviors));
         return finish();
     }
 
@@ -529,10 +529,19 @@ TEST_CASE("Only the protocol_fault behavior forces a rejected offer", "[state_ma
     Fixture f;
     auto car = start_of(CM::DcIso2);
     car.payment = {car_api::CarPayment::Contract};
-    f.run(car, nullptr, fault);
+    f.run(car, nullptr, {fault});
     CHECK(f.last_config().params.test_ac_cpd_on_dc_offer == (fault == Fault::UnofferedEnergyService));
     CHECK(f.last_config().params.test_contract_on_eim_offer == (fault == Fault::UnofferedPayment));
     CHECK_FALSE(f.last_config().params.pnc.enforce_contract);
     CHECK(f.last_config().preferences.payment ==
           std::vector<iso15118::ev::config::Payment>{iso15118::ev::config::Payment::Contract});
+}
+
+TEST_CASE("The lock_fault_report behavior moves the lock fault report to CableCheck",
+          "[state_machine_iso_15118_2_and_din_selection]") {
+    using Report = car_api::LockFaultReport;
+    const auto report = GENERATE(Report::SessionStop, Report::CableCheck);
+    Fixture f;
+    f.run(start_of(CM::DcIso2), nullptr, {car_api::ProtocolFault::Off, report});
+    CHECK(f.last_config().params.test_lock_fault_in_cable_check == (report == Report::CableCheck));
 }

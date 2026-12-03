@@ -225,8 +225,7 @@ IsoSession::Settings loopback_settings() {
 }
 
 bool start_dc(IsoSession& iso) {
-    return iso.start_charging(start_of(API_types::ev_controller::ChargeMode::DcIsoD20),
-                              API_types::ev_controller::ProtocolFault::Off);
+    return iso.start_charging(start_of(API_types::ev_controller::ChargeMode::DcIsoD20), {});
 }
 
 } // namespace
@@ -280,8 +279,7 @@ TEST_CASE("the in-process session answers the loop's calls", "[evctl][iso_sessio
     }
 
     SECTION("a mode with no ISO 15118 session, or none the protocols offer, is rejected") {
-        CHECK_FALSE(iso.start_charging(start_of(API_types::ev_controller::ChargeMode::AcIec),
-                                       API_types::ev_controller::ProtocolFault::Off));
+        CHECK_FALSE(iso.start_charging(start_of(API_types::ev_controller::ChargeMode::AcIec), {}));
     }
 
     SECTION("a start without valid DC parameters is rejected") {

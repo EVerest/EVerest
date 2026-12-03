@@ -49,6 +49,13 @@ A live EV controller accepts an inlet lock diagnostic through
 `Controller::set_connector_lock_fault`. DIN and ISO 15118-2 DC requests that
 carry DC_EVStatus report `FAILED_ChargerConnectorLockFault`. ISO 15118-20
 carries the diagnostic code and explanation in SessionStopReq.
+With `EvSessionParams::test_lock_fault_in_cable_check`, a DIN or ISO 15118-2
+DC EV stop before or during CableCheck waits while that fault is latched: the
+EV walks to CableCheck and sends CableCheckReq with EVReady false and the code
+at any CP state, against [V2G2-912], instead of going straight to
+SessionStopReq, which has no DC_EVStatus. The hold ends when a CableCheckRes
+answers a request that carried the fault, or when CableCheck finishes. On DIN
+an Ongoing answer sends the fault again.
 
 Response timing
 ---------------

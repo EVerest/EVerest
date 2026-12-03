@@ -55,7 +55,7 @@ struct BspPeer {
 };
 
 struct IsoPeer {
-    std::function<bool(const CarProfile&, car_api::ProtocolFault)> start_charging;
+    std::function<bool(const CarProfile&, IsoStartBehaviors)> start_charging;
     std::function<void()> permit_ac_start;
     std::function<void(std::string, std::string)> set_connector_lock_fault;
     std::function<void()> stop_charging;

@@ -136,6 +136,7 @@ spec_drift::Enums enums() {
     const auto pwm = field_values("on_pwm_off_during_iso", &BehaviorSet::on_pwm_off_during_iso);
     const auto target = field_values("at_target", &BehaviorSet::at_target);
     const auto fault = field_values("protocol_fault", &BehaviorSet::protocol_fault);
+    const auto lock_fault = field_values("lock_fault_report", &BehaviorSet::lock_fault_report);
     const auto reason = spec_drift::enum_values<LockFailure>([](auto value) {
         InletLockReport report{};
         report.reason = value;
@@ -161,6 +162,8 @@ spec_drift::Enums enums() {
         {"BehaviorsPatch/properties/at_target", nullable(target)},
         {"BehaviorSet/properties/protocol_fault", fault},
         {"BehaviorsPatch/properties/protocol_fault", nullable(fault)},
+        {"BehaviorSet/properties/lock_fault_report", lock_fault},
+        {"BehaviorsPatch/properties/lock_fault_report", nullable(lock_fault)},
         {"Selected/properties/payment", nullable(values<CarPayment>())},
         {"NoCommonMode/properties/reason", field_values("reason", &NoCommonMode::reason)},
         {"FsmState/properties/state", field_values("state", &StateReport::state)},

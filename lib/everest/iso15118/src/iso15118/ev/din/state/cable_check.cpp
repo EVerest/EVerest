@@ -32,19 +32,21 @@ Result handle_response(const message_din::CableCheckResponse& res) {
 
 namespace {
 
-void send(Context& ctx) {
-    ctx.send_request(cable_check::create_request(make_dc_ev_status(ctx.get_dc_params(), true)));
+// Returns whether the request carries the connector lock fault.
+bool send(Context& ctx) {
+    const auto params = ctx.get_dc_params();
+    ctx.send_request(cable_check::create_request(make_dc_ev_status(params, not params.connector_lock_fault)));
+    return params.connector_lock_fault;
 }
 
 } // namespace
 
 Result CableCheck::begin(Context& ctx) {
     // Without CP-state feedback there is nothing to wait for.
-    if (ctx.has_cp_state_feedback() and not ctx.cp_state_c_or_d()) {
+    if (ctx.has_cp_state_feedback() and not ctx.cp_state_c_or_d() and not holds_stop_for_lock_fault(ctx)) {
         return Result::waiting(ctx.create_state<CableCheck>(Entry{false}));
     }
-    send(ctx);
-    return ctx.create_state<CableCheck>(Entry{true});
+    return ctx.create_state<CableCheck>(Entry{true, send(ctx)});
 }
 
 void CableCheck::enter() {
@@ -63,10 +65,10 @@ Result CableCheck::feed(Event ev) {
         if (auto stop = stop_before_start(m_ctx)) {
             return std::move(*stop);
         }
-        if (request_sent or not m_ctx.cp_state_c_or_d()) {
+        if (request_sent or (not m_ctx.cp_state_c_or_d() and not holds_stop_for_lock_fault(m_ctx))) {
             return Result::ignored();
         }
-        send(m_ctx);
+        lock_fault_sent = send(m_ctx);
         request_sent = true;
         return Result::awaiting();
     }
@@ -82,10 +84,19 @@ Result CableCheck::feed(Event ev) {
         m_ctx.stop_session();
         return Result::stopping();
     }
+    if (lock_fault_sent) {
+        m_ctx.end_lock_fault_hold();
+    }
 
     const auto* res = expect_response<message_din::CableCheckResponse>(m_ctx, *variant);
     if (res == nullptr) {
         return Result::stopping();
+    }
+
+    // The answer is to a request sent before the fault latched: report it in the next request.
+    if (holds_stop_for_lock_fault(m_ctx)) {
+        lock_fault_sent = send(m_ctx);
+        return Result::awaiting();
     }
 
     const auto result = cable_check::handle_response(*res);
@@ -94,6 +105,16 @@ Result CableCheck::feed(Event ev) {
         return to_session_stop(m_ctx, session::StopReason::EvseTerminate);
     }
 
+    // [V2G-DC-880] [V2G-DC-886]: an Ongoing answer keeps the isolation test running, so a reported lock fault is
+    // sent again until the SECC ends the session or finishes the test.
+    if (not result.finished and m_ctx.lock_fault_hold_ended() and m_ctx.get_dc_params().connector_lock_fault) {
+        lock_fault_sent = send(m_ctx);
+        return Result::awaiting();
+    }
+
+    if (result.finished) {
+        m_ctx.end_lock_fault_hold();
+    }
     if (auto stop = stop_before_start(m_ctx)) {
         return std::move(*stop);
     }
@@ -103,7 +124,7 @@ Result CableCheck::feed(Event ev) {
     }
 
     // EVSEProcessing::Ongoing: re-poll. The session owns the ongoing guard.
-    send(m_ctx);
+    lock_fault_sent = send(m_ctx);
     return Result::awaiting();
 }
 

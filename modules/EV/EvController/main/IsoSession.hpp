@@ -2,6 +2,7 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 #pragma once
 
+#include "BehaviorRegistry.hpp"
 #include "CarSelection.hpp"
 #include "Events.hpp"
 
@@ -62,7 +63,7 @@ public:
 
     // False when the request cannot run or is invalid, a session still runs, or the Controller
     // cannot be built.
-    bool start_charging(const CarProfile& car, car_api::ProtocolFault fault);
+    bool start_charging(const CarProfile& car, IsoStartBehaviors behaviors);
     void permit_ac_start();
     void set_connector_lock_fault(std::string code, std::string explanation);
     void stop_charging();

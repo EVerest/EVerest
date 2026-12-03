@@ -148,6 +148,14 @@ public:
         return params;
     }
 
+    // A CableCheckRes answered a CableCheckReq that carried the connector lock fault, or CableCheck finished.
+    bool lock_fault_hold_ended() const {
+        return lock_fault_hold_ended_;
+    }
+    void end_lock_fault_hold() {
+        lock_fault_hold_ended_ = true;
+    }
+
     const config::WeldingDetectionConfig welding_detection;
     const iso15118::ev::Feedback feedback;
     params::DcEvseLimits evse_dc_limits;
@@ -165,6 +173,7 @@ private:
     message_din::datatypes::SessionId session_id{};
     bool session_stopped{false};
     bool session_paused{false};
+    bool lock_fault_hold_ended_{false};
 };
 
 } // namespace iso15118::ev::din
