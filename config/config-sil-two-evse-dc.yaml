@@ -102,9 +102,10 @@ active_modules:
           implementation_id: ev
   ev_manager_1_driver:
     module: EvDriverSim
-    config_module:
-      ev_controller_module_id: ev_manager_1
     connections:
+      ev_controller:
+        - module_id: ev_manager_1
+          implementation_id: main
       dc_supply:
         - module_id: powersupply_dc
           implementation_id: main
@@ -122,9 +123,10 @@ active_modules:
           implementation_id: board_support
   ev_manager_2_driver:
     module: EvDriverSim
-    config_module:
-      ev_controller_module_id: ev_manager_2
     connections:
+      ev_controller:
+        - module_id: ev_manager_2
+          implementation_id: main
       ev_board_support:
         - module_id: yeti_driver_2
           implementation_id: ev_board_support

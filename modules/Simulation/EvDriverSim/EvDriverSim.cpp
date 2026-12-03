@@ -86,7 +86,7 @@ void EvDriverSim::init() {
     invoke_init(*p_board_support);
     invoke_init(*p_inlet_lock);
     m_topics.setup(info.id, "ev_driver_sim", 1);
-    const auto heartbeat = "everest_api/1/ev_controller/" + config.ev_controller_module_id + "/e2m/heartbeat";
+    const auto heartbeat = "everest_api/1/ev_controller/" + r_ev_controller->module_id + "/e2m/heartbeat";
     m_subscriptions.push_back(mqtt.subscribe(heartbeat, [this](const std::string&) {
         auto state = m_state.handle();
         state->controller_seen = true;
@@ -96,7 +96,7 @@ void EvDriverSim::init() {
         }
         m_state.notify_all();
     }));
-    const auto command_ack = "everest_api/1/ev_controller/" + config.ev_controller_module_id + "/e2m/command_ack";
+    const auto command_ack = "everest_api/1/ev_controller/" + r_ev_controller->module_id + "/e2m/command_ack";
     m_subscriptions.push_back(mqtt.subscribe(command_ack, [this](const std::string& payload) {
         auto state = m_state.handle();
         if (!state->ready || state->stopping) {
@@ -181,8 +181,7 @@ void EvDriverSim::ready() {
                             std::chrono::seconds(config.heartbeat_wait_s))) {
             const auto error = p_board_support->error_factory->create_error(
                 "generic/CommunicationFault", "EvControllerHeartbeat",
-                "No heartbeat from EvController '" + config.ev_controller_module_id + "'",
-                Everest::error::Severity::High);
+                "No heartbeat from EvController '" + r_ev_controller->module_id + "'", Everest::error::Severity::High);
             p_board_support->raise_error(error);
             state->controller_fault = true;
         }
@@ -378,8 +377,7 @@ std::optional<std::string> EvDriverSim::world_command(State& state, const std::s
 
 void EvDriverSim::fail_scenario(State& state, const std::string& failure) {
     const auto step = state.scenario.current_step();
-    auto reason =
-        "scenario step " + step + " for EvController '" + config.ev_controller_module_id + "' failed: " + failure;
+    auto reason = "scenario step " + step + " for EvController '" + r_ev_controller->module_id + "' failed: " + failure;
     if (step == "plug" || step == "inject_fault" || step == "clear_fault") {
         reason += "; world state may be partially applied";
     }
@@ -407,8 +405,7 @@ ScenarioRunner::Actions EvDriverSim::scenario_actions(State& state) {
                     mqtt.publish("everest_api/1/ev_controller/" + r_ev_controller->module_id + "/m2e/" + name,
                                  patch.dump());
                 } else {
-                    mqtt.publish("everest_api/1/ev_controller/" + config.ev_controller_module_id + "/m2e/" + name,
-                                 payload);
+                    mqtt.publish("everest_api/1/ev_controller/" + r_ev_controller->module_id + "/m2e/" + name, payload);
                 }
                 return std::nullopt;
             },

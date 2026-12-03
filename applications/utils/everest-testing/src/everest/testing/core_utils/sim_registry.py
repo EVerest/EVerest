@@ -11,8 +11,9 @@ through typed m2e topics:
 
 `SimRegistry` discovers EvController and EvDriverSim instances
 in a resolved everest config. Each car is indexed by a connector_id taken from
-the wiring: its ev_board_support EvDriverSim drives a board, and the
-connector_id of the EvseManager whose bsp is that board is the car's.
+the wiring: its ev_board_support EvDriverSim, whose ev_controller is this car,
+drives a board, and the connector_id of the EvseManager whose bsp is that board
+is the car's.
 """
 
 from __future__ import annotations
@@ -477,6 +478,10 @@ class SimRegistry:
             world = self._by_module.get(world_id)
             if not isinstance(world, EvDriverSimDriver):
                 self.unresolved.append(f"{mid}: ev_board_support connects to {world_id!r}, not to one EvDriverSim")
+                continue
+            reverse = _connected(modules[world_id], "ev_controller")
+            if reverse != mid:
+                self.unresolved.append(f"{mid}: {world_id}'s ev_controller connects to {reverse!r}")
                 continue
             board_id = _connected(modules[world_id], "ev_board_support")
             evses = [m for m in modules.values()

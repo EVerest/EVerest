@@ -100,6 +100,9 @@ active_modules:
   ev_manager_driver:
     module: EvDriverSim
     connections:
+      ev_controller:
+        - module_id: ev_manager
+          implementation_id: main
       dc_supply:
         - module_id: powersupply_dc
           implementation_id: main
@@ -365,6 +368,9 @@ x-module-layout:
           type: provide
       bottom: []
       left:
+        - id: ev_controller
+          interface: ev_manager
+          type: requirement
         - id: ev_board_support
           interface: ev_board_support
           type: requirement

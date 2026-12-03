@@ -41,3 +41,4 @@ flowchart LR
     Scenario <-->|"sends m2e/patch_car, stop_session, pause_session, resume_session<br/>reads e2m/heartbeat, patch_car command_ack"| Car
     Driver -->|"e2m/world_state, command_ack,<br/>scenario_event, heartbeat"| Test
     Car -.->|e2m/heartbeat| Driver
+    Driver -.->|"requires ev_controller: the car's module id"| Car

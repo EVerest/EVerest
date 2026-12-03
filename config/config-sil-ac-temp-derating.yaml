@@ -83,9 +83,11 @@ active_modules:
   ev_manager_1_driver:
     module: EvDriverSim
     config_module:
-      ev_controller_module_id: ev_manager_1
       plugged_at_startup: true
     connections:
+      ev_controller:
+        - module_id: ev_manager_1
+          implementation_id: main
       ev_board_support:
         - module_id: yeti_driver_1
           implementation_id: ev_board_support

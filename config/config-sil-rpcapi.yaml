@@ -57,6 +57,9 @@ active_modules:
   ev_manager_driver:
     module: EvDriverSim
     connections:
+      ev_controller:
+        - module_id: ev_manager
+          implementation_id: main
       ev_board_support:
         - module_id: connector_1_powerpath
           implementation_id: ev_board_support
