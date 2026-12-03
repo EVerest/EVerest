@@ -31,7 +31,6 @@ target_link_libraries(${TEST_TARGET_NAME} PRIVATE
     everest::framework
     everest::iso15118_conversions
     everest::util
-    everest::everest_api_types
     everest::iso15118_ev
     everest::iso15118_ev_session
     everest::iso15118_ev_fake_controller

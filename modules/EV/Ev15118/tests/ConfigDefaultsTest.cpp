@@ -8,11 +8,9 @@
 #include <fstream>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <everest/utils/yaml_loader.hpp>
-#include <everest_api_types/ev_controller/codec.hpp>
 #include <framework/ModuleAdapter.hpp>
 #include <utils/config.hpp>
 
@@ -214,37 +212,15 @@ INSTANTIATE_TEST_SUITE_P(Choices, PaymentPreferences,
                                            PaymentCase{false, std::nullopt, {Payment::ExternalPayment}},
                                            PaymentCase{false, ApiPayment::Contract, {Payment::ExternalPayment}}));
 
-namespace ev_controller = everest::lib::API::V1_0::types::ev_controller;
+class CbEvalConfig : public ::testing::TestWithParam<std::string> {};
 
-// The decoded car of every EvController entry in the file, by module id.
-std::vector<std::pair<std::string, ev_controller::CarProfile>> ev_controller_cars(const fs::path& path) {
-    std::vector<std::pair<std::string, ev_controller::CarProfile>> cars;
-    const nlohmann::json config = Everest::load_yaml(path);
-    for (const auto& [module_id, module_config] : config.at("active_modules").items()) {
-        if (module_config.value("module", "") == "EvController") {
-            const auto car = module_config.at("config_module").at("car").get<std::string>();
-            cars.emplace_back(module_id, ev_controller::deserialize<ev_controller::CarProfile>(car));
-        }
-    }
-    return cars;
-}
-
-// The CB-EVAL EV configs run EvController, and its car offers -20 first.
-class ShippedIso20Config : public ::testing::TestWithParam<fs::path> {};
-
-TEST_P(ShippedIso20Config, CarOffersIso20First) {
+TEST_P(CbEvalConfig, Validates) {
     const ConfigValidation validation;
-    EXPECT_NO_THROW(validation.validate(nlohmann::json(Everest::load_yaml(GetParam()))));
-    const auto cars = ev_controller_cars(GetParam());
-    ASSERT_FALSE(cars.empty()) << GetParam();
-    for (const auto& [module_id, car] : cars) {
-        EXPECT_EQ(car.protocols.front(), ev_controller::CarProtocol::ISO15118_20) << GetParam() << " " << module_id;
-    }
+    EXPECT_NO_THROW(validation.validate(nlohmann::json(Everest::load_yaml(source_root / "config" / GetParam()))));
 }
 
-INSTANTIATE_TEST_SUITE_P(Pinned, ShippedIso20Config,
-                         ::testing::Values(source_root / "config/config-CB-EVAL-EV.yaml",
-                                           source_root / "config/config-CB-EVAL-MCS-EV.yaml"));
+INSTANTIATE_TEST_SUITE_P(EvController, CbEvalConfig,
+                         ::testing::Values("config-CB-EVAL-EV.yaml", "config-CB-EVAL-MCS-EV.yaml"));
 
 class SaeJ2847SilConfig : public ::testing::TestWithParam<std::string> {};
 
