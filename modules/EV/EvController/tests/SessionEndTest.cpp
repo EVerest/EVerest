@@ -17,6 +17,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <everest/util/fsm/fsm.hpp>
+#include <everest/util/queue/thread_safe_queue.hpp>
 #include <everest_api_types/ev_controller/codec.hpp>
 
 #include <algorithm>
@@ -542,8 +543,13 @@ TEST_CASE("An unplugged internal fault recovers through Disable", "[evctl][fault
     CHECK(machine.get_current_state_id() == StateId::Disabled);
 }
 
-TEST_CASE("DC inlet release requires the session response and a safe inlet voltage", "[evctl][dc-release]") {
-    for (bool acknowledged : {true, false}) {
+TEST_CASE("DC inlet release requires a session end and a fresh safe inlet voltage", "[evctl][dc-release]") {
+    enum class End {
+        Acknowledged,
+        CommunicationLost,
+        Live
+    };
+    for (const auto end : {End::Acknowledged, End::CommunicationLost, End::Live}) {
         TestFixture fx;
         auto ctx = fx.make_ctx();
         ensure_session(*ctx).selected =
@@ -556,14 +562,15 @@ TEST_CASE("DC inlet release requires the session response and a safe inlet volta
             machine.feed(event);
         };
         deliver(Event{IsoNegotiationEvt{IsoMilestone::SessionEstablished}});
-        deliver(Event{api::SetPresentValuesParams{0, {}}});
+        deliver(Event{sample_inlet_voltage(0)});
         const auto delayed_sample = sample_inlet_voltage(0);
         const Event queued_low{delayed_sample};
         deliver(Event{StopSessionCmd{}});
-        if (acknowledged)
+        if (end == End::Acknowledged)
             deliver(Event{IsoNegotiationEvt{IsoMilestone::SessionStopAcknowledged}});
-        deliver(Event{IsoV2GFinishedEvt{}});
-        REQUIRE(machine.get_current_state_id() == StateId::Done);
+        if (end != End::Live)
+            deliver(Event{IsoV2GFinishedEvt{}});
+        REQUIRE(machine.get_current_state_id() == (end == End::Live ? StateId::Stopping : StateId::Done));
         CHECK_FALSE(ctx->inlet_lock.removal_permitted());
         deliver(Event{delayed_sample});
         CHECK_FALSE(ctx->inlet_lock.removal_permitted());
@@ -580,7 +587,7 @@ TEST_CASE("DC inlet release requires the session response and a safe inlet volta
         deliver(Event{sample_inlet_voltage(60)});
         CHECK_FALSE(ctx->inlet_lock.removal_permitted());
         deliver(Event{sample_inlet_voltage(59.9)});
-        CHECK(ctx->inlet_lock.removal_permitted() == acknowledged);
+        CHECK(ctx->inlet_lock.removal_permitted() == (end != End::Live));
     }
 }
 
@@ -686,5 +693,166 @@ TEST_CASE("Inlet discharge and board feedback across a UTC step", "[evctl][inlet
         ctx->vars.awaiting_ac_power_off = true;
         off(clock(8, 3));
         CHECK_FALSE(ctx->vars.awaiting_ac_power_off);
+    }
+}
+
+namespace {
+// A locked inlet in a state of the session's end, with force_unlock queued as EvCtlRuntime drains it.
+struct ForceUnlockRig {
+    TestFixture fx;
+    std::unique_ptr<FsmContext> ctx = fx.make_ctx();
+    std::vector<InletLock::Command> commands;
+    std::unique_ptr<Machine> fsm;
+    everest::lib::util::thread_safe_queue<Event> queue;
+
+    explicit ForceUnlockRig(bool actuator = true) {
+        if (actuator)
+            ctx->inlet_lock = InletLock({}, [this](auto command) { commands.push_back(command); });
+        ctx->inlet_lock.decide(InletLock::Hook::Plug, InletLock::Policy::LockOnPlug);
+        ctx->update_inlet_lock(InletLockUpdate{InletLock::Raw::Locked});
+    }
+    void dc_session(InletLock::DcSession how) {
+        ctx->vars.dc_sessions_on_plug.sessions[1] = how;
+    }
+    api::CommandAck force_unlock() {
+        queue.push(Event{api::ForceUnlock{}});
+        EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
+        return api::deserialize<api::CommandAck>(last_payload_for(fx.sink, fx.topics.everest_to_extern("command_ack")));
+    }
+    void deliver(Event event) {
+        queue.push(std::move(event));
+        EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
+    }
+    api::InletLockReport report() const {
+        return api::deserialize<api::InletLockReport>(
+            last_payload_for(fx.sink, fx.topics.everest_to_extern("inlet_lock")));
+    }
+};
+using Commands = std::vector<InletLock::Command>;
+} // namespace
+
+TEST_CASE("force_unlock frees the inlet after a DC session ended, without a reading", "[evctl][force-unlock]") {
+    ForceUnlockRig rig;
+    SECTION("ended by the charger") {
+        rig.dc_session(InletLock::DcSession::StopAcknowledged);
+    }
+    SECTION("ended by communication loss, with only a reading from before the power withdrawal") {
+        rig.dc_session(InletLock::DcSession::CommunicationLost);
+        rig.ctx->observe_inlet_voltage(0.0, rig.ctx->vars.power_withdrawn_at);
+    }
+    rig.fsm = std::make_unique<Machine>(std::make_unique<Done>(*rig.ctx, false));
+    REQUIRE(rig.commands == Commands{InletLock::Command::Lock});
+    CHECK(rig.force_unlock().status == api::CommandAckStatus::Accepted);
+    CHECK(rig.commands == Commands{InletLock::Command::Lock, InletLock::Command::Unlock});
+    CHECK(rig.report().release == api::LockRelease::Forced);
+}
+
+TEST_CASE("force_unlock frees the inlet after an AC session whose PowerOff never came", "[evctl][force-unlock]") {
+    ForceUnlockRig rig;
+    rig.ctx->vars.awaiting_ac_power_off = true;
+    rig.fsm = std::make_unique<Machine>(std::make_unique<Done>(*rig.ctx, true));
+    REQUIRE(rig.commands == Commands{InletLock::Command::Lock});
+    CHECK(rig.force_unlock().status == api::CommandAckStatus::Accepted);
+    CHECK(rig.commands == Commands{InletLock::Command::Lock, InletLock::Command::Unlock});
+}
+
+TEST_CASE("force_unlock is rejected while a session is active", "[evctl][force-unlock]") {
+    ForceUnlockRig rig;
+    SECTION("DC cable check") {
+        set_mode(*rig.ctx, api::ChargeMode::DcIso2);
+        rig.ctx->vars.iso_session_active = true;
+        rig.fsm = std::make_unique<Machine>(std::make_unique<V2GNegotiating>(*rig.ctx));
+        rig.dc_session(InletLock::DcSession::Started);
+        rig.ctx->set_cp(types::ev_board_support::EvCpState::C);
+        rig.ctx->allow_power_on(true);
+        rig.ctx->vars.inlet_voltage = 0.0;
+    }
+    SECTION("DC session not yet ended in Done") {
+        rig.fsm = std::make_unique<Machine>(std::make_unique<Done>(*rig.ctx, false));
+        rig.dc_session(InletLock::DcSession::Started);
+    }
+    SECTION("AC charging") {
+        ensure_session(*rig.ctx).selected = api::Selected{api::CarProtocol::IEC61851, api::CarService::AC, {}};
+        rig.fsm = std::make_unique<Machine>(std::make_unique<Charging>(*rig.ctx));
+        rig.ctx->allow_power_on(false);
+    }
+    const auto ack = rig.force_unlock();
+    CHECK(ack.status == api::CommandAckStatus::Rejected);
+    CHECK(ack.reason == "session still active");
+    CHECK(rig.commands == Commands{InletLock::Command::Lock});
+}
+
+TEST_CASE("force_unlock is rejected after the session while the inlet may be live", "[evctl][force-unlock]") {
+    ForceUnlockRig rig;
+    rig.dc_session(InletLock::DcSession::StopAcknowledged);
+    rig.fsm = std::make_unique<Machine>(std::make_unique<Done>(*rig.ctx, false));
+    std::string reason;
+    SECTION("power allowed") {
+        rig.ctx->vars.power_allowed = true;
+        reason = "power is on";
+    }
+    SECTION("board power on") {
+        rig.ctx->vars.board_power_on = true;
+        reason = "power is on";
+    }
+    SECTION("a fresh reading at 500 V") {
+        rig.ctx->vars.inlet_voltage = 500.0;
+        reason = "inlet reads 60 V or more";
+    }
+    SECTION("a fresh reading at -60 V") {
+        rig.ctx->vars.inlet_voltage = -60.0;
+        reason = "inlet reads 60 V or more";
+    }
+    const auto ack = rig.force_unlock();
+    CHECK(ack.status == api::CommandAckStatus::Rejected);
+    CHECK(ack.reason == reason);
+    CHECK(rig.commands == Commands{InletLock::Command::Lock});
+}
+
+TEST_CASE("force_unlock retries an unlock the actuator reported failed", "[evctl][force-unlock]") {
+    ForceUnlockRig rig;
+    rig.dc_session(InletLock::DcSession::StopAcknowledged);
+    rig.fsm = std::make_unique<Machine>(std::make_unique<Done>(*rig.ctx, false));
+    REQUIRE(rig.force_unlock().status == api::CommandAckStatus::Accepted);
+    rig.ctx->inlet_lock.failed(InletLock::Command::Unlock);
+    CHECK(rig.force_unlock().status == api::CommandAckStatus::Accepted);
+    CHECK(rig.commands == Commands{InletLock::Command::Lock, InletLock::Command::Unlock, InletLock::Command::Unlock});
+}
+
+TEST_CASE("force_unlock without an inlet actuator is rejected", "[evctl][force-unlock]") {
+    ForceUnlockRig rig{false};
+    rig.fsm = std::make_unique<Machine>(std::make_unique<Done>(*rig.ctx, true));
+    const auto ack = rig.force_unlock();
+    CHECK(ack.status == api::CommandAckStatus::Rejected);
+    CHECK(ack.reason == "no inlet actuator");
+    CHECK_FALSE(rig.report().release.has_value());
+}
+
+TEST_CASE("A simulated present voltage can hold the inlet but never release it", "[evctl][force-unlock]") {
+    ForceUnlockRig rig;
+    rig.fsm = std::make_unique<Machine>(std::make_unique<Done>(*rig.ctx, false));
+    SECTION("below 60 V without a board reading") {
+        rig.dc_session(InletLock::DcSession::StopAcknowledged);
+        rig.deliver(Event{api::SetPresentValuesParams{0, {}}});
+        CHECK(rig.commands == Commands{InletLock::Command::Lock});
+    }
+    SECTION("below 60 V after a live board reading") {
+        rig.dc_session(InletLock::DcSession::Started);
+        rig.deliver(Event{sample_inlet_voltage(400)});
+        rig.dc_session(InletLock::DcSession::StopAcknowledged);
+        rig.deliver(Event{api::SetPresentValuesParams{0, {}}});
+        CHECK(rig.commands == Commands{InletLock::Command::Lock});
+        const auto ack = rig.force_unlock();
+        CHECK(ack.status == api::CommandAckStatus::Rejected);
+        CHECK(ack.reason == "inlet reads 60 V or more");
+    }
+    SECTION("60 V or more after a safe board reading") {
+        rig.dc_session(InletLock::DcSession::Started);
+        rig.deliver(Event{sample_inlet_voltage(0)});
+        rig.deliver(Event{api::SetPresentValuesParams{500, {}}});
+        rig.dc_session(InletLock::DcSession::StopAcknowledged);
+        rig.deliver(Event{api::SetPresentValuesParams{{}, 1000}});
+        CHECK(rig.commands == Commands{InletLock::Command::Lock});
+        CHECK(rig.force_unlock().reason == "inlet reads 60 V or more");
     }
 }

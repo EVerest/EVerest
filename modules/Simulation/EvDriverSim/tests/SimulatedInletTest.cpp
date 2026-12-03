@@ -16,7 +16,7 @@ std::optional<Raw> poll(SimulatedInlet& inlet, SimulatedInlet::Clock::time_point
 } // namespace
 
 TEST_CASE("Driver publishes delayed mechanical state and confirms repeated lock commands", "[evdriver][inlet]") {
-    SimulatedInlet inlet(10ms, true);
+    SimulatedInlet inlet(10ms);
     SimulatedInlet::Clock::time_point start{};
     inlet.start(start);
     CHECK_FALSE(inlet.removable());
@@ -33,7 +33,7 @@ TEST_CASE("Driver publishes delayed mechanical state and confirms repeated lock 
 }
 
 TEST_CASE("Driver cancels obsolete feedback on unlock or forced removal", "[evdriver][inlet]") {
-    SimulatedInlet inlet(20ms, true);
+    SimulatedInlet inlet(20ms);
     SimulatedInlet::Clock::time_point now{};
     inlet.actuate(true, now);
     SECTION("unlock supersedes lock") {
@@ -49,9 +49,9 @@ TEST_CASE("Driver cancels obsolete feedback on unlock or forced removal", "[evdr
         CHECK_FALSE(poll(inlet, now + 1s));
         CHECK_FALSE(inlet.last_feedback());
     }
-    SECTION("never mode keeps release unconfirmed") {
-        SimulatedInlet silent(0ms, false);
-        silent.start(now);
+    SECTION("disabled feedback keeps release unconfirmed") {
+        SimulatedInlet silent(0ms);
+        silent.feedback(false, now);
         silent.actuate(true, now);
         CHECK(silent.locked());
         silent.actuate(false, now);
@@ -61,7 +61,7 @@ TEST_CASE("Driver cancels obsolete feedback on unlock or forced removal", "[evdr
 }
 
 TEST_CASE("Repeated lock requests preserve the first confirmation deadline", "[evdriver][inlet]") {
-    SimulatedInlet inlet(10ms, true);
+    SimulatedInlet inlet(10ms);
     SimulatedInlet::Clock::time_point now{};
     inlet.actuate(true, now);
     inlet.actuate(true, now + 5ms);
@@ -70,7 +70,7 @@ TEST_CASE("Repeated lock requests preserve the first confirmation deadline", "[e
 }
 
 TEST_CASE("Failed motion suppresses stale confirmation until a successful retry", "[evdriver][inlet]") {
-    SimulatedInlet inlet(10ms, true);
+    SimulatedInlet inlet(10ms);
     SimulatedInlet::Clock::time_point start{};
     inlet.actuate(false, start);
     inlet.failed();
@@ -83,7 +83,7 @@ TEST_CASE("Failed motion suppresses stale confirmation until a successful retry"
 }
 
 TEST_CASE("Failed feedback preserves the last publication and blocks removal", "[evdriver][inlet]") {
-    SimulatedInlet inlet(0ms, true);
+    SimulatedInlet inlet(0ms);
     inlet.actuate(true);
     REQUIRE(poll(inlet) == Raw::Locked);
     inlet.actuate(false);
@@ -91,4 +91,18 @@ TEST_CASE("Failed feedback preserves the last publication and blocks removal", "
     CHECK(inlet.last_feedback() == Raw::Locked);
     CHECK_FALSE(inlet.removable());
     CHECK_FALSE(inlet.deadline());
+}
+
+TEST_CASE("Driver reports no feedback while feedback is withheld", "[evdriver][inlet]") {
+    SimulatedInlet inlet(0ms);
+    SimulatedInlet::Clock::time_point now{};
+    inlet.start(now);
+    REQUIRE(poll(inlet, now) == Raw::Unlocked);
+    inlet.feedback(false, now);
+    inlet.actuate(true, now);
+    CHECK_FALSE(poll(inlet, now + 1s));
+    CHECK_FALSE(inlet.last_feedback());
+    inlet.feedback(true, now + 1s);
+    CHECK(poll(inlet, now + 1s) == Raw::Locked);
+    CHECK(inlet.last_feedback() == Raw::Locked);
 }

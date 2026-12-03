@@ -45,7 +45,7 @@ car. Each complete plug helper sends `reset_car`, waits for acceptance, sends it
 `patch_car` patch, waits for acceptance, and plugs through `EvDriverSim`.
 To compose a custom car, call `set_soc()` or `patch_car()`, then `plug()`
 on `evctl_test_controller`. A complete plug helper resets those pending edits.
-`patch_car()`, `reset_car()` and `set_behaviors()` wait for car acknowledgment. The wire acknowledgment identifies the command by name. Each
+`patch_car()`, `reset_car()`, `set_behaviors()` and `force_unlock()` wait for car acknowledgment. `force_unlock()` is an override for a car whose session is over: it unlocks without a reading below 60 V, which departs from IEC 61851-23 6.3.1.103. The wire acknowledgment identifies the command by name. A `patch_car()` patch that carries a `request_id` waits for the acknowledgment echoing it. Each
 driver serializes calls of the same name and waits for any outstanding reply
 after a timeout before sending that command again. Coordinate independent MQTT
 publishers when issuing the same command to one car.

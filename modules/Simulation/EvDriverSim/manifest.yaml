@@ -26,11 +26,14 @@ requires:
     min_connections: 0
     max_connections: 1
 config:
-  heartbeat_wait_s:
+  heartbeat_timeout_s:
     description: >-
-      Seconds to wait for the first EV controller heartbeat.
+      Seconds without an EV controller heartbeat, from readiness or the last heartbeat, before
+      the driver raises generic/CommunicationFault EvControllerHeartbeat. The next heartbeat
+      clears it. The EvController cfg_heartbeat_interval_ms must be nonzero and shorter than this:
+      0 raises the fault for good, and an interval at or above it makes the fault flap.
     type: integer
-    minimum: 0
+    minimum: 1
     default: 10
   cfg_heartbeat_interval_ms:
     description: >-
@@ -46,19 +49,11 @@ config:
     default: 0
   inlet_lock_confirmation_delay_ms:
     description: >-
-      Delay from startup or actuator operation to lock_state publication in publish mode.
-      A nonzero EvController inlet_lock_confirmation_timeout_ms must exceed it for a lock to
-      confirm.
+      Delay from startup or actuator operation to lock_state publication. A nonzero
+      EvController inlet_lock_confirmation_timeout_ms must exceed it for a lock to confirm.
     type: integer
     minimum: 0
     default: 0
-  inlet_lock_confirmation_mode:
-    description: >-
-      publish confirms the mechanical latch position. never suppresses feedback, so a normal
-      unplug cannot obtain confirmation that the latch is open.
-    type: string
-    enum: [publish, never]
-    default: publish
 enable_external_mqtt: true
 metadata:
   license: https://opensource.org/licenses/Apache-2.0

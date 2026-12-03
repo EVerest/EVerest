@@ -29,6 +29,9 @@ void to_json(json& j, WorldFault const& k) {
     case WorldFault::InletLockFailUnlock:
         j = "inlet_lock_fail_unlock";
         return;
+    case WorldFault::InletLockNoFeedback:
+        j = "inlet_lock_no_feedback";
+        return;
     case WorldFault::AbruptUnplug:
         j = "AbruptUnplug";
         return;
@@ -55,6 +58,10 @@ void from_json(json const& j, WorldFault& k) {
     }
     if (s == "inlet_lock_fail_unlock") {
         k = WorldFault::InletLockFailUnlock;
+        return;
+    }
+    if (s == "inlet_lock_no_feedback") {
+        k = WorldFault::InletLockNoFeedback;
         return;
     }
     if (s == "AbruptUnplug") {
@@ -171,6 +178,8 @@ void from_json(const json& j, InletFault& k) {
         k = InletFault::FailLock;
     } else if (fault == WorldFault::InletLockFailUnlock) {
         k = InletFault::FailUnlock;
+    } else if (fault == WorldFault::InletLockNoFeedback) {
+        k = InletFault::NoFeedback;
     } else {
         throw std::invalid_argument("expected an inlet actuator fault");
     }

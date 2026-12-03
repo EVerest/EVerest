@@ -27,12 +27,14 @@ config:
     default: internal
   inlet_lock_confirmation_timeout_ms:
     description: >-
-      Milliseconds to wait for Locked after issuing a lock command. Zero trusts the command.
+      Milliseconds to wait for Locked after issuing a lock command, as IEC 61851-23 CC.8 requires
+      the connector to be checked locked before CP C or D. Zero explicitly trusts the command; for DC
+      this is a non-conformant test mode (IEC 61851-23 Table CC.8 t4).
       A previous Locked confirmation remains valid until unlock or disconnect. With EvDriverSim as
       the inlet lock, a nonzero timeout must exceed its inlet_lock_confirmation_delay_ms.
     type: integer
     minimum: 0
-    default: 0
+    default: 2000
   publish_bsp_measurements:
     description: >-
       Forward EV board measurements on e2m/bsp_measurement.
@@ -47,6 +49,9 @@ config:
   cfg_heartbeat_interval_ms:
     description: >-
       Interval in milliseconds between e2m/heartbeat publications. Zero disables the heartbeat.
+      An EvDriverSim watching this car raises generic/CommunicationFault EvControllerHeartbeat
+      when the heartbeat is disabled, and the fault flaps when the interval is at or above its
+      heartbeat_timeout_s.
     type: integer
     minimum: 0
     default: 1000
@@ -220,6 +225,10 @@ provides:
       In-process car status: board events and EVInfo. EvDriverSim connects here to find this
       car's API topics.
 requires:
+  # behaviors.inlet_lock applies only with this connection. Without it, the lock is
+  # bypassed and the policy is ignored. none with it models a car that does not use its lock.
+  # For DC both skip the lock check before CP C or D, a non-conformant test mode
+  # (IEC 61851-23 Table CC.8 t3>t4).
   inlet_lock:
     interface: connector_lock
     min_connections: 0

@@ -48,6 +48,7 @@ constexpr EventKind ALL_KINDS[] = {
     EventKind::Disable,
     EventKind::SetBehaviors,
     EventKind::ResetCar,
+    EventKind::ForceUnlock,
     EventKind::PatchCar,
     EventKind::StopSession,
     EventKind::PauseSession,

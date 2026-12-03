@@ -68,28 +68,30 @@ void InletLock::feedback(Raw raw, Clock::time_point now) {
 }
 void InletLock::release(AcRelease proof, Clock::time_point now) {
     if (proof.next == AfterStop::End && proof.current_stopped && proof.cp_b && proof.power_off) {
-        request_unlock(now);
+        request_unlock(now, Release::Proven);
     }
 }
 bool InletLock::DcRelease::safe_to_unlock() const {
     return next == AfterStop::End && session != DcSession::Started && power_off && present_voltage &&
-           std::abs(*present_voltage) < 60.0;
+           below_touch_voltage(*present_voltage);
 }
 
 void InletLock::release(DcRelease proof, Clock::time_point now) {
     if (proof.safe_to_unlock()) {
-        request_unlock(now);
+        request_unlock(now, Release::Proven);
     }
 }
-void InletLock::request_unlock(Clock::time_point now) {
+void InletLock::request_unlock(Clock::time_point now, Release why) {
     if (m_bypassed && !m_release_required) {
         m_state = State::Unlocked;
+        m_release = why;
         return;
     }
-    if (!m_command || m_unlock_error || m_state == State::Unlocking ||
+    if (!m_command || (m_unlock_error && why != Release::Forced) || m_state == State::Unlocking ||
         (m_state == State::Unlocked && !m_release_required)) {
         return;
     }
+    m_release = why;
     m_unlock_issued = now;
     m_bypassed = false;
     m_locked_latch = false;
@@ -125,7 +127,11 @@ void InletLock::retry_early_dc(bool mated_at_cp_b_in_recovery_window, Clock::tim
     m_state = State::Unknown;
     decide(Hook::Plug, Policy::LockOnPlug, now);
 }
+void InletLock::force_unlock(Clock::time_point now) {
+    request_unlock(now, Release::Forced);
+}
 void InletLock::disconnected() {
+    m_release.reset();
     m_release_required = false;
     m_raw = Raw::Unknown;
     m_locked_latch = false;
@@ -145,6 +151,9 @@ void InletLock::expire(Clock::time_point now) {
 }
 
 void InletLock::dispatch(Command command) {
+    if (command == Command::Lock) {
+        m_release.reset();
+    }
     try {
         m_command(command);
     } catch (...) {
@@ -191,6 +200,10 @@ nlohmann::json InletLock::report() const {
                           {"bypassed", m_bypassed}};
     if (!reason().empty()) {
         result["reason"] = reason();
+    }
+    if (m_release) {
+        static constexpr std::array releases{"proven", "forced"};
+        result["release"] = releases.at(static_cast<size_t>(*m_release));
     }
     return result;
 }

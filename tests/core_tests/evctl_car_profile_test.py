@@ -18,9 +18,8 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.xdist_group(name="ISO15118")]
 
 
 class DefaultCar(EverestConfigAdjustmentStrategy):
-    def __init__(self, *, confirmation_mode="publish", grid_limit_a=None, **charger_settings):
+    def __init__(self, *, grid_limit_a=None, **charger_settings):
         self.grid_limit_a = grid_limit_a
-        self.confirmation_mode = confirmation_mode
         self.charger_settings = charger_settings
 
     def adjust_everest_configuration(self, config):
@@ -31,8 +30,6 @@ class DefaultCar(EverestConfigAdjustmentStrategy):
         car = modules["ev_manager"]
         car["config_module"].pop("car", None)
         car["config_module"].update(publish_bsp_measurements=True, inlet_lock_confirmation_timeout_ms=3000)
-        driver = modules["ev_manager_driver"].setdefault("config_module", {})
-        driver["inlet_lock_confirmation_mode"] = self.confirmation_mode
         charger = next(module for module in modules.values() if module["module"] == "EvseManager")
         charger["config_module"].update(self.charger_settings)
         return adjusted
@@ -284,19 +281,20 @@ async def test_abrupt_unplug_reports_forced_removal(car):
 
 
 @pytest.mark.everest_core_config("config-sil.yaml")
-@pytest.mark.everest_config_adaptions(DefaultCar(confirmation_mode="never"))
+@pytest.mark.everest_config_adaptions(DefaultCar())
 async def test_unconfirmed_lock_times_out_before_power(car):
     lock = observe_controller_variable(car, "inlet_lock")
     bsp = observe_controller_variable(car, "bsp_event")
     fault = observe_controller_variable(car, "fault")
     world = car.ev_driver
+    await to_thread(world.inject_fault("inlet_lock_no_feedback").wait)
     started = time.monotonic()
     await to_thread(car.plug_in)
     await wait_for_match(lock, lambda v: v["state"] == "Locking")
     await to_thread(world.wait_for, "world_state",
                     lambda v: v["pilot"] == "Passed" and v.get("inlet_locked") is True and "inlet_lock_state" not in v)
     await wait_for_match(lock, lambda v: v["state"] == "LockFailed" and v["reason"] == "inlet_lock_failed"
-                         and v["confirmation"] == "pending" and v["lock_state"] == "Unknown", timeout=10)
+                         and v["confirmation"] == "pending" and v["lock_state"] != "Locked", timeout=10)
     assert time.monotonic() - started >= 3
     await wait_for_match(fault, lambda v: v["type"] == "InletLock" and v.get("reason") == "inlet_lock_failed")
     assert await to_thread(car.state_collector.wait_for_state, "Done")

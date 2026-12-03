@@ -108,6 +108,9 @@ std::ostream& operator<<(std::ostream& os, const BehaviorsPatch& value);
 std::string serialize(const ResetCar& value);
 std::ostream& operator<<(std::ostream& os, const ResetCar& value);
 
+std::string serialize(const ForceUnlock& value);
+std::ostream& operator<<(std::ostream& os, const ForceUnlock& value);
+
 CarProfile merge_patch(const CarProfile& car, const CarProfilePatch& patch);
 BehaviorSet merge_patch(const BehaviorSet& behaviors, const BehaviorsPatch& patch);
 } // namespace everest::lib::API::V1_0::types::ev_controller

@@ -94,6 +94,7 @@ StateBase::Result Unplugged::on_event(EventType ev) {
     case EK::IsoPauseFromCharger:
     case EK::SetBehaviors:
     case EK::ResetCar:
+    case EK::ForceUnlock:
     case EK::PatchCar:
     case EK::SetPresentValues:
     case EK::RaiseError:

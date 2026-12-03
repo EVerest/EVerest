@@ -711,7 +711,7 @@ TEST_CASE("DC SLAC failure holds the inlet until measured safe voltage", "[state
     CHECK(commands == std::vector<InletLock::Command>{InletLock::Command::Lock});
 
     const auto measure = [&](float voltage) {
-        const Event ev{api::SetPresentValuesParams{voltage, {}}};
+        const Event ev{sample_inlet_voltage(voltage)};
         EvCtlRuntime::apply_passthrough_vars(*ctx, ev);
         machine.feed(ev);
     };
@@ -769,7 +769,7 @@ TEST_CASE("PWM already queued at plug uses the frozen car parameters", "[state_m
     CHECK(ctx->vars.charging_current_a == 11);
 }
 
-TEST_CASE("DC selection teardown requires an explicit end and a fresh safe inlet voltage",
+TEST_CASE("DC selection teardown requires a session end and a fresh safe inlet voltage",
           "[state_machine_no_common_mode_outcomes]") {
     const bool acknowledged = GENERATE(false, true);
     TestFixture fx;
@@ -786,14 +786,14 @@ TEST_CASE("DC selection teardown requires an explicit end and a fresh safe inlet
     };
     feed(Event{IsoNegotiationEvt{IsoMilestone::SessionEstablished}});
     feed(Event{IsoNegotiationEvt{api::MismatchReason::NoCommonPayment}});
-    feed(Event{api::SetPresentValuesParams{60, {}}});
+    feed(Event{sample_inlet_voltage(60)});
     if (acknowledged)
         feed(Event{IsoNegotiationEvt{IsoMilestone::SessionStopAcknowledged}});
     feed(Event{IsoV2GFinishedEvt{}});
     REQUIRE(machine.get_current_state_id() == StateId::NoCommonMode);
     CHECK_FALSE(ctx->inlet_lock.removal_permitted());
-    feed(Event{api::SetPresentValuesParams{59, {}}});
-    CHECK(ctx->inlet_lock.removal_permitted() == acknowledged);
+    feed(Event{sample_inlet_voltage(59)});
+    CHECK(ctx->inlet_lock.removal_permitted());
 }
 
 TEST_CASE("Only an early DC plug lock gets one retry", "[state_machine_startup_and_plug]") {
@@ -984,7 +984,7 @@ TEST_CASE("AC Start draws its clamped current on PowerOn and carries its lock de
     CHECK(ctx->vars.commanded_cp == Cp::C);
 }
 
-TEST_CASE("DC release at zero volts distinguishes SDP failure from a lost wire session", "[evctl][dc-release]") {
+TEST_CASE("DC release at zero volts follows an SDP failure or a lost wire session", "[evctl][dc-release]") {
     TestFixture fx;
     fx.profile["protocols"] = {"ISO15118_2"};
     fx.profile["services"] = {"DC"};
@@ -1004,10 +1004,10 @@ TEST_CASE("DC release at zero volts distinguishes SDP failure from a lost wire s
     EvCtlRuntime::apply_passthrough_vars(*ctx, finished);
     machine.feed(finished);
     REQUIRE(machine.get_current_state_id() == StateId::Done);
-    const Event discharged{api::SetPresentValuesParams{0, {}}};
+    const Event discharged{sample_inlet_voltage(0)};
     EvCtlRuntime::apply_passthrough_vars(*ctx, discharged);
     machine.feed(discharged);
-    CHECK(ctx->inlet_lock.removal_permitted() == !established);
+    CHECK(ctx->inlet_lock.removal_permitted());
 }
 
 TEST_CASE("Clearing an unlock failure waits for an explicit safe retry", "[evctl][unlock-retry]") {
@@ -1162,10 +1162,7 @@ TEST_CASE("Failed AC restart keeps DC release requirements for this plug", "[evc
     deliver(Event{sample_inlet_voltage(400)});
     CHECK(commands == std::vector<InletLock::Command>{InletLock::Command::Lock});
     deliver(Event{sample_inlet_voltage(59)});
-    if (acknowledged)
-        CHECK(commands == std::vector<InletLock::Command>{InletLock::Command::Lock, InletLock::Command::Unlock});
-    else
-        CHECK(commands == std::vector<InletLock::Command>{InletLock::Command::Lock});
+    CHECK(commands == std::vector<InletLock::Command>{InletLock::Command::Lock, InletLock::Command::Unlock});
 }
 
 TEST_CASE("A pre-power DC fault retains the discharge gate through an AC-only restart", "[evctl][dc-prepower]") {
@@ -1335,7 +1332,8 @@ TEST_CASE("EvController disable after a DC to AC restart preserves the AC releas
     CHECK(commands == std::vector<InletLock::Command>{InletLock::Command::Lock});
 }
 
-TEST_CASE("EvController keeps an established DIN stop outstanding after a failed SDP retry", "[evctl][din-stop]") {
+TEST_CASE("A DIN session lost to a charger fault still needs a fresh safe sample after a failed SDP retry",
+          "[evctl][din-stop]") {
     TestFixture fx;
     fx.profile["protocols"] = {"DIN70121", "ISO15118_2"};
     fx.profile["services"] = {"DC", "AC"};
@@ -1368,11 +1366,7 @@ TEST_CASE("EvController keeps an established DIN stop outstanding after a failed
     REQUIRE(machine->get_current_state_id() == StateId::V2GNegotiating);
     deliver(tagged(IsoV2GFinishedEvt{}, 2));
     REQUIRE(machine->get_current_state_id() == StateId::Done);
+    CHECK_FALSE(ctx->inlet_lock.removal_permitted());
     deliver(Event{sample_inlet_voltage(0)});
-    CHECK_FALSE(ctx->inlet_lock.removal_permitted());
-    fx.mocks.iso_admits = false;
-    deliver(tagged(IsoNegotiationEvt{IsoMilestone::SessionStopAcknowledged}, 2));
-    CHECK_FALSE(ctx->inlet_lock.removal_permitted());
-    deliver(tagged(IsoNegotiationEvt{IsoMilestone::SessionStopAcknowledged}, 1));
     CHECK(ctx->inlet_lock.removal_permitted());
 }

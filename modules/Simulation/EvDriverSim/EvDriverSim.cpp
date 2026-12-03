@@ -27,7 +27,7 @@ std::optional<ScenarioRunner::Clock::time_point> EvDriverSim::State::next_deadli
         return ScenarioRunner::Clock::time_point{};
     }
     auto deadline = next_unwired_voltage_sample;
-    for (const auto candidate : {inlet.deadline(), scenario.next_deadline()}) {
+    for (const auto candidate : {inlet.deadline(), scenario.next_deadline(), heartbeat_deadline}) {
         if (candidate && (!deadline || *candidate < *deadline)) {
             deadline = candidate;
         }
@@ -115,13 +115,20 @@ void EvDriverSim::actuate_inlet(bool lock) {
     }
 }
 
-void EvDriverSim::publish_inlet(State& state) {
+void EvDriverSim::on_deadline(State& state) {
     if (std::exchange(state.inlet_error_pending, false)) {
         const auto type = inlet_error(state.faults.active().value());
         p_inlet_lock->raise_error(p_inlet_lock->error_factory->create_error(
             type, "", "Simulated inlet actuator failure", Everest::error::Severity::High));
     }
     const auto now = ScenarioRunner::Clock::now();
+    if (state.heartbeat_deadline && now >= *state.heartbeat_deadline) {
+        state.heartbeat_deadline.reset();
+        state.controller_fault = true;
+        p_board_support->raise_error(p_board_support->error_factory->create_error(
+            "generic/CommunicationFault", "EvControllerHeartbeat",
+            "No heartbeat from EvController '" + r_ev_controller->module_id + "'", Everest::error::Severity::High));
+    }
     if (state.next_unwired_voltage_sample && now >= *state.next_unwired_voltage_sample) {
         state.next_unwired_voltage_sample = now + dc_supply_sample_interval;
         p_board_support->publish_inlet_voltage({0.F, utc_now(), types::ev_board_support::InletCircuit::DC});
@@ -134,8 +141,7 @@ void EvDriverSim::publish_inlet(State& state) {
 void EvDriverSim::init() {
     {
         auto state = m_state.handle();
-        state->inlet = SimulatedInlet{std::chrono::milliseconds{config.inlet_lock_confirmation_delay_ms},
-                                      config.inlet_lock_confirmation_mode == "publish"};
+        state->inlet = SimulatedInlet{std::chrono::milliseconds{config.inlet_lock_confirmation_delay_ms}};
     }
     invoke_init(*p_board_support);
     invoke_init(*p_inlet_lock);
@@ -144,6 +150,7 @@ void EvDriverSim::init() {
     m_subscriptions.push_back(mqtt.subscribe(heartbeat, [this](const std::string&) {
         auto state = m_state.handle();
         state->controller_seen = true;
+        state->heartbeat_deadline = ScenarioRunner::Clock::now() + std::chrono::seconds(config.heartbeat_timeout_s);
         if (state->controller_fault) {
             p_board_support->clear_error("generic/CommunicationFault", "EvControllerHeartbeat");
             state->controller_fault = false;
@@ -217,9 +224,10 @@ void EvDriverSim::ready() {
         flush_plug(state);
     }
     state->ready = true;
+    state->heartbeat_deadline = ScenarioRunner::Clock::now() + std::chrono::seconds(config.heartbeat_timeout_s);
     state->inlet.start();
     if (config.inlet_lock_confirmation_delay_ms == 0 && state->inlet.deadline()) {
-        publish_inlet(*state);
+        on_deadline(*state);
     } else {
         publish_world_state(*state);
     }
@@ -235,17 +243,6 @@ void EvDriverSim::ready() {
             }
         }));
     }
-    m_startup_watchdog = std::thread([this] {
-        auto state = m_state.handle();
-        if (!state.wait_for([&] { return state->controller_seen || state->stopping; },
-                            std::chrono::seconds(config.heartbeat_wait_s))) {
-            const auto error = p_board_support->error_factory->create_error(
-                "generic/CommunicationFault", "EvControllerHeartbeat",
-                "No heartbeat from EvController '" + r_ev_controller->module_id + "'", Everest::error::Severity::High);
-            p_board_support->raise_error(error);
-            state->controller_fault = true;
-        }
-    });
     m_scenario_timer = std::thread([this] {
         auto state = m_state.handle();
         while (!state->stopping) {
@@ -255,7 +252,7 @@ void EvDriverSim::ready() {
             } else if (!state.wait_until(*deadline,
                                          [&] { return state->stopping || state->next_deadline() != deadline; })) {
                 try {
-                    publish_inlet(*state);
+                    on_deadline(*state);
                 } catch (const std::exception& e) {
                     EVLOG_error << "EvDriverSim inlet feedback failed: " << e.what();
                 } catch (...) {
@@ -307,9 +304,6 @@ void EvDriverSim::stop() {
         }
     }
     m_subscriptions.clear();
-    if (m_startup_watchdog.joinable()) {
-        m_startup_watchdog.join();
-    }
 }
 
 void EvDriverSim::publish_world_state(const State& state) {
@@ -413,9 +407,12 @@ std::optional<std::string> EvDriverSim::world_command(State& state, const std::s
         }
         if (fault == Fault::InletLockFailLock || fault == Fault::InletLockFailUnlock) {
             if (state.inlet_error_pending) {
-                publish_inlet(state);
+                on_deadline(state);
             }
             p_inlet_lock->clear_error(inlet_error(*fault));
+            m_state.notify_all();
+        } else if (fault == Fault::InletLockNoFeedback) {
+            state.inlet.feedback(true);
             m_state.notify_all();
         }
         state.abrupt_removal = false;
@@ -428,6 +425,9 @@ std::optional<std::string> EvDriverSim::world_command(State& state, const std::s
             const auto out = state.faults.inject(params, state.gate.passed());
             rejection = out.rejection;
             apply(out);
+            if (!rejection && params.type == Fault::InletLockNoFeedback) {
+                state.inlet.feedback(false);
+            }
         }
     }
 

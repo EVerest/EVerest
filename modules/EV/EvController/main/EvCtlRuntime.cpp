@@ -316,6 +316,11 @@ void EvCtlRuntime::drain_step(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, Fsm
             ctx.reset_car();
             continue;
         }
+        if (std::holds_alternative<API_types::ev_controller::ForceUnlock>(ev.payload)) {
+            if (fsm)
+                ctx.force_unlock(fsm->get_current_state_id());
+            continue;
+        }
         if (std::holds_alternative<QueryStateCmd>(ev.payload))
             ctx.publish_behaviors();
         // An event of a session that ended or was replaced is not this session's.
@@ -332,8 +337,13 @@ void EvCtlRuntime::drain_step(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, Fsm
             if (!admitted) {
                 const auto* update = std::get_if<IsoNegotiationEvt>(&ev.payload);
                 const auto* milestone = update ? std::get_if<IsoMilestone>(&update->value) : nullptr;
-                if (milestone && *milestone == IsoMilestone::SessionStopAcknowledged &&
-                    ctx.vars.dc_sessions_on_plug.awaiting_stop.erase(ev.iso_session) && fsm) {
+                const bool finished = std::holds_alternative<IsoV2GFinishedEvt>(ev.payload);
+                const bool acknowledged = milestone && *milestone == IsoMilestone::SessionStopAcknowledged;
+                if ((acknowledged || finished) &&
+                    ctx.vars.dc_sessions_on_plug.end(ev.iso_session, acknowledged
+                                                                         ? InletLock::DcSession::StopAcknowledged
+                                                                         : InletLock::DcSession::CommunicationLost) &&
+                    fsm) {
                     const auto state = fsm->get_current_state_id();
                     if (state == StateId::Done || state == StateId::NoCommonMode || state == StateId::Disabled) {
                         feed_with_fault_isolation(fsm, ctx, Event{InletLockUpdate{}});
@@ -487,19 +497,15 @@ void EvCtlRuntime::apply_passthrough_vars(FsmContext& ctx, const Event& ev) {
         const auto* selected = std::get_if<car_api::Selected>(&progress.value);
         const bool dc_protocol = milestone && *milestone == IsoMilestone::DcSessionEstablished;
         const bool established = dc_protocol || (milestone && *milestone == IsoMilestone::SessionEstablished);
-        if (established)
-            ctx.vars.dc_session = InletLock::DcSession::Started;
         const auto& session = ctx.vars.session;
         const bool dc_only_offer = established && session && session->hlc_offer && !offers_ac(*session->hlc_offer);
         const bool selected_dc = selected && !compatible(selected->protocol, selected->service, car_api::CarInlet::AC);
         auto& dc = ctx.vars.dc_sessions_on_plug;
         if (ctx.active_car && ctx.vars.iso_session_active && (dc_protocol || dc_only_offer || selected_dc)) {
-            dc.established = true;
-            dc.awaiting_stop.insert(ev.iso_session);
+            dc.sessions.try_emplace(ev.iso_session, InletLock::DcSession::Started);
         }
         if (milestone && *milestone == IsoMilestone::SessionStopAcknowledged) {
-            ctx.vars.dc_session = InletLock::DcSession::StopAcknowledged;
-            dc.awaiting_stop.erase(ev.iso_session);
+            dc.end(ev.iso_session, InletLock::DcSession::StopAcknowledged);
         }
         break;
     }
@@ -524,7 +530,9 @@ void EvCtlRuntime::apply_passthrough_vars(FsmContext& ctx, const Event& ev) {
         if (auto* p = std::get_if<API_types::ev_controller::SetPresentValuesParams>(&ev.payload)) {
             if (p->present_voltage) {
                 ctx.vars.present_voltage_override = p->present_voltage;
-                ctx.observe_inlet_voltage(*p->present_voltage, ev.observed_at);
+                // A simulated voltage can hold the inlet but never prove it safe.
+                if (!InletLock::below_touch_voltage(*p->present_voltage))
+                    ctx.observe_inlet_voltage(*p->present_voltage, ev.observed_at);
             }
             if (p->present_active_power) {
                 ctx.vars.present_active_power_override = p->present_active_power;
@@ -549,6 +557,7 @@ void EvCtlRuntime::apply_passthrough_vars(FsmContext& ctx, const Event& ev) {
         // (the SECC is now safely paused and ready for the BCB wake-up).
         ctx.vars.iso_session_active = false;
         ctx.vars.dc_power_delivery = false;
+        ctx.vars.dc_sessions_on_plug.end(ev.iso_session, InletLock::DcSession::CommunicationLost);
         break;
     default:
         break;

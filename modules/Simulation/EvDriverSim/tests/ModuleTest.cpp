@@ -160,7 +160,7 @@ struct Fixture {
     Adapter adapter;
     Everest::MqttProvider mqtt{adapter};
     ModuleInfo info;
-    module::Conf config{10, 0, 0, 0, "publish"};
+    module::Conf config{10, 0, 0, 0};
     bool kvs_connected{false};
     std::string id{"test_driver"};
     const std::string plug_key = "ev_driver_sim.test_driver.plugged";
@@ -439,15 +439,17 @@ TEST_CASE("EvDriverSim MQTT world commands acknowledge results and publish chang
     }
 }
 
-TEST_CASE("EvDriverSim startup heartbeat timeout names the car and clears on first heartbeat", "[evdriver]") {
+TEST_CASE("EvDriverSim heartbeat watchdog raises on every gap and clears on the next heartbeat", "[evdriver]") {
+    using namespace std::chrono_literals;
     Fixture f;
-    f.config.heartbeat_wait_s = 0;
+    f.config.heartbeat_timeout_s = 1;
     f.init();
-    CHECK(f.observations().raised.empty());
     f.ready();
-    REQUIRE(f.wait_for([](const auto& out) { return !out.raised.empty(); }));
+    CHECK_FALSE(f.wait_for([](const auto& out) { return !out.raised.empty(); }, 800ms));
+    REQUIRE(f.wait_for([](const auto& out) { return !out.raised.empty(); }, 1s));
     const auto error = f.observations().raised.front();
     CHECK(error.type == "generic/CommunicationFault");
+    CHECK(error.sub_type == "EvControllerHeartbeat");
     CHECK(error.message.find("test_car") != std::string::npos);
     const std::string heartbeat = "everest_api/1/ev_controller/test_car/e2m/heartbeat";
     REQUIRE(f.adapter.mqtt_callbacks.count(heartbeat) == 1);
@@ -456,12 +458,27 @@ TEST_CASE("EvDriverSim startup heartbeat timeout names the car and clears on fir
     CHECK(f.observations().cleared.front().sub_type == error.sub_type);
     f.adapter.mqtt_callbacks.at(heartbeat)("1");
     CHECK(f.observations().cleared.size() == 1);
+    REQUIRE(f.wait_for([](const auto& out) { return out.raised.size() == 2; }, 1500ms));
+    f.adapter.mqtt_callbacks.at(heartbeat)("2");
+    REQUIRE(f.wait_for([](const auto& out) { return out.cleared.size() == 2; }));
+}
+
+TEST_CASE("EvDriverSim heartbeat watchdog stays quiet while heartbeats arrive", "[evdriver]") {
+    using namespace std::chrono_literals;
+    Fixture f;
+    f.config.heartbeat_timeout_s = 1;
+    f.init();
+    f.ready();
+    const std::string heartbeat = "everest_api/1/ev_controller/test_car/e2m/heartbeat";
+    for (int i = 0; i < 8; ++i) {
+        f.adapter.mqtt_callbacks.at(heartbeat)(std::to_string(i));
+        CHECK_FALSE(f.wait_for([](const auto& out) { return !out.raised.empty(); }, 300ms));
+    }
 }
 
 TEST_CASE("EvDriverSim emits heartbeat counters and accepts the car heartbeat before ready", "[evdriver]") {
     Fixture f;
     f.config.cfg_heartbeat_interval_ms = 5;
-    f.config.heartbeat_wait_s = 0;
     f.init();
     const auto car_heartbeat = "everest_api/1/ev_controller/test_car/e2m/heartbeat";
     REQUIRE(f.adapter.mqtt_callbacks.count(car_heartbeat) == 1);
@@ -1325,10 +1342,11 @@ TEST_CASE("Driver release requires published Unlocked even after the motor opens
         CHECK(f.last_message<api::CommandAck>("command_ack").status == api::CommandAckStatus::Accepted);
         CHECK(f.last_message<api::WorldState>("world_state").pilot == api::PilotState::Withheld);
     }
-    SECTION("never suppresses feedback while mechanical state still changes") {
-        f.config.inlet_lock_confirmation_mode = "never";
+    SECTION("no feedback fault suppresses feedback while mechanical state still changes") {
         f.init();
         f.ready();
+        f.command("inject_fault", R"({"type":"inlet_lock_no_feedback"})");
+        REQUIRE(f.last_message<api::CommandAck>("command_ack").status == api::CommandAckStatus::Accepted);
         f.command("plug");
         f.car_command("lock", {});
         CHECK(f.last_message<api::WorldState>("world_state").inlet_locked == true);
@@ -1338,6 +1356,11 @@ TEST_CASE("Driver release requires published Unlocked even after the motor opens
         f.command("unplug");
         CHECK(f.last_message<api::CommandAck>("command_ack").message == "connector_locked");
         CHECK(f.observations().lock_feedback.empty());
+        f.command("clear_fault", R"({"type":"inlet_lock_no_feedback"})");
+        REQUIRE(f.wait_for(
+            [](const auto& out) { return out.lock_feedback.size() == 1 && out.lock_feedback.back() == "Unlocked"; }));
+        f.command("unplug");
+        CHECK(f.last_message<api::CommandAck>("command_ack").status == api::CommandAckStatus::Accepted);
     }
 }
 

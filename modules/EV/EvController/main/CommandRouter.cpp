@@ -86,6 +86,13 @@ std::vector<Everest::UnsubscribeToken> setup_command_router(EvCtlRuntime& rt, Ev
     sub_void("resume_session", ResumeSessionCmd{});
     sub_void("reset_car", API_evctl::ResetCar{});
     sub_void("query_state", QueryStateCmd{});
+    subscribe("force_unlock", [&rt](const std::string& payload) {
+        API_evctl::ForceUnlock p;
+        if (!payload.empty() && !API_evctl::adl_deserialize(payload, p)) {
+            throw std::runtime_error("bad force_unlock payload");
+        }
+        rt.enqueue(Event{p});
+    });
 
     subscribe("stop_session", [&rt](const std::string& payload) {
         API_evctl::StopSessionParams p;

@@ -125,6 +125,11 @@ enum class LockFailure {
     InletUnlockFailed
 };
 
+enum class LockRelease {
+    Proven,
+    Forced
+};
+
 enum class State {
     Disabled,
     Unplugged,
@@ -281,12 +286,14 @@ struct InletLockReport {
     LockConfirmation confirmation{};
     bool bypassed{};
     std::optional<LockFailure> reason{};
+    std::optional<LockRelease> release{};
 };
 
 struct BehaviorsPatch {
     nlohmann::json edits = nlohmann::json::object();
 };
 struct ResetCar {};
+struct ForceUnlock {};
 
 using FsmState = StateReport;
 } // namespace everest::lib::API::V1_0::types::ev_controller

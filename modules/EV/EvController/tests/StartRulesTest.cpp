@@ -470,11 +470,30 @@ TEST_CASE("EvController subscribes only to car commands", "[evctl][world-command
         INFO(verb);
         CHECK_FALSE(f.adapter.commands.count(base + verb));
     }
-    for (const auto verb : {"reset_car", "set_behaviors", "patch_car", "stop_session", "pause_session",
-                            "resume_session", "query_state", "bcb_toggle", "raise_error", "clear_error"}) {
+    for (const auto verb :
+         {"reset_car", "set_behaviors", "patch_car", "stop_session", "pause_session", "resume_session", "query_state",
+          "bcb_toggle", "raise_error", "clear_error", "force_unlock"}) {
         INFO(verb);
         CHECK(f.adapter.commands.count(base + verb) == 1);
     }
+}
+
+TEST_CASE("force_unlock_accepts_only_an_empty_payload", "[evctl][start-rules][inlet_lock]") {
+    ModuleFixture f;
+    f.init();
+    f.ready();
+    const auto ack_after = [&](const std::string& payload) {
+        const std::string topic = "everest_api/1/ev_controller/test_car/e2m/command_ack";
+        f.adapter.observed.handle()->publications.erase(topic);
+        f.command("force_unlock", payload);
+        auto out = f.adapter.observed.handle();
+        REQUIRE(out.wait_for([&] { return out->publications.count(topic) == 1; }, std::chrono::seconds(2)));
+        return out->publications.at(topic);
+    };
+    CHECK(ack_after(R"({"connector_id":1})").at("reason") == "bad force_unlock payload");
+    CHECK(ack_after("[]").at("status") == "Rejected");
+    CHECK(ack_after("{}").at("reason") == "no inlet actuator");
+    CHECK(ack_after("").at("reason") == "no inlet actuator");
 }
 
 TEST_CASE("startup_already_plugged_uses_pending_car_without_edge",
