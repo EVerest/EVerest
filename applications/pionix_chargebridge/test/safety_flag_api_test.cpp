@@ -184,6 +184,24 @@ TEST(evse_flags, every_fault_flag_of_the_module_is_raised_towards_everest) {
     EXPECT_EQ(checked, 21);
 }
 
+// The module withdraws the permission by itself in CP state A, but the tool repeats what it
+// holds with every packet: the stored permission has to end with the unplug.
+TEST(evse_permission, the_stored_permission_ends_when_the_module_reports_cp_state_a) {
+    EvseRig rig;
+    rig.api.set_cb_message(status_with(0, CpState_C));
+    rig.api.dispatch("allow_power_on", R"({"allow_power_on":true,"reason":"FullPowerCharging"})");
+    ASSERT_EQ(rig.host.allow_power_on, 1);
+    rig.api.set_cb_message(status_with(0, CpState_B));
+    EXPECT_EQ(rig.host.allow_power_on, 1) << "state B keeps the permission of the session";
+    rig.api.set_cb_message(status_with(0, CpState_A));
+    EXPECT_EQ(rig.host.allow_power_on, 0);
+    rig.api.set_cb_message(status_with(0, CpState_B));
+    rig.api.set_cb_message(status_with(0, CpState_C));
+    EXPECT_EQ(rig.host.allow_power_on, 0) << "the next session needs a new permission";
+    rig.api.dispatch("allow_power_on", R"({"allow_power_on":true,"reason":"FullPowerCharging"})");
+    EXPECT_EQ(rig.host.allow_power_on, 1);
+}
+
 TEST(ev_flags, a_rejected_configuration_reaches_everest_on_the_ev_side_too) {
     evse_bsp_host_to_cb host{};
     Messages messages;

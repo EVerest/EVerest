@@ -150,6 +150,17 @@ void evse_bsp_api::set_cb_message(evse_bsp_cb_to_host const& msg) {
     if (cb_status.reset_reason not_eq msg.reset_reason) {
     }
     if (cb_status.cp_state not_eq msg.cp_state) {
+        if (msg.cp_state == CpState_A and host_status.allow_power_on != 0) {
+            // The module withdraws the permission by itself in CP state A, but this tool repeats
+            // 'host_status' with every packet: a permission that EVerest gave for the session
+            // that has just ended would otherwise be given again as soon as the next vehicle
+            // reaches state C. The stored permission ends with the unplug; EVerest has to give
+            // a new one for the next session.
+            host_status.allow_power_on = 0;
+            utilities::print_error(m_cb_identifier, "EVSE/EVEREST", 0)
+                << "CP state A: stored permission to switch on withdrawn, a new allow_power_on is needed"
+                << std::endl;
+        }
         handle_event_cp(msg.cp_state);
     }
     if (cb_status.relay_state != msg.relay_state) {
