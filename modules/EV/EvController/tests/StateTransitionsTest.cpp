@@ -2442,6 +2442,74 @@ TEST_CASE("The MCS wake pulse holds C without an oscillator", "[evctl][transfer]
     CHECK(ctx->vars.commanded_cp == ::types::ev_board_support::EvCpState::C);
 }
 
+TEST_CASE("A DC car stops at once when its locked inlet reports Unlocked", "[evctl][transfer][inlet]") {
+    const auto mode = GENERATE(api::ChargeMode::DcIso2, api::ChargeMode::DcIsoD20);
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    ctx->activate_car();
+    ctx->pilot_present = true;
+    set_mode(*ctx, mode);
+    ctx->vars.iso_session_active = true;
+    ctx->inlet_lock = InletLock(std::chrono::seconds(10), [](auto) {});
+    ctx->inlet_lock.decide(InletLock::Hook::Plug, InletLock::Policy::LockOnPlug);
+    ctx->update_inlet_lock(InletLockUpdate{InletLock::Raw::Locked});
+    std::string wire_code;
+    ctx->peer_actions.iso.set_connector_lock_fault = [&](auto code, auto) { wire_code = code; };
+    fsm::v2::FSM<StateBase> machine{std::make_unique<V2GNegotiating>(*ctx)};
+    machine.feed(Event{IsoNegotiationEvt{IsoMilestone::PowerReady}});
+    SECTION("in CableCheck and PreCharge") {
+        REQUIRE(machine.get_current_state_id() == StateId::V2GNegotiating);
+    }
+    SECTION("in transfer") {
+        machine.feed(Event{IsoDcPowerOnEvt{}});
+        REQUIRE(machine.get_current_state_id() == StateId::Charging);
+    }
+    SECTION("while pausing") {
+        machine.feed(Event{IsoDcPowerOnEvt{}});
+        machine.feed(Event{EventKind::PauseSession});
+        REQUIRE(machine.get_current_state_id() == StateId::Paused);
+    }
+    SECTION("while stopping") {
+        machine.feed(Event{IsoDcPowerOnEvt{}});
+        machine.feed(Event{EventKind::StopSession});
+        REQUIRE(machine.get_current_state_id() == StateId::Stopping);
+    }
+    REQUIRE(ctx->vars.commanded_cp == ::types::ev_board_support::EvCpState::C);
+    const InletLockUpdate unlocked{InletLock::Raw::Unlocked};
+    ctx->update_inlet_lock(unlocked);
+    fx.mocks.bsp.clear();
+    machine.feed(Event{unlocked});
+    REQUIRE(fx.mocks.bsp.records.size() >= 2);
+    CHECK(std::vector(fx.mocks.bsp.records.begin(), fx.mocks.bsp.records.begin() + 2) ==
+          std::vector<std::string>{"set_cp_state(cp_state=B)", "allow_power_on(value=false)"});
+    CHECK(machine.get_current_state_id() == StateId::Stopping);
+    const auto fault = nlohmann::json::parse(last_payload_for(fx.sink, fx.topics.everest_to_extern("fault")));
+    CHECK(fault.at("reason") == "inlet_lock_failed");
+    CHECK(wire_code == (mode == api::ChargeMode::DcIsoD20
+                            ? "urn:iso:std:iso:15118:-20:EVTerminationCode:ChargerConnectorLockFault"
+                            : "FAILED_ChargerConnectorLockFault"));
+}
+
+TEST_CASE("An ISO AC car ends its session when its locked inlet reports Unlocked", "[evctl][transfer][inlet]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    ctx->activate_car();
+    set_mode(*ctx, api::ChargeMode::AcIso2);
+    ctx->vars.iso_session_active = true;
+    ctx->inlet_lock = InletLock(std::chrono::seconds(10), [](auto) {});
+    ctx->inlet_lock.decide(InletLock::Hook::Plug, InletLock::Policy::LockOnPlug);
+    ctx->update_inlet_lock(InletLockUpdate{InletLock::Raw::Locked});
+    ctx->set_cp(::types::ev_board_support::EvCpState::C);
+    fsm::v2::FSM<StateBase> machine{std::make_unique<Charging>(*ctx, Charging::Entry::CpClosed)};
+    const InletLockUpdate unlocked{InletLock::Raw::Unlocked};
+    ctx->update_inlet_lock(unlocked);
+    machine.feed(Event{unlocked});
+    CHECK(machine.get_current_state_id() == StateId::Stopping);
+    CHECK(ctx->vars.commanded_cp == ::types::ev_board_support::EvCpState::C);
+    const auto fault = nlohmann::json::parse(last_payload_for(fx.sink, fx.topics.everest_to_extern("fault")));
+    CHECK(fault.at("reason") == "inlet_lock_failed");
+}
+
 TEST_CASE("PWM wake waits for fresh lock confirmation after bypass", "[evctl][pwm-wake]") {
     TestFixture fx;
     auto ctx = fx.make_ctx();

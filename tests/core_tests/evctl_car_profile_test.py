@@ -16,6 +16,8 @@ from ev_iso15118d20_common import observe_controller_variable, to_thread, wait_f
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.xdist_group(name="ISO15118")]
 
+ISO20_LOCK_FAULT_CODE = "urn:iso:std:iso:15118:-20:EVTerminationCode:ChargerConnectorLockFault"
+
 
 class DefaultCar(EverestConfigAdjustmentStrategy):
     def __init__(self, *, grid_limit_a=None, **charger_settings):
@@ -318,7 +320,7 @@ async def test_d20_reports_lock_failure_to_the_charger(car, everest_core):
         "behaviors": {"inlet_lock": "lock_before_power"},
     })
     car.plug()
-    report = await wait_for_match(termination, lambda v: v["ev_termination_code"] == "inlet_lock_failed", timeout=60)
+    report = await wait_for_match(termination, lambda v: v["ev_termination_code"] == ISO20_LOCK_FAULT_CODE, timeout=60)
     assert "FAILED_ChargerConnectorLockFault" in report["ev_termination_explanation"]
     assert await to_thread(car.state_collector.wait_for_state, "Done")
     assert "Charging" not in car.state_collector.states

@@ -57,6 +57,11 @@ void InletLock::feedback(Raw raw, Clock::time_point now) {
         m_locked_latch = true;
         m_release_required = true;
     }
+    if (raw == Raw::Unlocked && m_locked_latch) {
+        m_locked_latch = false;
+        if (m_state == State::Locked && !m_bypassed)
+            failed(Command::Lock);
+    }
     if (m_state == State::Unknown && raw == Raw::Unlocked) {
         m_state = State::Unlocked;
     }
@@ -178,11 +183,13 @@ std::optional<InletLock::Diagnostic> InletLock::wire_fault(Wire wire) const {
         return {};
     }
     constexpr std::string_view code = "FAILED_ChargerConnectorLockFault";
+    // The example in the ISO 15118-20 NOTE on EVTerminationCode; no published edition defines the code yet.
+    constexpr std::string_view iso20_code = "urn:iso:std:iso:15118:-20:EVTerminationCode:ChargerConnectorLockFault";
     switch (wire) {
     case Wire::LegacyDc:
         return Diagnostic{code, {}};
     case Wire::Iso20:
-        return Diagnostic{reason(), code};
+        return Diagnostic{iso20_code, code};
     case Wire::LegacyAc:
     case Wire::Closed:
         return {};

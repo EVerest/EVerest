@@ -30,7 +30,10 @@ config:
       Milliseconds to wait for Locked after issuing a lock command, as IEC 61851-23 CC.8 requires
       the connector to be checked locked before CP C or D. Zero explicitly trusts the command; for DC
       this is a non-conformant test mode (IEC 61851-23 Table CC.8 t4).
-      A previous Locked confirmation remains valid until unlock or disconnect. With EvDriverSim as
+      A Locked report remains valid until unlock, disconnect or an Unlocked report. Unlocked while
+      locked, with no unlock requested, is a lock failure, without debounce, once a Locked report
+      confirmed the lock. With zero, a lock trusted on its command ignores Unlocked, since an
+      actuator without feedback may publish a stale one. With EvDriverSim as
       the inlet lock, a nonzero timeout must exceed its inlet_lock_confirmation_delay_ms.
     type: integer
     minimum: 0
