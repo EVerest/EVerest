@@ -94,6 +94,8 @@ struct Callbacks {
     std::function<void(const config::SelectionMismatch&)> no_match;
     // [V2G2-846] [V2G2-847] [V2G20-847]
     std::function<void()> power_delivery_start_sent;
+    // [V2G2-848] [V2G20-848]: AC PowerDelivery(Stop) written; CP B is due within 250 ms.
+    std::function<void()> power_delivery_stop_sent;
     std::function<void(config::Phase)> selection_phase;
     std::function<void()> invalid_sap;
     std::function<void()> session_stop_acknowledged;
@@ -123,6 +125,7 @@ public:
     void timed_out() const;
     void stopped() const;
     void power_delivery_start_sent();
+    void power_delivery_stop_sent() const;
     void selection_phase(config::Phase phase) const;
     void invalid_sap() const;
     void session_stop_acknowledged() const;

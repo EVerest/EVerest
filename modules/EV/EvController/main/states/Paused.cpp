@@ -34,12 +34,10 @@ void Paused::enter() {
     if (not m_charger_pause and ctx.vars.iso_session_active) {
         m_retain = RetainPwm::SessionLive;
     }
-    // An accepted PowerDelivery(Stop) precedes WeldingDetectionReq, for which
-    // ISO 15118-2 [V2G2-920]..[V2G2-922] require CP B. Transport teardown is too late.
-    // With no live session there is no response to wait for, and ISO 15118-20 AC reports
-    // no accepted PowerDelivery(Stop), so B goes at once as EvManager's pause does.
-    const bool d20_ac = ctx.vars.iso20() && ctx.vars.ac_transfer();
-    if (not ctx.vars.iso_session_active or d20_ac) {
+    // B waits for IsoPowerDeliveryStopped: the AC Stop write ([V2G2-848], [V2G20-848],
+    // [V2G20-849]) or the accepted DC Stop that precedes WeldingDetectionReq ([V2G2-920]..[V2G2-922]).
+    // With no live session no Stop is sent, so B goes at once.
+    if (not ctx.vars.iso_session_active) {
         ctx.set_cp(::types::ev_board_support::EvCpState::B);
     }
     // EvManager's iso_wait_v2g_session_stopped returns at once with no session.

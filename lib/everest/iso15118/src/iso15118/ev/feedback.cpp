@@ -88,6 +88,10 @@ void Feedback::power_delivery_start_sent() {
     call_if_available(std::exchange(callbacks.power_delivery_start_sent, {}));
 }
 
+void Feedback::power_delivery_stop_sent() const {
+    call_if_available(callbacks.power_delivery_stop_sent);
+}
+
 void Feedback::power_delivery_stopped() const {
     call_if_available(callbacks.power_delivery_stopped);
 }

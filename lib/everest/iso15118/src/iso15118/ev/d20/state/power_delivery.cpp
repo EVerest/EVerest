@@ -180,6 +180,9 @@ BasePointerType to_power_delivery(Context& ctx, PowerDelivery::ChargeProgress ch
     std::function<void()> on_sent;
     if (ctx.is_ac_family() and progress == dt::Progress::Start) {
         on_sent = [&ctx] { ctx.feedback.power_delivery_start_sent(); };
+    } else if (ctx.is_ac_family() and progress == dt::Progress::Stop) {
+        // [V2G20-848]: AC CP B is due within 250 ms of sending Stop; DC waits for the response [V2G20-913].
+        on_sent = [&ctx] { ctx.feedback.power_delivery_stop_sent(); };
     }
     ctx.send_request(PowerDelivery::make_request(progress, std::move(profile)), std::move(on_sent));
     return ctx.create_state<PowerDelivery>(charge_progress);

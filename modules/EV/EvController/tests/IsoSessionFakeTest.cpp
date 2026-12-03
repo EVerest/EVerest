@@ -280,6 +280,14 @@ TEST_CASE("the session's feedback reaches the loop as its tagged events", "[evct
     CHECK(welding.front().failure.last_voltage_V == 120.5f);
 }
 
+// [V2G2-848] [V2G20-848]: an AC car releases CP B once PowerDelivery(Stop) is written, whatever the answer.
+TEST_CASE("a written AC PowerDelivery(Stop) reaches the loop as the stop that releases CP",
+          "[evctl][iso_session_fake]") {
+    Fixture f;
+    const auto events = f.run(start_of(CM::AcIsoD20), [] { fake_controller::write_power_delivery_stop(); });
+    CHECK(payloads<IsoPowerDeliveryStoppedEvt>(events).size() == 1);
+}
+
 TEST_CASE("EvController reports DIN establishment before service selection on a mixed offer", "[evctl][din-setup]") {
     Fixture f;
     auto car = start_of(CM::DcIso2);

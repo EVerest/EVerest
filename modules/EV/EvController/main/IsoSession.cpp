@@ -43,6 +43,13 @@ Event tagged(EventPayload payload, std::uint32_t session) {
     return ev;
 }
 
+// The SIL timing tests read the write time from this line.
+void log_written(const char* progress, std::chrono::steady_clock::time_point written) {
+    EVLOG_info << "AC PowerDelivery " << progress << " written at "
+               << std::chrono::duration_cast<std::chrono::nanoseconds>(written.time_since_epoch()).count()
+               << " ns (monotonic)";
+}
+
 void log_problems(const std::vector<std::string>& problems) {
     for (const auto& problem : problems) {
         EVLOG_error << "EvController: invalid session parameter: " << problem;
@@ -178,10 +185,15 @@ iso15118::ev::feedback::Callbacks IsoSession::make_callbacks(Live& session) {
     };
     callbacks.ac_voltage_out_of_range = [forward](float) { forward(IsoNegotiationEvt{IsoMilestone::VoltageRejected}); };
     callbacks.power_delivery_start_sent = [forward] {
-        const auto written = std::chrono::steady_clock::now().time_since_epoch();
+        const auto written = std::chrono::steady_clock::now();
         forward(IsoNegotiationEvt{IsoMilestone::PowerDeliveryStartSent});
-        EVLOG_info << "AC PowerDelivery Start written at "
-                   << std::chrono::duration_cast<std::chrono::nanoseconds>(written).count() << " ns (monotonic)";
+        log_written("Start", written);
+    };
+    // [V2G2-848] [V2G20-848]: an AC car releases CP B once PowerDelivery(Stop) is written.
+    callbacks.power_delivery_stop_sent = [forward] {
+        const auto written = std::chrono::steady_clock::now();
+        forward(IsoPowerDeliveryStoppedEvt{});
+        log_written("Stop", written);
     };
     callbacks.session_stop_acknowledged = [forward] {
         forward(IsoNegotiationEvt{IsoMilestone::SessionStopAcknowledged});
