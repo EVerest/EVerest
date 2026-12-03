@@ -33,20 +33,21 @@ the generation of temporary directories and adjusting the configuration accordin
 
 Controller that can be used to start/stop the Everest instance and send events to control/simulate the stack's behavior.
 
-Both controllers look up cars by the configured `EvController.connector_id`.
-An `EvDriverSim` pairs with the car named by its `ev_controller_module_id`
-(default `ev_manager`). `start()` starts EVerest and sends each car a best-effort
+Both controllers look up cars by connector_id, read from the config wiring:
+an `EvController`'s `ev_board_support` connects to an `EvDriverSim`, whose
+`ev_board_support` board is the `bsp` of exactly one `EvseManager`, and that
+`EvseManager`'s `connector_id` is the car's. A helper for a connector no car
+resolves to raises `NoSimulatorError` naming each unresolved car's wiring, and
+two cars on one connector_id fail setup. `start()` starts EVerest and sends each car a best-effort
 enable command. Use `plug_in_default_car()` to negotiate with the installation's
 car. Each complete plug helper sends `reset_car`, waits for acceptance, sends its
 `patch_car` patch, waits for acceptance, and plugs through `EvDriverSim`.
 To compose a custom car, call `set_soc()` or `patch_car()`, then `plug()`
 on `evctl_test_controller`. A complete plug helper resets those pending edits.
-With a paired driver, `patch_car()`, `reset_car()` and `set_behaviors()` wait for
-car acknowledgment. The wire acknowledgment identifies the command by name. Each
+`patch_car()`, `reset_car()` and `set_behaviors()` wait for car acknowledgment. The wire acknowledgment identifies the command by name. Each
 driver serializes calls of the same name and waits for any outstanding reply
 after a timeout before sending that command again. Coordinate independent MQTT
-publishers when issuing the same command to one car. With a physical board,
-the helpers publish and return.
+publishers when issuing the same command to one car.
 
 Use `evctl_test_controller.state_collector.state_reports` to inspect connector 1's
 `state` and `substate`. Its flat `states` view also includes fault substates and
@@ -54,8 +55,7 @@ charging substates other than `Transfer`.
 
 A scenario's `Finished` event means the driver dispatched its last step.
 The test waits for the desired car state and requests the unplug. Pilot and
-electrical faults go to `EvDriverSim`. World helpers raise `NoSimulatorError`
-when the configuration lacks a paired driver.
+electrical faults go to `EvDriverSim`.
 
 ### Fixtures
 

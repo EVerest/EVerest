@@ -76,7 +76,7 @@ class EvManagerAdjustmentStrategy(EverestConfigAdjustmentStrategy):
     the Ev15118 keys that EvController has no counterpart for.
     """
 
-    _EV_MANAGER_KEYS = ("connector_id", "dc_target_current", "dc_target_voltage")
+    _EV_MANAGER_KEYS = ("dc_target_current", "dc_target_voltage")
 
     def __init__(self, **ev15118_keys):
         self.ev15118_keys = ev15118_keys
@@ -120,7 +120,11 @@ class EvManagerAdjustmentStrategy(EverestConfigAdjustmentStrategy):
         ev_manager["module"] = "EvManager"
         ev_manager["config_module"] = {key: value for key, value in car_keys.items() if key in self._EV_MANAGER_KEYS}
         ev_manager["config_module"]["auto_enable"] = True
-        ev_manager["connections"]["ev_board_support"] = driver["connections"]["ev_board_support"]
+        board = driver["connections"]["ev_board_support"]
+        evse = next(m for m in modules.values() if m.get("module") == "EvseManager"
+                    and m["connections"]["bsp"][0]["module_id"] == board[0]["module_id"])
+        ev_manager["config_module"]["connector_id"] = evse["config_module"]["connector_id"]
+        ev_manager["connections"]["ev_board_support"] = board
         ev_manager["connections"]["ev"] = [{"module_id": "iso15118_car", "implementation_id": "ev"}]
         return adjusted_config
 

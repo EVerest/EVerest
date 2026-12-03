@@ -130,14 +130,6 @@ std::vector<Everest::UnsubscribeToken> setup_command_router(EvCtlRuntime& rt, Ev
         rt.enqueue(Event{p});
     });
 
-    subscribe("communication_check", [&mod](const std::string& payload) {
-        bool v = false;
-        if (!API_generic::adl_deserialize(payload, v)) {
-            throw std::runtime_error("bad communication_check payload");
-        }
-        mod.comm_check->set_value(v);
-    });
-
     // The loop thread owns error publication, including faults raised by the FSM.
     subscribe("raise_error", [&rt](const std::string& payload) {
         API_generic::Error err;

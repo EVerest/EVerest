@@ -10,8 +10,8 @@ module. It targets the topic layout:
     {prefix}everest_api/1/ev_controller/{module_id}/{m2e|e2m}/{suffix}
 
 where `{prefix}` is the per-run external MQTT prefix exposed by
-EverestCore and `{module_id}` is the EvController module id whose
-`connector_id` matches the helper's `connector_id`.
+EverestCore and `{module_id}` is the EvController module id placed on the
+helper's `connector_id` by the config wiring (see SimRegistry).
 """
 
 from __future__ import annotations

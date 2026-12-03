@@ -27,8 +27,8 @@ def test_in_process_ev_controller_gets_the_ev_side_interface():
 
 
 def test_ev_controller_without_hlc_device_is_left_alone():
-    config = {"active_modules": {"car": {"module": "EvController", "config_module": {"connector_id": 1}}}}
+    config = {"active_modules": {"car": {"module": "EvController", "config_module": {"tls": "off"}}}}
 
     adjusted = NetworkIsolationStrategy("ev_test0").adjust_everest_configuration(config)
 
-    assert adjusted["active_modules"]["car"]["config_module"] == {"connector_id": 1}
+    assert adjusted["active_modules"]["car"]["config_module"] == {"tls": "off"}

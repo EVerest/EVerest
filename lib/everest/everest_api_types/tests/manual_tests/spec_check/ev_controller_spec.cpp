@@ -83,7 +83,6 @@ spec_drift::Channels channels() {
         {"m2e/query_state", {nullptr, {json::object()}}},
         {"m2e/raise_error", {generic_round_trip<generic::Error>, {error}}},
         {"m2e/clear_error", {generic_round_trip<generic::Error>, {error}}},
-        {"m2e/communication_check", {generic_round_trip<bool>, flags}},
         {"e2m/state",
          {round_trip<api::StateReport>, {codec(api::StateReport{api::State::Charging, api::Substate::Transfer})}}},
         {"e2m/ev_info", {round_trip<api::EvInfo>, {codec(api::EvInfo{50.0F, 60000.0F, 30000.0F, 0.0F, 0.0F})}}},
@@ -132,6 +131,7 @@ spec_drift::Enums enums() {
     const auto trigger = field_values("ac_hlc_trigger", &BehaviorSet::ac_hlc_trigger);
     const auto pwm = field_values("on_pwm_off_during_iso", &BehaviorSet::on_pwm_off_during_iso);
     const auto target = field_values("at_target", &BehaviorSet::at_target);
+    const auto fault = field_values("protocol_fault", &BehaviorSet::protocol_fault);
     const auto reason = spec_drift::enum_values<LockFailure>([](auto value) {
         InletLockReport report{};
         report.reason = value;
@@ -150,6 +150,8 @@ spec_drift::Enums enums() {
         {"BehaviorsPatch/properties/on_pwm_off_during_iso", nullable(pwm)},
         {"BehaviorSet/properties/at_target", target},
         {"BehaviorsPatch/properties/at_target", nullable(target)},
+        {"BehaviorSet/properties/protocol_fault", fault},
+        {"BehaviorsPatch/properties/protocol_fault", nullable(fault)},
         {"Selected/properties/payment", nullable(values<CarPayment>())},
         {"NoCommonMode/properties/reason", field_values("reason", &NoCommonMode::reason)},
         {"FsmState/properties/state", field_values("state", &StateReport::state)},

@@ -63,13 +63,23 @@ from everest.testing.core_utils.controller.everest_test_controller import (  # n
 )
 
 
-_CONFIG_YAML = textwrap.dedent("""\
-    active_modules:
-      ev_sim_1:
-        module: EvController
-        config_module:
-          connector_id: 1
-""")
+def _wired(*cars):
+    """Each (car, connector_id, world) as EvController, EvDriverSim, YetiSimulator and EvseManager."""
+    modules = {}
+    for car, connector_id, world in cars:
+        board, evse = f"{car}_board", f"{car}_evse"
+        modules[car] = {"module": "EvController", "connections": {
+            "ev_board_support": [{"module_id": world, "implementation_id": "board_support"}]}}
+        modules[world] = {"module": "EvDriverSim", "connections": {
+            "ev_board_support": [{"module_id": board, "implementation_id": "ev_board_support"}]}}
+        modules[board] = {"module": "YetiSimulator"}
+        modules[evse] = {"module": "EvseManager", "connections": {
+            "bsp": [{"module_id": board, "implementation_id": "board_support"}]},
+            "config_module": {"connector_id": connector_id}}
+    return yaml.safe_dump({"active_modules": modules})
+
+
+_CONFIG_YAML = _wired(("ev_sim_1", 1, "ev_sim_1_world"))
 
 
 @pytest.fixture
@@ -155,17 +165,7 @@ def test_driving_before_start_fails(tmp_path):
 
 # Commands sent before ready() can be lost. Heartbeats from both simulators share one deadline.
 
-_CONFIG_YAML_TWO_EV = textwrap.dedent("""\
-    active_modules:
-      ev_sim_1:
-        module: EvController
-        config_module:
-          connector_id: 1
-      ev_sim_2:
-        module: EvController
-        config_module:
-          connector_id: 2
-""")
+_CONFIG_YAML_TWO_EV = _wired(("ev_sim_1", 1, "ev_sim_1_world"), ("ev_sim_2", 2, "ev_sim_2_world"))
 
 
 class _FakeMqttClient:
@@ -358,7 +358,7 @@ def test_heartbeat_subscriptions_are_armed_before_everest_boots(
         t for i, (k, t) in enumerate(fake.events)
         if k == "subscribe" and i < boot and t.endswith("/e2m/heartbeat")
     ]
-    assert len(subscribed_before) == 2, fake.events
+    assert len(subscribed_before) == 4, fake.events
 
 
 def test_car_state_is_recorded_from_boot(monkeypatch, two_ev_config):
@@ -438,12 +438,12 @@ def test_reconnect_reissues_subscriptions(monkeypatch, two_ev_config):
     ctrl.start()
 
     before = [t for k, t in fake.events if k == "subscribe"]
-    assert len(before) == 10, fake.events
+    assert len(before) == 18, fake.events
 
     fake.fire_connack()
 
     after = [t for k, t in fake.events if k == "subscribe"]
-    assert len(after) == 20, fake.events
+    assert len(after) == 36, fake.events
     assert sorted(set(after)) == sorted(set(before)), fake.events
 
 
@@ -472,32 +472,47 @@ def test_stop_releases_the_mqtt_client(controller_ev_only):
 @pytest.fixture
 def driver_config(tmp_path):
     cfg = tmp_path / "with-driver.yaml"
-    cfg.write_text(textwrap.dedent("""\
-        active_modules:
-          world:
-            module: EvDriverSim
-            config_module:
-              ev_controller_module_id: car
-          unrelated:
-            module: EvController
-            config_module:
-              connector_id: 1
-          car:
-            module: EvController
-            config_module:
-              connector_id: 7
-    """))
+    cfg.write_text(_wired(("unrelated", 1, "unrelated_world"), ("car", 7, "world")))
     return cfg
 
 
 def test_registry_indexes_driver_through_its_car(fake_client, driver_config):
     registry = SimRegistry(fake_client, "pfx/", driver_config)
     driver = registry.by_module("world")
-    assert driver is not None
     assert isinstance(driver, EvDriverSimDriver)
-    assert registry.ev_driver_by_connector(7) is driver
-    assert registry.ev_driver_by_connector(1) is None
     assert registry.ev_by_connector(7).module_id == "car"
+    assert registry.ev_by_connector(7).world_driver is driver
+    assert registry.ev_by_connector(1).module_id == "unrelated"
+    assert registry.ev_by_connector(1).world_driver is registry.by_module("unrelated_world")
+
+
+@pytest.mark.parametrize("unwire,match", [
+    (lambda m: m["car"].pop("connections"), "car: ev_board_support"),
+    (lambda m: m.update(world={"module": "YetiSimulator"}), "car: ev_board_support"),
+    (lambda m: m["world"].pop("connections"), "car: no EvseManager shares"),
+    (lambda m: m.pop("car_evse"), "car: no EvseManager shares"),
+    (lambda m: m["car_evse"]["connections"]["bsp"][0].update(module_id="bsp_1"), "car: no EvseManager shares"),
+    (lambda m: m.update(other_evse=m["car_evse"]), "car: 2 EvseManagers share board 'car_board'"),
+])
+def test_registry_names_a_car_it_cannot_place_on_a_connector(fake_client, tmp_path, unwire, match):
+    modules = yaml.safe_load(_wired(("car", 7, "world")))["active_modules"]
+    unwire(modules)
+    cfg = tmp_path / "unwired.yaml"
+    cfg.write_text(yaml.safe_dump({"active_modules": modules}))
+    registry = SimRegistry(fake_client, "pfx/", cfg)
+    assert registry.ev_by_connector(7) is None
+    core = MagicMock(everest_config_path=str(cfg))
+    ctrl = EverestTestController(core)
+    ctrl._registry = registry
+    with pytest.raises(NoSimulatorError, match=match):
+        ctrl.plug_in(connector_id=7)
+
+
+def test_registry_rejects_two_cars_on_one_connector(fake_client, tmp_path):
+    cfg = tmp_path / "twice.yaml"
+    cfg.write_text(_wired(("car_a", 3, "world_a"), ("car_b", 3, "world_b")))
+    with pytest.raises(ValueError, match="car_a and car_b both resolve to connector_id 3"):
+        SimRegistry(fake_client, "pfx/", cfg)
 
 
 @pytest.mark.parametrize("command,kwargs,payload", [
@@ -544,15 +559,11 @@ def test_world_state_and_command_ack_are_observable(fake_client, driver_config):
         assert driver.wait_for_command_ack(command, timeout=0.1) == ack
 
 
-def test_registry_without_world_driver_keeps_car_mapping(registry):
-    assert registry.ev_driver_by_connector(1) is None
-    assert registry.ev_by_connector(1).module_id == "ev_sim_1"
-
-
 def test_world_driver_readiness_and_reconnect(monkeypatch, driver_config, fake_client):
     ctrl = _started(monkeypatch, driver_config, fake_client)
     fake_client.deliver("pfx/everest_api/1/ev_controller/car/e2m/heartbeat")
     fake_client.deliver("pfx/everest_api/1/ev_controller/unrelated/e2m/heartbeat")
+    fake_client.deliver("pfx/everest_api/1/ev_driver_sim/unrelated_world/e2m/heartbeat")
     with pytest.raises(AssertionError) as excinfo:
         ctrl.plug_out(connector_id=7)
     assert "world" in str(excinfo.value)
@@ -568,19 +579,10 @@ def test_world_driver_readiness_and_reconnect(monkeypatch, driver_config, fake_c
     ("plug_in", "IEC61851"), ("plug_in_ac_iso", "ISO15118_2"),
     ("plug_in_dc_iso", "ISO15118_2"), ("diode_fail", "IEC61851"),
 ])
-@pytest.mark.parametrize("with_driver", [False, True])
-def test_controller_plug_routes_world_and_intent(
-    monkeypatch, driver_config, config_path, fake_client, helper, protocol, with_driver
-):
-    ctrl = _started(monkeypatch, driver_config if with_driver else config_path, fake_client)
+def test_controller_plug_routes_world_and_intent(monkeypatch, driver_config, fake_client, helper, protocol):
+    ctrl = _started(monkeypatch, driver_config, fake_client)
     fake_client.deliver_heartbeats()
     fake_client.published.clear()
-    if not with_driver:
-        with pytest.raises(NoSimulatorError, match="EvDriverSim"):
-            getattr(ctrl, helper)(connector_id=1, **_plug_helper_kwargs(helper))
-        assert fake_client.published == []
-        ctrl.stop()
-        return
     fake_client.auto_ack_commands = True
     try:
         getattr(ctrl, helper)(connector_id=7, **_plug_helper_kwargs(helper))
@@ -600,19 +602,10 @@ def test_controller_plug_routes_world_and_intent(
 
 
 @pytest.mark.parametrize("helper", ["plug_out", "plug_out_iso"])
-@pytest.mark.parametrize("with_driver", [False, True])
-def test_controller_unplug_routes_world(
-    monkeypatch, driver_config, config_path, fake_client, helper, with_driver
-):
-    ctrl = _started(monkeypatch, driver_config if with_driver else config_path, fake_client)
+def test_controller_unplug_routes_world(monkeypatch, driver_config, fake_client, helper):
+    ctrl = _started(monkeypatch, driver_config, fake_client)
     fake_client.deliver_heartbeats()
     fake_client.published.clear()
-    if not with_driver:
-        with pytest.raises(NoSimulatorError, match="EvDriverSim"):
-            getattr(ctrl, helper)(connector_id=1)
-        assert fake_client.published == []
-        ctrl.stop()
-        return
     fake_client.auto_ack_commands = True
     fake_client.state_replies = [b'{"state":"Done","substate":null}']
     getattr(ctrl, helper)(connector_id=7)
@@ -655,23 +648,6 @@ def test_registry_mqtt_client_has_its_own_id(monkeypatch, two_ev_config):
     ctrl.start()
     ids = [c.kwargs.get("client_id", c.args[0] if c.args else None) for c in mod.mqtt.Client.call_args_list]
     assert ids == ["test-uuid-simreg"]
-
-
-def test_driver_uses_default_car_id(fake_client, tmp_path):
-    cfg = tmp_path / "defaults.yaml"
-    cfg.write_text(textwrap.dedent("""\
-        active_modules:
-          world:
-            module: EvDriverSim
-          ev_manager:
-            module: EvController
-            config_module:
-              connector_id: 3
-    """))
-    registry = SimRegistry(fake_client, "pfx/", cfg)
-    assert registry.ev_driver_by_connector(3) is registry.by_module("world")
-    registry.autostart()
-    assert fake_client.published == [("pfx/everest_api/1/ev_controller/ev_manager/m2e/enable", "true")]
 
 
 def test_world_ack_can_arrive_during_publish(fake_client, driver_config):

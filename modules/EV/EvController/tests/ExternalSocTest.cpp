@@ -216,7 +216,7 @@ TEST_CASE("The first DC request uses the reported battery target", "[evctl][firs
         REQUIRE(merged);
         seed = *merged;
     };
-    ctx->peer_actions.iso.start_charging = [&](const CarProfile&) {
+    ctx->peer_actions.iso.start_charging = [&](const CarProfile&, car_api::ProtocolFault) {
         const auto request = iso15118::ev::d2::state::current_demand::create_request(seed);
         CHECK(iso15118::message_2::datatypes::from_physical_value(request.ev_target_current) == 0);
         return true;

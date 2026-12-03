@@ -48,11 +48,8 @@ struct Conf {
     std::string car;
     std::string soc_source;
     int inlet_lock_confirmation_timeout_ms;
-    std::string test_only_protocol_fixture;
-    int connector_id;
     bool publish_bsp_measurements;
     int tick_interval_ms;
-    int cfg_communication_check_to_s;
     int cfg_heartbeat_interval_ms;
     bool enabled_at_startup;
     std::string hlc_device;
@@ -84,20 +81,20 @@ class EvController : public Everest::ModuleBase {
 public:
     EvController() = delete;
     EvController(const ModuleInfo& info, Everest::MqttProvider& mqtt_provider,
-                 std::unique_ptr<ev_managerImplBase> p_ev_manager,
+                 std::unique_ptr<ev_managerImplBase> p_main,
                  std::vector<std::unique_ptr<connector_lockIntf>> r_inlet_lock,
                  std::unique_ptr<ev_board_supportIntf> r_ev_board_support,
                  std::vector<std::unique_ptr<ev_slacIntf>> r_slac, Conf& config) :
         ModuleBase(info),
         mqtt(mqtt_provider),
-        p_ev_manager(std::move(p_ev_manager)),
+        p_main(std::move(p_main)),
         r_inlet_lock(std::move(r_inlet_lock)),
         r_ev_board_support(std::move(r_ev_board_support)),
         r_slac(std::move(r_slac)),
         config(config){};
 
     Everest::MqttProvider& mqtt;
-    const std::unique_ptr<ev_managerImplBase> p_ev_manager;
+    const std::unique_ptr<ev_managerImplBase> p_main;
     const std::vector<std::unique_ptr<connector_lockIntf>> r_inlet_lock;
     const std::unique_ptr<ev_board_supportIntf> r_ev_board_support;
     const std::vector<std::unique_ptr<ev_slacIntf>> r_slac;
@@ -113,7 +110,7 @@ public:
     }
 
     std::optional<ev_API::CommCheckHandler<ev_managerImplBase>> comm_check{
-        std::in_place, "generic/CommunicationFault", "Bridge to implementation connection lost", p_ev_manager};
+        std::in_place, "generic/CommunicationFault", "Bridge to implementation connection lost", p_main};
     // ev@1fce4c5e-0ab8-41bb-90f7-14277703d2ac:v1
 
 protected:

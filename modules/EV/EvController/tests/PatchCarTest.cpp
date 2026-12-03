@@ -129,6 +129,7 @@ TEST_CASE("behavior_registry_has_one_owner_per_hook", "[evctl][profile]") {
     STATIC_REQUIRE(BehaviorBinding<BehaviorHook::IsoPwmOff>::member == &api::BehaviorSet::on_pwm_off_during_iso);
     STATIC_REQUIRE(BehaviorBinding<BehaviorHook::AcHlcStart>::member == &api::BehaviorSet::ac_hlc_trigger);
     STATIC_REQUIRE(BehaviorBinding<BehaviorHook::InletLockDecision>::member == &api::BehaviorSet::inlet_lock);
+    STATIC_REQUIRE(BehaviorBinding<BehaviorHook::IsoStart>::member == &api::BehaviorSet::protocol_fault);
     STATIC_REQUIRE_FALSE(
         std::is_assignable_v<BehaviorBinding<BehaviorHook::AcHlcStart>&, BehaviorBinding<BehaviorHook::SlacStart>>);
 }
@@ -154,10 +155,42 @@ TEST_CASE("installation_car_requires_valid_capabilities", "[evctl][profile]") {
           R"({"dc":{"target_voltage_v":1000}})", R"({"session":{"e_amount_wh":4294967297}})",
           R"({"battery":{"capacity_wh":0}})",
           R"({"battery":{"soc_curve":[{"soc_pct":60,"current_fraction":0.5},{"soc_pct":60,"current_fraction":0.4}]}})",
-          R"({"test_only_protocol_fixture":"off"})"}) {
+          R"({"protocol_fault":"off"})"}) {
         auto candidate = fx.profile;
         candidate.merge_patch(nlohmann::json::parse(edit));
         INFO(edit);
         CHECK_FALSE(api::try_deserialize<api::CarProfile>(candidate.dump()));
     }
+}
+
+TEST_CASE("protocol_fault_requires_an_iso15118_2_only_car", "[evctl][profile]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    const auto ack = [&] { return last_payload_for(fx.sink, fx.topics.everest_to_extern("command_ack")); };
+    ctx->patch_car({{{"protocols", {"ISO15118_2", "DIN70121"}}, {"services", {"DC"}}}});
+    ctx->patch_car({{{"behaviors", {{"protocol_fault", "unoffered_payment"}}}}});
+    CHECK(ack().find("protocol_fault") != std::string::npos);
+    ctx->set_behaviors({{{"protocol_fault", "unoffered_energy_service"}}});
+    CHECK(ack().find("protocol_fault") != std::string::npos);
+    CHECK(ctx->behaviors().protocol_fault == api::ProtocolFault::Off);
+    ctx->patch_car(car_patch("ISO15118_2", "DC"));
+    ctx->set_behaviors({{{"protocol_fault", "unoffered_energy_service"}}});
+    CHECK(ctx->behaviors().protocol_fault == api::ProtocolFault::UnofferedEnergyService);
+    auto configured = fx.profile;
+    configured.merge_patch(
+        {{"protocols", {"ISO15118_20", "ISO15118_2"}}, {"behaviors", {{"protocol_fault", "unoffered_payment"}}}});
+    CHECK_FALSE(api::try_deserialize<api::CarProfile>(configured.dump()));
+}
+
+TEST_CASE("iso_start_samples_the_protocol_fault_behavior", "[evctl][profile]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    ctx->patch_car(car_patch("ISO15118_2", "DC"));
+    ctx->activate_car();
+    REQUIRE(ctx->iso_start_charging());
+    ctx->set_behaviors({{{"protocol_fault", "unoffered_payment"}}});
+    REQUIRE(ctx->iso_start_charging());
+    REQUIRE(fx.mocks.iso.records.size() >= 2);
+    CHECK(fx.mocks.iso.records.at(fx.mocks.iso.records.size() - 2).find("protocol_fault") == std::string::npos);
+    CHECK(fx.mocks.iso.records.back().find(",protocol_fault=unoffered_payment)") != std::string::npos);
 }

@@ -67,10 +67,10 @@ Module layout
 ::
 
     modules/EV/EvController/
-    ├── manifest.yaml              # provides ev_manager; requires ev_board_support, optional ev_slac and connector_lock
+    ├── manifest.yaml              # provides main (ev_manager); requires ev_board_support, optional ev_slac and connector_lock
     ├── EvController.{cpp,hpp}     # ev-cli generated module shell (init/ready/shutdown)
-    ├── ev_manager/                # provided EV manager interface
     ├── main/
+    │   ├── ev_managerImpl.{cpp,hpp}    # provided ev_manager implementation main
     │   ├── EvCtlRuntime.{cpp,hpp} # epoll loop owner, fd handlers
     │   ├── FsmContext.{cpp,hpp}   # shared state + publisher helpers + free helpers
     │   ├── StateBase.{cpp,hpp}    # FSM base; Result {unhandled, new_state}
@@ -96,15 +96,6 @@ Configuration
     services DC and AC and payment preferences Contract and EIM. An invalid
     installation car fails initialization. Before plugging in, use
     ``m2e/patch_car`` to change just the fields needed for the next plug.
-
-``test_only_protocol_fixture``
-    The default is ``off``. For ISO 15118-2 charger rejection tests,
-    ``contract_on_eim_offer`` requests Contract when only EIM is offered.
-    ``ac_cpd_on_dc_offer`` sends AC charge parameters for a DC-only offer.
-    This installation setting is outside the car profile.
-
-``connector_id``
-    Connector ID of the associated EVSE manager.
 
 ``publish_bsp_measurements``
     Forward board measurements on ``e2m/bsp_measurement``. Default: ``false``.
@@ -132,13 +123,18 @@ Configuration
     the car requests zero positive current and can still discharge. Dropping
     below the target re-arms the hook.
 
-``cfg_communication_check_to_s``
-    Communication check timeout in seconds. Default: ``0`` (check disabled).
-    When ``0`` no external heartbeat is required. When ``> 0``, the test driver
-    must publish ``m2e/communication_check true`` faster than this timeout. A
-    missed check logs ``Communication check: FAILURE``; the
-    ``CommunicationFault`` it raises is dropped, because ``ev_manager``
-    declares no generic errors, so evse_manager shows no ``OtherError``.
+``behaviors.protocol_fault`` (car profile)
+    The default is ``off``. Charger rejection tests, supported only for
+    ISO 15118-2 for now: a car with another value must list protocols
+    ``["ISO15118_2"]`` exactly, or the car, ``patch_car`` or
+    ``set_behaviors`` is rejected. ``unoffered_energy_service`` requests AC in
+    ChargeParameterDiscoveryReq on a DC-only offer, and the charger answers
+    FAILED_WrongEnergyTransferMode [V2G2-476]. ``unoffered_payment`` selects
+    Contract on an EIM-only offer, and the charger answers
+    FAILED_PaymentSelectionInvalid [V2G2-465]. It needs TLS or
+    ``allow_pnc_without_tls``. Without either, the car logs a warning and
+    selects its payment normally. Each ISO session start samples
+    the value, so ``m2e/set_behaviors`` changes it for the next start.
 
 ``cfg_heartbeat_interval_ms``
     Heartbeat publish interval in milliseconds. Default: ``1000``.
@@ -173,7 +169,7 @@ string parser.
 
 The Python helpers in ``EverestTestController`` reset the pending car,
 apply a profile with ``patch_car``, then publish ``plug`` to EvDriverSim.
-With a paired driver they await an Accepted ``command_ack`` for each car edit.
+They await an Accepted ``command_ack`` for each car edit.
 The caller waits for the desired state before issuing the next command.
 
 A production config drives the simulator over the `External MQTT API`_, or
@@ -186,8 +182,6 @@ CB-EVAL board's EV side:
 
    ev_manager:
      module: EvController
-     config_module:
-       connector_id: 1
      connections:
        ev_board_support:
          - module_id: ev_bsp
@@ -214,9 +208,10 @@ Interfaces
 Provides
 ~~~~~~~~
 
-``ev_manager`` (``interface: ev_manager``)
-    Forwards board events on ``bsp_event`` and publishes the car's SoC and
-    battery capacity on ``ev_info``.
+``main`` (``interface: ev_manager``)
+    In-process car status: board events on ``bsp_event`` and the car's SoC and
+    battery capacity on ``ev_info``. EvDriverSim connects here to find this
+    car's API topics.
 
 Requires
 ~~~~~~~~
@@ -345,19 +340,16 @@ Inbound suffixes (``m2e/*``):
    * - ``query_state``
      - ``QueryStateCmd``
      - Empty payload. Republish ``e2m/behaviors`` and ``e2m/state``.
-   * - ``communication_check``
-     - none (direct: ``comm_check.set_value``, bypasses the queue)
-     - ``bool``
    * - ``raise_error``
      - ``RaiseErrorCmd``
      - ``Error`` (parsed on the MQTT thread; the queued event applies
-       ``p_ev_manager->raise_error`` on the loop thread). The raise is logged
+       ``p_main->raise_error`` on the loop thread). The raise is logged
        and dropped, because ``ev_manager`` declares no generic errors, so
        evse_manager shows no ``OtherError``.
    * - ``clear_error``
      - ``ClearErrorCmd``
      - ``Error`` (parsed on the MQTT thread; the queued event applies
-       ``p_ev_manager->clear_error`` on the loop thread). No such error is
+       ``p_main->clear_error`` on the loop thread). No such error is
        ever active, since ``raise_error`` is dropped.
 
 Outbound suffixes (``e2m/*``):
@@ -1002,10 +994,9 @@ handles deadlines and charging ticks directly.
 1. **External MQTT commands**: ``CommandRouter`` (``main/CommandRouter.cpp``)
    subscribes to each ``m2e/<verb>`` topic. Each handler deserializes the
    payload via ``everest_api_types`` codecs, constructs an ``Event``, and
-   calls ``EvCtlRuntime::enqueue``. ``communication_check`` is the only verb
-   that bypasses the queue, routed directly to ``comm_check``;
+   calls ``EvCtlRuntime::enqueue``.
    ``raise_error`` / ``clear_error`` parse on the MQTT thread but enqueue a
-   ``RaiseErrorCmd`` / ``ClearErrorCmd`` so the ``p_ev_manager`` interaction
+   ``RaiseErrorCmd`` / ``ClearErrorCmd`` so the ``p_main`` interaction
    runs on the loop thread. The raise is logged and dropped, because
    ``ev_manager`` declares no generic errors, so evse_manager shows no
    ``OtherError``, and no such error is ever active for ``clear_error``.
@@ -1581,8 +1572,6 @@ that driver. The driver's board support connects to YetiSimulator. For example:
     active_modules:
       ev_manager:
         module: EvController
-        config_module:
-          connector_id: 1
         connections:
           ev_board_support:
             - module_id: ev_manager_driver

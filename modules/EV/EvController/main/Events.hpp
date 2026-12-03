@@ -180,7 +180,7 @@ struct DcEvsePresentVoltagePayload {
 
 // Parsed `raise_error` / `clear_error` command args. The MQTT-thread command
 // router decodes the payload and enqueues one of these so the actual
-// p_ev_manager error interaction happens on the loop thread, which owns all
+// p_main error interaction happens on the loop thread, which owns all
 // peer/error publishing. Carrying the parsed fields (not the raw payload)
 // keeps the loop-thread side free of any JSON decoding.
 struct RaiseErrorCmd {

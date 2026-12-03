@@ -13,7 +13,8 @@ enum class BehaviorHook {
     SlacStart,
     IsoPwmOff,
     BatteryTarget,
-    InletLockDecision
+    InletLockDecision,
+    IsoStart
 };
 template <BehaviorHook> struct BehaviorBinding;
 template <> struct BehaviorBinding<BehaviorHook::AcHlcStart> {
@@ -35,6 +36,10 @@ template <> struct BehaviorBinding<BehaviorHook::BatteryTarget> {
 template <> struct BehaviorBinding<BehaviorHook::InletLockDecision> {
     static constexpr auto member = &BehaviorSet::inlet_lock;
     static constexpr std::string_view key = "inlet_lock";
+};
+template <> struct BehaviorBinding<BehaviorHook::IsoStart> {
+    static constexpr auto member = &BehaviorSet::protocol_fault;
+    static constexpr std::string_view key = "protocol_fault";
 };
 template <BehaviorHook hook> auto sample_behavior(const BehaviorSet& behaviors) {
     return behaviors.*BehaviorBinding<hook>::member;

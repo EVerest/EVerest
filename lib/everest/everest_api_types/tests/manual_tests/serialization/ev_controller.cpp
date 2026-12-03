@@ -271,3 +271,19 @@ TEST(ev_controller, inlet_fault_preserves_reason) {
     EXPECT_EQ(fault.reason, LockFailure::InletUnlockFailed);
     EXPECT_EQ(nlohmann::json::parse(serialize(fault)).at("reason"), "inlet_unlock_failed");
 }
+
+TEST(ev_controller, protocol_fault_is_off_unless_given) {
+    const auto behaviors = R"({"inlet_lock":"lock_on_plug","slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback",
+                              "on_pwm_off_during_iso":"hold_c","at_target":"stop"})";
+    EXPECT_EQ(deserialize<BehaviorSet>(behaviors).protocol_fault, ProtocolFault::Off);
+    EXPECT_EQ(nlohmann::json::parse(serialize(deserialize<BehaviorSet>(behaviors))).at("protocol_fault"), "off");
+    const auto patched =
+        merge_patch(BehaviorSet{}, deserialize<BehaviorsPatch>(R"({"protocol_fault":"unoffered_energy_service"})"));
+    EXPECT_EQ(patched.protocol_fault, ProtocolFault::UnofferedEnergyService);
+    EXPECT_EQ(merge_patch(patched, deserialize<BehaviorsPatch>(R"({"protocol_fault":null})")).protocol_fault,
+              ProtocolFault::Off);
+    EXPECT_EQ(merge_patch(BehaviorSet{}, deserialize<BehaviorsPatch>(R"({"protocol_fault":"unoffered_payment"})"))
+                  .protocol_fault,
+              ProtocolFault::UnofferedPayment);
+    EXPECT_FALSE(try_deserialize<BehaviorsPatch>(R"({"protocol_fault":"on"})"));
+}

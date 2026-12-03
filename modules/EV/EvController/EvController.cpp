@@ -22,7 +22,7 @@ void EvController::RuntimeDeleter::operator()(EvCtlRuntime* runtime) const {
 }
 
 void EvController::init() {
-    invoke_init(*p_ev_manager);
+    invoke_init(*p_main);
 
     topics.setup(info.id, "ev_controller", 1);
 
@@ -32,12 +32,10 @@ void EvController::init() {
 }
 
 void EvController::ready() {
-    invoke_ready(*p_ev_manager);
+    invoke_ready(*p_main);
     if (config.enabled_at_startup)
         runtime->enqueue(Event{EnableCmd{}});
 
-    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): engaged from construction until ~EvController resets it
-    comm_check->start(config.cfg_communication_check_to_s);
     setup_heartbeat_generator();
 
     // An exception escaping the loop thread terminates the module. A stopped heartbeat signals loop failure.
@@ -58,7 +56,7 @@ void EvController::on_loop_abort(const std::string& reason) {
 }
 
 void EvController::shutdown() {
-    invoke_shutdown(*p_ev_manager);
+    invoke_shutdown(*p_main);
 }
 
 EvController::~EvController() {

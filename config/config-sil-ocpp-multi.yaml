@@ -127,7 +127,6 @@ active_modules:
          "dc":{"max_current_a":300,"max_power_w":150000,"voltage_min":150,"voltage_max":900,"target_current_a":5,"target_voltage_v":200},
          "behaviors":{"slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback","on_pwm_off_during_iso":"hold_c","at_target":"stop","inlet_lock":"lock_on_plug"},
          "session":{"departure_time_s":86400,"e_amount_wh":0}}
-      connector_id: 1
     connections:
       inlet_lock:
         - module_id: ev_manager_1_driver
@@ -161,7 +160,6 @@ active_modules:
          "dc":{"max_current_a":300,"max_power_w":150000,"voltage_min":150,"voltage_max":900,"target_current_a":5,"target_voltage_v":200},
          "behaviors":{"slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback","on_pwm_off_during_iso":"hold_c","at_target":"stop","inlet_lock":"lock_on_plug"},
          "session":{"departure_time_s":86400,"e_amount_wh":0}}
-      connector_id: 2
     connections:
       inlet_lock:
         - module_id: ev_manager_2_driver

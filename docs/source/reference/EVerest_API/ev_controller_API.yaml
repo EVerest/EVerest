@@ -181,11 +181,6 @@ channels:
     messages:
       receive_heartbeat:
         $ref: '#/components/messages/receive_heartbeat'
-  send_communication_check:
-    address: 'm2e/communication_check'
-    messages:
-      send_communication_check:
-        $ref: '#/components/messages/send_communication_check'
 
 
 
@@ -362,12 +357,6 @@ operations:
     channel:
       $ref: '#/channels/receive_heartbeat'
     description: 'Direction: EvController to API client'
-  send_communication_check:
-    title: 'Send communication check'
-    action: send
-    channel:
-      $ref: '#/channels/send_communication_check'
-    description: 'Direction: API client to EvController'
 
 
 
@@ -489,14 +478,14 @@ components:
       name: receive_behaviors
       title: 'Current EV behaviors'
       summary: >-
-        The complete effective behavior set, always including all five keys. While unplugged this
+        The complete effective behavior set, always including every key. While unplugged this
         is the pending car's set. While plugged this is the active set. Publish after ready, profile
         activation, accepted edits affecting that set, unplug reset, and query_state. Omitted keys in a patch retain their current values. Messages are serialized by the FSM loop.
       contentType: application/json
       payload:
         $ref: '#/components/schemas/CurrentBehaviors'
       examples:
-        - payload: {ac_hlc_trigger: nominal_or_fallback, slac_fallback_s: 20, on_pwm_off_during_iso: hold_c, at_target: stop, inlet_lock: lock_on_plug}
+        - payload: {ac_hlc_trigger: nominal_or_fallback, slac_fallback_s: 20, on_pwm_off_during_iso: hold_c, at_target: stop, inlet_lock: lock_on_plug, protocol_fault: 'off'}
     send_stop_session:
       name: send_stop_session
       title: 'Send stop session'
@@ -833,17 +822,6 @@ components:
         - summary: "Heartbeat"
           payload: 42
 
-    send_communication_check:
-      name: send_communication_check
-      title: 'Send communication check'
-      summary: Signal to EVerest that communication is good or check shall be stopped
-      contentType: application/json
-      payload:
-        $ref: '#/components/schemas/CommunicationCheck'
-      examples:
-        - summary: ""
-          payload:
-            true
 
 
   schemas:
@@ -1037,7 +1015,7 @@ components:
       description: >-
         One typed value per FSM hook. The behaviors object may be partial in a profile patch.
         Resolve missing members from the registry defaults when forming the effective set, which
-        always contains all five keys. Evaluate a hook once at its decision point using
+        always contains every key. Evaluate a hook once at its decision point using
         an immutable snapshot. Runtime patches take effect on the next visit to that hook.
         AcHlcStart latches awaiting_hlc_offer. Stop and unplug use that latch and do not read
         ac_hlc_trigger again. A new AC HLC pilot observation invokes the hook once.
@@ -1078,6 +1056,17 @@ components:
           type: string
           enum: [stop, idle]
           default: stop
+        protocol_fault:
+          description: >-
+            Charger rejection test, sampled when an ISO session starts. Only ISO 15118-2 supports it
+            for now, so a car with another value than off must list protocols [ISO15118_2] exactly.
+            In ISO 15118-2, unoffered_energy_service requests AC in ChargeParameterDiscoveryReq on a
+            DC-only offer and the charger answers FAILED_WrongEnergyTransferMode [V2G2-476].
+            unoffered_payment selects Contract on an EIM-only offer and the charger answers
+            FAILED_PaymentSelectionInvalid [V2G2-465]. A behaviors object without this key means off.
+          type: string
+          enum: ['off', unoffered_energy_service, unoffered_payment]
+          default: 'off'
     BehaviorsPatch:
       description: >-
         RFC 7386 patch of the current behavior set. An omitted key keeps its value and null resets
@@ -1098,10 +1087,13 @@ components:
         at_target:
           type: [string, 'null']
           enum: [stop, idle, null]
+        protocol_fault:
+          type: [string, 'null']
+          enum: ['off', unoffered_energy_service, unoffered_payment, null]
     CurrentBehaviors:
       allOf:
         - $ref: '#/components/schemas/BehaviorSet'
-        - required: [ac_hlc_trigger, slac_fallback_s, on_pwm_off_during_iso, at_target, inlet_lock]
+        - required: [ac_hlc_trigger, slac_fallback_s, on_pwm_off_during_iso, at_target, inlet_lock, protocol_fault]
     CarSession:
       description: Session data supplied at plug-in. Runtime set_behaviors patches only FSM hook values.
       type: object
@@ -1578,13 +1570,6 @@ components:
           description: Optional free-text detail about this specific occurrence of the error.
           type: string
 
-    CommunicationCheck:
-      type: boolean
-      description: >-
-        Send true at least every cfg_communication_check_to_s seconds to signal that the client is alive. A missed
-        check logs "Communication check: FAILURE"; the CommunicationFault it raises is dropped, because ev_manager
-        declares no generic errors, so evse_manager shows no OtherError. Send false to stop the check until the
-        module restarts.
     HeartBeatId:
       type: integer
       minimum: 0

@@ -35,11 +35,11 @@ def test_ev15118_gets_a_private_copy_of_the_certificates(tmp_path):
 def test_ev_controller_gets_a_private_copy_of_the_certificates(tmp_path):
     source = _source_certs(tmp_path)
     target = tmp_path / "ev_certs"
-    config = {"active_modules": {"ev": {"module": "EvController", "config_module": {"connector_id": 1}}}}
+    config = {"active_modules": {"ev": {"module": "EvController", "config_module": {"tls": "off"}}}}
 
     adjusted = EvPkiPathConfigurationStrategy(source, target).adjust_everest_configuration(config)
 
-    assert adjusted["active_modules"]["ev"]["config_module"] == {"connector_id": 1, "pki_path": str(target)}
+    assert adjusted["active_modules"]["ev"]["config_module"] == {"tls": "off", "pki_path": str(target)}
     assert (target / "client" / "mo" / "MO_LEAF.key").read_text() == "installed key"
 
 

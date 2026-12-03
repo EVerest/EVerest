@@ -93,8 +93,8 @@ class EverestTestController(TestController):
         registry = self._require_registry()
         d = registry.ev_by_connector(connector_id)
         if d is None:
-            raise NoSimulatorError(self._no_instance(
-                "EvController", connector_id, sorted(registry.drivers)))
+            raise NoSimulatorError(" ".join([self._no_instance(
+                "EvController", connector_id, sorted(registry.drivers)), *registry.unresolved]))
         return d
 
     def _ev_drv(self, connector_id: int) -> EvControllerDriver:
@@ -113,11 +113,8 @@ class EverestTestController(TestController):
         )
 
     def _world_drv(self, connector_id):
-        registry = self._require_registry()
-        driver = registry.ev_driver_by_connector(connector_id)
-        if driver is None:
-            raise NoSimulatorError(f"connector {connector_id} requires EvDriverSim; HIL uses its physical pilot")
-        registry.require_ready()
+        driver = self._car(connector_id).world_driver
+        self._require_registry().require_ready()
         return driver
 
     def _configure_and_plug(self, connector_id, patch):

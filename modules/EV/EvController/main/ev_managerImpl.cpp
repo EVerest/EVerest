@@ -4,7 +4,7 @@
 #include "ev_managerImpl.hpp"
 
 namespace module {
-namespace ev_manager {
+namespace main {
 
 void ev_managerImpl::init() {
 }
@@ -15,5 +15,5 @@ void ev_managerImpl::ready() {
 void ev_managerImpl::shutdown() {
 }
 
-} // namespace ev_manager
+} // namespace main
 } // namespace module

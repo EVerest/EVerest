@@ -53,7 +53,7 @@ public:
 class MockIso15118Ev {
 public:
     // Records the transfer mode the start runs; returns `next_start_charging_result` (default true).
-    bool call_start_charging(const CarProfile& start);
+    bool call_start_charging(const CarProfile& start, car_api::ProtocolFault fault);
     void call_stop_charging();
     void call_pause_charging();
     void call_set_fault();

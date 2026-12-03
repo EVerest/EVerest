@@ -43,7 +43,7 @@ TEST_CASE("Command router decode contract: malformed payloads are rejected", "[e
     const std::string empty = "";
     const std::string wrong_type = "true";
 
-    SECTION("enable / disable / communication_check decode a bare bool") {
+    SECTION("enable / disable decode a bare bool") {
         CHECK(decodes_generic<bool>("true"));
         CHECK(decodes_generic<bool>("false"));
         CHECK_FALSE(decodes_generic<bool>(truncated));
