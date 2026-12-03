@@ -1337,7 +1337,8 @@ GetCertificateFullInfoResult EvseSecurity::get_all_valid_certificates_info(LeafC
     const std::lock_guard<std::mutex> guard(EvseSecurity::security_mutex);
 
     GetCertificateFullInfoResult result =
-        get_full_leaf_certificate_info_internal({certificate_type, encoding, include_ocsp, true, true});
+        get_full_leaf_certificate_info_internal(
+            {certificate_type, encoding, include_ocsp, true, true, .near_future_tolerance_seconds = 5});
 
     // If we failed, simply return the result
     if (result.status != GetCertificateInfoStatus::Accepted) {
@@ -1383,7 +1384,8 @@ GetCertificateInfoResult EvseSecurity::get_leaf_certificate_info(LeafCertificate
 GetCertificateInfoResult EvseSecurity::get_leaf_certificate_info_internal(LeafCertificateType certificate_type,
                                                                           EncodingFormat encoding, bool include_ocsp) {
     GetCertificateFullInfoResult result =
-        get_full_leaf_certificate_info_internal({certificate_type, encoding, include_ocsp, false, false, false});
+        get_full_leaf_certificate_info_internal({certificate_type, encoding, include_ocsp, 
+            false, false, false, .near_future_tolerance_seconds = 5});
     GetCertificateInfoResult internal_result;
 
     internal_result.status = result.status;
@@ -1446,7 +1448,7 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
 
         // Iterate all certificates from newest to the oldest
         leaf_certificates.for_each_chain_ordered(
-            [&](const fs::path& /*file*/, const std::vector<X509Wrapper>& chain) {
+            [&](const fs::path& file, const std::vector<X509Wrapper>& chain) {
                 bool is_valid = false;
 
                 if (not chain.empty()) {
@@ -1455,6 +1457,27 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
                     if (params.include_future_valid) {
                         is_valid |= chain.at(0).is_valid_in_future();
                     }
+
+                    if (params.near_future_tolerance_seconds > 0) {
+                        // Accept certs whose NotBefore is within the tolerance window.
+                        // Handles the case where the CSMS sets NotBefore to the exact
+                        // signing second and integer-second rounding causes valid_in == 1.
+                        const bool tolerance_hit =
+                            (valid_in > 0 && valid_in <= params.near_future_tolerance_seconds && valid_to > 0);
+                        if (tolerance_hit) {
+                            EVLOG_info << "Certificate accepted via near-future tolerance ("
+                                        << valid_in << "s <= " << params.near_future_tolerance_seconds << "s window)";
+                        }
+                        is_valid |= tolerance_hit;
+                    }
+
+                } else {
+                    EVLOG_warning << "Certificate chain file has no certificates: " << file;
+                }  
+
+                if (not is_valid) {
+                    EVLOG_info << "Skipping invalid/expired certificate: "
+                                << (chain.empty() ? "empty chain" : chain.at(0).get_common_name());
                 }
 
                 if (is_valid) {
