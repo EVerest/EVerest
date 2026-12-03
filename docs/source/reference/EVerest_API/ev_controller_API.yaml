@@ -1086,8 +1086,12 @@ components:
           default: nominal_or_fallback
         on_pwm_off_during_iso:
           description: >-
-            On loss of running PWM during ISO transfer, hold_c keeps CP unchanged and drop_to_b
+            On loss of running PWM during ISO AC transfer, hold_c keeps CP unchanged and drop_to_b
             enters ChargingPwmPaused. Basic AC pauses whenever PWM leaves the nominal range.
+            DC ignores this behavior: an oscillator that turns off while the car holds CP C or D is an
+            emergency shutdown, so the car changes to CP B and withdraws power (IEC 61851-23 Table CC.14
+            t502-t504), except on MCS. The car meets the 50 ms that t502-t504 allow only when the board
+            publishes bsp_measurement at least every 50 ms.
           type: string
           enum: [drop_to_b, hold_c]
           default: hold_c

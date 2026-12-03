@@ -257,8 +257,8 @@ constexpr auto kFallback = Paused::kDeferredResumeFallback;
 constexpr auto kWatchdog = std::chrono::hours{1};
 const std::string kPendingReason{"resume already pending"};
 
-// An EV pause of a live ISO session at 5 % PWM, driven through the real FSM so
-// every enter() and leave() runs. The runtime records every duty in vars
+// An EV pause of a live ISO session at 5 % PWM, its PowerDelivery(Stop)
+// accepted, driven through the real FSM so every enter() and leave() runs. The runtime records every duty in vars
 // before the state sees it, and clears iso_session_active before it feeds
 // IsoV2GFinished; both are emulated here.
 struct EvPauseRig {
@@ -276,6 +276,7 @@ struct EvPauseRig {
         ctx->vars.pwm_duty_cycle = 5;
         fsm = std::make_unique<fsm::v2::FSM<StateBase>>(std::make_unique<Charging>(*ctx));
         fsm->feed(Event{EventKind::PauseSession});
+        fsm->feed(Event{EventKind::IsoPowerDeliveryStopped});
         REQUIRE(state() == StateId::Paused);
         fx.timer.clear();
         fx.mocks.iso.clear();
