@@ -184,6 +184,8 @@ class EvControllerTestController(EverestTestController):
 
         None preserves that field's current override. Fields without an
         override use the controller's present values. Voltage is reported for DC.
+        A voltage of 60 V or more holds the inlet locked; a lower one never
+        releases it.
         """
         payload: dict[str, float] = {}
         if present_voltage is not None:
@@ -291,6 +293,16 @@ class EvControllerTestController(EverestTestController):
     def reset_car(self, connector_id: int = 1) -> None:
         """Restore the installation profile for the next physical plug."""
         self._ev_drv(connector_id).reset_car()
+
+    def force_unlock(self, connector_id: int = 1) -> None:
+        """Free the inlet after the session is over when no more readings arrive.
+
+        Skips only the wait for a fresh DC inlet sample below 60 V and the AC PowerOff
+        confirmation, so it departs from IEC 61851-23 6.3.1.103 when no sample confirms
+        the inlet is below 60 V. Raises when the car rejects it: no inlet actuator, a
+        session still active, power on, or an inlet sample at 60 V or more.
+        """
+        self._ev_drv(connector_id).force_unlock()
 
     def set_behaviors(self, patch: Dict[str, Any], connector_id: int = 1) -> None:
         """Patch active behaviors for the next hook visit, or pending behaviors before plug-in."""

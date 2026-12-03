@@ -3,6 +3,7 @@
 #pragma once
 
 #include <chrono>
+#include <cmath>
 #include <everest_api_types/ev_controller/car_profile.hpp>
 #include <functional>
 #include <generated/types/connector_lock.hpp>
@@ -26,6 +27,7 @@ public:
         UnlockFailed
     };
     using Policy = everest::lib::API::V1_0::types::ev_controller::InletLockPolicy;
+    using Release = everest::lib::API::V1_0::types::ev_controller::LockRelease;
     enum class Hook {
         Plug,
         BeforePower,
@@ -57,7 +59,8 @@ public:
     enum class DcSession {
         NotStarted,
         Started,
-        StopAcknowledged
+        StopAcknowledged,
+        CommunicationLost
     };
     struct DcRelease {
         DcSession session;
@@ -66,6 +69,9 @@ public:
         AfterStop next{AfterStop::End};
         bool safe_to_unlock() const;
     };
+    static bool below_touch_voltage(double voltage) {
+        return std::abs(voltage) < 60.0;
+    }
     enum class Wire {
         Closed,
         LegacyAc,
@@ -82,8 +88,13 @@ public:
     }
     void release(AcRelease proof, Clock::time_point now = Clock::now());
     void release(DcRelease proof, Clock::time_point now = Clock::now());
+    // Unlocks without the release proof, retrying an unlock the actuator reported failed.
+    void force_unlock(Clock::time_point now = Clock::now());
+    bool actuated() const {
+        return static_cast<bool>(m_command);
+    }
     auto status() const {
-        return std::make_tuple(state(), raw(), confirmation());
+        return std::make_tuple(state(), raw(), confirmation(), m_release);
     }
     nlohmann::json report() const;
     Raw raw() const {
@@ -115,7 +126,7 @@ public:
     }
 
 private:
-    void request_unlock(Clock::time_point now);
+    void request_unlock(Clock::time_point now, Release why);
     void dispatch(Command command);
     std::chrono::milliseconds m_timeout;
     std::function<void(Command)> m_command;
@@ -127,6 +138,7 @@ private:
     bool m_bypassed{!m_command};
     bool m_early_attempt{false};
     bool m_retried{false};
+    std::optional<Release> m_release;
     bool m_unlock_error{false};
     State m_state{m_bypassed ? State::Locked : State::Unknown};
     Confirmation m_confirmation{Confirmation::Pending};

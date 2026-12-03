@@ -159,6 +159,14 @@ void to_json(json& j, LockFailure value) {
     j = lock_failure_names.at(static_cast<std::size_t>(value));
 }
 
+constexpr std::array lock_release_names{"proven", "forced"};
+void from_json(const json& j, LockRelease& value) {
+    value = read_enum<LockRelease>(j, lock_release_names);
+}
+void to_json(json& j, LockRelease value) {
+    j = lock_release_names.at(static_cast<std::size_t>(value));
+}
+
 constexpr std::array state_names{"Disabled", "Unplugged", "Plugged", "SlacMatching", "V2GNegotiating", "AcBasic",
                                  "Charging", "Stopping",  "Done",    "NoCommonMode", "Faulted"};
 void from_json(const json& j, State& value) {
@@ -624,11 +632,14 @@ template <> NoCommonMode deserialize(std::string_view value) {
 }
 
 void from_json(const json& j, InletLockReport& v) {
-    check_members(j, {"state", "lock_state", "confirmation", "bypassed", "reason"});
+    check_members(j, {"state", "lock_state", "confirmation", "bypassed", "reason", "release"});
     v.state = j.at("state").get<LockPhase>();
     v.lock_state = j.at("lock_state").get<LockFeedback>();
     v.confirmation = j.at("confirmation").get<LockConfirmation>();
     v.bypassed = j.at("bypassed").get<bool>();
+    if (j.contains("release")) {
+        v.release = j.at("release").get<LockRelease>();
+    }
     if (j.contains("reason")) {
         v.reason = j.at("reason").get<LockFailure>();
     }
@@ -641,6 +652,8 @@ void to_json(json& j, const InletLockReport& v) {
     j["bypassed"] = v.bypassed;
     if (v.reason)
         j["reason"] = *v.reason;
+    if (v.release)
+        j["release"] = *v.release;
 }
 
 std::string serialize(const InletLockReport& value) {
@@ -731,6 +744,22 @@ std::ostream& operator<<(std::ostream& os, const ResetCar& value) {
 }
 template <> ResetCar deserialize(std::string_view value) {
     return utilities::parse_json<ResetCar>(value);
+}
+
+void from_json(const json& j, ForceUnlock&) {
+    check_members(j, {});
+}
+void to_json(json& j, const ForceUnlock&) {
+    j = json::object();
+}
+std::string serialize(const ForceUnlock& value) {
+    return nlohmann::json(value).dump(json_indent);
+}
+std::ostream& operator<<(std::ostream& os, const ForceUnlock& value) {
+    return os << serialize(value);
+}
+template <> ForceUnlock deserialize(std::string_view value) {
+    return utilities::parse_json<ForceUnlock>(value);
 }
 
 void from_json(const json& j, CarProfilePatch& patch) {

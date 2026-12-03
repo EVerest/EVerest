@@ -31,6 +31,9 @@ struct KindVisitor {
     EventKind operator()(const api::ResetCar&) const {
         return EventKind::ResetCar;
     }
+    EventKind operator()(const api::ForceUnlock&) const {
+        return EventKind::ForceUnlock;
+    }
     EventKind operator()(const api::BehaviorsPatch&) const {
         return EventKind::SetBehaviors;
     }
@@ -150,6 +153,8 @@ EventPayload default_payload_for(EventKind kind) {
         return DisableCmd{};
     case EventKind::ResetCar:
         return api::ResetCar{};
+    case EventKind::ForceUnlock:
+        return api::ForceUnlock{};
     case EventKind::SetBehaviors:
         return api::BehaviorsPatch{};
     case EventKind::PatchCar:
@@ -236,6 +241,8 @@ std::string_view command_verb(EventKind kind) {
     switch (kind) {
     case EventKind::ResetCar:
         return "reset_car";
+    case EventKind::ForceUnlock:
+        return "force_unlock";
     case EventKind::SetBehaviors:
         return "set_behaviors";
     case EventKind::PatchCar:

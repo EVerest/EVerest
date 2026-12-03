@@ -195,11 +195,11 @@ components:
         Injects an electrical or inlet actuator fault. Only one injected fault can be active.
         inlet_lock_fail_lock and inlet_lock_fail_unlock make the corresponding connector_lock
         operation leave the latch in place and queue ConnectorLockFailedLock or ConnectorLockFailedUnlock.
-        In publish mode, the inlet schedules lock_state at startup and after successful actuator
-        commands, including a repeated command for the same position. Installation settings inlet_lock_confirmation_delay_ms
-        and inlet_lock_confirmation_mode (publish or never) control that feedback independently
-        of the mechanical inlet_locked state. Neither setting is a command-payload override.
-        A second injection is rejected.
+        The inlet schedules lock_state at startup and after successful actuator commands,
+        including a repeated command for the same position, after the installation setting
+        inlet_lock_confirmation_delay_ms. inlet_lock_no_feedback suppresses that feedback while
+        the mechanical inlet_locked state still changes, so a normal unplug cannot confirm
+        that the latch is open. A second injection is rejected.
         Diode and RCD faults may be injected while unplugged and stay set across unplug. CP E is
         rejected with reason "unplugged" while the pilot is withheld.
       contentType: application/json
@@ -221,8 +221,10 @@ components:
       summary: >-
         Undoes the active fault and restores the car's last commanded value: the diode flag, the RCD
         current (0.1 mA when the car never set one), or the CP state. With no active fault it does
-        nothing. An optional type selects inlet_lock_fail_lock or inlet_lock_fail_unlock.
-        Clearing an actuator failure clears its interface error and permits a later operation.
+        nothing. An optional type selects inlet_lock_fail_lock, inlet_lock_fail_unlock or
+        inlet_lock_no_feedback. Clearing an actuator failure clears its interface error and
+        permits a later operation. Clearing inlet_lock_no_feedback publishes the current latch
+        position after the configured delay.
         It neither moves the latch nor disconnects the car. An empty object clears the active fault.
       contentType: application/json
       payload:
@@ -232,6 +234,8 @@ components:
           payload: {}
         - summary: Permit inlet unlock retry after a simulated actuator failure.
           payload: {type: inlet_lock_fail_unlock}
+        - summary: Restore lock feedback.
+          payload: {type: inlet_lock_no_feedback}
     send_run_scenario:
       name: send_run_scenario
       title: 'Send run scenario'
@@ -336,7 +340,7 @@ components:
       properties:
         type:
           type: string
-          enum: [inlet_lock_fail_lock, inlet_lock_fail_unlock]
+          enum: [inlet_lock_fail_lock, inlet_lock_fail_unlock, inlet_lock_no_feedback]
     WorldFault:
       description: |
         Electrical fault of the simulated world.
@@ -345,6 +349,7 @@ components:
         - CpErrorE: commands board CP E; the board's echo delivers E to the car.
         - inlet_lock_fail_lock: fails locking and raises ConnectorLockFailedLock.
         - inlet_lock_fail_unlock: fails unlocking and raises ConnectorLockFailedUnlock.
+        - inlet_lock_no_feedback: suppresses lock_state feedback.
         - AbruptUnplug: reports removal with abrupt set to true.
       type: string
       enum:
@@ -353,6 +358,7 @@ components:
         - CpErrorE
         - inlet_lock_fail_lock
         - inlet_lock_fail_unlock
+        - inlet_lock_no_feedback
         - AbruptUnplug
     InjectFaultParams:
       description: Fault to inject.
@@ -362,7 +368,7 @@ components:
       properties:
         type:
           type: string
-          enum: [DiodeFail, RcdError, CpErrorE, inlet_lock_fail_lock, inlet_lock_fail_unlock]
+          enum: [DiodeFail, RcdError, CpErrorE, inlet_lock_fail_lock, inlet_lock_fail_unlock, inlet_lock_no_feedback]
         rcd_mA:
           description: Residual current in mA. Required for RcdError, where it must be finite and nonnegative.
           type: number
@@ -387,7 +393,9 @@ components:
         fault:
           $ref: '#/components/schemas/WorldFault'
         inlet_lock_state:
-          description: Last optional connector_lock feedback, absent until published and in never mode.
+          description: >-
+            Last optional connector_lock feedback, absent until published and while
+            inlet_lock_no_feedback is active.
           type: string
           enum: [Unknown, Unlocked, Locked]
         inlet_locked:

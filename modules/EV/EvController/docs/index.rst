@@ -305,6 +305,10 @@ Inbound suffixes (``m2e/*``):
      - ``ResetCar`` (intercepted pre-FSM)
      - The payload is ignored. Restore the pending car to the installation's configured
        ``car``. Even a no-op receives an Accepted ``command_ack``.
+   * - ``force_unlock``
+     - ``ForceUnlock`` (intercepted pre-FSM)
+     - Empty or ``{}``. Unlock the inlet after the session is over when the
+       normal release cannot happen. See the inlet lock rules for when it is rejected.
    * - ``set_behaviors``
      - ``SetBehaviors`` (intercepted pre-FSM)
      - While plugged, edit the active behaviors. Otherwise, edit the pending
@@ -518,7 +522,7 @@ the complete set.
      - Stop at target SoC. With ``idle``, inhibit positive current and allow discharge above the discharge floor.
    * - ``inlet_lock``
      - ``lock_on_plug``
-     - Check at plug, before power and on wake. ``lock_before_power`` defers the lock at plug. ``none`` bypasses actuation.
+     - Check at plug, before power and on wake. ``lock_before_power`` defers the lock at plug: it locks just before CP C. It meets IEC 61851-23 CC.8 t3>t4 (lock before CP C or D) but not the CC.8 t0 recommendation to lock at plug-in; it is for testing chargers against late-locking cars. ``none`` bypasses actuation, a non-conformant DC test mode (IEC 61851-23 CC.8). Applies only with an ``inlet_lock`` connection.
 
 Startup reads the physical pilot after earlier queued commands. If already
 present, it enters ``Plugged`` directly with the pending car, or the default
@@ -560,8 +564,13 @@ EvController accepts one optional ``inlet_lock`` connection implementing
 to ``lock_on_plug``, with
 ``lock_before_power`` and ``none`` available. Its single InletLockDecision
 hook belongs to an orthogonal lock FSM. ``e2m/inlet_lock`` publishes that
-FSM independently. With no provider, lock confirmation is always modeled
-true, preserving the existing charging behavior.
+FSM independently. The policy applies only with a connected actuator. With no
+provider, the lock is bypassed and the policy is ignored: lock confirmation is
+always modeled true, preserving the existing charging behavior. ``none`` with
+an actuator models a car that has a lock but does not use it. For DC both are
+deliberately non-conformant test modes: the car changes to CP C without locking
+or checking the lock, contrary to IEC 61851-23 Table CC.8 t3>t4, which requires
+locking the vehicle connector before CP C or D.
 
 Selection samples the lock policy at plug, on wake and before power. The
 runtime receives lock feedback and publishes lock reports.
@@ -584,15 +593,20 @@ AC readings are accepted but not used by release yet. On an AC rig
 without a wired DC supply, EvDriverSim samples 0 V across the unused DC pins.
 If a Combo car fails to lock before its first offer, a fresh 0 V reading
 satisfies the DC voltage check while power is off and no session has started.
-The simulator command ``set_present_values.present_voltage`` asserts the inlet
-voltage at command receipt. A delayed command therefore asserts a new value on arrival.
-Only a timestamped board reading carries an external measurement's acquisition
-time. Battery telemetry and ISO voltage reports cannot confirm discharge.
-Each established DC session also requires an explicit end from the charger.
+The simulator command ``set_present_values.present_voltage`` can only hold the
+inlet. A value of 60 V or more counts as a live inlet reading at command receipt.
+A lower value is not an inlet reading at all. Only a board reading proves the
+inlet safe. Battery telemetry and ISO voltage reports cannot confirm discharge.
+Each established DC session also requires an end: an explicit end from the
+charger, or lost communication.
 A SessionStopRes with any response code qualifies, as does any expected
 response with a FAILED code and the matching session ID. Both qualify even
-before power transfer. A watchdog timeout or transport loss without such
-a response keeps the inlet locked. An SDP, SAP or session setup failure still requires
+before power transfer. Any V2G teardown without such a response counts as communication lost, for
+example a response watchdog timeout, a V2G transport loss or an EV abort.
+IEC 61851-23 6.3.1.103 ties unlatching to an inlet voltage below 60 V.
+IEC 61851-23 Table CC.11 t206 to t207 (and Table CC.9 t108) say the EV should
+unlock after SessionStopRes while digital communication is still operational.
+After communication loss, only 6.3.1.103 governs. An SDP, SAP or session setup failure still requires
 a safe inlet reading with power permission withdrawn. Once the established
 session is identified as DC, its release conditions apply for the rest of
 the physical plug, including after a failed restart or a switch to AC.
@@ -613,14 +627,44 @@ Normal unplug follows confirmed unlock. Failure inhibits power and reports
 clear the actuator fault and send ``stop_session`` in Done or NoCommonMode
 to retry. The retry rechecks the electrical conditions.
 
+``force_unlock`` frees the inlet after a session is over when the normal
+release cannot happen because no more readings arrive. After DC that is a fresh
+inlet sample below 60 V. After AC it is the board PowerOff confirmation.
+``force_unlock`` skips only these two waits. The other release rules still
+apply, and it is rejected with one of these reasons:
+
+* ``no inlet actuator``: no ``inlet_lock`` connection. The release stays unset.
+* ``session still active``: the controller is in none of ``Done``,
+  ``NoCommonMode``, ``Disabled``, ``Faulted``, ``ChargerFault`` and
+  ``Unplugged``, or a DC session on this plug has neither been ended by the
+  charger nor lost communication.
+* ``power is on``: power is allowed or the board reports power on.
+* ``inlet reads 60 V or more``: an inlet sample taken after the last power
+  withdrawal reads 60 V or more. A missing sample does not block, and an older
+  sample is never kept.
+
+After an unlock failure, ``force_unlock`` sends the unlock command again.
+
+``force_unlock`` is an override. When no sample confirms the inlet is below
+60 V, it departs from IEC 61851-23 6.3.1.103. After an error shutdown the
+charger has up to 2.5 s to bring the inlet to 60 V or below (Table CC.11 t201
+to t206), so a forced unlock in that window can free a live inlet.
+
+``e2m/inlet_lock`` reports ``release: forced`` for a forced unlock and
+``release: proven`` for one the release conditions issued, until the next
+lock or disconnect.
+
 The optional ``connector_lock.lock_state`` feedback values are ``Unknown``,
 ``Unlocked`` and ``Locked``. EvDriverSim publishes feedback at startup and
 after each successful command, including a repeated lock, when configured
 to publish. An injected actuator failure raises the corresponding interface error.
 
-The installation key ``inlet_lock_confirmation_timeout_ms`` defaults to 0,
-which trusts the lock command. Positive values wait for ``lock_state Locked``
-before CP C or DC CableCheck, timed from command issue. Intermediate
+The installation key ``inlet_lock_confirmation_timeout_ms`` defaults to 2000.
+Positive values wait for ``lock_state Locked`` before CP C or DC CableCheck,
+timed from command issue, as IEC 61851-23 Table CC.8 t3>t4 requires the connector
+to be checked locked. 0 explicitly trusts the lock command. For DC, 0 is a
+non-conformant test mode, like ``none``: Table CC.8 t4 requires checking the
+lock before CP C or D. Intermediate
 feedback and retries do not extend the deadline. Timeout or the final lock
 error enters ``inlet_lock_failed`` and reports the available wire diagnostic. The last Locked
 latch survives pause and wake until the next unlock command discards it.
@@ -876,7 +920,7 @@ paused session and is ignored.
        clamped to any EVSE ceiling received earlier in the session (AC modes; the
        board draws it once the power flow is ``Charging`` or ``Discharging``),
        append the session's ``pending_curve`` to the ``CurvePlayer``. ISO holds C on PWM loss by default
-       ([V2G2-849]). With ``drop_to_b`` it enters ``ChargingPwmPaused`` on a
+       ([V2G2-849] and [V2G20-849] for AC, [V2G2-914] and [V2G20-914] for DC). With ``drop_to_b`` it enters ``ChargingPwmPaused`` on a
        running-to-off edge. An edit during an outage applies at the next such edge.
        Basic AC enters that substate whenever PWM leaves the nominal band.
    * - ``ChargingPwmPaused``
@@ -916,8 +960,8 @@ paused session and is ignored.
      - Hold CP B with energy permission withdrawn. After AC power was
        enabled, wait for fresh PowerOff feedback. DC requires a safe voltage
        acquired after withdrawal and, for each established session, a matching
-       SessionStopRes or FAILED response. Communication loss alone keeps the
-       inlet locked. This gate applies from DC identification until unplug.
+       SessionStopRes or FAILED response, or the loss of that session's
+       communication. This gate applies from DC identification until unplug.
        Disable uses the completed session's release mode. The AC contactor
        check still applies after a DC-to-AC restart on the same plug.
        After an unlock failure, ``stop_session`` retries the release. Unplug ends the car snapshot.

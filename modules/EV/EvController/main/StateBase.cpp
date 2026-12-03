@@ -106,7 +106,7 @@ bool StateBase::is_charger_fault(::types::board_support_common::Event pilot) {
 
 StateBase::Result StateBase::handle_charger_fault(::types::board_support_common::Event pilot) {
     ctx.iso_abort_charging();
-    if (!ctx.vars.power_allowed && ctx.vars.dc_sessions_on_plug.established)
+    if (!ctx.vars.power_allowed && ctx.vars.dc_sessions_on_plug.established())
         ctx.mark_power_withdrawn();
     ctx.allow_power_on(false);
     ctx.set_cp(::types::ev_board_support::EvCpState::B);

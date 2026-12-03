@@ -17,6 +17,7 @@ enum class WorldFault {
     CpErrorE,
     InletLockFailLock,
     InletLockFailUnlock,
+    InletLockNoFeedback,
     AbruptUnplug,
 };
 
@@ -43,6 +44,7 @@ struct UnplugParams {
 enum class InletFault {
     FailLock,
     FailUnlock,
+    NoFeedback,
 };
 
 struct ClearFaultParams {

@@ -28,6 +28,7 @@ enum class EventKind : std::uint8_t {
     Enable,
     Disable,
     ResetCar,
+    ForceUnlock,
     SetBehaviors,
     PatchCar,
     StopSession,
@@ -196,7 +197,8 @@ struct ClearErrorCmd {
 };
 
 using EventPayload =
-    std::variant<EnableCmd, DisableCmd, API_types::ev_controller::ResetCar, API_types::ev_controller::BehaviorsPatch,
+    std::variant<EnableCmd, DisableCmd, API_types::ev_controller::ResetCar, API_types::ev_controller::ForceUnlock,
+                 API_types::ev_controller::BehaviorsPatch,
                  API_types::ev_controller::CarProfilePatch, StopSessionCmd, PauseSessionCmd, ResumeSessionCmd,
                  API_types::ev_controller::SetChargingCurrentParams, API_types::ev_controller::SetPresentValuesParams,
                  InternalFault, API_types::ev_controller::BcbToggleParams, RaiseErrorCmd, ClearErrorCmd, QueryStateCmd,

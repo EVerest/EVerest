@@ -94,7 +94,6 @@ FsmContext::FsmContext(PeerActions actions, Publisher pub, TimerArm timer_arm, T
 
 void FsmContext::seed_car() {
     const auto& profile = car();
-    vars.dc_session = InletLock::DcSession::NotStarted;
     vars.dc_sessions_on_plug = {};
     mark_power_withdrawn();
     vars.awaiting_ac_power_off = vars.awaiting_ac_power_off || vars.board_power_on;
@@ -133,7 +132,6 @@ void FsmContext::unplug_car() {
         return;
 
     vars.inlet_voltage.reset();
-    vars.dc_session = InletLock::DcSession::NotStarted;
     vars.dc_sessions_on_plug = {};
     active_car.reset();
     publish_behaviors();
@@ -406,7 +404,6 @@ bool FsmContext::iso_start_charging() {
     vars.evse_dc_limits = {};
     const bool started = peer_actions.iso.start_charging(profile, sample_behavior<BehaviorHook::IsoStart>(behaviors()));
     if (started) {
-        vars.dc_session = InletLock::DcSession::NotStarted;
         vars.iso_session_active = true;
         vars.applied_dc_current.reset();
     }
@@ -542,6 +539,61 @@ void FsmContext::reset_car() {
         publish_behaviors();
 }
 
+namespace {
+bool session_over(StateId state) {
+    switch (state) {
+    case StateId::Disabled:
+    case StateId::Unplugged:
+    case StateId::Done:
+    case StateId::Faulted:
+    case StateId::ChargerFault:
+    case StateId::NoCommonMode:
+        return true;
+    case StateId::Plugged:
+    case StateId::SlacMatching:
+    case StateId::V2GNegotiating:
+    case StateId::BcbToggling:
+    case StateId::Charging:
+    case StateId::ChargingPwmPaused:
+    case StateId::Paused:
+    case StateId::Stopping:
+    case StateId::AcBasic:
+        return false;
+    }
+    return false;
+}
+
+std::string_view describe(FsmContext::UnlockRefusal refusal) {
+    using R = FsmContext::UnlockRefusal;
+    switch (refusal) {
+    case R::SessionActive:
+        return "session still active";
+    case R::PowerOn:
+        return "power is on";
+    case R::LiveReading:
+        return "inlet reads 60 V or more";
+    case R::NoActuator:
+        return "no inlet actuator";
+    }
+    return {};
+}
+} // namespace
+
+void FsmContext::force_unlock(StateId state) {
+    auto refusal = session_over(state) ? release_blocker() : UnlockRefusal::SessionActive;
+    if (!inlet_lock.actuated())
+        refusal = UnlockRefusal::NoActuator;
+    else if (!refusal && vars.inlet_voltage && !InletLock::below_touch_voltage(*vars.inlet_voltage))
+        refusal = UnlockRefusal::LiveReading;
+    if (refusal) {
+        publish_e2m_command_ack("force_unlock", std::string{describe(*refusal)});
+        return;
+    }
+    inlet_lock.force_unlock();
+    publish_e2m_command_ack_accepted("force_unlock", "inlet unlock requested");
+    publish_inlet_lock();
+}
+
 void FsmContext::publish_behaviors() {
     publisher_(topics_.everest_to_extern("behaviors"), serialize(behaviors()));
 }
@@ -587,18 +639,24 @@ bool FsmContext::release_as_ac() const {
     return (vars.session && vars.session->ac_voltage_rejected) || !offers_dc(car());
 }
 
+std::optional<FsmContext::UnlockRefusal> FsmContext::release_blocker() const {
+    if (vars.dc_sessions_on_plug.state() == InletLock::DcSession::Started)
+        return UnlockRefusal::SessionActive;
+    if (vars.power_allowed || vars.board_power_on)
+        return UnlockRefusal::PowerOn;
+    return std::nullopt;
+}
+
 void FsmContext::release_inlet(bool ac, bool retry) {
     if (inlet_lock.state() == InletLock::State::UnlockFailed && !retry)
         return;
-    const bool power_off = !vars.power_allowed && !vars.board_power_on;
-    const InletLock::DcRelease dc_transfer{vars.dc_sessions_on_plug.state(), vars.inlet_voltage, power_off};
-    if (dc_transfer.session == InletLock::DcSession::NotStarted || dc_transfer.safe_to_unlock()) {
-        if (ac) {
-            inlet_lock.release(InletLock::AcRelease{
-                !vars.awaiting_ac_power_off, vars.commanded_cp == types::ev_board_support::EvCpState::B, power_off});
-        } else {
-            inlet_lock.release(InletLock::DcRelease{vars.dc_session, vars.inlet_voltage, power_off});
-        }
+    const bool unblocked = !release_blocker();
+    const InletLock::DcRelease dc{vars.dc_sessions_on_plug.state(), vars.inlet_voltage, unblocked};
+    if (!ac) {
+        inlet_lock.release(dc);
+    } else if (dc.session == InletLock::DcSession::NotStarted || dc.safe_to_unlock()) {
+        inlet_lock.release(InletLock::AcRelease{!vars.awaiting_ac_power_off,
+                                                vars.commanded_cp == types::ev_board_support::EvCpState::B, unblocked});
     }
     publish_inlet_lock();
 }
@@ -776,7 +834,7 @@ StateBase::Result transition_to_disabled(FsmContext& ctx) {
 }
 
 StateBase::Result transition_to_disabled(FsmContext& ctx, bool release_as_ac) {
-    const bool release_dc = ctx.vars.dc_sessions_on_plug.established && !release_as_ac;
+    const bool release_dc = ctx.vars.dc_sessions_on_plug.established() && !release_as_ac;
     ctx.set_cp(::types::ev_board_support::EvCpState::A);
     ctx.allow_power_on(false);
     ctx.slac_reset();

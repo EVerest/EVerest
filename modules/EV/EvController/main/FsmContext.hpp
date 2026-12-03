@@ -21,12 +21,13 @@
 #include <generated/types/iso15118.hpp>
 #include <generated/types/slac.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -122,13 +123,25 @@ struct ActiveRamp {
 };
 
 struct PlugDcSessions {
-    std::set<std::uint32_t> awaiting_stop;
-    bool established{false};
+    std::map<std::uint32_t, InletLock::DcSession> sessions;
 
+    bool established() const {
+        return !sessions.empty();
+    }
+    // Only a started session ends, and only once.
+    bool end(std::uint32_t id, InletLock::DcSession how) {
+        const auto it = sessions.find(id);
+        if (it == sessions.end() || it->second != InletLock::DcSession::Started)
+            return false;
+        it->second = how;
+        return true;
+    }
     InletLock::DcSession state() const {
-        if (!established)
+        if (sessions.empty())
             return InletLock::DcSession::NotStarted;
-        return awaiting_stop.empty() ? InletLock::DcSession::StopAcknowledged : InletLock::DcSession::Started;
+        const bool open = std::any_of(sessions.begin(), sessions.end(),
+                                      [](const auto& s) { return s.second == InletLock::DcSession::Started; });
+        return open ? InletLock::DcSession::Started : sessions.rbegin()->second;
     }
 };
 
@@ -200,7 +213,6 @@ struct SimVars {
     std::optional<float> evse_dc_present_current_a;
     iso15118::ev::params::DcEvseLimits evse_dc_limits;
     float dc_present_voltage_v{0.0f};
-    InletLock::DcSession dc_session{InletLock::DcSession::NotStarted};
     PlugDcSessions dc_sessions_on_plug;
     std::optional<double> inlet_voltage;
     date::utc_clock::time_point inlet_voltage_acquired_at{};
@@ -275,6 +287,7 @@ public:
     void patch_car(const API_types::ev_controller::CarProfilePatch& patch);
     void set_behaviors(const API_types::ev_controller::BehaviorsPatch& patch);
     void reset_car();
+    void force_unlock(StateId state);
 
     void set_cp(::types::ev_board_support::EvCpState);
     void allow_power_on(bool, BoardEventTime now = {});
@@ -368,6 +381,14 @@ public:
                                std::optional<date::utc_clock::time_point> acquired_at = std::nullopt);
     bool release_as_ac() const;
     void release_inlet(bool ac, bool retry = false);
+    enum class UnlockRefusal {
+        SessionActive,
+        PowerOn,
+        LiveReading,
+        NoActuator
+    };
+    // Why the inlet stays locked whatever its readings say; none when only the readings decide.
+    std::optional<UnlockRefusal> release_blocker() const;
     void select(API_types::ev_controller::Selected selection, std::optional<int> ac_phases = {});
     void publish_no_common_mode(API_types::ev_controller::MismatchReason reason);
     void publish_e2m_state(API_types::ev_controller::StateReport);

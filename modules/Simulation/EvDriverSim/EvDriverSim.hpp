@@ -36,11 +36,10 @@
 namespace module {
 
 struct Conf {
-    int heartbeat_wait_s;
+    int heartbeat_timeout_s;
     int cfg_heartbeat_interval_ms;
     int cfg_communication_check_to_s;
     int inlet_lock_confirmation_delay_ms;
-    std::string inlet_lock_confirmation_mode;
 };
 
 class EvDriverSim : public Everest::ModuleBase {
@@ -97,12 +96,13 @@ private:
         PilotGate gate;
         WorldFaults faults;
         ScenarioRunner scenario;
-        SimulatedInlet inlet{std::chrono::milliseconds{0}, false};
+        SimulatedInlet inlet{std::chrono::milliseconds{0}};
         bool abrupt_removal{false};
         bool inlet_error_pending{false};
         // Recorded under the state lock and stored to kvs after it is released.
         std::optional<bool> unstored_plug;
         std::optional<ScenarioRunner::Clock::time_point> next_unwired_voltage_sample;
+        std::optional<ScenarioRunner::Clock::time_point> heartbeat_deadline;
         std::optional<ScenarioRunner::Clock::time_point> next_deadline() const;
         std::optional<std::string> patch_request_id;
         std::size_t patch_requests{0};
@@ -112,7 +112,7 @@ private:
         bool stopping{false};
     };
     everest::lib::util::monitor<State> m_state;
-    void publish_inlet(State& state);
+    void on_deadline(State& state);
     void set_plugged(State& state, bool plugged);
     void store_plugged(bool plugged);
     void flush_plug(everest::lib::util::monitor_handle<State, std::mutex>& state);
@@ -129,7 +129,6 @@ private:
     std::thread m_scenario_timer;
     everest::lib::API::Topics m_topics;
     std::vector<Everest::UnsubscribeToken> m_subscriptions;
-    std::thread m_startup_watchdog;
     void stop();
     size_t m_heartbeat_id{0};
     // Declared after the members its heartbeat action uses, so it is destroyed,

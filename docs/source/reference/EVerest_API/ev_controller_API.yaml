@@ -48,6 +48,11 @@ channels:
     messages:
       send_reset_car:
         $ref: '#/components/messages/send_reset_car'
+  send_force_unlock:
+    address: 'm2e/force_unlock'
+    messages:
+      send_force_unlock:
+        $ref: '#/components/messages/send_force_unlock'
   send_patch_car:
     address: 'm2e/patch_car'
     messages:
@@ -197,6 +202,12 @@ operations:
     action: send
     channel:
       $ref: '#/channels/send_reset_car'
+    description: 'Direction: API client to EvController'
+  send_force_unlock:
+    title: 'Force inlet unlock'
+    action: send
+    channel:
+      $ref: '#/channels/send_force_unlock'
     description: 'Direction: API client to EvController'
   send_patch_car:
     title: 'Patch the pending car'
@@ -389,6 +400,27 @@ components:
       examples:
         - summary: Reset the next car to the installation default.
           payload: {}
+    send_force_unlock:
+      name: send_force_unlock
+      title: 'Force inlet unlock'
+      summary: >-
+        Free the inlet after the session is over when the normal release cannot happen because no more
+        readings arrive: no fresh inlet sample below 60 V after DC, or no board PowerOff confirmation
+        after AC. Skips only these two waits. Rejected with a command_ack reason: "no inlet actuator"
+        without an inlet_lock connection; "session still active" outside Done, NoCommonMode, Disabled,
+        Faulted, ChargerFault and Unplugged, or while a DC session on the plug has not ended;
+        "power is on" while power is allowed or the board reports power on; "inlet reads 60 V or more"
+        for an inlet sample taken after the last power withdrawal. After an unlock failure it sends the
+        unlock command again. This override departs from IEC 61851-23 6.3.1.103 when no sample
+        confirms the inlet is below 60 V; after an error shutdown the charger has up to 2.5 s to reach
+        60 V (Table CC.11 t201 to t206). e2m/inlet_lock then reports release forced. Payload is empty
+        or {}.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Empty'
+      examples:
+        - summary: Release a stuck inlet after power is off.
+          payload: {}
     send_patch_car:
       name: send_patch_car
       title: 'Patch the pending car'
@@ -545,9 +577,9 @@ components:
       summary: >-
         Overrides the present values the EV reports over ISO 15118, which otherwise echo what the
         EVSE delivered. A field left out keeps its current override. Overrides are cleared when a
-        session ends, on a charger fault and on unplug. After DC power withdrawal, present_voltage
-        supplies a simulated inlet sample, timestamped when EvController receives the command.
-        Release requires a sample acquired strictly after withdrawal, with the board power off.
+        session ends, on a charger fault and on unplug. After DC power withdrawal, a present_voltage
+        of 60 V or more counts as a live inlet reading when EvController receives the command, and
+        holds the inlet locked. A lower value is ignored: only a board reading proves the inlet safe.
       contentType: application/json
       payload:
         $ref: '#/components/schemas/SetPresentValuesParams'
@@ -600,6 +632,7 @@ components:
         - payload: {state: Locked, bypassed: true, lock_state: Unknown, confirmation: bypassed}
         - payload: {state: Locked, bypassed: false, lock_state: Unknown, confirmation: trusted_command}
         - payload: {state: LockFailed, bypassed: false, lock_state: Unknown, confirmation: pending, reason: inlet_lock_failed}
+        - payload: {state: Unlocking, bypassed: false, lock_state: Unknown, confirmation: pending, release: forced}
     receive_state:
       name: receive_state
       title: 'Receive state'
@@ -1027,7 +1060,14 @@ components:
           type: string
           enum: [lock_on_plug, lock_before_power, none]
           default: lock_on_plug
-          description: InletLockDecision samples the policy at plug, before power, and wake.
+          description: >-
+            InletLockDecision samples the policy at plug, before power, and wake. lock_before_power
+            locks just before CP C. It meets IEC 61851-23 CC.8 t3>t4 (lock before CP C or D) but not
+            the CC.8 t0 recommendation to lock at plug-in; it is for testing chargers against
+            late-locking cars. The policy applies only with a connected inlet_lock actuator. Without
+            one, the lock is bypassed and the policy is ignored. none with an actuator models a car that has a lock but does not use it;
+            for DC it is a deliberately non-conformant test mode that changes to CP C without
+            locking, contrary to IEC 61851-23 CC.8 t3>t4.
         slac_fallback_s:
           description: >-
             Seconds from matching start to abandon PLC. Zero skips the SLAC attempt. With nominal
@@ -1262,6 +1302,12 @@ components:
         reason:
           type: string
           enum: [inlet_lock_failed, inlet_unlock_failed]
+        release:
+          description: >-
+            How the last unlock was issued: proven by the release rules, or forced by m2e/force_unlock.
+            Cleared by the next lock and by disconnect.
+          type: string
+          enum: [proven, forced]
     FsmState:
       description: >-
         State and substate are always present. Unnested states publish a null substate.

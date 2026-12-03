@@ -97,13 +97,14 @@ on ``inlet_lock.lock_state`` at startup and after actuation.
 A lock command on an already-locked inlet publishes ``Locked`` again.
 The driver reports mechanical ``inlet_locked`` separately in
 ``e2m/world_state``, and includes ``inlet_lock_state`` once feedback was sent.
+While ``inlet_lock_no_feedback`` is active, ``inlet_lock_state`` is absent.
 
 The installation setting ``inlet_lock_confirmation_delay_ms`` (default 0)
 delays feedback after startup, change or an already-locked command.
-``inlet_lock_confirmation_mode`` is ``publish`` by default or ``never`` to
-suppress feedback entirely for timeout testing. Mechanical operations and
-fault injection still execute in never mode. Normal unplug requires published
-Unlocked feedback and is always refused in this mode. Unlock or forced removal
+The world fault ``inlet_lock_no_feedback`` suppresses feedback for timeout
+testing while mechanical operations still execute. Normal unplug requires
+published Unlocked feedback and is refused while it is active. Clearing it
+publishes the current position after the delay. Unlock or forced removal
 cancels older delayed Locked publications. Failures preserve mechanical
 state and raise the corresponding ``connector_lock`` error. Successful unlock
 publishes ``Unlocked`` with the configured delay.
@@ -115,9 +116,9 @@ removal, reports ``AbruptUnplug`` in the world state, and sends a physical
 disconnect. It clears mechanical mating without reporting a clean unlock.
 The global EvController disconnect path still runs on actual removal.
 
-``inject_fault`` accepts ``inlet_lock_fail_lock`` and
-``inlet_lock_fail_unlock``. The corresponding actuator command fails and
-keeps the mechanical state. ``clear_fault`` accepts an optional matching
+``inject_fault`` accepts ``inlet_lock_fail_lock``,
+``inlet_lock_fail_unlock`` and ``inlet_lock_no_feedback``. Under a fail fault,
+the corresponding actuator command fails and keeps the mechanical state. ``clear_fault`` accepts an optional matching
 ``type`` and clears that failure and its interface error. It permits a later
 retry without moving the latch. An empty ``clear_fault`` clears the active fault. A nonmatching type is an accepted no-op.
 
@@ -169,6 +170,9 @@ Commands arrive on ``m2e/<command>``:
    * - ``inject_fault``
      - ``{"type":"inlet_lock_fail_lock"}`` or ``{"type":"inlet_lock_fail_unlock"}``
      - Fail the matching actuator operation without moving the latch.
+   * - ``inject_fault``
+     - ``{"type":"inlet_lock_no_feedback"}``
+     - Suppress lock_state feedback until cleared.
    * - ``clear_fault``
      - ``{}`` or ``{"type":"inlet_lock_fail_unlock"}``
      - Undo the active fault or clear the named inlet actuator failure.
@@ -375,9 +379,9 @@ Configuration
    * - Key
      - Default
      - Meaning
-   * - ``heartbeat_wait_s``
+   * - ``heartbeat_timeout_s``
      - ``10``
-     - Startup wait in seconds; zero checks immediately at readiness.
+     - Seconds without a controller heartbeat before the driver raises a fault.
    * - ``cfg_heartbeat_interval_ms``
      - ``1000``
      - Driver heartbeat interval; zero disables it.
@@ -388,15 +392,14 @@ Configuration
    * - ``inlet_lock_confirmation_delay_ms``
      - ``0``
      - Delay from actuation or startup to publication, in milliseconds.
-   * - ``inlet_lock_confirmation_mode``
-     - ``publish``
-     - Publish latch feedback, or suppress it with ``never``.
-
 The driver subscribes to
 ``everest_api/1/ev_controller/<ev_controller module id>/e2m/heartbeat``.
-If none arrives within the startup wait, it raises ``generic/CommunicationFault``
-naming the controller id. The first heartbeat clears that startup error. This
-startup check does not monitor subsequent controller heartbeat loss.
+If none arrives for ``heartbeat_timeout_s`` after readiness or the last
+heartbeat, it raises ``generic/CommunicationFault`` ``EvControllerHeartbeat``
+naming the controller id. The next heartbeat clears it. Keep the
+EvController's ``cfg_heartbeat_interval_ms`` nonzero and below
+``heartbeat_timeout_s``. A disabled heartbeat raises the fault for good, and
+an interval at or above the timeout makes it flap.
 
 Tests
 -----

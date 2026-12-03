@@ -68,6 +68,7 @@ WorldFaults::Out WorldFaults::reapply() {
     switch (m_active->type) {
     case API_driver::WorldFault::InletLockFailLock:
     case API_driver::WorldFault::InletLockFailUnlock:
+    case API_driver::WorldFault::InletLockNoFeedback:
     case API_driver::WorldFault::AbruptUnplug:
         break;
     case API_driver::WorldFault::DiodeFail:
@@ -90,6 +91,7 @@ WorldFaults::Out WorldFaults::clear() {
     switch (m_active->type) {
     case API_driver::WorldFault::InletLockFailLock:
     case API_driver::WorldFault::InletLockFailUnlock:
+    case API_driver::WorldFault::InletLockNoFeedback:
     case API_driver::WorldFault::AbruptUnplug:
         break;
     case API_driver::WorldFault::DiodeFail:

@@ -16,8 +16,8 @@ stateDiagram-v2
         After C/D or power on, wait for PowerOff feedback.
         DC needs board power off and inlet voltage below 60 V in magnitude,
         acquired strictly after power withdrawal. Each established DC session needs
-        a matching SessionStopRes (any code) or FAILED response, even before transfer.
-        Timeout or transport loss alone keeps the inlet locked.
+        a matching SessionStopRes (any code) or FAILED response, even before transfer,
+        or must have ended without one (communication lost).
         These conditions apply to later attempts on the same physical plug.
         EvDriverSim tests its mechanical latch and Unlocked confirmation
         on normal unplug. Abrupt removal bypasses that check.

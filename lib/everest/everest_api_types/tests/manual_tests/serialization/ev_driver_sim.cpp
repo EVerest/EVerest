@@ -21,6 +21,7 @@ TEST(ev_driver_sim, WorldFault_roundtrip) {
              std::pair{WorldFault::CpErrorE, "CpErrorE"},
              std::pair{WorldFault::InletLockFailLock, "inlet_lock_fail_lock"},
              std::pair{WorldFault::InletLockFailUnlock, "inlet_lock_fail_unlock"},
+             std::pair{WorldFault::InletLockNoFeedback, "inlet_lock_no_feedback"},
              std::pair{WorldFault::AbruptUnplug, "AbruptUnplug"},
          }) {
         SCOPED_TRACE(spelling);

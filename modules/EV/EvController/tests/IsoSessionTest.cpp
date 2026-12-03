@@ -87,15 +87,14 @@ TEST_CASE("the loop admits a session's event only while that session is live", "
         CHECK_FALSE(topic_recorded(fx.sink, topic));
     }
 
-    SECTION("only a live session can acknowledge its DC stop") {
-        const bool live = GENERATE(false, true);
-        fx.mocks.iso_admits = live;
-        ctx->vars.dc_session = InletLock::DcSession::Started;
+    SECTION("a DC session's stop acknowledgment ends it, live or replaced") {
+        fx.mocks.iso_admits = GENERATE(false, true);
+        ctx->vars.dc_sessions_on_plug.sessions[2] = InletLock::DcSession::Started;
         queue.push(tagged(IsoNegotiationEvt{IsoMilestone::SessionStopAcknowledged}, 2));
 
         EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
 
-        CHECK(ctx->vars.dc_session == (live ? InletLock::DcSession::StopAcknowledged : InletLock::DcSession::Started));
+        CHECK(ctx->vars.dc_sessions_on_plug.sessions.at(2) == InletLock::DcSession::StopAcknowledged);
         CHECK(ctx->vars.iso_session_active);
         CHECK_FALSE(topic_recorded(fx.sink, topic));
     }

@@ -12,11 +12,18 @@ class SimulatedInlet {
 public:
     using Clock = std::chrono::steady_clock;
     using Raw = types::connector_lock::LockState;
-    SimulatedInlet(std::chrono::milliseconds delay, bool publish) : m_delay(delay), m_publish(publish) {
+    explicit SimulatedInlet(std::chrono::milliseconds delay) : m_delay(delay) {
     }
     void start(Clock::time_point now = Clock::now()) {
         m_pending.clear();
         actuate(m_locked, now);
+    }
+    void feedback(bool on, Clock::time_point now = Clock::now()) {
+        m_publish = on;
+        if (!on) {
+            m_feedback.reset();
+        }
+        start(now);
     }
     void actuate(bool lock, Clock::time_point now = Clock::now()) {
         if (lock != m_locked) {
@@ -72,7 +79,7 @@ public:
 
 private:
     std::chrono::milliseconds m_delay;
-    bool m_publish;
+    bool m_publish{true};
     bool m_locked{false};
     bool m_confirmed{false};
     std::deque<Clock::time_point> m_pending;

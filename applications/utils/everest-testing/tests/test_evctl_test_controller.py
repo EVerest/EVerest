@@ -643,7 +643,8 @@ def world_controller(monkeypatch, mock_everest_core):
     callbacks = {c.args[0]: c.args[1] for c in fake.message_callback_add.call_args_list}
 
     def accept_configuration(topic, _payload):
-        if topic.endswith(("/m2e/patch_car", "/m2e/reset_car", "/m2e/set_behaviors", "/m2e/unplug")):
+        if topic.endswith(("/m2e/patch_car", "/m2e/reset_car", "/m2e/set_behaviors", "/m2e/unplug",
+                           "/m2e/force_unlock")):
             ack_topic = topic.split("/m2e/")[0] + "/e2m/command_ack"
             callbacks[ack_topic](None, None, _make_msg(
                 ack_topic, {"command": topic.rsplit("/", 1)[1], "status": "Accepted"}))
@@ -662,6 +663,26 @@ def world_controller(monkeypatch, mock_everest_core):
     fake.publish.side_effect = accept_configuration
     yield ctrl
     ctrl.stop()
+
+
+def test_force_unlock_waits_for_acceptance(world_controller):
+    world_controller.force_unlock()
+    assert _all_publishes(world_controller) == [("ext/everest_api/1/ev_controller/ev_manager/m2e/force_unlock", {})]
+
+
+def test_force_unlock_raises_on_rejection(world_controller):
+    ctrl = world_controller
+    callbacks = {c.args[0]: c.args[1] for c in ctrl._fake_client.message_callback_add.call_args_list}
+    ack_topic = f"{ctrl.base_e2m}/command_ack"
+
+    def reject(_topic, _payload):
+        callbacks[ack_topic](None, None, _make_msg(ack_topic, {
+            "command": "force_unlock", "status": "Rejected", "reason": "session still active"}))
+        return mqtt.MQTTMessageInfo(1)
+
+    ctrl._fake_client.publish.side_effect = reject
+    with pytest.raises(AssertionError, match="session still active"):
+        ctrl.force_unlock()
 
 
 def test_bare_plug_preserves_pending_profile(world_controller):
@@ -701,7 +722,7 @@ def test_unplug_uses_world_driver(world_controller, helper):
 
 
 @pytest.mark.parametrize("fault", [
-    "DiodeFail", "RcdError", "CpErrorE",
+    "DiodeFail", "RcdError", "CpErrorE", "inlet_lock_no_feedback",
 ])
 def test_fault_routes_to_world(world_controller, fault):
     world_controller.inject_fault(fault)

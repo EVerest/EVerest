@@ -183,7 +183,7 @@ class EvControllerDriver(_MqttSimDriver):
 
     def __init__(self, mqtt_client, mqtt_external_prefix: str, module_id: str):
         super().__init__(mqtt_client, mqtt_external_prefix, module_id, api="ev_controller")
-        self._car_command_locks = {name: threading.Lock() for name in ("patch_car", "reset_car", "set_behaviors")}
+        self._car_command_locks = {name: threading.Lock() for name in ("patch_car", "reset_car", "set_behaviors", "force_unlock")}
         self._outstanding_commands: Dict[str, int] = {}
         self.world_driver: Optional[EvDriverSimDriver] = None
 
@@ -227,6 +227,9 @@ class EvControllerDriver(_MqttSimDriver):
 
     def reset_car(self) -> None:
         self._car_command("reset_car", {})
+
+    def force_unlock(self) -> None:
+        self._car_command("force_unlock", {})
 
     def patch_car(self, patch: Dict[str, Any]) -> None:
         self._car_command("patch_car", patch)

@@ -60,12 +60,16 @@ spec_drift::Channels channels() {
         {"m2e/enable", {generic_round_trip<bool>, flags}},
         {"m2e/patch_car", {round_trip<api::CarProfilePatch>, {codec(api::CarProfilePatch{full_patch, "patch-1"})}}},
         {"m2e/reset_car", {round_trip<api::ResetCar>, {codec(api::ResetCar{})}}},
+        {"m2e/force_unlock", {round_trip<api::ForceUnlock>, {codec(api::ForceUnlock{})}}},
         {"m2e/set_behaviors", {round_trip<api::BehaviorsPatch>, {codec(api::BehaviorsPatch{codec(behaviors)})}}},
         {"e2m/behaviors", {round_trip<api::BehaviorSet>, {codec(behaviors)}}},
         {"e2m/inlet_lock",
          {round_trip<api::InletLockReport>,
           {codec(api::InletLockReport{api::LockPhase::LockFailed, api::LockFeedback::Unknown,
-                                      api::LockConfirmation::Pending, false, api::LockFailure::InletLockFailed})}}},
+                                      api::LockConfirmation::Pending, false, api::LockFailure::InletLockFailed}),
+           codec(api::InletLockReport{api::LockPhase::Unlocking, api::LockFeedback::Unknown,
+                                      api::LockConfirmation::Pending, false, std::nullopt,
+                                      api::LockRelease::Forced})}}},
         {"e2m/selected",
          {round_trip<api::Selected>,
           {codec(api::Selected{api::CarProtocol::IEC61851, api::CarService::AC, std::nullopt}),
@@ -137,6 +141,11 @@ spec_drift::Enums enums() {
         report.reason = value;
         return codec(report).at("reason").dump();
     });
+    const auto release = spec_drift::enum_values<LockRelease>([](auto value) {
+        InletLockReport report{};
+        report.release = value;
+        return codec(report).at("release").dump();
+    });
     const auto substate = spec_drift::enum_values<Substate>([](auto value) {
         return codec(StateReport{State::Charging, value}).at("substate").dump();
     });
@@ -160,6 +169,7 @@ spec_drift::Enums enums() {
         {"InletLockReport/properties/lock_state", field_values("lock_state", &InletLockReport::lock_state)},
         {"InletLockReport/properties/confirmation", field_values("confirmation", &InletLockReport::confirmation)},
         {"InletLockReport/properties/reason", reason},
+        {"InletLockReport/properties/release", release},
         {"FaultReport/properties/reason", reason},
         {"CarProtocol", values<api::CarProtocol>()},
         {"CarService", values<api::CarService>()},
@@ -225,5 +235,5 @@ TEST(ApiSpecifications, ev_controller_installation_options) {
     EXPECT_EQ(source.at("enum"), (json::array({"internal", "external"})));
     const auto& timeout = manifest.at("/config/inlet_lock_confirmation_timeout_ms");
     EXPECT_EQ(timeout.at("minimum"), 0);
-    EXPECT_EQ(timeout.at("default"), 0);
+    EXPECT_EQ(timeout.at("default"), 2000);
 }

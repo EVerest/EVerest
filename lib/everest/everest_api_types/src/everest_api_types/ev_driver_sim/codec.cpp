@@ -18,6 +18,8 @@ WorldFault world_fault(InletFault value) {
         return WorldFault::InletLockFailLock;
     case InletFault::FailUnlock:
         return WorldFault::InletLockFailUnlock;
+    case InletFault::NoFeedback:
+        return WorldFault::InletLockNoFeedback;
     }
     throw std::out_of_range("unknown inlet fault");
 }
