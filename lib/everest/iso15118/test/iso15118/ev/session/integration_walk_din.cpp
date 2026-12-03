@@ -681,7 +681,6 @@ TEST_CASE("din_lock_fault_report") {
 }
 
 TEST_CASE("din_lock_fault_after_an_answered_cable_check") {
-    const auto in_flight_answer = GENERATE(dt::EvseProcessing::Finished, dt::EvseProcessing::Ongoing);
     auto params = walk_params();
     params.test_lock_fault_in_cable_check = true;
     auto fx = make_fixture(false, {}, {}, {}, {5ms, 1000ms}, params);
@@ -692,12 +691,19 @@ TEST_CASE("din_lock_fault_after_an_answered_cable_check") {
     fx->session.deliver_control_event(
         ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
     fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
-    const auto req = step<message_din::CableCheckRequest>(*fx, "answer to the request sent before the fault",
-                                                          cable_check_res(in_flight_answer));
-    CHECK_FALSE(req.dc_ev_status.ev_ready);
-    CHECK(req.dc_ev_status.ev_error_code == dt::DcEvErrorCode::FAILED_ChargerConnectorLockFault);
-    step<message_din::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
-                                          cable_check_res(dt::EvseProcessing::Finished));
+    // [V2G-DC-455]: after Finished the SECC waits for PreChargeReq or SessionStopReq.
+    SECTION("the answer is Finished") {
+        step<message_din::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
+                                              cable_check_res(dt::EvseProcessing::Finished));
+    }
+    SECTION("the answer is Ongoing") {
+        const auto req = step<message_din::CableCheckRequest>(*fx, "answer to the request sent before the fault",
+                                                              cable_check_res(dt::EvseProcessing::Ongoing));
+        CHECK_FALSE(req.dc_ev_status.ev_ready);
+        CHECK(req.dc_ev_status.ev_error_code == dt::DcEvErrorCode::FAILED_ChargerConnectorLockFault);
+        step<message_din::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
+                                              cable_check_res(dt::EvseProcessing::Finished));
+    }
 }
 
 // [V2G-DC-899]: the EVCC honors an EVSE shutdown in an Ongoing answer, also while it holds a stop for the lock fault.

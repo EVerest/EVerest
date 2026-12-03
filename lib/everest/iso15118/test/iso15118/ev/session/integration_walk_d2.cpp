@@ -1112,7 +1112,6 @@ TEST_CASE("d2_lock_fault_report") {
 }
 
 TEST_CASE("d2_lock_fault_after_an_answered_cable_check") {
-    const auto in_flight_answer = GENERATE(dt::EVSEProcessing::Finished, dt::EVSEProcessing::Ongoing);
     auto params = walk_params();
     params.test_lock_fault_in_cable_check = true;
     auto fx =
@@ -1127,12 +1126,18 @@ TEST_CASE("d2_lock_fault_after_an_answered_cable_check") {
     fx->session.deliver_control_event(
         ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
     fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
-    const auto req = step<message_2::CableCheckRequest>(*fx, "answer to the request sent before the fault",
-                                                        cable_check_res(in_flight_answer));
-    CHECK_FALSE(req.dc_ev_status.ev_ready);
-    CHECK(req.dc_ev_status.ev_error_code == dt::DC_EVErrorCode::FAILED_ChargerConnectorLockFault);
-    step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
-                                        cable_check_res(dt::EVSEProcessing::Finished));
+    SECTION("the answer is Finished") {
+        step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
+                                            cable_check_res(dt::EVSEProcessing::Finished));
+    }
+    SECTION("the answer is Ongoing") {
+        const auto req = step<message_2::CableCheckRequest>(*fx, "answer to the request sent before the fault",
+                                                            cable_check_res(dt::EVSEProcessing::Ongoing));
+        CHECK_FALSE(req.dc_ev_status.ev_ready);
+        CHECK(req.dc_ev_status.ev_error_code == dt::DC_EVErrorCode::FAILED_ChargerConnectorLockFault);
+        step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
+                                            cable_check_res(dt::EVSEProcessing::Finished));
+    }
 }
 
 TEST_CASE("d2_shutdown_ends_a_held_lock_fault") {
