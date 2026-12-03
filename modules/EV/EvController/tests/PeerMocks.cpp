@@ -62,7 +62,8 @@ void MockBoardSupport::call_set_rcd_error(double rcd_current_mA) {
     records.emplace_back("set_rcd_error(rcd_current_mA=" + to_string(rcd_current_mA) + ")");
 }
 
-bool MockIso15118Ev::call_start_charging(const CarProfile& start, car_api::ProtocolFault fault) {
+bool MockIso15118Ev::call_start_charging(const CarProfile& start, IsoStartBehaviors behaviors) {
+    const auto fault = behaviors.protocol_fault;
     const auto mode = transfer_mode(start.services.front(), start.ac.phases);
     std::ostringstream os;
     os << "start_charging(mode=" << to_string(mode)
@@ -70,7 +71,11 @@ bool MockIso15118Ev::call_start_charging(const CarProfile& start, car_api::Proto
        << ",departure_time=" << start.session.departure_time_s << ",e_amount=" << start.session.e_amount_wh;
     if (fault != car_api::ProtocolFault::Off) {
         os << ",protocol_fault="
-           << (fault == car_api::ProtocolFault::UnofferedEnergyService ? "unoffered_energy_service" : "unoffered_payment");
+           << (fault == car_api::ProtocolFault::UnofferedEnergyService ? "unoffered_energy_service"
+                                                                       : "unoffered_payment");
+    }
+    if (behaviors.lock_fault_report == car_api::LockFaultReport::CableCheck) {
+        os << ",lock_fault_report=cable_check";
     }
     os << ")";
     records.emplace_back(os.str());

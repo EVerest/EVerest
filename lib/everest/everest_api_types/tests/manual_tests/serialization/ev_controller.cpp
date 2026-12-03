@@ -272,6 +272,21 @@ TEST(ev_controller, inlet_fault_preserves_reason) {
     EXPECT_EQ(nlohmann::json::parse(serialize(fault)).at("reason"), "inlet_unlock_failed");
 }
 
+TEST(ev_controller, lock_fault_report_is_session_stop_unless_given) {
+    const auto behaviors = R"({"inlet_lock":"lock_on_plug","slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback",
+                              "on_pwm_off_during_iso":"hold_c","at_target":"stop"})";
+    EXPECT_EQ(deserialize<BehaviorSet>(behaviors).lock_fault_report, LockFaultReport::SessionStop);
+    EXPECT_EQ(nlohmann::json::parse(serialize(deserialize<BehaviorSet>(behaviors))).at("lock_fault_report"),
+              "session_stop");
+    const auto patched =
+        merge_patch(BehaviorSet{}, deserialize<BehaviorsPatch>(R"({"lock_fault_report":"cable_check"})"));
+    EXPECT_EQ(patched.lock_fault_report, LockFaultReport::CableCheck);
+    EXPECT_EQ(nlohmann::json::parse(serialize(patched)).at("lock_fault_report"), "cable_check");
+    EXPECT_EQ(merge_patch(patched, deserialize<BehaviorsPatch>(R"({"lock_fault_report":null})")).lock_fault_report,
+              LockFaultReport::SessionStop);
+    EXPECT_FALSE(try_deserialize<BehaviorsPatch>(R"({"lock_fault_report":"abort"})"));
+}
+
 TEST(ev_controller, protocol_fault_is_off_unless_given) {
     const auto behaviors = R"({"inlet_lock":"lock_on_plug","slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback",
                               "on_pwm_off_during_iso":"hold_c","at_target":"stop"})";

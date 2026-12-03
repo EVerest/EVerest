@@ -15,6 +15,15 @@ void release_cp(FsmContext& ctx) {
     ctx.allow_power_on(false);
     ctx.set_cp(::types::ev_board_support::EvCpState::B);
 }
+
+// lock_fault_report cable_check: a DIN or ISO 15118-2 DC stack may resend CableCheckReq with the lock fault while
+// the SECC answers Ongoing, which the ISO stack bounds by its minimum stop grace.
+constexpr auto LOCK_FAULT_STOP_GRACE = std::chrono::milliseconds(3 * 2000 + 60000);
+
+bool holds_lock_fault(const FsmContext& ctx) {
+    return sample_behavior<BehaviorHook::IsoLockFaultReport>(ctx.behaviors()) == api::LockFaultReport::CableCheck &&
+           ctx.inlet_lock.state() == InletLock::State::LockFailed && !ctx.vars.ac_transfer() && !ctx.vars.iso20();
+}
 } // namespace
 
 void Stopping::enter() {
@@ -24,7 +33,7 @@ void Stopping::enter() {
     if (ctx.vars.abort_on_stop || !ctx.vars.iso_session_active) {
         release_cp(ctx);
     }
-    ctx.arm_timer(std::chrono::seconds(10));
+    ctx.arm_timer(holds_lock_fault(ctx) ? LOCK_FAULT_STOP_GRACE : std::chrono::seconds(10));
     ctx.publish_e2m_state({api::State::Stopping, std::nullopt});
 }
 

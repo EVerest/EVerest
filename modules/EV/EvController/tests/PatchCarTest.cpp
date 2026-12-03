@@ -130,6 +130,7 @@ TEST_CASE("behavior_registry_has_one_owner_per_hook", "[evctl][profile]") {
     STATIC_REQUIRE(BehaviorBinding<BehaviorHook::AcHlcStart>::member == &api::BehaviorSet::ac_hlc_trigger);
     STATIC_REQUIRE(BehaviorBinding<BehaviorHook::InletLockDecision>::member == &api::BehaviorSet::inlet_lock);
     STATIC_REQUIRE(BehaviorBinding<BehaviorHook::IsoStart>::member == &api::BehaviorSet::protocol_fault);
+    STATIC_REQUIRE(BehaviorBinding<BehaviorHook::IsoLockFaultReport>::member == &api::BehaviorSet::lock_fault_report);
     STATIC_REQUIRE_FALSE(
         std::is_assignable_v<BehaviorBinding<BehaviorHook::AcHlcStart>&, BehaviorBinding<BehaviorHook::SlacStart>>);
 }
@@ -180,6 +181,36 @@ TEST_CASE("protocol_fault_requires_an_iso15118_2_only_car", "[evctl][profile]") 
     configured.merge_patch(
         {{"protocols", {"ISO15118_20", "ISO15118_2"}}, {"behaviors", {{"protocol_fault", "unoffered_payment"}}}});
     CHECK_FALSE(api::try_deserialize<api::CarProfile>(configured.dump()));
+}
+
+TEST_CASE("lock_fault_report_takes_session_stop_or_cable_check", "[evctl][profile]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    const auto ack = [&] {
+        return api::deserialize<api::CommandAck>(last_payload_for(fx.sink, fx.topics.everest_to_extern("command_ack")));
+    };
+    CHECK(ctx->behaviors().lock_fault_report == api::LockFaultReport::SessionStop);
+    ctx->set_behaviors({{{"lock_fault_report", "cable_check"}}});
+    CHECK(ack().status == api::CommandAckStatus::Accepted);
+    CHECK(ctx->behaviors().lock_fault_report == api::LockFaultReport::CableCheck);
+    ctx->patch_car({{{"behaviors", {{"lock_fault_report", "abort"}}}}});
+    CHECK(ack().status == api::CommandAckStatus::Rejected);
+    ctx->set_behaviors({{{"lock_fault_report", "abort"}}});
+    CHECK(ack().status == api::CommandAckStatus::Rejected);
+    CHECK(ctx->behaviors().lock_fault_report == api::LockFaultReport::CableCheck);
+}
+
+TEST_CASE("iso_start_samples_the_lock_fault_report_behavior", "[evctl][profile]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    ctx->patch_car(car_patch("DIN70121", "DC"));
+    ctx->activate_car();
+    REQUIRE(ctx->iso_start_charging());
+    ctx->set_behaviors({{{"lock_fault_report", "cable_check"}}});
+    REQUIRE(ctx->iso_start_charging());
+    REQUIRE(fx.mocks.iso.records.size() >= 2);
+    CHECK(fx.mocks.iso.records.at(fx.mocks.iso.records.size() - 2).find("lock_fault_report") == std::string::npos);
+    CHECK(fx.mocks.iso.records.back().find(",lock_fault_report=cable_check)") != std::string::npos);
 }
 
 TEST_CASE("iso_start_samples_the_protocol_fault_behavior", "[evctl][profile]") {

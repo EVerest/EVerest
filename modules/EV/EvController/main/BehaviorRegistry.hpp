@@ -7,14 +7,16 @@
 #include <string_view>
 
 namespace module {
-using BehaviorSet = everest::lib::API::V1_0::types::ev_controller::BehaviorSet;
+namespace car_api = everest::lib::API::V1_0::types::ev_controller;
+using BehaviorSet = car_api::BehaviorSet;
 enum class BehaviorHook {
     AcHlcStart,
     SlacStart,
     IsoPwmOff,
     BatteryTarget,
     InletLockDecision,
-    IsoStart
+    IsoStart,
+    IsoLockFaultReport
 };
 template <BehaviorHook> struct BehaviorBinding;
 template <> struct BehaviorBinding<BehaviorHook::AcHlcStart> {
@@ -41,7 +43,17 @@ template <> struct BehaviorBinding<BehaviorHook::IsoStart> {
     static constexpr auto member = &BehaviorSet::protocol_fault;
     static constexpr std::string_view key = "protocol_fault";
 };
+template <> struct BehaviorBinding<BehaviorHook::IsoLockFaultReport> {
+    static constexpr auto member = &BehaviorSet::lock_fault_report;
+    static constexpr std::string_view key = "lock_fault_report";
+};
 template <BehaviorHook hook> auto sample_behavior(const BehaviorSet& behaviors) {
     return behaviors.*BehaviorBinding<hook>::member;
 }
+
+// The car behaviors an ISO session start samples.
+struct IsoStartBehaviors {
+    car_api::ProtocolFault protocol_fault{car_api::ProtocolFault::Off};
+    car_api::LockFaultReport lock_fault_report{car_api::LockFaultReport::SessionStop};
+};
 } // namespace module

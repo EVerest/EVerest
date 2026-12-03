@@ -154,8 +154,8 @@ PeerActions EvCtlRuntime::build_peer_actions() {
     a.bsp.present = true;
 
     auto* iso = iso_session.get();
-    a.iso.start_charging = [iso](const CarProfile& car, car_api::ProtocolFault fault) {
-        return iso->start_charging(car, fault);
+    a.iso.start_charging = [iso](const CarProfile& car, IsoStartBehaviors behaviors) {
+        return iso->start_charging(car, behaviors);
     };
     a.iso.set_connector_lock_fault = [iso](auto code, auto explanation) {
         iso->set_connector_lock_fault(std::move(code), std::move(explanation));

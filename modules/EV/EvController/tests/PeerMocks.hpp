@@ -27,6 +27,7 @@
 #include <generated/types/ev_board_support.hpp>
 #include <generated/types/iso15118.hpp>
 
+#include "../main/BehaviorRegistry.hpp"
 #include "../main/CarSelection.hpp"
 
 namespace module::test {
@@ -53,7 +54,7 @@ public:
 class MockIso15118Ev {
 public:
     // Records the transfer mode the start runs; returns `next_start_charging_result` (default true).
-    bool call_start_charging(const CarProfile& start, car_api::ProtocolFault fault);
+    bool call_start_charging(const CarProfile& start, IsoStartBehaviors behaviors);
     void call_stop_charging();
     void call_pause_charging();
     void call_set_fault();

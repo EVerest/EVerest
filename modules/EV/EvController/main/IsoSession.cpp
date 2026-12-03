@@ -245,7 +245,7 @@ void IsoSession::configure_car(const API_types::ev_controller::CarProfile& car) 
     vehicle.der_functions = *functions;
 }
 
-bool IsoSession::start_charging(const CarProfile& car, car_api::ProtocolFault fault) {
+bool IsoSession::start_charging(const CarProfile& car, IsoStartBehaviors behaviors) {
     const auto preferences = preferences_for(car);
     if (preferences.protocols.empty() || preferences.services.empty() || preferences.payment.empty())
         return false;
@@ -306,8 +306,11 @@ bool IsoSession::start_charging(const CarProfile& car, car_api::ProtocolFault fa
     }
     auto ev_config = ev_session::make_ev_config(config, vehicle, request, files, pnc_without_tls_warned, LOG_PREFIX);
     ev_config.require_ac_power_permission = true;
-    ev_config.params.test_ac_cpd_on_dc_offer = fault == car_api::ProtocolFault::UnofferedEnergyService;
-    ev_config.params.test_contract_on_eim_offer = fault == car_api::ProtocolFault::UnofferedPayment;
+    ev_config.params.test_ac_cpd_on_dc_offer =
+        behaviors.protocol_fault == car_api::ProtocolFault::UnofferedEnergyService;
+    ev_config.params.test_contract_on_eim_offer = behaviors.protocol_fault == car_api::ProtocolFault::UnofferedPayment;
+    ev_config.params.test_lock_fault_in_cable_check =
+        behaviors.lock_fault_report == car_api::LockFaultReport::CableCheck;
     ev_config.ac_voltage = selection::AcVoltageRange{car.ac.voltage_min, car.ac.voltage_max};
     const auto problems = ev_session::validate_session(ev_config, ac, dc);
     if (not problems.empty()) {

@@ -110,8 +110,8 @@ inline PeerActions make_peer_actions(ActionMocks& mocks) {
     actions.bsp.enable = [&mocks](bool v) { mocks.bsp.call_enable(v); };
     actions.bsp.present = true;
 
-    actions.iso.start_charging = [&mocks](const CarProfile& start, car_api::ProtocolFault fault) {
-        return mocks.iso.call_start_charging(start, fault);
+    actions.iso.start_charging = [&mocks](const CarProfile& start, IsoStartBehaviors behaviors) {
+        return mocks.iso.call_start_charging(start, behaviors);
     };
     actions.iso.set_connector_lock_fault = [&mocks](auto code, auto explanation) {
         mocks.iso.records.push_back(code + ":" + explanation);

@@ -402,7 +402,9 @@ bool FsmContext::iso_start_charging() {
 
     iso_update_soc(vars.soc_pct);
     vars.evse_dc_limits = {};
-    const bool started = peer_actions.iso.start_charging(profile, sample_behavior<BehaviorHook::IsoStart>(behaviors()));
+    const bool started =
+        peer_actions.iso.start_charging(profile, {sample_behavior<BehaviorHook::IsoStart>(behaviors()),
+                                                  sample_behavior<BehaviorHook::IsoLockFaultReport>(behaviors())});
     if (started) {
         vars.iso_session_active = true;
         vars.applied_dc_current.reset();

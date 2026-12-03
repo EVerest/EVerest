@@ -92,6 +92,11 @@ enum class ProtocolFault {
     UnofferedPayment
 };
 
+enum class LockFaultReport {
+    SessionStop,
+    CableCheck
+};
+
 enum class ControlMode {
     Dynamic,
     Scheduled
@@ -250,6 +255,7 @@ struct BehaviorSet {
     IsoPwmOff on_pwm_off_during_iso{IsoPwmOff::HoldC};
     AtTarget at_target{AtTarget::Stop};
     ProtocolFault protocol_fault{ProtocolFault::Off};
+    LockFaultReport lock_fault_report{LockFaultReport::SessionStop};
 };
 
 struct CarProfile {

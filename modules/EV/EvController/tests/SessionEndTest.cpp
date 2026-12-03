@@ -16,6 +16,7 @@
 #include "TestFixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <everest/util/fsm/fsm.hpp>
 #include <everest/util/queue/thread_safe_queue.hpp>
 #include <everest_api_types/ev_controller/codec.hpp>
@@ -531,6 +532,32 @@ TEST_CASE("A trusted inlet lock failure during transfer ends the live session", 
     CHECK(machine.get_current_state_id() == StateId::Stopping);
     CHECK_FALSE(ctx->inlet_lock.power_permitted());
     CHECK(wire_code == "FAILED_ChargerConnectorLockFault");
+}
+
+TEST_CASE("A lock fault held for CableCheck keeps Stopping until the session ends", "[evctl][inlet-stop]") {
+    const auto protocol = GENERATE(api::CarProtocol::DIN70121, api::CarProtocol::ISO15118_2);
+    const auto report = GENERATE(std::string{"cable_check"}, std::string{"session_stop"});
+    CAPTURE(protocol, report);
+    TestFixture fx;
+    fx.profile["behaviors"]["lock_fault_report"] = report;
+    auto ctx = fx.make_ctx();
+    ctx->inlet_lock = InletLock({}, [](InletLock::Command) {});
+    ctx->inlet_lock.decide(InletLock::Hook::Plug, InletLock::Policy::LockOnPlug);
+    ensure_session(*ctx).selected = api::Selected{protocol, api::CarService::DC, api::CarPayment::EIM};
+    ctx->vars.iso_session_active = true;
+    ctx->update_inlet_lock(InletLockUpdate{InletLockUpdate::Error::LockFailed});
+    fx.timer.clear();
+    Machine machine{std::make_unique<Stopping>(*ctx)};
+    REQUIRE_FALSE(fx.timer.state_timer_arms.empty());
+    if (report == "cable_check") {
+        CHECK(fx.timer.state_timer_arms.back() == std::chrono::seconds(66));
+    } else {
+        CHECK(fx.timer.state_timer_arms.back() == std::chrono::seconds(10));
+    }
+    machine.feed(Event{IsoV2GFinishedEvt{}});
+    CHECK(machine.get_current_state_id() == StateId::Done);
+    machine.feed(Event{IsoV2GFinishedEvt{}});
+    CHECK(machine.get_current_state_id() == StateId::Done);
 }
 
 TEST_CASE("An unplugged internal fault recovers through Disable", "[evctl][fault-exit]") {
