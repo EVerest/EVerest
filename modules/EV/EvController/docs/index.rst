@@ -516,7 +516,7 @@ the complete set.
      - Sample the matching timeout in seconds. Zero skips the attempt.
    * - ``on_pwm_off_during_iso``
      - ``hold_c``
-     - On a running-to-off edge during ISO transfer, keep C or use ``drop_to_b`` to pause power.
+     - On a running-to-off edge during ISO AC transfer, keep C or use ``drop_to_b`` to pause power. DC ignores it, see ``Charging``.
    * - ``at_target``
      - ``stop``
      - Stop at target SoC. With ``idle``, inhibit positive current and allow discharge above the discharge floor.
@@ -919,10 +919,17 @@ paused session and is ignored.
      - CP=C, ``allow_power_on(true)``, arm SoC tick, re-apply the AC current
        clamped to any EVSE ceiling received earlier in the session (AC modes; the
        board draws it once the power flow is ``Charging`` or ``Discharging``),
-       append the session's ``pending_curve`` to the ``CurvePlayer``. ISO holds C on PWM loss by default
-       ([V2G2-849] and [V2G20-849] for AC, [V2G2-914] and [V2G20-914] for DC). With ``drop_to_b`` it enters ``ChargingPwmPaused`` on a
+       append the session's ``pending_curve`` to the ``CurvePlayer``. ISO AC holds C on PWM loss by default
+       ([V2G2-849] and [V2G20-849]). With ``drop_to_b`` it enters ``ChargingPwmPaused`` on a
        running-to-off edge. An edit during an outage applies at the next such edge.
        Basic AC enters that substate whenever PWM leaves the nominal band.
+       On DC, [V2G2-914] and [V2G20-914] hold C or D only while no error is identified. An oscillator
+       that turns off while the car holds C or D is an emergency shutdown by the charger
+       (IEC 61851-23 Table CC.14 t502-t504). Outside MCS, in every state but ``BcbToggling``, the first measurement
+       that shows it commands B and withdraws power, whatever ``on_pwm_off_during_iso`` says. The car
+       meets the 50 ms that t502-t504 allow only when the board publishes ``bsp_measurement`` at least
+       every 50 ms.
+       The session then ends through ``Stopping`` and the car waits for the charger to restart it.
    * - ``ChargingPwmPaused``
      - none
      - none

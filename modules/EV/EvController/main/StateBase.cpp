@@ -15,6 +15,21 @@
 
 namespace module {
 
+namespace {
+// IEC 61851-1 Table A.8: any PWM (3 % to 97 %) is a running oscillator; 0 % or 100 % is off.
+bool oscillating(float duty_pct) {
+    return duty_pct >= 3.0f && duty_pct <= 97.0f;
+}
+// A DC EV holding C or D changes to B on the first measurement that shows the oscillator off (IEC 61851-23 Table
+// CC.14 t502-t504: 50 ms). BcbToggling and the MCS wake pulse drive C against an oscillator that is off by design.
+bool dc_oscillator_lost(const SimVars& vars, StateId state, const Event& ev) {
+    using Cp = ::types::ev_board_support::EvCpState;
+    const auto* m = std::get_if<BspMeasurementPayload>(&ev.payload);
+    return m && state != StateId::BcbToggling && vars.selected() && !vars.ac_transfer() && !vars.mcs_transfer() &&
+           (vars.commanded_cp == Cp::C || vars.commanded_cp == Cp::D) && !oscillating(m->cp_pwm_duty_cycle);
+}
+} // namespace
+
 StateBase::Result StateBase::feed(EventType ev) {
     if (get_id() != StateId::Disabled && get_id() != StateId::Faulted) {
         if (const auto* fault = std::get_if<InternalFault>(&ev.payload))
@@ -24,6 +39,14 @@ StateBase::Result StateBase::feed(EventType ev) {
         (get_id() == StateId::Charging || get_id() == StateId::ChargingPwmPaused || get_id() == StateId::Paused ||
          get_id() == StateId::BcbToggling)) {
         ctx.vars.charger_stopped = false;
+        return ctx.vars.iso_session_active ? Result{false, std::make_unique<Stopping>(ctx)} : finish_stopping(ctx);
+    }
+    if (dc_oscillator_lost(ctx.vars, get_id(), ev)) {
+        ctx.set_cp(::types::ev_board_support::EvCpState::B);
+        ctx.allow_power_on(false);
+        if (get_id() == StateId::Stopping)
+            return {false, nullptr};
+        ctx.vars.charger_stopped = true;
         return ctx.vars.iso_session_active ? Result{false, std::make_unique<Stopping>(ctx)} : finish_stopping(ctx);
     }
     std::optional<bool> presence;

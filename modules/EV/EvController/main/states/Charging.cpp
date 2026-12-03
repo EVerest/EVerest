@@ -119,7 +119,7 @@ StateBase::Result Charging::on_event(EventType ev) {
         m_pwm_running = pwm_running(m.cp_pwm_duty_cycle);
         const bool basic = ctx.vars.basic_ac();
         if ((basic && !pwm_nominal(m.cp_pwm_duty_cycle)) ||
-            (!basic && was_running && !m_pwm_running &&
+            (!basic && ctx.vars.ac_transfer() && was_running && !m_pwm_running &&
              sample_behavior<BehaviorHook::IsoPwmOff>(ctx.behaviors()) == api::IsoPwmOff::DropToB)) {
             return {false, std::make_unique<ChargingPwmPaused>(ctx)};
         }

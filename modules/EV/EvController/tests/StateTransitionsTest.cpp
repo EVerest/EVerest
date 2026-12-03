@@ -2338,12 +2338,12 @@ TEST_CASE("Disable resets SLAC", "[evctl][transitions][disable]") {
     CHECK(fx.mocks.slac.records == std::vector<std::string>{"reset()"});
 }
 
-TEST_CASE("ISO PWM loss samples the car hook and resumes on running PWM", "[evctl][transfer]") {
+TEST_CASE("ISO AC PWM loss samples the car hook and resumes on running PWM", "[evctl][transfer]") {
     TestFixture fx;
     auto ctx = fx.make_ctx();
     ctx->activate_car();
     ensure_session(*ctx).selected =
-        api::Selected{api::CarProtocol::ISO15118_2, api::CarService::DC, api::CarPayment::EIM};
+        api::Selected{api::CarProtocol::ISO15118_2, api::CarService::AC, api::CarPayment::EIM};
     ctx->vars.iso_session_active = true;
     Charging transfer{*ctx};
     transfer.enter();
@@ -2355,6 +2355,7 @@ TEST_CASE("ISO PWM loss samples the car hook and resumes on running PWM", "[evct
     };
     CHECK_FALSE(sample(running).new_state);
     CHECK_FALSE(sample(off).new_state);
+    CHECK(ctx->vars.commanded_cp == ::types::ev_board_support::EvCpState::C);
     ctx->set_behaviors({{{"on_pwm_off_during_iso", "drop_to_b"}}});
     CHECK_FALSE(sample(off).new_state);
     CHECK_FALSE(sample(running).new_state);
@@ -2366,6 +2367,79 @@ TEST_CASE("ISO PWM loss samples the car hook and resumes on running PWM", "[evct
     auto resumed = pause->feed(Event{BspMeasurementPayload{5, {}, {}}}).new_state;
     REQUIRE(resumed);
     CHECK(resumed->get_id() == StateId::Charging);
+}
+
+// IEC 61851-23 Table CC.14 t502-t504: the EV changes C/D to B within 50 ms of the oscillator turning off.
+TEST_CASE("A DC car stops when the charger turns its oscillator off", "[evctl][transfer]") {
+    const auto mode = GENERATE(api::ChargeMode::DcIso2, api::ChargeMode::DcIsoD20);
+    const auto on_pwm_off = GENERATE("hold_c", "drop_to_b");
+    CAPTURE(on_pwm_off);
+    TestFixture fx;
+    fx.profile["behaviors"]["on_pwm_off_during_iso"] = on_pwm_off;
+    auto ctx = fx.make_ctx();
+    ctx->activate_car();
+    ctx->pilot_present = true;
+    set_mode(*ctx, mode);
+    ctx->vars.iso_session_active = true;
+    ctx->vars.pwm_duty_cycle = 5;
+    fsm::v2::FSM<StateBase> machine{std::make_unique<V2GNegotiating>(*ctx)};
+    machine.feed(Event{IsoNegotiationEvt{IsoMilestone::PowerReady}});
+    SECTION("in CableCheck and PreCharge") {
+        REQUIRE(machine.get_current_state_id() == StateId::V2GNegotiating);
+    }
+    SECTION("in transfer") {
+        machine.feed(Event{IsoDcPowerOnEvt{}});
+        REQUIRE(machine.get_current_state_id() == StateId::Charging);
+    }
+    SECTION("while pausing") {
+        machine.feed(Event{IsoDcPowerOnEvt{}});
+        machine.feed(Event{EventKind::PauseSession});
+        REQUIRE(machine.get_current_state_id() == StateId::Paused);
+    }
+    SECTION("while stopping") {
+        machine.feed(Event{IsoDcPowerOnEvt{}});
+        machine.feed(Event{EventKind::StopSession});
+        REQUIRE(machine.get_current_state_id() == StateId::Stopping);
+    }
+    REQUIRE(ctx->vars.commanded_cp == ::types::ev_board_support::EvCpState::C);
+    fx.mocks.bsp.clear();
+    machine.feed(Event{BspMeasurementPayload{100, {}, {}}});
+    CHECK(fx.mocks.bsp.records == std::vector<std::string>{"set_cp_state(cp_state=B)", "allow_power_on(value=false)"});
+    CHECK(machine.get_current_state_id() == StateId::Stopping);
+}
+
+TEST_CASE("A DC car treats a 3 % to 97 % duty cycle as a running oscillator", "[evctl][transfer]") {
+    const auto duty = GENERATE(3.0f, 97.0f);
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    ctx->activate_car();
+    ctx->pilot_present = true;
+    set_mode(*ctx, api::ChargeMode::DcIso2);
+    ctx->vars.iso_session_active = true;
+    ctx->vars.pwm_duty_cycle = 5;
+    fsm::v2::FSM<StateBase> machine{std::make_unique<V2GNegotiating>(*ctx)};
+    machine.feed(Event{IsoNegotiationEvt{IsoMilestone::PowerReady}});
+    machine.feed(Event{IsoDcPowerOnEvt{}});
+    REQUIRE(machine.get_current_state_id() == StateId::Charging);
+    machine.feed(Event{BspMeasurementPayload{duty, {}, {}}});
+    CHECK(machine.get_current_state_id() == StateId::Charging);
+    CHECK(ctx->vars.commanded_cp == ::types::ev_board_support::EvCpState::C);
+}
+
+// IEC 61851-23-3 CC.5.2.4: the MCS wake pulse holds C with no oscillator.
+TEST_CASE("The MCS wake pulse holds C without an oscillator", "[evctl][transfer][mcs]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    set_mode(*ctx, api::ChargeMode::DcIsoD20);
+    ctx->pending_car.inlet = api::CarInlet::MCS;
+    ctx->pending_car.services = {api::CarService::MCS};
+    ensure_session(*ctx).selected =
+        api::Selected{api::CarProtocol::ISO15118_20, api::CarService::MCS, api::CarPayment::EIM};
+    fsm::v2::FSM<StateBase> machine{std::make_unique<SlacMatching>(*ctx)};
+    REQUIRE(ctx->vars.commanded_cp == ::types::ev_board_support::EvCpState::C);
+    machine.feed(Event{BspMeasurementPayload{100, {}, {}}});
+    CHECK(machine.get_current_state_id() == StateId::SlacMatching);
+    CHECK(ctx->vars.commanded_cp == ::types::ev_board_support::EvCpState::C);
 }
 
 TEST_CASE("PWM wake waits for fresh lock confirmation after bypass", "[evctl][pwm-wake]") {
