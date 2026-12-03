@@ -18,6 +18,9 @@ stateDiagram-v2
     Locked --> Unlocked : safe release while bypassed, no physical unlock owed
     LockFailed --> Unlocking : release proof / issue unlock
     Unlocking --> Unlocked : fresh Unlocked feedback
+    Locking --> Unlocking : disconnect / issue unlock
+    Locked --> Unlocking : disconnect with lock commanded or reported / issue unlock
+    Unlocking --> LockDecision : lock policy sampled after disconnect
     Unlocking --> UnlockFailed : unlock failure
     UnlockFailed --> Unlocking : stop_session in Done or NoCommonMode, fault cleared and release proof holds
     note right of LockDecision
@@ -29,5 +32,6 @@ stateDiagram-v2
         even if a later attempt uses AC or fails before transfer.
         A matching SessionStopRes or FAILED response proves the charger ended
         the session. Loss of communication alone keeps the lock engaged.
-        Disconnected after pilot presence clears the latch, errors and deadline.
+        Disconnected after pilot presence clears the latch, errors and deadline,
+        and unlocks a lock that was commanded or reported.
     end note

@@ -666,7 +666,9 @@ at CP B without power for the entire plug can release immediately. These AC rule
 apply when a nominal pilot restricts the attempt to AC and negotiation fails,
 or when the car rejects an offered AC voltage before service selection.
 NoCommonMode requests safe unlock when basic AC does not follow.
-Normal unplug follows confirmed unlock. Failure inhibits power and reports
+Normal unplug follows confirmed unlock. A disconnect while the lock is commanded
+or reported Locked sends the unlock command and waits for ``Unlocked`` feedback.
+A new plug during that wait may lock again. Failure inhibits power and reports
 ``inlet_lock_failed`` or ``inlet_unlock_failed``. After an unlock failure,
 clear the actuator fault and send ``stop_session`` in Done or NoCommonMode
 to retry. The retry rechecks the electrical conditions.
@@ -680,14 +682,17 @@ apply, and it is rejected with one of these reasons:
 * ``no inlet actuator``: no ``inlet_lock`` connection. The release stays unset.
 * ``session still active``: the controller is in none of ``Done``,
   ``NoCommonMode``, ``Disabled``, ``Faulted``, ``ChargerFault`` and
-  ``Unplugged``, or a DC session on this plug has neither been ended by the
-  charger nor lost communication.
+  ``Unplugged``, nor in ``Plugged`` before any DC session started on this
+  plug, or a DC session on this plug has neither been ended by the charger nor
+  lost communication. ``Plugged`` covers a lock-on-plug latch while SLAC or
+  HLC setup is stalled.
 * ``power is on``: power is allowed or the board reports power on.
 * ``inlet reads 60 V or more``: an inlet sample taken after the last power
   withdrawal reads 60 V or more. A missing sample does not block, and an older
   sample is never kept.
 
-After an unlock failure, ``force_unlock`` sends the unlock command again.
+An accepted ``force_unlock`` always sends the unlock command, including after an
+unlock failure, unless an unlock is already in flight.
 
 ``force_unlock`` is an override. When no sample confirms the inlet is below
 60 V, it departs from IEC 61851-23 6.3.1.103. After an error shutdown the

@@ -179,7 +179,9 @@ TEST_CASE("Early DC lock retry is limited to one per physical plug", "[inlet]") 
     CHECK(f.lock.state() == State::LockFailed);
     f.lock.release(InletLock::DcRelease{InletLock::DcSession::NotStarted, 48, true}, f.now);
     CHECK(f.lock.state() == State::Unlocking);
-    f.lock.disconnected();
+    f.lock.disconnected(f.now);
+    CHECK(f.lock.state() == State::Unlocking);
+    f.lock.feedback(Raw::Unlocked, f.now);
     CHECK(f.lock.state() == State::Unlocked);
     f.lock.decide(Hook::BeforePower, Policy::LockBeforePower, f.now);
     f.lock.failed(Command::Lock);
@@ -255,7 +257,7 @@ TEST_CASE("Trust without feedback can start but cannot confirm release", "[inlet
     CHECK(lock.state() == State::Unlocked);
 }
 
-TEST_CASE("Forced physical removal clears pending and retained lock states", "[inlet]") {
+TEST_CASE("A disconnect unlocks a commanded or reported lock and follows the feedback", "[inlet]") {
     Fixture f;
     f.lock.decide(Hook::Plug, Policy::LockOnPlug, f.now);
     SECTION("while moving") {
@@ -263,12 +265,53 @@ TEST_CASE("Forced physical removal clears pending and retained lock states", "[i
     SECTION("while locked") {
         f.lock.feedback(Raw::Locked, f.now);
     }
-    f.lock.disconnected();
+    f.lock.disconnected(f.now + 10ms);
     CHECK_FALSE(f.lock.deadline());
     CHECK_FALSE(f.lock.power_permitted());
+    CHECK(f.commands == std::vector{Command::Lock, Command::Unlock});
+    CHECK(f.lock.state() == State::Unlocking);
+    f.lock.feedback(Raw::Unlocked, f.now + 20ms);
     CHECK(f.lock.state() == State::Unlocked);
     f.lock.decide(Hook::Plug, Policy::LockOnPlug, f.now + 1s);
     CHECK(f.lock.state() == State::Locking);
+}
+
+TEST_CASE("A disconnect with no lock owed leaves the inlet unlocked", "[inlet]") {
+    Fixture f;
+    f.lock.feedback(Raw::Unlocked, f.now);
+    f.lock.disconnected(f.now);
+    CHECK(f.lock.state() == State::Unlocked);
+    CHECK(f.commands.empty());
+}
+
+TEST_CASE("A plug while the disconnect unlock is in flight locks again", "[inlet]") {
+    Fixture f;
+    f.lock.decide(Hook::Plug, Policy::LockOnPlug, f.now);
+    f.lock.feedback(Raw::Locked, f.now);
+    f.lock.disconnected(f.now + 10ms);
+    f.lock.decide(Hook::Plug, Policy::LockBeforePower, f.now + 20ms);
+    CHECK(f.lock.state() == State::Unlocking);
+    f.lock.decide(Hook::BeforePower, Policy::LockBeforePower, f.now + 30ms);
+    CHECK(f.commands == std::vector{Command::Lock, Command::Unlock, Command::Lock});
+    f.lock.feedback(Raw::Unlocked, f.now + 40ms);
+    CHECK(f.lock.state() == State::Locking);
+    f.lock.feedback(Raw::Locked, f.now + 50ms);
+    CHECK(f.lock.power_permitted());
+}
+
+TEST_CASE("A forced unlock with an actuator sends Unlock unless one is in flight", "[inlet]") {
+    Fixture f;
+    SECTION("unlocked") {
+        f.lock.feedback(Raw::Unlocked, f.now);
+    }
+    SECTION("bypassed") {
+        f.lock.decide(Hook::Plug, Policy::None, f.now);
+    }
+    f.lock.force_unlock(f.now);
+    CHECK(f.commands == std::vector{Command::Unlock});
+    CHECK(f.lock.state() == State::Unlocking);
+    f.lock.force_unlock(f.now);
+    CHECK(f.commands.size() == 1);
 }
 
 TEST_CASE("An Unlocked report without an unlock request revokes a reported lock", "[inlet]") {
