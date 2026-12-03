@@ -45,6 +45,10 @@ public:
     // \brief reconnects the websocket after the delay
     void reconnect(long delay);
 
+    /// \brief advances the reconnect backoff by one failed attempt (see WebsocketBase::advance_reconnect_backoff)
+    /// \return the wait in milliseconds before the next connection attempt
+    long advance_reconnect_backoff();
+
     /// \brief indicates if the websocket is connected
     bool is_connected();
 

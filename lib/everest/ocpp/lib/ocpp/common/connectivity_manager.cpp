@@ -536,15 +536,6 @@ void ConnectivityManager::on_websocket_connected(OcppProtocolVersion protocol) {
         }
     }
     this->time_disconnected = std::chrono::time_point<std::chrono::steady_clock>();
-
-    // A successful websocket connection ends the reconnection sequence: reset the OCPP part 4 section 5.3
-    // backoff so the next reconnect (if any) starts again at RetryBackOffWaitMinimum. Mirrors how
-    // WebsocketBase resets its own connection_attempts on connect.
-    {
-        auto state = this->m_state.handle();
-        state->reconnect_attempts = 0;
-        state->reconnect_backoff_ms = 0;
-    }
 }
 
 void ConnectivityManager::mark_disconnected_at_now() {
@@ -581,16 +572,14 @@ void ConnectivityManager::on_websocket_stopped_connecting(ocpp::WebsocketCloseRe
     }
 
     if (this->wants_to_be_connected) {
-        // A stopped-connecting event means the active slot exhausted its per-profile attempts, so
-        // the OCPP part 4 section 5.3 backoff between re-dials applies here. A ServiceRestart is an
+        // A stopped-connecting event means the active slot exhausted its per-profile attempts. The wait before the
+        // next profile continues the websocket's reconnect backoff, which restarts only after a successful
+        // connection, so cycling through profiles cannot shorten it (TC_B_49_CS). A ServiceRestart is an
         // intentional close, not a failed reconnect, so it does not grow the backoff.
         std::chrono::milliseconds delay = WEBSOCKET_INIT_DELAY;
-        if (reason != WebsocketCloseReason::ServiceRestart) {
-            const auto current = get_active_network_configuration_slot();
-            if (current.has_value()) {
-                auto state = this->m_state.handle();
-                delay = this->advance_reconnect_backoff(*state, current.value());
-            }
+        if (reason != WebsocketCloseReason::ServiceRestart and this->websocket != nullptr) {
+            delay = std::max<std::chrono::milliseconds>(
+                WEBSOCKET_INIT_DELAY, std::chrono::milliseconds(this->websocket->advance_reconnect_backoff()));
         }
 
         this->websocket_timer.timeout(
@@ -622,33 +611,6 @@ void ConnectivityManager::on_websocket_stopped_connecting(ocpp::WebsocketCloseRe
             },
             delay);
     }
-}
-
-std::chrono::milliseconds ConnectivityManager::advance_reconnect_backoff(NetworkProfileCacheState& state,
-                                                                         std::int32_t slot) {
-    // Combined section 5.3 schedule: two counters cooperate. WebsocketBase runs the backoff for the
-    // per-profile internal retries (up to NetworkProfileConnectionAttempts, its connection_attempts
-    // resets to 1 on each start_connecting). This CM-side counter runs the backoff between the
-    // cross-profile / fallback re-dials that happen after a profile exhausts its internal attempts,
-    // and resets to 0 only on a confirmed successful connection. The intended combined effect is a
-    // monotonically non-decreasing wait across a full reconnection sequence until success.
-    int wait_minimum_s = 0;
-    int repeat_times = 0;
-    int random_range_s = 0;
-    if (const auto opts = this->get_ws_connection_options(slot); opts.has_value()) {
-        wait_minimum_s = opts->retry_backoff_wait_minimum_s;
-        repeat_times = opts->retry_backoff_repeat_times;
-        random_range_s = opts->retry_backoff_random_range_s;
-    }
-
-    // The counter is reset only on a successful connection, not when switching profiles: resetting
-    // per profile switch would let a station cycle profiles and re-dial with no backoff (TC_B_49_CS).
-    state.reconnect_attempts += 1;
-    state.reconnect_backoff_ms = get_reconnect_backoff_ms(state.reconnect_attempts, state.reconnect_backoff_ms,
-                                                          wait_minimum_s, repeat_times, random_range_s);
-
-    return std::max<std::chrono::milliseconds>(WEBSOCKET_INIT_DELAY,
-                                               std::chrono::milliseconds(state.reconnect_backoff_ms));
 }
 
 void ConnectivityManager::ensure_slot_in_working_set(NetworkProfileCacheState& state, std::int32_t slot) {

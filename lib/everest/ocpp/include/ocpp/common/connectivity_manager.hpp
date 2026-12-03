@@ -268,12 +268,6 @@ private:
         int failed_slots_since_success{0};
         /// True while reconnecting to the fallback (last-successful) profile after full-list exhaustion.
         bool in_fallback{false};
-        /// Consecutive failed reconnect cycles since the last successful connection, used to drive the
-        /// OCPP part 4 section 5.3 backoff between cross-attempt/fallback re-dials. Reset to 0 on success.
-        int reconnect_attempts{0};
-        /// Backoff (milliseconds) computed for the most recent reconnect cycle; base that get_reconnect_backoff_ms
-        /// doubles for the next cycle. Reset to 0 on success.
-        long reconnect_backoff_ms{0};
     };
     mutable everest::lib::util::monitor<NetworkProfileCacheState, std::recursive_mutex> m_state;
 
@@ -386,14 +380,6 @@ private:
     ///        current NetworkConfigurationPriority list. Reads the profile from the configuration
     ///        when not already cached. Caller must hold the state lock.
     void ensure_slot_in_working_set(NetworkProfileCacheState& state, std::int32_t slot);
-
-    /// \brief Advance the section 5.3 reconnect-backoff counter for one failed reconnect cycle and return the
-    ///        wait before the next re-dial. Reads RetryBackOff* from the connection options of \p slot
-    ///        (these are global device-model values, identical across slots) and mutates
-    ///        \c state.reconnect_attempts / \c state.reconnect_backoff_ms. The returned delay is
-    ///        max(WEBSOCKET_INIT_DELAY, computed backoff) so genuine reconnection waits never dip below
-    ///        the quick-advance floor. Caller must hold the state lock.
-    std::chrono::milliseconds advance_reconnect_backoff(NetworkProfileCacheState& state, std::int32_t slot);
 
     /// \brief Cache all the network connection profiles
     void cache_network_connection_profiles();

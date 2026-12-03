@@ -985,6 +985,14 @@ lower-priority one is connected. With ``DelegateNetworkConfigurationToSystem`` t
 address the ``system`` provider returns from **configure_network** is what the
 websocket is bound to for that attempt; without it no provider request is made.
 
+The wait before each new connection attempt follows OCPP 2.0.1 part 4
+"Reconnecting": it starts at ``OCPPCommCtrlr``/``RetryBackOffWaitMinimum`` seconds,
+doubles ``RetryBackOffRepeatTimes`` times and then stays at that value, each time
+plus a random part of up to ``RetryBackOffRandomRange`` seconds. Switching to the
+next slot does not restart it; only a successful connection does. OCPP 1.6 uses
+the ``Internal`` keys ``RetryBackoffWaitMinimum``, ``RetryBackoffRepeatTimes`` and
+``RetryBackoffRandomRange`` the same way.
+
 The **configure_network** command itself is called synchronously on libocpp's
 connectivity thread, so a provider that does not answer the command at all is
 bounded by the EVerest framework command timeout (300 seconds), not by
