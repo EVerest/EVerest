@@ -71,12 +71,12 @@ class DcConfigAdjustmentStrategy(EverestConfigAdjustmentStrategy):
     Adjustment strategy to disable DIN SPEC 70121 module
     """
 
-    def __init__(self, zero_power_ignore_pause: bool = False, hlc_charge_loop_without_energy_timeout_s: int = 300, ev_d20_only = False, payment_enable_contract = True, test_only_protocol_fixture="off", fail_cable_check=False, cable_check_measurements: int = 1, meter_min_import_current_A: float = 0, fuse_limit_A: float = None, dc_ramp_ampere_per_second: int = None):
+    def __init__(self, zero_power_ignore_pause: bool = False, hlc_charge_loop_without_energy_timeout_s: int = 300, ev_d20_only = False, payment_enable_contract = True, protocol_fault="off", fail_cable_check=False, cable_check_measurements: int = 1, meter_min_import_current_A: float = 0, fuse_limit_A: float = None, dc_ramp_ampere_per_second: int = None):
         self.zero_power_ignore_pause = zero_power_ignore_pause
         self.hlc_charge_loop_without_energy_timeout_s = hlc_charge_loop_without_energy_timeout_s
         self.ev_d20_only = ev_d20_only
         self.payment_enable_contract = payment_enable_contract
-        self.test_only_protocol_fixture = test_only_protocol_fixture
+        self.protocol_fault = protocol_fault
         self.fail_cable_check = fail_cable_check
         self.cable_check_measurements = cable_check_measurements
         self.meter_min_import_current_A = meter_min_import_current_A
@@ -94,9 +94,10 @@ class DcConfigAdjustmentStrategy(EverestConfigAdjustmentStrategy):
         adjusted_config["active_modules"]["evse_manager"]["config_module"]["hlc_charge_loop_without_energy_timeout_s"] = self.hlc_charge_loop_without_energy_timeout_s
         # The EV has no ISO 15118-20 Plug and Charge, so the SECC offers a -20 only EV EIM alone
         adjusted_config["active_modules"]["evse_manager"]["config_module"]["payment_enable_contract"] = self.payment_enable_contract and not self.ev_d20_only
-        if self.test_only_protocol_fixture != "off":
-            adjusted_config["active_modules"]["ev_manager"]["config_module"]["test_only_protocol_fixture"] = self.test_only_protocol_fixture
-        if self.test_only_protocol_fixture == "contract_on_eim_offer":
+        if self.protocol_fault != "off":
+            update_car(adjusted_config["active_modules"]["ev_manager"]["config_module"],
+                       protocols=["ISO15118_2"], behaviors={"protocol_fault": self.protocol_fault})
+        if self.protocol_fault == "unoffered_payment":
             # The EV offers Contract only over TLS
             adjusted_config["active_modules"]["ev_manager"]["config_module"]["tls"] = "prefer"
             adjusted_config["active_modules"]["ev_manager"]["config_module"]["tls_version"] = "1.2"
@@ -1631,7 +1632,7 @@ async def test_iso15118_tls_handshake_failed_ev_reason(
     connections={"evse_manager": [Requirement("evse_manager", "evse")]}
 )
 @pytest.mark.everest_core_config("config-sil-dc.yaml")
-@pytest.mark.everest_config_adaptions(DcConfigAdjustmentStrategy(test_only_protocol_fixture="ac_cpd_on_dc_offer"))
+@pytest.mark.everest_config_adaptions(DcConfigAdjustmentStrategy(protocol_fault="unoffered_energy_service"))
 async def test_iso15118_dc_charging_parameters_not_accepted_ac_ev(
     test_controller: TestController, everest_core: EverestCore
 ):
@@ -1643,8 +1644,8 @@ async def test_iso15118_dc_charging_parameters_not_accepted_ac_ev(
         test_controller, everest_core
     )
 
-    # Simulate an AC-only EV on a DC charger: service selection will fail because the EVSE
-    # only offers DC services but the EV requests AC.
+    # Simulate an AC-only EV on a DC charger: the EVSE rejects the AC energy transfer mode at
+    # ChargeParameterDiscoveryRes with FAILED_WrongEnergyTransferMode [V2G2-476].
     test_controller.plug_in_ac_iso(payment_type="eim")
 
     await wait_for_hlc_session_failed_with_reason(hlc_session_failed_mock, "ChargingParametersNotAccepted")
@@ -1658,7 +1659,7 @@ async def test_iso15118_dc_charging_parameters_not_accepted_ac_ev(
 )
 @pytest.mark.everest_core_config("config-sil-dc.yaml")
 @pytest.mark.everest_config_adaptions(DcConfigAdjustmentStrategy(
-    test_only_protocol_fixture="contract_on_eim_offer", payment_enable_contract=False))
+    protocol_fault="unoffered_payment", payment_enable_contract=False))
 async def test_iso15118_pnc_only_ev_authorization_failed(
     test_controller: TestController, everest_core: EverestCore
 ):

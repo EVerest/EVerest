@@ -101,7 +101,6 @@ active_modules:
          "session":{"departure_time_s":86400,"e_amount_wh":0,"pnc_force_cert_install":true}}
       tls: prefer
       tls_version: "1.2"
-      connector_id: 1
     connections:
       inlet_lock:
         - module_id: ev_manager_1_driver
@@ -137,7 +136,6 @@ active_modules:
          "session":{"departure_time_s":86400,"e_amount_wh":0,"pnc_force_cert_install":true}}
       tls: prefer
       tls_version: "1.2"
-      connector_id: 2
     connections:
       inlet_lock:
         - module_id: ev_manager_2_driver

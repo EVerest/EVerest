@@ -404,7 +404,7 @@ bool FsmContext::iso_start_charging() {
 
     iso_update_soc(vars.soc_pct);
     vars.evse_dc_limits = {};
-    const bool started = peer_actions.iso.start_charging(profile);
+    const bool started = peer_actions.iso.start_charging(profile, sample_behavior<BehaviorHook::IsoStart>(behaviors()));
     if (started) {
         vars.dc_session = InletLock::DcSession::NotStarted;
         vars.iso_session_active = true;
@@ -522,7 +522,11 @@ void FsmContext::patch_car(const API_types::ev_controller::CarProfilePatch& patc
 void FsmContext::set_behaviors(const API_types::ev_controller::BehaviorsPatch& patch) {
     auto& set = active_car ? active_behaviors : pending_car.behaviors;
     try {
-        set = merge_patch(set, patch);
+        auto next = car();
+        next.behaviors = merge_patch(set, patch);
+        set = API_types::ev_controller::deserialize<API_types::ev_controller::CarProfile>(
+                  API_types::ev_controller::serialize(next))
+                  .behaviors;
     } catch (const std::exception& e) {
         publish_e2m_command_ack("set_behaviors", e.what());
         return;

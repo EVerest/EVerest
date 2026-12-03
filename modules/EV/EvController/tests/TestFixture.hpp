@@ -89,7 +89,7 @@ struct ActionMocks {
     int internal_bsp_event_count{0};
     int internal_ev_info_count{0};
 
-    // Out-of-band error raise/clear records (mirrors p_ev_manager error
+    // Out-of-band error raise/clear records (mirrors p_main error
     // interaction, driven from the loop thread via the ErrorSink seam).
     std::vector<std::string> error_raises;
     std::vector<std::string> error_clears;
@@ -110,7 +110,9 @@ inline PeerActions make_peer_actions(ActionMocks& mocks) {
     actions.bsp.enable = [&mocks](bool v) { mocks.bsp.call_enable(v); };
     actions.bsp.present = true;
 
-    actions.iso.start_charging = [&mocks](const CarProfile& start) { return mocks.iso.call_start_charging(start); };
+    actions.iso.start_charging = [&mocks](const CarProfile& start, car_api::ProtocolFault fault) {
+        return mocks.iso.call_start_charging(start, fault);
+    };
     actions.iso.set_connector_lock_fault = [&mocks](auto code, auto explanation) {
         mocks.iso.records.push_back(code + ":" + explanation);
     };
@@ -222,12 +224,10 @@ struct TestFixture {
     TimerSink timer;
 
     TestFixture() {
-        cfg.connector_id = 1;
         cfg.car = profile.dump();
         cfg.soc_source = "internal";
         cfg.publish_bsp_measurements = false;
         cfg.tick_interval_ms = 250;
-        cfg.cfg_communication_check_to_s = 0;
         cfg.cfg_heartbeat_interval_ms = 0;
         cfg.enabled_at_startup = false;
         cfg.hlc_device = "lo";

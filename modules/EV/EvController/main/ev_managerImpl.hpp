@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
-#ifndef EV_MANAGER_EV_MANAGER_IMPL_HPP
-#define EV_MANAGER_EV_MANAGER_IMPL_HPP
+#ifndef MAIN_EV_MANAGER_IMPL_HPP
+#define MAIN_EV_MANAGER_IMPL_HPP
 
 //
 // AUTO GENERATED - MARKED REGIONS WILL BE KEPT
@@ -17,7 +17,7 @@
 // ev@75ac1216-19eb-4182-a85c-820f1fc2c091:v1
 
 namespace module {
-namespace ev_manager {
+namespace main {
 
 struct Conf {};
 
@@ -25,7 +25,7 @@ class ev_managerImpl : public ev_managerImplBase {
 public:
     ev_managerImpl() = delete;
     ev_managerImpl(Everest::ModuleAdapter* ev, const Everest::PtrContainer<EvController>& mod, Conf& config) :
-        ev_managerImplBase(ev, "ev_manager"), mod(mod), config(config){};
+        ev_managerImplBase(ev, "main"), mod(mod), config(config){};
 
     // ev@8ea32d28-373f-4c90-ae5e-b4fcc74e2a61:v1
     // insert your public definitions here
@@ -55,7 +55,7 @@ private:
 // insert other definitions here
 // ev@3d7da0ad-02c2-493d-9920-0bbbd56b9876:v1
 
-} // namespace ev_manager
+} // namespace main
 } // namespace module
 
-#endif // EV_MANAGER_EV_MANAGER_IMPL_HPP
+#endif // MAIN_EV_MANAGER_IMPL_HPP

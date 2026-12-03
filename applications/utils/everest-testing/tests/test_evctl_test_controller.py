@@ -58,21 +58,27 @@ from everest.testing.core_utils.sim_registry import (  # noqa: E402
 )
 
 
+def _car(car: str, world: str, connector_id: int) -> dict:
+    """The car behind its EvDriverSim, on the board of the EvseManager with this connector_id."""
+    board = f"{car}_board"
+    return {
+        car: {"module": "EvController", "connections": {
+            "ev_board_support": [{"module_id": world, "implementation_id": "board_support"}]}},
+        world: {"module": "EvDriverSim", "connections": {
+            "ev_board_support": [{"module_id": board, "implementation_id": "ev_board_support"}]}},
+        board: {"module": "YetiSimulator"},
+        f"{car}_evse": {"module": "EvseManager", "config_module": {"connector_id": connector_id},
+                        "connections": {"bsp": [{"module_id": board, "implementation_id": "board_support"}]}},
+    }
+
+
 @pytest.fixture
 def mock_everest_core(tmp_path) -> MagicMock:
     """Mimic the surface of `EverestCore` that the controller reads."""
     core = MagicMock()
     core.mqtt_external_prefix = "ext/"
     core.everest_uuid = "uuid-1234"
-    core.everest_config = {
-        "active_modules": {
-            "ev_manager": {
-                "module": "EvController",
-                "config_module": {"connector_id": 1},
-            },
-            "other": {"module": "EvseManager"},
-        }
-    }
+    core.everest_config = {"active_modules": _car("ev_manager", "world", 1)}
     core.everest_config_path = tmp_path / "config.yaml"
     core.everest_config_path.write_text(yaml.safe_dump(core.everest_config))
     return core
@@ -411,9 +417,9 @@ def test_run_scenario_with_empty_timing_omits_timing_key(world_controller):
     assert "timing" not in payload
 
 
-def test_set_soc_publishes_percent(controller):
-    controller.set_soc(42.5)
-    topic, payload = _last_publish(controller)
+def test_set_soc_publishes_percent(world_controller):
+    world_controller.set_soc(42.5)
+    topic, payload = _last_publish(world_controller)
     assert topic.endswith("/m2e/patch_car")
     assert payload == {"battery": {"initial_soc_pct": 42.5}}
 
@@ -453,7 +459,7 @@ def test_ramp_to_current_converts_duration_to_ramp_ms(controller):
     }
 
 
-def test_play_charging_curve_publishes_patch_car_with_curve(controller):
+def test_play_charging_curve_publishes_patch_car_with_curve(world_controller):
     points = [
         {"t_offset_ms": 0, "current_a": 6.0, "three_phases": True},
         {
@@ -463,8 +469,8 @@ def test_play_charging_curve_publishes_patch_car_with_curve(controller):
             "ramp_ms": 500,
         },
     ]
-    controller.play_charging_curve(points, loop=False)
-    topic, payload = _last_publish(controller)
+    world_controller.play_charging_curve(points, loop=False)
+    topic, payload = _last_publish(world_controller)
     assert topic.endswith("/m2e/patch_car")
     assert payload == {"protocols": ["ISO15118_2"], "services": ["DC"], "payment": ["EIM"],
                        "session": {"curve": {"points": points, "loop": False}}}
@@ -626,14 +632,7 @@ def test_wait_for_soc_progress_times_out_when_flat():
 def world_controller(monkeypatch, mock_everest_core):
     import everest.testing.core_utils.sim_registry as mod
 
-    mock_everest_core.everest_config["active_modules"].update({
-        "wrong_world": {
-            "module": "EvDriverSim", "config_module": {"ev_controller_module_id": "other"},
-        },
-        "world": {
-            "module": "EvDriverSim", "config_module": {"ev_controller_module_id": "ev_manager"},
-        },
-    })
+    mock_everest_core.everest_config["active_modules"]["wrong_world"] = {"module": "EvDriverSim"}
     fake = MagicMock()
     fake.publish.return_value = mqtt.MQTTMessageInfo(1)
     monkeypatch.setattr(mod.mqtt, "Client", MagicMock(return_value=fake))
@@ -746,23 +745,6 @@ def test_world_driver_runs_scenario(world_controller):
     assert _all_publishes(world_controller) == []
 
 
-def test_scenario_requires_a_world_driver(controller):
-    with pytest.raises(AssertionError, match="requires EvDriverSim"):
-        controller.run_scenario("AcIecBasic")
-    assert _all_publishes(controller) == []
-
-
-@pytest.mark.parametrize("method,args", [
-    ("plug", ()), ("plug_in", ()), ("plug_out", ()), ("plug_out_iso", ()),
-    ("inject_fault", ("DiodeFail",)), ("clear_fault", ()),
-])
-def test_world_commands_without_driver_fail_before_publishing(controller, method, args):
-    controller._fake_client.publish.reset_mock()
-    with pytest.raises(NoSimulatorError, match="EvDriverSim"):
-        getattr(controller, method)(*args)
-    controller._fake_client.publish.assert_not_called()
-
-
 def test_world_driver_view_waits_for_readiness(world_controller):
     _not_ready(world_controller)
     with pytest.raises(SimNotReadyError):
@@ -866,18 +848,7 @@ def test_command_ack_observer_failure_does_not_block_other_observers(world_contr
 def two_car_controller(monkeypatch, mock_everest_core):
     import everest.testing.core_utils.sim_registry as mod
 
-    mock_everest_core.everest_config["active_modules"].update({
-        "world": {
-            "module": "EvDriverSim", "config_module": {"ev_controller_module_id": "ev_manager"},
-        },
-        "ev_manager_2": {
-            "module": "EvController",
-            "config_module": {"connector_id": 2},
-        },
-        "world_2": {
-            "module": "EvDriverSim", "config_module": {"ev_controller_module_id": "ev_manager_2"},
-        },
-    })
+    mock_everest_core.everest_config["active_modules"].update(_car("ev_manager_2", "world_2", 2))
     fake = MagicMock()
     fake.publish.return_value = mqtt.MQTTMessageInfo(1)
     monkeypatch.setattr(mod.mqtt, "Client", MagicMock(return_value=fake))

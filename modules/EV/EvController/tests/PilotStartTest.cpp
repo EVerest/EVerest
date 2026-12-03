@@ -875,7 +875,7 @@ TEST_CASE("EvController builds the SAP offer using the latest pilot at SLAC matc
     fx.profile["services"] = {"DC", "AC"};
     auto ctx = fx.make_ctx();
     std::vector<std::string> namespaces;
-    ctx->peer_actions.iso.start_charging = [&](const CarProfile& car) {
+    ctx->peer_actions.iso.start_charging = [&](const CarProfile& car, car_api::ProtocolFault) {
         for (const auto& protocol : iso15118::ev::session::build_sap_offer({IsoSession::preferences_for(car)}))
             namespaces.push_back(protocol.entry.protocol_namespace);
         return true;
@@ -1053,7 +1053,7 @@ TEST_CASE("Charger wake selects the preferred eligible protocol on the wake pilo
     }
     auto ctx = fx.make_ctx();
     std::vector<std::vector<std::string>> offers;
-    ctx->peer_actions.iso.start_charging = [&](const CarProfile& car) {
+    ctx->peer_actions.iso.start_charging = [&](const CarProfile& car, car_api::ProtocolFault) {
         auto& namespaces = offers.emplace_back();
         for (const auto& protocol : iso15118::ev::session::build_sap_offer({IsoSession::preferences_for(car)}))
             namespaces.push_back(protocol.entry.protocol_namespace);

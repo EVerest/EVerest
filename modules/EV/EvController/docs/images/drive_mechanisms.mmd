@@ -1,6 +1,5 @@
 flowchart LR
     Mqtt["MQTT commands"] -->|CommandRouter| Queue[(Event queue)]
-    Mqtt -->|communication_check| Comm[CommCheck]
     Board["BSP, SLAC and inlet lock"] -->|PeerSubscriptions| Queue
     Iso["ISO worker callbacks"] --> Queue
     Curve["Curve timer"] -->|due current commands| Queue

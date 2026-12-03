@@ -44,7 +44,6 @@ public:
         everest::lib::iso15118_ev::VehicleConfig vehicle;
         // The HLC interface; "auto" is resolved at each start.
         std::string device;
-        std::string test_only_protocol_fixture{"off"};
         // Empty selects the built-in profile.
         std::string sae_inverter_profile_path;
     };
@@ -63,7 +62,7 @@ public:
 
     // False when the request cannot run or is invalid, a session still runs, or the Controller
     // cannot be built.
-    bool start_charging(const CarProfile& car);
+    bool start_charging(const CarProfile& car, car_api::ProtocolFault fault);
     void permit_ac_start();
     void set_connector_lock_fault(std::string code, std::string explanation);
     void stop_charging();

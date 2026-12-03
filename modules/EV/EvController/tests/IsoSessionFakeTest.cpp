@@ -35,10 +35,13 @@ using iso15118::ProtocolId;
 using Service = iso15118::message_20::datatypes::ServiceCategory;
 using Iso2Mode = iso15118::shared_datatypes::EnergyTransferMode;
 
-IsoSession::Settings settings_with(const std::string& fixture) {
+bool start(IsoSession& iso, const CarProfile& car, car_api::ProtocolFault fault = car_api::ProtocolFault::Off) {
+    return iso.start_charging(car, fault);
+}
+
+IsoSession::Settings test_settings() {
     IsoSession::Settings settings;
     settings.device = "eth1";
-    settings.test_only_protocol_fixture = fixture;
     auto& vehicle = settings.vehicle;
     vehicle.evcc_id = "AA:BB:CC:DD:EE:01";
     vehicle.tls = "off";
@@ -78,8 +81,7 @@ struct Fixture {
     everest::lib::util::thread_safe_queue<Event> queue;
     IsoSession iso;
 
-    explicit Fixture(const std::string& fixture = "off") :
-        iso((fake_controller::reset(), settings_with(fixture)), [this](Event ev) { queue.push(std::move(ev)); }) {
+    Fixture() : iso((fake_controller::reset(), test_settings()), [this](Event ev) { queue.push(std::move(ev)); }) {
         iso.set_dc_params(dc_params());
     }
     ~Fixture() {
@@ -106,9 +108,10 @@ struct Fixture {
     }
 
     // Starts `start`, lets the fake run `body` as its loop, and returns the session's events.
-    std::vector<Event> run(const CarProfile& start, fake_controller::LoopBody body = nullptr) {
+    std::vector<Event> run(const CarProfile& start, fake_controller::LoopBody body = nullptr,
+                           car_api::ProtocolFault fault = car_api::ProtocolFault::Off) {
         fake_controller::set_loop_body(std::move(body));
-        REQUIRE(iso.start_charging(start));
+        REQUIRE(iso.start_charging(start, fault));
         return finish();
     }
 
@@ -193,7 +196,7 @@ TEST_CASE("a session gets the vehicle's parameters for its mode", "[evctl][iso_s
         auto bad = start_of(CM::DcIsoD20);
         bad.services = {car_api::CarService::DC_BPT};
         bad.dc.max_discharge_power_w = -1;
-        CHECK_FALSE(f.iso.start_charging(bad));
+        CHECK_FALSE(start(f.iso, bad));
         f.run(start_of(CM::DcIsoD20));
         CHECK(fake_controller::constructions().size() == 1);
     }
@@ -214,7 +217,7 @@ TEST_CASE("The first dynamic DC request honors a battery at target", "[evctl][fi
 
 TEST_CASE("An IEC-only car cannot start ISO", "[state_machine_iso_selection]") {
     Fixture f;
-    CHECK_FALSE(f.iso.start_charging(start_of(CM::AcIec)));
+    CHECK_FALSE(start(f.iso, start_of(CM::AcIec)));
     CHECK(fake_controller::constructions().empty());
 }
 
@@ -223,12 +226,12 @@ TEST_CASE("a start without the HLC interface or a Controller is rejected", "[evc
 
     SECTION("no interface") {
         fake_controller::set_interface_present(false);
-        CHECK_FALSE(f.iso.start_charging(start_of(CM::DcIsoD20)));
+        CHECK_FALSE(start(f.iso, start_of(CM::DcIsoD20)));
     }
 
     SECTION("the Controller throws") {
         fake_controller::set_throw_on_construct(true);
-        CHECK_FALSE(f.iso.start_charging(start_of(CM::DcIsoD20)));
+        CHECK_FALSE(start(f.iso, start_of(CM::DcIsoD20)));
         fake_controller::set_throw_on_construct(false);
         CHECK(f.run(start_of(CM::DcIsoD20)).size() == 1);
     }
@@ -322,7 +325,7 @@ TEST_CASE("stop, pause and resume", "[evctl][iso_session_fake]") {
                 stop_seen = fake_controller::stop_requests() > 0;
             }
         });
-        REQUIRE(f.iso.start_charging(start_of(CM::DcIsoD20)));
+        REQUIRE(start(f.iso, start_of(CM::DcIsoD20)));
         f.iso.pause_charging();
         f.iso.stop_charging();
         f.finish();
@@ -368,7 +371,7 @@ TEST_CASE("stop, pause and resume", "[evctl][iso_session_fake]") {
                 stopped = fake_controller::stop_requests() > 0;
             }
         });
-        REQUIRE(f.iso.start_charging(start_of(CM::DcIsoD20)));
+        REQUIRE(start(f.iso, start_of(CM::DcIsoD20)));
         f.iso.stop_charging();
         f.finish();
 
@@ -396,7 +399,7 @@ TEST_CASE("stop, pause and resume", "[evctl][iso_session_fake]") {
                 terminated = fake_controller::terminations() > 0;
             }
         });
-        REQUIRE(f.iso.start_charging(start_of(CM::DcIsoD20)));
+        REQUIRE(start(f.iso, start_of(CM::DcIsoD20)));
         f.iso.cp_state_changed(::types::iso15118::CpState::E);
         f.finish();
         CHECK(terminated);
@@ -407,7 +410,7 @@ TEST_CASE("stop, pause and resume", "[evctl][iso_session_fake]") {
 }
 
 TEST_CASE("Plug&Charge follows the session's payment", "[evctl][iso_session_fake]") {
-    auto settings = settings_with("off");
+    auto settings = test_settings();
     settings.vehicle.allow_pnc_without_tls = true;
     fake_controller::reset();
     everest::lib::util::thread_safe_queue<Event> queue;
@@ -426,12 +429,12 @@ TEST_CASE("Plug&Charge follows the session's payment", "[evctl][iso_session_fake
     contract.payment = {car_api::CarPayment::Contract, car_api::CarPayment::EIM};
 
     SECTION("ExternalPayment offers EIM only, Contract prefers the contract, a forced one enforces it") {
-        REQUIRE(iso.start_charging(start_of(CM::AcIso2)));
+        REQUIRE(start(iso, start_of(CM::AcIso2)));
         finish();
         CHECK(fake_controller::constructions().back().config.preferences.payment ==
               std::vector<iso15118::ev::config::Payment>{iso15118::ev::config::Payment::ExternalPayment});
 
-        REQUIRE(iso.start_charging(contract));
+        REQUIRE(start(iso, contract));
         finish();
         CHECK(fake_controller::constructions().back().config.preferences.payment ==
               std::vector<iso15118::ev::config::Payment>{iso15118::ev::config::Payment::Contract,
@@ -446,12 +449,12 @@ TEST_CASE("Plug&Charge follows the session's payment", "[evctl][iso_session_fake
         });
         fake_controller::set_paused_session(iso15118::ev::config::PausedSession{
             {1}, ProtocolId::ISO15118_2, iso15118::v2gtp::Security::NO_TRANSPORT_SECURITY});
-        REQUIRE(iso.start_charging(contract));
+        REQUIRE(start(iso, contract));
         finish();
         fake_controller::set_loop_body(nullptr);
         fake_controller::set_paused_session(std::nullopt);
 
-        REQUIRE(iso.start_charging(contract));
+        REQUIRE(start(iso, contract));
         finish();
         const auto resumed = fake_controller::constructions().back().pnc.contract;
         if (resumed) {
@@ -460,7 +463,7 @@ TEST_CASE("Plug&Charge follows the session's payment", "[evctl][iso_session_fake
             FAIL("the resumed session presented no contract");
         }
 
-        REQUIRE(iso.start_charging(contract));
+        REQUIRE(start(iso, contract));
         finish();
         CHECK_FALSE(fake_controller::constructions().back().pnc.contract.has_value());
     }
@@ -476,7 +479,7 @@ TEST_CASE("the loop's calls reach the running Controller and seed the next one",
             done = fake_controller::terminations() > 0;
         }
     });
-    REQUIRE(f.iso.start_charging(start_of(CM::AcIsoD20)));
+    REQUIRE(start(f.iso, start_of(CM::AcIsoD20)));
     ::types::iso15118::EvPresentValues values;
     values.present_voltage = 231.0f;
     values.present_frequency = 50.1f;
@@ -520,13 +523,15 @@ TEST_CASE("One ISO session carries the car's ordered offer", "[state_machine_iso
     CHECK(config.ac_voltage->max_v == 253);
 }
 
-TEST_CASE("Only the installation fixture enforces Contract", "[state_machine_iso_15118_2_and_din_selection]") {
-    const bool force = GENERATE(false, true);
-    Fixture f{force ? "contract_on_eim_offer" : "off"};
+TEST_CASE("Only the protocol_fault behavior forces a rejected offer", "[state_machine_iso_15118_2_and_din_selection]") {
+    using Fault = car_api::ProtocolFault;
+    const auto fault = GENERATE(Fault::Off, Fault::UnofferedEnergyService, Fault::UnofferedPayment);
+    Fixture f;
     auto car = start_of(CM::DcIso2);
     car.payment = {car_api::CarPayment::Contract};
-    f.run(car);
-    CHECK(f.last_config().params.test_contract_on_eim_offer == force);
+    f.run(car, nullptr, fault);
+    CHECK(f.last_config().params.test_ac_cpd_on_dc_offer == (fault == Fault::UnofferedEnergyService));
+    CHECK(f.last_config().params.test_contract_on_eim_offer == (fault == Fault::UnofferedPayment));
     CHECK_FALSE(f.last_config().params.pnc.enforce_contract);
     CHECK(f.last_config().preferences.payment ==
           std::vector<iso15118::ev::config::Payment>{iso15118::ev::config::Payment::Contract});

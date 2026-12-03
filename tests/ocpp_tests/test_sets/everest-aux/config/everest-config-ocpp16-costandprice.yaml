@@ -19,8 +19,6 @@ active_modules:
       connector_id: 1
   ev_manager:
     module: EvController
-    config_module:
-      connector_id: 1
     connections:
       inlet_lock:
         - module_id: ev_manager_driver

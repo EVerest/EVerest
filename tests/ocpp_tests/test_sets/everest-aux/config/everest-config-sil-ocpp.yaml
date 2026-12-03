@@ -28,8 +28,6 @@ active_modules:
       connector_id: 1
   car_simulator:
     module: EvController
-    config_module:
-      connector_id: 1
     connections:
       inlet_lock:
         - module_id: car_simulator_driver

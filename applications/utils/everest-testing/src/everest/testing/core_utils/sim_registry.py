@@ -10,7 +10,9 @@ through typed m2e topics:
     everest_api/1/ev_driver_sim/<module_id>/m2e/<command>
 
 `SimRegistry` discovers EvController and EvDriverSim instances
-in a resolved everest config. Drivers are indexed by their car's `connector_id`.
+in a resolved everest config. Each car is indexed by a connector_id taken from
+the wiring: its ev_board_support EvDriverSim drives a board, and the
+connector_id of the EvseManager whose bsp is that board is the car's.
 """
 
 from __future__ import annotations
@@ -394,6 +396,11 @@ class EvDriverSimDriver(_MqttSimDriver):
             return event
 
 
+def _connected(module: Dict[str, Any], requirement: str) -> Optional[str]:
+    connections = (module.get("connections") or {}).get(requirement) or []
+    return connections[0].get("module_id") if len(connections) == 1 else None
+
+
 class SimRegistry:
     """
     Indexes EV controllers and world drivers from a resolved config.
@@ -413,7 +420,7 @@ class SimRegistry:
         self._ready = False
         self._by_module: Dict[str, EvControllerDriver | EvDriverSimDriver] = {}
         self._by_connector: Dict[int, EvControllerDriver] = {}
-        self._ev_driver_by_connector: Dict[int, EvDriverSimDriver] = {}
+        self.unresolved: List[str] = []
         self._load(config_path)
 
     @classmethod
@@ -457,31 +464,34 @@ class SimRegistry:
         except Exception:
             log.exception("sim_registry: failed to read %s", config_path)
             return
-        modules = data.get("active_modules") or {}
+        modules = {mid: m for mid, m in (data.get("active_modules") or {}).items() if isinstance(m, dict)}
         for mid, mblock in modules.items():
-            if not isinstance(mblock, dict):
-                continue
-            module_name = mblock.get("module")
-            cid = (mblock.get("config_module") or {}).get("connector_id")
-            if module_name != "EvController":
-                continue
-            drv = EvControllerDriver(self._mqtt, self._prefix, mid)
-            self._by_module[mid] = drv
-            if isinstance(cid, int):
-                self._by_connector[cid] = drv
-
+            if mblock.get("module") == "EvDriverSim":
+                self._by_module[mid] = EvDriverSimDriver(self._mqtt, self._prefix, mid)
         for mid, mblock in modules.items():
-            if not isinstance(mblock, dict) or mblock.get("module") != "EvDriverSim":
+            if mblock.get("module") != "EvController":
                 continue
-            drv = EvDriverSimDriver(self._mqtt, self._prefix, mid)
-            self._by_module[mid] = drv
-            car_id = (mblock.get("config_module") or {}).get("ev_controller_module_id", "ev_manager")
-            car = self._by_module.get(car_id)
-            if isinstance(car, EvControllerDriver):
-                car.world_driver = drv
-                cid = (modules[car_id].get("config_module") or {}).get("connector_id")
-                if isinstance(cid, int):
-                    self._ev_driver_by_connector[cid] = drv
+            car = EvControllerDriver(self._mqtt, self._prefix, mid)
+            self._by_module[mid] = car
+            world_id = _connected(mblock, "ev_board_support")
+            world = self._by_module.get(world_id)
+            if not isinstance(world, EvDriverSimDriver):
+                self.unresolved.append(f"{mid}: ev_board_support connects to {world_id!r}, not to one EvDriverSim")
+                continue
+            board_id = _connected(modules[world_id], "ev_board_support")
+            evses = [m for m in modules.values()
+                     if m.get("module") == "EvseManager" and board_id and _connected(m, "bsp") == board_id]
+            if len(evses) != 1:
+                share = f"{len(evses)} EvseManagers share" if evses else "no EvseManager shares"
+                self.unresolved.append(f"{mid}: {share} board {board_id!r} with {world_id}, "
+                                       "so the car has no connector_id")
+                continue
+            connector_id = evses[0]["config_module"]["connector_id"]
+            if connector_id in self._by_connector:
+                raise ValueError(f"{self._by_connector[connector_id].module_id} and {mid} "
+                                 f"both resolve to connector_id {connector_id}")
+            car.world_driver = world
+            self._by_connector[connector_id] = car
 
     @property
     def drivers(self) -> Dict[str, EvControllerDriver | EvDriverSimDriver]:
@@ -492,9 +502,6 @@ class SimRegistry:
 
     def ev_by_connector(self, connector_id: int) -> Optional[EvControllerDriver]:
         return self._by_connector.get(connector_id)
-
-    def ev_driver_by_connector(self, connector_id: int) -> Optional[EvDriverSimDriver]:
-        return self._ev_driver_by_connector.get(connector_id)
 
     def arm(self) -> None:
         """Subscribe before boot to each simulator's heartbeat and command acknowledgments,

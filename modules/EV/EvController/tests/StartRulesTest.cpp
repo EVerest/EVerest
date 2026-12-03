@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
-#include "../ev_manager/ev_managerImpl.hpp"
+#include "../main/ev_managerImpl.hpp"
 #include "../main/states/Charging.hpp"
 #include "../main/states/Plugged.hpp"
 #include "../main/states/Unplugged.hpp"
@@ -357,8 +357,8 @@ struct Adapter : module::stub::QuietModuleAdapterStub {
         return std::make_shared<Everest::error::ErrorStateMonitor>(errors);
     }
     std::shared_ptr<Everest::error::ErrorFactory> get_error_factory_fn(const std::string&) override {
-        return std::make_shared<Everest::error::ErrorFactory>(
-            error_types, ImplementationIdentifier{"test_car", "ev_manager"}, Everest::error::Severity::High);
+        return std::make_shared<Everest::error::ErrorFactory>(error_types, ImplementationIdentifier{"test_car", "main"},
+                                                              Everest::error::Severity::High);
     }
     Result call_fn(const Requirement&, const std::string& name, Parameters params) override {
         if (name == "set_ac_max_current") {
@@ -388,7 +388,7 @@ struct ModuleFixture {
     TestFixture fx;
     Adapter adapter;
     Everest::MqttProvider mqtt{adapter};
-    module::ev_manager::Conf impl_config;
+    module::main::Conf impl_config;
     Everest::PtrContainer<EvController> ptr;
     // The module keeps a reference to it.
     ModuleInfo info;
@@ -401,12 +401,11 @@ struct ModuleFixture {
                 std::make_unique<connector_lockIntf>(&adapter, Requirement{"inlet_lock", 0}, "driver", std::nullopt));
         }
         mod = std::make_unique<EvController>(
-            info, mqtt, std::make_unique<module::ev_manager::ev_managerImpl>(&adapter, ptr, impl_config),
-            std::move(inlet),
+            info, mqtt, std::make_unique<module::main::ev_managerImpl>(&adapter, ptr, impl_config), std::move(inlet),
             std::make_unique<ev_board_supportIntf>(&adapter, Requirement{"ev_board_support", 0}, "board", std::nullopt),
             std::vector<std::unique_ptr<ev_slacIntf>>{}, fx.cfg);
         ptr.set(mod.get());
-        adapter.gather_cmds(*mod->p_ev_manager);
+        adapter.gather_cmds(*mod->p_main);
         module::test_module = mod.get();
         module::LdEverest::init({}, info);
     }

@@ -42,7 +42,6 @@ active_modules:
          "session":{"departure_time_s":86400,"e_amount_wh":0}}
       hlc_device: cb_ev_plc
       tls: "off"
-      connector_id: 1
     connections:
       slac:
         - module_id: ev_slac

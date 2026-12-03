@@ -86,6 +86,12 @@ enum class AtTarget {
     Idle
 };
 
+enum class ProtocolFault {
+    Off,
+    UnofferedEnergyService,
+    UnofferedPayment
+};
+
 enum class ControlMode {
     Dynamic,
     Scheduled
@@ -238,6 +244,7 @@ struct BehaviorSet {
     AcHlcTrigger ac_hlc_trigger{AcHlcTrigger::NominalOrFallback};
     IsoPwmOff on_pwm_off_during_iso{IsoPwmOff::HoldC};
     AtTarget at_target{AtTarget::Stop};
+    ProtocolFault protocol_fault{ProtocolFault::Off};
 };
 
 struct CarProfile {

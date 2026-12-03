@@ -136,8 +136,6 @@ active_modules:
           implementation_id: powermeter
   ev_manager_1:
     module: EvController
-    config_module:
-      connector_id: 1
     connections:
       inlet_lock:
         - module_id: ev_manager_1_driver
@@ -155,8 +153,6 @@ active_modules:
           implementation_id: ev_board_support
   ev_manager_2:
     module: EvController
-    config_module:
-      connector_id: 2
     connections:
       inlet_lock:
         - module_id: ev_manager_2_driver

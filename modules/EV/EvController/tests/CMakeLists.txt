@@ -14,7 +14,7 @@ target_include_directories(${TEST_TARGET} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/t
 
 target_sources(${TEST_TARGET} PRIVATE
     ../EvController.cpp
-    ../ev_manager/ev_managerImpl.cpp
+    ../main/ev_managerImpl.cpp
     InletLockTest.cpp
     ../main/InletLock.cpp
     ../main/InletLockPeer.cpp

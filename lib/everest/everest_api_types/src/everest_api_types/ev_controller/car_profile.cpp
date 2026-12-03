@@ -110,6 +110,14 @@ void to_json(json& j, AtTarget value) {
     j = at_target_names.at(static_cast<std::size_t>(value));
 }
 
+constexpr std::array protocol_fault_names{"off", "unoffered_energy_service", "unoffered_payment"};
+void from_json(const json& j, ProtocolFault& value) {
+    value = read_enum<ProtocolFault>(j, protocol_fault_names);
+}
+void to_json(json& j, ProtocolFault value) {
+    j = protocol_fault_names.at(static_cast<std::size_t>(value));
+}
+
 constexpr std::array control_mode_names{"Dynamic", "Scheduled"};
 void from_json(const json& j, ControlMode& value) {
     value = read_enum<ControlMode>(j, control_mode_names);
@@ -462,13 +470,15 @@ template <> CarSession deserialize(std::string_view value) {
 }
 
 void from_json(const json& j, BehaviorSet& v) {
-    check_members(j, {"inlet_lock", "slac_fallback_s", "ac_hlc_trigger", "on_pwm_off_during_iso", "at_target"});
+    check_members(
+        j, {"inlet_lock", "slac_fallback_s", "ac_hlc_trigger", "on_pwm_off_during_iso", "at_target", "protocol_fault"});
     v.inlet_lock = j.at("inlet_lock").get<InletLockPolicy>();
     v.slac_fallback_s = utilities::json_number<int32_t>(j.at("slac_fallback_s"));
     require(v.slac_fallback_s >= 0, "slac_fallback_s out of range");
     v.ac_hlc_trigger = j.at("ac_hlc_trigger").get<AcHlcTrigger>();
     v.on_pwm_off_during_iso = j.at("on_pwm_off_during_iso").get<IsoPwmOff>();
     v.at_target = j.at("at_target").get<AtTarget>();
+    v.protocol_fault = j.value("protocol_fault", ProtocolFault::Off);
 }
 void to_json(json& j, const BehaviorSet& v) {
     j = json::object();
@@ -477,6 +487,7 @@ void to_json(json& j, const BehaviorSet& v) {
     j["ac_hlc_trigger"] = v.ac_hlc_trigger;
     j["on_pwm_off_during_iso"] = v.on_pwm_off_during_iso;
     j["at_target"] = v.at_target;
+    j["protocol_fault"] = v.protocol_fault;
 }
 
 std::string serialize(const BehaviorSet& value) {
@@ -510,6 +521,8 @@ void from_json(const json& j, CarProfile& v) {
         v.session = j.at("session").get<CarSession>();
     }
     v.behaviors = j.at("behaviors").get<BehaviorSet>();
+    require(v.behaviors.protocol_fault == ProtocolFault::Off or v.protocols == std::vector{CarProtocol::ISO15118_2},
+            "protocol_fault requires protocols [ISO15118_2]");
     require(std::any_of(v.protocols.begin(), v.protocols.end(),
                         [&](auto p) {
                             return std::any_of(v.services.begin(), v.services.end(),
@@ -681,7 +694,8 @@ template <> DerFunction deserialize(std::string_view value) {
 }
 
 void from_json(const json& j, BehaviorsPatch& patch) {
-    check_members(j, {"inlet_lock", "ac_hlc_trigger", "slac_fallback_s", "at_target", "on_pwm_off_during_iso"});
+    check_members(
+        j, {"inlet_lock", "ac_hlc_trigger", "slac_fallback_s", "at_target", "on_pwm_off_during_iso", "protocol_fault"});
     auto merged = json(BehaviorSet{});
     merged.update(j);
     for (auto& item : merged.items())

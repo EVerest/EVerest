@@ -46,7 +46,6 @@ void disarm_and_flush(everest::lib::io::event::timer_fd& fd) {
 IsoSession::Settings iso_settings(const Conf& config, const std::filesystem::path& etc) {
     IsoSession::Settings settings;
     settings.device = config.hlc_device;
-    settings.test_only_protocol_fixture = config.test_only_protocol_fixture;
     settings.sae_inverter_profile_path = config.sae_inverter_profile_path;
     auto& vehicle = settings.vehicle;
     vehicle.evcc_id = config.evcc_id;
@@ -155,7 +154,9 @@ PeerActions EvCtlRuntime::build_peer_actions() {
     a.bsp.present = true;
 
     auto* iso = iso_session.get();
-    a.iso.start_charging = [iso](const CarProfile& car) { return iso->start_charging(car); };
+    a.iso.start_charging = [iso](const CarProfile& car, car_api::ProtocolFault fault) {
+        return iso->start_charging(car, fault);
+    };
     a.iso.set_connector_lock_fault = [iso](auto code, auto explanation) {
         iso->set_connector_lock_fault(std::move(code), std::move(explanation));
     };
@@ -187,7 +188,7 @@ PeerActions EvCtlRuntime::build_peer_actions() {
         a.slac.present = true;
     }
 
-    auto* p = mod.p_ev_manager.get();
+    auto* p = mod.p_main.get();
     a.publisher.bsp_event = [p](const ::types::board_support_common::BspEvent& e) { p->publish_bsp_event(e); };
     a.publisher.ev_info = [p](const ::types::evse_manager::EVInfo& info) { p->publish_ev_info(info); };
     a.publisher.present = true;

@@ -77,7 +77,6 @@ active_modules:
       hlc_device: auto
       evcc_id: "AA:BB:CC:DD:EE:01"
       response_timeout_ms: 8000
-      connector_id: 1
     connections:
       inlet_lock:
         - module_id: ev_manager_driver

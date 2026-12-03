@@ -28,21 +28,11 @@ config:
   inlet_lock_confirmation_timeout_ms:
     description: >-
       Milliseconds to wait for Locked after issuing a lock command. Zero trusts the command.
-      A previous Locked confirmation remains valid until unlock or disconnect.
+      A previous Locked confirmation remains valid until unlock or disconnect. With EvDriverSim as
+      the inlet lock, a nonzero timeout must exceed its inlet_lock_confirmation_delay_ms.
     type: integer
     minimum: 0
     default: 0
-  test_only_protocol_fixture:
-    description: >-
-      ISO 15118-2 charger rejection test. ac_cpd_on_dc_offer requests AC on a DC-only offer.
-      contract_on_eim_offer selects Contract on an EIM-only offer.
-    type: string
-    enum: ['off', ac_cpd_on_dc_offer, contract_on_eim_offer]
-    default: 'off'
-  connector_id:
-    description: >-
-      Connector ID used by test helpers to find this car.
-    type: integer
   publish_bsp_measurements:
     description: >-
       Forward EV board measurements on e2m/bsp_measurement.
@@ -52,22 +42,13 @@ config:
     description: >-
       Interval in milliseconds for current ramps and battery updates during power transfer.
     type: integer
+    minimum: 1
     default: 100
-  cfg_communication_check_to_s:
-    description: >-
-      Communication check timeout in seconds. 0 disables the check (no
-      external heartbeat required). When > 0, the test driver must
-      publish `m2e/communication_check true` periodically faster than
-      this timeout. A missed check is only logged: the CommunicationFault
-      it raises is dropped, because ev_manager declares no generic
-      errors, so evse_manager shows no OtherError. Disabled by default to
-      match historical EvManager behavior; opt in by setting > 0.
-    type: integer
-    default: 0
   cfg_heartbeat_interval_ms:
     description: >-
       Interval in milliseconds between e2m/heartbeat publications. Zero disables the heartbeat.
     type: integer
+    minimum: 0
     default: 1000
   enabled_at_startup:
     description: >-
@@ -75,27 +56,27 @@ config:
     type: boolean
     default: true
   hlc_device:
-    description:
+    description: >-
       Ethernet device used for ISO 15118. auto picks the first interface with an IPv6
       link-local address when a session starts.
     type: string
     default: auto
   evcc_id:
-    description:
+    description: >-
       EVCC identifier sent to the SECC in ISO 15118-20 SessionSetup, 1 to 255 characters,
       a MAC address (02:00:00:00:00:01) or a vehicle identifier (WMIV1234567890ABCDEX).
     type: string
     minLength: 1
     default: "02:00:00:00:00:01"
   response_timeout_ms:
-    description:
+    description: >-
       ISO 15118 response watchdog timeout in milliseconds. 0 uses the per-message timeouts
       from the specification table.
     type: integer
     minimum: 0
     default: 0
   authorization_timeout_ms:
-    description:
+    description: >-
       Bound on the ISO 15118-20 authorization loop, in milliseconds. The EV re-sends
       AuthorizationReq while the EVSE reports Ongoing and after a declined attempt, so the
       driver can authorize again, and stops the session once this bound expires. 0 uses
@@ -104,7 +85,7 @@ config:
     minimum: 0
     default: 0
   tls:
-    description:
+    description: >-
       Transport security. off runs plaintext only and requests no TLS in SDP; ISO 15118-20 over
       plaintext deviates from [V2G20-2677] and is meant for testing, and Plug&Charge over it also
       needs allow_pnc_without_tls. prefer requests TLS in SDP and accepts a plaintext offer.
@@ -134,77 +115,76 @@ config:
       - "1.3"
     default: auto
   verify_server_certificate:
-    description: Verify the SECC certificate chain against the V2G root.
+    description: >-
+      Verify the SECC certificate chain against the V2G root.
     type: boolean
     default: true
   enable_tls_key_logging:
-    description:
+    description: >-
       Export the TLS session keys (pre-master-secret) of the handshake. For
       testing and simulation only.
     type: boolean
     default: false
   tls_key_logging_path:
-    description:
+    description: >-
       Output directory for the TLS key log file. With enable_tls_key_logging, empty is a
       configuration error, logged when TLS is set up; key logging then stays off.
     type: string
     default: /tmp
   pki_path:
-    description:
-      Directory holding the EV certificates and keys. Each certificate and key path below
-      that is left empty resolves under it, written <pki_path> there. Empty selects
-      <etc>/certs, the certs directory of the EVerest etc path.
+    description: >-
+      Directory holding the EV certificates and keys; every empty path option below resolves
+      under it. Empty resolves to <etc>/certs, the certs directory of the EVerest etc path.
     type: string
     default: ""
   v2g_root_cert_path:
-    description:
-      Path to the V2G root certificate. Empty resolves to
-      <pki_path>/ca/v2g/V2G_ROOT_CA.pem. Every certificate in the file is trusted, so under
-      tls_version auto it must hold both the ISO 15118-2 and the ISO 15118-20 V2G roots.
+    description: >-
+      Path to the V2G root certificate. Empty resolves to <pki_path>/ca/v2g/V2G_ROOT_CA.pem.
+      Every certificate in the file is trusted, so under tls_version auto it must hold both the
+      ISO 15118-2 and the ISO 15118-20 V2G roots.
     type: string
     default: ""
   device_cert_chain_path:
-    description:
-      Path to the vehicle (TLS client) certificate chain, leaf first. Empty resolves
-      to <pki_path>/client/vehicle/VEHICLE_CERT_CHAIN.pem.
+    description: >-
+      Path to the vehicle (TLS client) certificate chain, leaf first. Empty resolves to
+      <pki_path>/client/vehicle/VEHICLE_CERT_CHAIN.pem.
     type: string
     default: ""
   device_key_path:
-    description:
+    description: >-
       Path to the vehicle leaf private key. Empty resolves to
       <pki_path>/client/vehicle/VEHICLE_LEAF.key.
     type: string
     default: ""
   device_key_password_path:
-    description:
-      Path to the file holding the password of the vehicle leaf private key. Empty
-      resolves to <pki_path>/client/vehicle/VEHICLE_LEAF_PASSWORD.txt; a missing or
-      empty file means no password.
+    description: >-
+      Path to the file holding the password of the vehicle leaf private key. Empty resolves to
+      <pki_path>/client/vehicle/VEHICLE_LEAF_PASSWORD.txt. A missing or empty file means no password.
     type: string
     default: ""
   pnc_contract_cert_chain_path:
-    description:
+    description: >-
       Path to one PEM file holding the whole PnC contract (MO) certificate chain, leaf first.
       Empty resolves to <pki_path>/client/mo/MO_LEAF.pem followed by
       <pki_path>/ca/mo/INTERMEDIATE_MO_CA_CERTS.pem.
     type: string
     default: ""
   pnc_contract_key_path:
-    description:
+    description: >-
       Path to the PnC contract (MO) leaf private key (PEM); signs the PnC AuthorizationReq.
       Empty resolves to <pki_path>/client/mo/MO_LEAF.key.
     type: string
     default: ""
   pnc_contract_key_password_path:
-    description:
-      Path to the file holding the password of the contract leaf private key. Empty resolves
-      to <pki_path>/client/mo/MO_LEAF_PASSWORD.txt; a missing or empty file means no password.
+    description: >-
+      Path to the file holding the password of the contract leaf private key. Empty resolves to
+      <pki_path>/client/mo/MO_LEAF_PASSWORD.txt. A missing or empty file means no password.
     type: string
     default: ""
   pnc_oem_prov_cert_path:
     description: >-
-      Path to the OEM provisioning certificate sent in CertificateInstallationReq.
-      Empty resolves to <pki_path>/client/oem/OEM_LEAF.pem.
+      Path to the OEM provisioning certificate sent in CertificateInstallationReq. Empty
+      resolves to <pki_path>/client/oem/OEM_LEAF.pem.
     type: string
     default: ""
   pnc_oem_prov_key_path:
@@ -215,7 +195,7 @@ config:
     type: string
     default: ""
   pnc_oem_prov_key_password_path:
-    description:
+    description: >-
       Path to the file holding the password of the OEM provisioning private key. Empty
       resolves to <pki_path>/client/oem/OEM_LEAF_PASSWORD.txt.
     type: string
@@ -228,15 +208,17 @@ config:
     type: string
     default: ""
   sae_inverter_profile_path:
-    description:
+    description: >-
       JSON file describing the EV inverter for AC_DER_SAE. Empty uses the built-in profile. A
       file that fails to parse, or whose values are invalid, makes the module fail at startup.
     type: string
     default: ""
 provides:
-  ev_manager:
+  main:
     interface: ev_manager
-    description: Forwards EV board events and publishes battery SoC and capacity.
+    description: >-
+      In-process car status: board events and EVInfo. EvDriverSim connects here to find this
+      car's API topics.
 requires:
   inlet_lock:
     interface: connector_lock
