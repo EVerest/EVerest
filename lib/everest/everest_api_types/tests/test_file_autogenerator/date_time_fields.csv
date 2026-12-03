@@ -13,4 +13,3 @@ NextPeriodPrice,timestamp_from
 SessionCostChunk,timestamp_from,timestamp_to
 SessionFilter,started_after
 InletVoltage,timestamp
-VoltageCurrent,timestamp

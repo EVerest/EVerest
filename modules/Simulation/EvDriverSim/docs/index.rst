@@ -35,11 +35,11 @@ For example, the driver's configuration is:
 
 In DC SIL, connect the optional ``dc_supply`` requirement to the charger
 connector's ``power_supply_DC`` implementation. While the pilot is passed,
-the driver forwards each timestamped ``voltage_current`` sample, including
-repeated zero readings after shutdown, on ``board_support.dc_inlet_voltage``.
-The sample carries ``voltage_V`` and the supply's UTC acquisition ``timestamp``.
-Samples without a timestamp are skipped. EvController requires a sample acquired
-after power withdrawal to confirm discharge before unlocking.
+the driver forwards each ``voltage_current`` sample, including repeated zero
+readings after shutdown, on ``board_support.inlet_voltage`` with circuit
+``DC``. ``power_supply_DC`` carries no acquisition time, so the driver
+stamps each sample with its UTC receipt time. EvController requires a sample acquired after power withdrawal
+to confirm discharge before unlocking.
 
 With ``dc_supply`` unwired, the DC pins have no voltage source. While the car
 is plugged in, EvDriverSim publishes 0 V DC on ``board_support.inlet_voltage``

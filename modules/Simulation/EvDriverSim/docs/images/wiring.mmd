@@ -20,7 +20,7 @@ flowchart LR
     Evse["EvseManager"]
 
     Car <-->|lock, unlock, feedback and errors| Latch
-    Supply -->|voltage_current with acquisition timestamp| Gate
+    Supply -->|voltage_current, stamped on receipt| Gate
     Car -->|set_cp_state| Faults
     Car -->|"straight through: enable, allow_power_on,<br/>set_ac_max_current, set_three_phases"| Req
     Faults -->|"set_cp_state, masked while a fault is active"| Gate

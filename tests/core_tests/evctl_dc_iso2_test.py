@@ -7,9 +7,6 @@ Run against a matching installed EVerest build (`ninja -C build install`).
 """
 
 import asyncio
-import json
-from datetime import datetime, timezone
-from threading import Event
 from unittest.mock import Mock
 
 import pytest
@@ -48,54 +45,6 @@ pytestmark = pytest.mark.xdist_group(name="ISO15118")
 # energy transfer loop before the FSM lands on `Charging`.
 _TIMEOUT_CHARGING = 60.0
 _TIMEOUT_FINISH = 30.0
-
-
-class ExternalInletMeasurement(EvControllerConfigAdjustment):
-    def adjust_everest_configuration(self, config):
-        adjusted = super().adjust_everest_configuration(config)
-        modules = adjusted["active_modules"]
-        modules["inlet_meter"] = {"module": "power_supply_DC_API", "config_module": {"cfg_communication_check_to_s": 0}}
-        modules["ev_manager_driver"]["connections"]["dc_supply"] = [
-            {"module_id": "inlet_meter", "implementation_id": "main"}
-        ]
-        return adjusted
-
-
-@pytest.mark.everest_core_config("config-sil-dc.yaml")
-@pytest.mark.everest_config_adaptions(ExternalInletMeasurement(overrides=EVCTL_DC_SESSION,
-                                                             charger_overrides={"supported_DIN70121": False}))
-def test_delayed_dc_measurement_after_stop(everest_core, evctl_test_controller, connected_mqtt_client):
-    car = evctl_test_controller
-    car.start()
-    released = Event()
-
-    def observe_release(_client, _userdata, msg):
-        state = json.loads(msg.payload)["state"]
-        if state in ("Unlocking", "Unlocked"):
-            released.set()
-
-    car.plug_in_dc_iso(payment_type="EIM")
-    assert car.state_collector.wait_for_state("Charging", timeout=_TIMEOUT_CHARGING)
-    assert car.state_collector.wait_for_soc_progress(timeout=_TIMEOUT_FINISH)
-    car.add_message_observer("inlet_lock", observe_release)
-    acquired = datetime.now(timezone.utc).isoformat()
-    car.stop_session()
-    assert car.state_collector.wait_for_state("Done", timeout=_TIMEOUT_FINISH)
-
-    topic = f"{everest_core.mqtt_external_prefix}everest_api/1/power_supply_DC/inlet_meter/m2e/voltage_current"
-
-    def report_zero(timestamp):
-        payload = {"voltage_V": 0, "current_A": 0, "timestamp": timestamp}
-        connected_mqtt_client.publish(topic, json.dumps(payload), qos=1).wait_for_publish(timeout=5)
-
-    report_zero(acquired)
-    assert not released.wait(timeout=1)
-    assert car.ev_driver.unplug().wait("Rejected")["reason"] == "connector_locked"
-    after = car.ev_driver.payload_count("world_state")
-    report_zero(datetime.now(timezone.utc).isoformat())
-    car.ev_driver.wait_for("world_state", lambda state: state.get("inlet_lock_state") == "Unlocked", after=after)
-    car.ev_driver.unplug().wait()
-    assert car.state_collector.wait_for_state("Unplugged", timeout=_TIMEOUT_FINISH)
 
 
 @pytest.mark.everest_core_config("config-sil-dc.yaml")

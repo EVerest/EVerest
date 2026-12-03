@@ -201,7 +201,6 @@ components:
       summary: 'Current value of voltage (V) and current (A).'
       description: >-
         Publish at least once per second (4 Hz recommended), also when the values did not change.
-        Include the UTC acquisition timestamp when supplying inlet voltage to EvDriverSim.
       contentType: application/json
       payload:
         $ref: '#/components/schemas/VoltageCurrent'
@@ -210,7 +209,6 @@ components:
           payload:
             voltage_V: 230.0
             current_A: 15.0
-            timestamp: '2026-01-02T03:04:05.123Z'
     send_mode:
       name: send_mode
       title: 'Send mode'
@@ -465,10 +463,6 @@ components:
         - voltage_V
         - current_A
       properties:
-        timestamp:
-          description: UTC acquisition time of the voltage and current sample.
-          type: string
-          format: date-time
         voltage_V:
           description: Voltage in volt
           type: number

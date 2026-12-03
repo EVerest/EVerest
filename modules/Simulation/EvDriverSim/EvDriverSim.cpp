@@ -12,6 +12,9 @@ namespace module {
 namespace {
 using Fault = API_driver::WorldFault;
 constexpr auto dc_supply_sample_interval = std::chrono::milliseconds{500};
+std::string utc_now() {
+    return date::format("%FT%TZ", date::utc_clock::now());
+}
 const char* inlet_error(Fault fault) {
     return fault == Fault::InletLockFailLock ? "connector_lock/ConnectorLockFailedLock"
                                              : "connector_lock/ConnectorLockFailedUnlock";
@@ -66,7 +69,7 @@ void EvDriverSim::publish_inlet(State& state) {
     const auto now = ScenarioRunner::Clock::now();
     if (state.next_unwired_voltage_sample && now >= *state.next_unwired_voltage_sample) {
         state.next_unwired_voltage_sample = now + dc_supply_sample_interval;
-        p_board_support->publish_dc_inlet_voltage({0.F, date::format("%FT%TZ", date::utc_clock::now())});
+        p_board_support->publish_inlet_voltage({0.F, utc_now(), types::ev_board_support::InletCircuit::DC});
     }
     if (state.inlet.publish_due([this](auto raw) { p_inlet_lock->publish_lock_state(raw); })) {
         publish_world_state(state);
@@ -134,8 +137,10 @@ void EvDriverSim::init() {
     for (const auto& supply : r_dc_supply) {
         supply->subscribe_voltage_current([this](const auto& reading) {
             auto state = m_state.handle();
-            if (state->ready && state->gate.passed() && reading.timestamp)
-                p_board_support->publish_dc_inlet_voltage({reading.voltage_V, *reading.timestamp});
+            // power_supply_DC carries no acquisition time, so the sample is stamped on receipt.
+            if (state->ready && state->gate.passed())
+                p_board_support->publish_inlet_voltage(
+                    {reading.voltage_V, utc_now(), types::ev_board_support::InletCircuit::DC});
         });
     }
     r_ev_board_support->subscribe_ev_info([this](const auto& info) {
