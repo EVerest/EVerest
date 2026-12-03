@@ -5,6 +5,7 @@
 
 #include <ocpp/common/connectivity_manager.hpp>
 #include <ocpp/v2/device_model.hpp>
+#include <ocpp/v2/functional_blocks/remote_transaction_control.hpp>
 
 #include <ocpp/v2/messages/BootNotification.hpp>
 #include <ocpp/v2/messages/ClearDisplayMessage.hpp>
@@ -82,6 +83,12 @@ struct Callbacks {
     std::function<GetLogResponse(const GetLogRequest& request)> get_log_request_callback;
     std::function<UnlockConnectorResponse(const std::int32_t evse_id, const std::int32_t connecor_id)>
         unlock_connector_callback;
+    /// \brief Decides whether a RequestStartTransactionRequest is accepted. It is called after the checks of the
+    /// charging station have passed and before the response is sent, so it blocks the handling of further messages
+    /// until it returns. On Rejected neither the remote start id nor the charging profile is stored and the
+    /// remote_start_transaction_callback is not called. If left empty, such requests are accepted.
+    std::optional<std::function<RemoteStartValidationResult(const RequestStartTransactionRequest& request)>>
+        validate_remote_start_callback;
     // callback to be called when the request can be accepted. authorize_remote_start indicates if Authorize.req needs
     // to follow or not
     std::function<RequestStartStopStatusEnum(const RequestStartTransactionRequest& request,
