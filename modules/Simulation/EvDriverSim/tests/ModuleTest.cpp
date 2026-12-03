@@ -285,26 +285,25 @@ TEST_CASE("EvDriverSim forwards each DC supply reading only while mated", "[evdr
     f.init();
     f.ready();
     const auto sample = [&](double voltage) {
-        f.adapter.board_callbacks.at("voltage_current")(
-            {{"voltage_V", voltage}, {"current_A", 0}, {"timestamp", "2026-01-02T03:04:05Z"}});
+        f.adapter.board_callbacks.at("voltage_current")({{"voltage_V", voltage}, {"current_A", 0}});
     };
     const auto count = f.observations().car.size();
     sample(0);
     CHECK(f.observations().car.size() == count);
     f.command("plug");
-    const auto before_untimed = f.observations().car.size();
-    f.adapter.board_callbacks.at("voltage_current")({{"voltage_V", 0}, {"current_A", 0}});
-    CHECK(f.observations().car.size() == before_untimed);
     for (double voltage : {400., 60., 0., 0.}) {
         const auto before = f.observations().car.size();
+        const auto sent = date::floor<std::chrono::seconds>(date::utc_clock::now());
         sample(voltage);
         const auto out = f.observations();
         REQUIRE(out.car.size() == before + 1);
         CHECK(out.car.back().first == "inlet_voltage");
         const auto forwarded = out.car.back().second.get<types::ev_board_support::InletVoltage>();
         CHECK(forwarded.voltage_V == voltage);
-        CHECK(forwarded.timestamp == "2026-01-02T03:04:05Z");
         CHECK(forwarded.circuit == types::ev_board_support::InletCircuit::DC);
+        const auto stamped = value_of(Everest::Date::try_from_rfc3339(forwarded.timestamp));
+        CHECK(stamped >= sent);
+        CHECK(stamped <= date::utc_clock::now());
     }
 }
 

@@ -584,7 +584,9 @@ the later of current UTC and the previous UTC reference plus elapsed time,
 including system suspend. It retains the highest cutoff. If UTC steps backward,
 readings qualify once their acquisition timestamps pass that cutoff. In DC SIL, EvDriverSim
 forwards each connector voltage from the DC supply simulator through
-``ev_board_support.dc_inlet_voltage`` while the cable is mated. On an AC rig
+``ev_board_support.inlet_voltage`` while the cable is mated, stamped with
+its receipt time and marked as a DC reading. Release uses only DC readings.
+AC readings are accepted but not used by release yet. On an AC rig
 without a wired DC supply, EvDriverSim samples 0 V across the unused DC pins.
 If a Combo car fails to lock before its first offer, a fresh 0 V reading
 satisfies the DC voltage check while power is off and no session has started.
@@ -1238,7 +1240,7 @@ uses its configured DC current and voltage limits.
     wait for e2m/state {"state":"Charging","substate":"Transfer"}
     stop_session    {}
     wait for Done after SessionStopRes
-    EvDriverSim forwards dc_inlet_voltage with the supply's acquisition timestamp
+    EvDriverSim forwards inlet_voltage stamped with its receipt time
     EvController requests unlock after board power-off and a sample acquired after withdrawal below 60 V in magnitude
     wait for EvDriverSim e2m/world_state reporting inlet_lock_state Unlocked
     unplug          {}
@@ -1319,7 +1321,7 @@ DC ISO 15118-20 (D20)
     wait for e2m/state {"state":"Charging","substate":"Transfer"}
     stop_session    {}
     wait for Done after SessionStopRes
-    EvDriverSim forwards dc_inlet_voltage with the supply's acquisition timestamp
+    EvDriverSim forwards inlet_voltage stamped with its receipt time
     EvController requests unlock after board power-off and a sample acquired after withdrawal below 60 V in magnitude
     wait for EvDriverSim e2m/world_state reporting inlet_lock_state Unlocked
     unplug          {}
