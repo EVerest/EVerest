@@ -1,6 +1,6 @@
 #
 # AUTO GENERATED - MARKED REGIONS WILL BE KEPT
-# template version 3
+# template version 7
 #
 
 # module setup:
@@ -24,6 +24,7 @@ target_link_libraries(${MODULE_NAME}
 target_sources(${MODULE_NAME}
     PRIVATE
         "main/ocpp_data_transferImpl.cpp"
+        "remote_start_validator/ocpp_remote_start_validatorImpl.cpp"
         "generic_error/generic_errorImpl.cpp"
 )
 

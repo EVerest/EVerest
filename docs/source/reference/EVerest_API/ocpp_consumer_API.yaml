@@ -3,7 +3,7 @@ asyncapi: 3.0.0
 id: 'pionix:de:everest:ocpp_consumer_API'
 info:
   title: 'EVerest API definition for ocpp (consumer)'
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     API for EVerest API clients implementing occp / ocpp_data_transfer (consumer).
 
@@ -37,6 +37,23 @@ channels:
     messages:
       send_reply_data_transfer_incoming:
         $ref: '#/components/messages/send_reply_data_transfer_incoming'
+
+  ########## ocpp_remote_start_validator
+  receive_request_validate_remote_start:
+    address: 'e2m/validate_remote_start'
+    messages:
+      receive_request_validate_remote_start:
+        $ref: '#/components/messages/receive_request_validate_remote_start'
+  send_reply_validate_remote_start:
+    address: null
+    messages:
+      send_reply_validate_remote_start:
+        $ref: '#/components/messages/send_reply_validate_remote_start'
+  receive_remote_start_validation_outcome:
+    address: 'e2m/remote_start_validation_outcome'
+    messages:
+      receive_remote_start_validation_outcome:
+        $ref: '#/components/messages/receive_remote_start_validation_outcome'
 
   ########## ocpp_data_transfer (outgoing)
   send_request_data_transfer_outgoing:
@@ -270,6 +287,36 @@ operations:
     action: send
     channel:
       $ref: '#/channels/send_reply_data_transfer_incoming'
+
+  ########## ocpp_remote_start_validator
+  receive_request_validate_remote_start:
+    title: 'Validate a remote start request from the CSMS'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_request_validate_remote_start'
+    description: >-
+      Direction: EVerest to Module. OCPP communication is blocked until the reply arrives.
+      Reply within payload.timeout_ms, from state you already have, and do not call into
+      OCPP while answering. No valid reply in time means Rejected.
+    reply:
+      address:
+        location: "$message.header#/replyTo"
+      channel:
+        $ref: '#/channels/send_reply_validate_remote_start'
+  send_reply_validate_remote_start:
+    title: 'Verdict on the remote start request'
+    action: send
+    channel:
+      $ref: '#/channels/send_reply_validate_remote_start'
+  receive_remote_start_validation_outcome:
+    title: 'Result of a remote start validation'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_remote_start_validation_outcome'
+    description: >-
+      Direction: EVerest to Module. Published for every validation request: the result the
+      API module returned to EVerest. A source other than Application means the reply was
+      missing, late or invalid.
 
   ########## ocpp_data_transfer (outgoing)
   send_request_data_transfer_outgoing:
@@ -642,6 +689,80 @@ components:
             custom_data:
               vendor_id: string
               data: string
+
+    ########## ocpp_remote_start_validator
+    receive_request_validate_remote_start:
+      name: receive_request_validate_remote_start
+      title: 'Request to validate a remote start'
+      summary: 'A remote start request of the CSMS that is waiting for a verdict.'
+      contentType: application/json
+      payload:
+        type: object
+        required:
+          - headers
+          - payload
+        properties:
+          headers:
+            type: object
+            required:
+              - replyTo
+            properties:
+              replyTo:  # Address for the request to reply to
+                type: string
+                description: Address to send the response to.
+          payload:
+            $ref: '#/components/schemas/RemoteStartValidationRequest'
+      examples:
+        - summary: "OCPP 2.0.1 request naming an EVSE"
+          payload:
+            headers:
+              replyTo: string
+            payload:
+              request_id: 4f1c2f0e-7b0a-4f5e-9d53-0a3c1c3b9a77
+              timeout_ms: 5000
+              ocpp_version: v201
+              id_token:
+                value: DEADBEEF
+                type: ISO14443
+              evse_ids:
+                - 1
+              remote_start_id: 42
+              has_charging_profile: false
+    send_reply_validate_remote_start:
+      name: send_reply_validate_remote_start
+      title: 'Reply to the request to validate a remote start'
+      summary: 'The verdict on the remote start request'
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/RemoteStartValidationResponse'
+      examples:
+        - summary: "Accept"
+          payload:
+            status: Accepted
+        - summary: "Reject with a reason"
+          payload:
+            status: Rejected
+            status_info:
+              reason_code: SiteBusy
+              additional_info: string
+    receive_remote_start_validation_outcome:
+      name: receive_remote_start_validation_outcome
+      title: 'Receive the result of a remote start validation'
+      summary: 'The result the API module returned to EVerest for a validation request'
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/RemoteStartValidationOutcome'
+      examples:
+        - summary: "The reply of the application was used"
+          payload:
+            request_id: 4f1c2f0e-7b0a-4f5e-9d53-0a3c1c3b9a77
+            status: Accepted
+            source: Application
+        - summary: "No reply in time"
+          payload:
+            request_id: 4f1c2f0e-7b0a-4f5e-9d53-0a3c1c3b9a77
+            status: Rejected
+            source: Timeout
 
     ########## ocpp_data_transfer (outgoing)
     send_request_data_transfer_outgoing:
@@ -2233,6 +2354,166 @@ components:
           description: OCPP version of the serialized message
           type: string
       additionalProperties: true
+    OcppProtocolVersion:
+      description: OCPP protocol version of a request
+      type: string
+      enum:
+        - v16
+        - v201
+        - v21
+    RemoteStartValidationStatus:
+      description: Verdict on a remote start request
+      type: string
+      enum:
+        - Accepted
+        - Rejected
+    RemoteStartValidationSource:
+      description: >-
+        Where the result of a remote start validation comes from. Application: the reply
+        of the application. Timeout: no reply within timeout_ms. CommunicationCheckFailed:
+        the communication check had failed, the application was not asked. InvalidReply:
+        the reply did not match its schema.
+      type: string
+      enum:
+        - Application
+        - Timeout
+        - CommunicationCheckFailed
+        - InvalidReply
+    RemoteStartValidationRequest:
+      description: A remote start request from the CSMS, to be accepted or rejected
+      type: object
+      additionalProperties: true
+      required:
+        - request_id
+        - timeout_ms
+        - ocpp_version
+        - id_token
+        - evse_ids
+        - has_charging_profile
+      properties:
+        request_id:
+          description: Unique id of this validation request (UUID); repeated in the outcome
+          type: string
+        timeout_ms:
+          description: Time in ms the reply may take; after it the request is rejected
+          type: integer
+          minimum: 1
+        ocpp_version:
+          description: OCPP protocol version the request was received with
+          type: string
+          $ref: '#/components/schemas/OcppProtocolVersion'
+        id_token:
+          description: idTag (1.6) or idToken (2.x) of the request
+          type: object
+          $ref: '#/components/schemas/IdToken'
+        group_id_token:
+          description: groupIdToken of the request (2.x only)
+          type: object
+          $ref: '#/components/schemas/IdToken'
+        evse_ids:
+          description: >-
+            EVSE the request names: evseId (2.x) or the EVSE of connectorId (1.6). Empty if
+            the request names none; any EVSE may then be used.
+          type: array
+          items:
+            type: integer
+            minimum: 1
+        remote_start_id:
+          description: remoteStartId of the request (2.x only)
+          type: integer
+        has_charging_profile:
+          description: True if the request contains a charging profile
+          type: boolean
+    RemoteStartValidationResponse:
+      description: Verdict on a remote start request
+      type: object
+      additionalProperties: true
+      required:
+        - status
+      properties:
+        status:
+          description: Whether the remote start request is accepted
+          type: string
+          $ref: '#/components/schemas/RemoteStartValidationStatus'
+        status_info:
+          description: Reason for the verdict. Sent as statusInfo in OCPP 2.x, logged only in 1.6.
+          type: object
+          $ref: '#/components/schemas/StatusInfoType'
+    RemoteStartValidationOutcome:
+      description: Result the API module returned to EVerest for a remote start validation request
+      type: object
+      additionalProperties: true
+      required:
+        - request_id
+        - status
+        - source
+      properties:
+        request_id:
+          description: request_id of the validation request
+          type: string
+        status:
+          description: The result returned to EVerest
+          type: string
+          $ref: '#/components/schemas/RemoteStartValidationStatus'
+        source:
+          description: Where the result comes from
+          type: string
+          $ref: '#/components/schemas/RemoteStartValidationSource'
+    CustomIdToken:
+      description: 'Type for a custom id token with a free-form type'
+      type: object
+      additionalProperties: true
+      required:
+        - value
+        - type
+      properties:
+        value:
+          description: Arbitrary value of the IdToken
+          type: string
+          minLength: 0
+          maxLength: 36
+        type:
+          description: Custom type of the token
+          type: string
+          minLength: 0
+          maxLength: 50
+    IdToken:
+      description: Type for an id token
+      type: object
+      additionalProperties: true
+      required:
+        - value
+        - type
+      properties:
+        value:
+          description: >-
+            Arbitrary value of the IdToken: This has to be printable case insensitive ascii
+          type: string
+          minLength: 0
+          maxLength: 36
+        type:
+          description: Type of the token
+          type: string
+          $ref: '#/components/schemas/IdTokenType'
+        additional_info:
+          description: A list of additional custom id tokens than can be used for providing additional information for validation
+          type: array
+          items:
+            type: object
+            $ref: '#/components/schemas/CustomIdToken'
+    IdTokenType:
+      description: >-
+        IdTokenType of the provided token. Required by OCPP2.0.1 to distinguish between different types of tokens.
+      type: string
+      enum:
+        - Central
+        - eMAID
+        - MacAddress
+        - ISO14443
+        - ISO15693
+        - KeyCode
+        - Local
+        - NoAuthorization
 
     CommunicationCheck:
       type: boolean

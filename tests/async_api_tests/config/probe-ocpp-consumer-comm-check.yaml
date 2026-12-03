@@ -1,0 +1,21 @@
+active_modules:
+  ocpp_api:
+    module: ocpp_consumer_API
+    config_module:
+      cfg_communication_check_to_s: 1
+    connections:
+      ocpp:
+        - module_id: probe
+          implementation_id: ProbeModuleOcpp
+      data_transfer:
+        - module_id: probe
+          implementation_id: ProbeModuleOcppDataTransfer
+  probe:
+    module: ProbeModule
+    connections:
+      data_transfer_incoming:
+        - module_id: ocpp_api
+          implementation_id: main
+      remote_start_validator:
+        - module_id: ocpp_api
+          implementation_id: remote_start_validator

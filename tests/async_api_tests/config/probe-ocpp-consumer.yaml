@@ -12,3 +12,7 @@ active_modules:
           implementation_id: ProbeModuleOcppDataTransfer
   probe:
     module: ProbeModule
+    connections:
+      remote_start_validator:
+        - module_id: ocpp_api
+          implementation_id: remote_start_validator

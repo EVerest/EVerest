@@ -23,6 +23,9 @@ provides:
   main:
     interface: ocpp_data_transfer
     description: "Allows API clients to provide processed OCPP data transfers to EVerest."
+  remote_start_validator:
+    interface: ocpp_remote_start_validator
+    description: "Lets API clients accept or reject remote start requests of the CSMS."
   generic_error:
     interface: generic_error
     description: "Provides errors types for module communication status."
