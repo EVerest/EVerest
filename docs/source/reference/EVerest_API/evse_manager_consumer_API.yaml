@@ -2691,6 +2691,8 @@ components:
         - PluginTimeout: Signaled when an EV has been Plugged in but no authorization is present within specified ConnectionTimeout
         - SwitchingPhases: Signals that 1ph/3ph switching was started on AC charging
         - SessionResumed: Signaled when a session is resumed at startup (e.g. because of previous powerloss)
+        - CableInserted: Signaled when a cable is plugged into the EVSE socket. Never signaled with a fixed cable. When a cable is connected to the EV and then inserted into the EVSE the CableInserted event will first be generated, directly followed upon by a SessionStarted event with StartSessionReason::EVConnected
+        - CableRemoved: Signaled when the cable is removed from the EVSE socket. Never signaled with a fixed cable. When a cable is connected to the EV and EVSE and is then removed from the EVSE, the CableRemoved event will be generated, directly followed upon by a SessionFinished event with StartSessionReason::EVDisconnected
       type: string
       enum:
         - Authorized
@@ -2713,6 +2715,8 @@ components:
         - PluginTimeout
         - SwitchingPhases
         - SessionResumed
+        - CableInserted
+        - CableRemoved
     SessionFinished:
       description: Data for the SessionFinished event
       type: object

@@ -986,6 +986,10 @@ void AuthHandler::handle_session_event(const int evse_id, const SessionEvent& ev
     case SessionEventEnum::SwitchingPhases:
         [[fallthrough]];
     case SessionEventEnum::SessionResumed:
+        [[fallthrough]];
+    case SessionEventEnum::CableInserted:
+        [[fallthrough]];
+    case SessionEventEnum::CableRemoved:
         break;
     }
 

@@ -509,6 +509,8 @@ void IECStateMachine::call_allow_power_on_bsp(bool value) {
 void IECStateMachine::set_pp_ampacity(types::board_support_common::ProximityPilot const& pp) {
     bool start_captive_lock_debounce = false;
     bool stop_captive_lock_debounce = false;
+    bool cable_inserted = false;
+    bool cable_removed = false;
     {
         // Serialized with connector_force_unlock(): a force unlock racing a cable removal must not
         // leave the captive window open on an empty socket.
@@ -535,6 +537,9 @@ void IECStateMachine::set_pp_ampacity(types::board_support_common::ProximityPilo
         default:
             pp_ampacity = 0.;
         }
+
+        cable_inserted = not plug_was_present and pp_ampacity > 0.;
+        cable_removed = plug_was_present and pp_ampacity == 0.;
 
         if (keep_cable_locked) {
             if (pp_ampacity == 0.) {
@@ -566,6 +571,12 @@ void IECStateMachine::set_pp_ampacity(types::board_support_common::ProximityPilo
         if (start_captive_lock_debounce) {
             timeout_captive_lock.start(std::chrono::milliseconds(keep_cable_locked_lock_delay_ms.load()));
         }
+    }
+
+    if (cable_inserted) {
+        signal_cable_inserted();
+    } else if (cable_removed) {
+        signal_cable_removed();
     }
 }
 
