@@ -1,0 +1,26 @@
+{% for f in mod.roots %}
+{% set t = n.type(f.ref) %}
+{% set fn = c.root_fn(f.ref) %}
+{{ n.oer }}::Result decode(const std::uint8_t* data, std::size_t len, {{ t }}& out) {
+    auto w = std::make_unique<{{ c.ctype(f.ref) }}>();
+    const oer_result_t rc = {{ fn }}_decode(data, len, w.get());
+    out = {{ t }}{};
+    if (rc != OER_OK) {
+        return static_cast<{{ n.oer }}::Result>(rc);
+    }
+    out = from_wire(*w);
+    return {{ n.oer }}::Result::ok;
+}
+
+{{ n.oer }}::Result encode(const {{ t }}& in, std::vector<std::uint8_t>& out) {
+    auto w = std::make_unique<{{ c.ctype(f.ref) }}>();
+    if (!to_wire(in, *w)) {
+        out.clear();
+        return {{ n.oer }}::Result::value;
+    }
+    return {{ n.oer }}::detail::encode_growing(out, [&w](std::uint8_t* buf, std::size_t cap, std::size_t* n) {
+        return {{ fn }}_encode(w.get(), buf, cap, n);
+    });
+}
+
+{% endfor %}

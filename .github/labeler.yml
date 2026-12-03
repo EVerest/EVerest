@@ -24,6 +24,7 @@ ISO15118:
           - modules/EVSE/StaticISO15118VASProvider/**
           - modules/EV/Ev15118/**
           - lib/everest/iso15118/**
+          - lib/everest/iso15118_202/**
           - lib/everest/cbv2g/**
           - applications/cbv2g_json_wrapper/**
 

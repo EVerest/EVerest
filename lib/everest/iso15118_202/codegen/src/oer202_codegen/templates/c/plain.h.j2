@@ -1,0 +1,20 @@
+//
+// {{ mod.name }}: one value of a root type per buffer
+//
+
+#if OER_ENABLE_DECODE
+// Decodes buf, which must hold exactly one value, into *out (cleared first); strings stay views
+// into buf, so it must stay unchanged while *out is used. OER_ERR_BOUND: a list is longer than its
+// local bound, *out is incomplete.
+{% for f in mod.roots %}
+oer_result_t {{ c.root_fn(f.ref) }}_decode(const uint8_t* buf, size_t len, {{ c.ctype(f.ref) }}* out);
+{% endfor %}
+#endif
+
+#if OER_ENABLE_ENCODE
+// Encodes *in into buf; *out_len gets the number of octets (0 on error).
+{% for f in mod.roots %}
+oer_result_t {{ c.root_fn(f.ref) }}_encode(const {{ c.ctype(f.ref) }}* in, uint8_t* buf, size_t cap, size_t* out_len);
+{% endfor %}
+#endif
+

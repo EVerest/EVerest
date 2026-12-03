@@ -1,0 +1,32 @@
+// the type tables, and one field per root type (decoded into its own struct, offset 0); one const
+// object, so it stays in read-only memory on every target
+static const struct {
+    oer_module_t module;
+    oer_field_t roots[{{ mod.roots | length }}];
+} {{ c.p }}_tables = {{ "{{" }}{{ c.p }}_fields, {{ c.p }}_types}, {
+{% for tf in plan.roots %}
+    {{ c.field_init(tf) }}, // {{ tf.field.ref }}
+{% endfor %}
+}};
+{% for f in mod.roots %}
+{% set fn = c.root_fn(f.ref) %}
+
+#if OER_ENABLE_DECODE
+oer_result_t {{ fn }}_decode(const uint8_t* buf, size_t len, {{ c.ctype(f.ref) }}* out) {
+    oer_ctx_t c;
+    memset(out, 0, sizeof(*out));
+    oer_read_init(&c, &{{ c.p }}_tables.module, buf, len);
+    return oer_read_value_exact(&c, &{{ c.p }}_tables.roots[{{ loop.index0 }}], (uint8_t*)out, len);
+}
+#endif
+
+#if OER_ENABLE_ENCODE
+oer_result_t {{ fn }}_encode(const {{ c.ctype(f.ref) }}* in, uint8_t* buf, size_t cap, size_t* out_len) {
+    oer_ctx_t c;
+    oer_write_init(&c, &{{ c.p }}_tables.module, buf, cap);
+    oer_write_value(&c, &{{ c.p }}_tables.roots[{{ loop.index0 }}], (const uint8_t*)in);
+    *out_len = (c.err == OER_OK) ? c.pos : 0u;
+    return (oer_result_t)c.err;
+}
+#endif
+{% endfor %}

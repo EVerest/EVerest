@@ -1,0 +1,5 @@
+.venv/
+.hypothesis/
+.pytest_cache/
+*.egg-info/
+schemas/*.asn

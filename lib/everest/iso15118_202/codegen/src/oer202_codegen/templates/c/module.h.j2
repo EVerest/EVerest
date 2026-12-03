@@ -1,0 +1,18 @@
+{% include "banner.j2" %}
+#pragma once
+
+#include "{{ "ext202.h" if ext else "oer.h" }}"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+{% include "c/types.h.j2" %}
+{% if ext %}
+{% include "c/ext202.h.j2" %}
+{% else %}
+{% include "c/plain.h.j2" %}
+{% endif %}
+#ifdef __cplusplus
+}
+#endif
