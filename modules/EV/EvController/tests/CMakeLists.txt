@@ -39,6 +39,7 @@ target_sources(${TEST_TARGET} PRIVATE
     SessionEndTest.cpp
     IsoSessionTest.cpp
     RuntimeTickTimerTest.cpp
+    ShippedCarsTest.cpp
     PeerMocks.cpp
     PublisherSink.cpp
     TimerSink.cpp
@@ -71,6 +72,7 @@ target_sources(${TEST_TARGET} PRIVATE
     ../main/CommandRouter.cpp
     ../main/PeerSubscriptions.cpp)
 target_compile_definitions(${TEST_TARGET} PRIVATE BUILD_TESTING_MODULE_EV_CONTROLLER
+    EVEREST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
     POWER_FLOW_DIAGRAM="${CMAKE_CURRENT_SOURCE_DIR}/../docs/images/state_machine_power_flow.mmd")
 # Wrap libstdc++ steady_clock::now only in the test executable for controlled-clock cases.
 target_link_options(${TEST_TARGET} PRIVATE "-Wl,--wrap=_ZNSt6chrono3_V212steady_clock3nowEv")
