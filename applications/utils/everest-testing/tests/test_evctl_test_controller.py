@@ -65,7 +65,8 @@ def _car(car: str, world: str, connector_id: int) -> dict:
         car: {"module": "EvController", "connections": {
             "ev_board_support": [{"module_id": world, "implementation_id": "board_support"}]}},
         world: {"module": "EvDriverSim", "connections": {
-            "ev_board_support": [{"module_id": board, "implementation_id": "ev_board_support"}]}},
+            "ev_board_support": [{"module_id": board, "implementation_id": "ev_board_support"}],
+            "ev_controller": [{"module_id": car, "implementation_id": "main"}]}},
         board: {"module": "YetiSimulator"},
         f"{car}_evse": {"module": "EvseManager", "config_module": {"connector_id": connector_id},
                         "connections": {"bsp": [{"module_id": board, "implementation_id": "board_support"}]}},

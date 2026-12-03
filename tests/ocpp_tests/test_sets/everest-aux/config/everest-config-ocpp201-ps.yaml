@@ -60,9 +60,10 @@ active_modules:
           implementation_id: board_support
   car_simulator_1_driver:
     module: EvDriverSim
-    config_module:
-      ev_controller_module_id: car_simulator_1
     connections:
+      ev_controller:
+        - module_id: car_simulator_1
+          implementation_id: main
       ev_board_support:
         - module_id: yeti_driver_1
           implementation_id: ev_board_support
@@ -77,9 +78,10 @@ active_modules:
           implementation_id: board_support
   car_simulator_2_driver:
     module: EvDriverSim
-    config_module:
-      ev_controller_module_id: car_simulator_2
     connections:
+      ev_controller:
+        - module_id: car_simulator_2
+          implementation_id: main
       ev_board_support:
         - module_id: yeti_driver_2
           implementation_id: ev_board_support

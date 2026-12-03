@@ -26,9 +26,10 @@ For example, the driver's configuration is:
 
     ev_manager_driver:
       module: EvDriverSim
-      config_module:
-        ev_controller_module_id: ev_manager
       connections:
+        ev_controller:
+          - module_id: ev_manager
+            implementation_id: main
         ev_board_support:
           - module_id: yeti_driver
             implementation_id: ev_board_support
@@ -48,8 +49,9 @@ on unplug.
 
 The car starts on the pilot and connects its ``ev_board_support``
 requirement to module ``ev_manager_driver``, implementation ``board_support``.
-``ev_controller_module_id`` selects the heartbeat and intent topics; it does not create
-that interface connection.
+The driver's ``ev_controller`` requirement connects to the car's ``main``
+implementation of ``ev_manager``. The connected module id selects the
+heartbeat, acknowledgment and intent topics.
 
 In the shipped SIL configurations, each car has its own driver named
 ``<car module id>_driver``. For example, ``config-sil.yaml`` connects one
@@ -248,7 +250,7 @@ Each preset merges its profile into the pending car. It sends no ``reset_car``.
 It publishes ``patch_car`` to the car and waits for its
 Accepted acknowledgment before attempting the initial plug. The pending wait
 is armed before publication. The driver listens to the paired car's
-``everest_api/1/ev_controller/<ev_controller_module_id>/e2m/command_ack`` topic
+``everest_api/1/ev_controller/<ev_controller module id>/e2m/command_ack`` topic
 and ignores acknowledgments for other commands. A Rejected acknowledgment
 fails the run with the car's reason. No acknowledgment within 10 seconds fails
 the run with a timeout reason. Neither path passes the pilot.
@@ -261,7 +263,7 @@ timeout can also be mistaken for a subsequent run's reply.
 Timed offsets start when the driver receives patch acceptance, immediately
 before it plugs. The configuration wait has its own 10 s deadline.
 Intent steps use
-``everest_api/1/ev_controller/<ev_controller_module_id>/m2e/<verb>``.
+``everest_api/1/ev_controller/<ev_controller module id>/m2e/<verb>``.
 World steps use the same pilot and fault path as the driver's MQTT commands.
 Internal steps do not produce command acknowledgments, so they cannot claim
 a reply belonging to an external command.
@@ -370,9 +372,6 @@ Configuration
    * - Key
      - Default
      - Meaning
-   * - ``ev_controller_module_id``
-     - ``ev_manager``
-     - Controller id whose first heartbeat is required.
    * - ``plugged_at_startup``
      - ``false``
      - Start with the pilot passed.
@@ -394,7 +393,7 @@ Configuration
      - Publish latch feedback, or suppress it with ``never``.
 
 The driver subscribes to
-``everest_api/1/ev_controller/<ev_controller_module_id>/e2m/heartbeat``.
+``everest_api/1/ev_controller/<ev_controller module id>/e2m/heartbeat``.
 If none arrives within the startup wait, it raises ``generic/CommunicationFault``
 naming the controller id. The first heartbeat clears that startup error. This
 startup check does not monitor subsequent controller heartbeat loss.

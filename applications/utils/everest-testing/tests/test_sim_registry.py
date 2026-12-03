@@ -71,7 +71,8 @@ def _wired(*cars):
         modules[car] = {"module": "EvController", "connections": {
             "ev_board_support": [{"module_id": world, "implementation_id": "board_support"}]}}
         modules[world] = {"module": "EvDriverSim", "connections": {
-            "ev_board_support": [{"module_id": board, "implementation_id": "ev_board_support"}]}}
+            "ev_board_support": [{"module_id": board, "implementation_id": "ev_board_support"}],
+            "ev_controller": [{"module_id": car, "implementation_id": "main"}]}}
         modules[board] = {"module": "YetiSimulator"}
         modules[evse] = {"module": "EvseManager", "connections": {
             "bsp": [{"module_id": board, "implementation_id": "board_support"}]},
@@ -489,7 +490,9 @@ def test_registry_indexes_driver_through_its_car(fake_client, driver_config):
 @pytest.mark.parametrize("unwire,match", [
     (lambda m: m["car"].pop("connections"), "car: ev_board_support"),
     (lambda m: m.update(world={"module": "YetiSimulator"}), "car: ev_board_support"),
-    (lambda m: m["world"].pop("connections"), "car: no EvseManager shares"),
+    (lambda m: m["world"]["connections"]["ev_controller"][0].update(module_id="other_car"),
+     "car: world's ev_controller connects to 'other_car'"),
+    (lambda m: m["world"]["connections"].pop("ev_board_support"), "car: no EvseManager shares"),
     (lambda m: m.pop("car_evse"), "car: no EvseManager shares"),
     (lambda m: m["car_evse"]["connections"]["bsp"][0].update(module_id="bsp_1"), "car: no EvseManager shares"),
     (lambda m: m.update(other_evse=m["car_evse"]), "car: 2 EvseManagers share board 'car_board'"),

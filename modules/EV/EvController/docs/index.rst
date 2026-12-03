@@ -1581,9 +1581,10 @@ that driver. The driver's board support connects to YetiSimulator. For example:
               implementation_id: inlet_lock
       ev_manager_driver:
         module: EvDriverSim
-        config_module:
-          ev_controller_module_id: ev_manager
         connections:
+          ev_controller:
+            - module_id: ev_manager
+              implementation_id: main
           ev_board_support:
             - module_id: yeti_driver
               implementation_id: ev_board_support

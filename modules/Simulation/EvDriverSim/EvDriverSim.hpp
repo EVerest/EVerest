@@ -16,6 +16,7 @@
 
 // headers for required interface implementations
 #include <generated/interfaces/ev_board_support/Interface.hpp>
+#include <generated/interfaces/ev_manager/Interface.hpp>
 #include <generated/interfaces/power_supply_DC/Interface.hpp>
 
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
@@ -33,7 +34,6 @@
 namespace module {
 
 struct Conf {
-    std::string ev_controller_module_id;
     bool plugged_at_startup;
     int heartbeat_wait_s;
     int cfg_heartbeat_interval_ms;
@@ -49,13 +49,15 @@ public:
                 std::unique_ptr<ev_board_supportImplBase> p_board_support,
                 std::unique_ptr<connector_lockImplBase> p_inlet_lock,
                 std::unique_ptr<ev_board_supportIntf> r_ev_board_support,
-                std::vector<std::unique_ptr<power_supply_DCIntf>> r_dc_supply, Conf& config) :
+                std::vector<std::unique_ptr<power_supply_DCIntf>> r_dc_supply,
+                std::unique_ptr<ev_managerIntf> r_ev_controller, Conf& config) :
         ModuleBase(info),
         mqtt(mqtt_provider),
         p_board_support(std::move(p_board_support)),
         p_inlet_lock(std::move(p_inlet_lock)),
         r_ev_board_support(std::move(r_ev_board_support)),
         r_dc_supply(std::move(r_dc_supply)),
+        r_ev_controller(std::move(r_ev_controller)),
         config(config){};
 
     Everest::MqttProvider& mqtt;
@@ -63,6 +65,7 @@ public:
     const std::unique_ptr<connector_lockImplBase> p_inlet_lock;
     const std::unique_ptr<ev_board_supportIntf> r_ev_board_support;
     const std::vector<std::unique_ptr<power_supply_DCIntf>> r_dc_supply;
+    const std::unique_ptr<ev_managerIntf> r_ev_controller;
     const Conf& config;
 
     // ev@1fce4c5e-0ab8-41bb-90f7-14277703d2ac:v1

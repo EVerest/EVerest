@@ -34,7 +34,8 @@ the generation of temporary directories and adjusting the configuration accordin
 Controller that can be used to start/stop the Everest instance and send events to control/simulate the stack's behavior.
 
 Both controllers look up cars by connector_id, read from the config wiring:
-an `EvController`'s `ev_board_support` connects to an `EvDriverSim`, whose
+an `EvController`'s `ev_board_support` connects to an `EvDriverSim` whose
+`ev_controller` connects back to that `EvController`. The `EvDriverSim`'s
 `ev_board_support` board is the `bsp` of exactly one `EvseManager`, and that
 `EvseManager`'s `connector_id` is the car's. A helper for a connector no car
 resolves to raises `NoSimulatorError` naming each unresolved car's wiring, and

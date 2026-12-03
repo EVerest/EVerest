@@ -145,7 +145,7 @@ struct Fixture {
     Adapter adapter;
     Everest::MqttProvider mqtt{adapter};
     ModuleInfo info;
-    module::Conf config{"test_car", false, 10, 0, 0, 0, "publish"};
+    module::Conf config{false, 10, 0, 0, 0, "publish"};
     module::Conf module_config{};
     module::inlet_lock::Conf lock_config;
     module::board_support::Conf board_config;
@@ -164,7 +164,9 @@ struct Fixture {
             info, mqtt, std::make_unique<module::board_support::ev_board_supportImpl>(&adapter, ptr, board_config),
             std::make_unique<module::inlet_lock::connector_lockImpl>(&adapter, ptr, lock_config),
             std::make_unique<ev_board_supportIntf>(&adapter, Requirement{"ev_board_support", 0}, "board", std::nullopt),
-            std::move(supplies), module_config);
+            std::move(supplies),
+            std::make_unique<ev_managerIntf>(&adapter, Requirement{"ev_controller", 0}, "test_car", std::nullopt),
+            module_config);
         module_config = config;
         ptr.set(mod.get());
         adapter.gather_cmds(*mod->p_board_support);
