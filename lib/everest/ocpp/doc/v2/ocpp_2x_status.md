@@ -1185,7 +1185,7 @@ This document contains the status of which OCPP 2.0.1 and OCPP2.1 numbered funct
 | F01.FR.23 | ✅     |                                                          |
 | F01.FR.24 | ✅     |                                                          |
 | F01.FR.25 | ⛽️    |                                                          |
-| F01.FR.26 |        |                                                          |
+| F01.FR.26 | ✅     |                                                          |
 
 ## RemoteControl - Remote Start Transaction - Remote Start First
 
