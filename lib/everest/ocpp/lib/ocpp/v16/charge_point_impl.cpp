@@ -513,7 +513,7 @@ void ChargePointImpl::heartbeat(bool initiated_by_trigger_message) {
 void ChargePointImpl::boot_notification(bool initiated_by_trigger_message) {
     EVLOG_debug << "Sending BootNotification";
     BootNotificationRequest req;
-    req.chargeBoxSerialNumber.emplace(this->configuration.getChargeBoxSerialNumber());
+    req.chargeBoxSerialNumber = this->configuration.getChargeBoxSerialNumber();
     req.chargePointModel = this->configuration.getChargePointModel();
     req.chargePointSerialNumber = this->configuration.getChargePointSerialNumber();
     req.chargePointVendor = this->configuration.getChargePointVendor();
@@ -3076,7 +3076,7 @@ void ChargePointImpl::sign_certificate(const ocpp::CertificateSigningUseEnum& ce
 
     const auto response = this->evse_security->generate_certificate_signing_request(
         certificate_signing_use, this->configuration.getSeccLeafSubjectCountry().value_or("DE"), cpo_name.value(),
-        this->configuration.getChargeBoxSerialNumber(), use_tpm);
+        this->configuration.getSerialNumber(), use_tpm);
 
     if (response.status != GetCertificateSignRequestStatus::Accepted || !response.csr.has_value()) {
         EVLOG_error << "Create CSR (TPM=" << use_tpm << ")"
@@ -4107,7 +4107,7 @@ void ChargePointImpl::data_transfer_pnc_sign_certificate() {
         ocpp::CertificateSigningUseEnum::V2GCertificate, this->configuration.getSeccLeafSubjectCountry().value_or("DE"),
         this->configuration.getSeccLeafSubjectOrganization().value_or(
             this->configuration.getCpoName().value_or("DEFAULT")),
-        this->configuration.getSeccLeafSubjectCommonName().value_or(this->configuration.getChargeBoxSerialNumber()),
+        this->configuration.getSeccLeafSubjectCommonName().value_or(this->configuration.getSerialNumber()),
         this->configuration.getUseTPMSeccLeafCertificate());
 
     if (result.status != GetCertificateSignRequestStatus::Accepted || !result.csr.has_value()) {

@@ -111,8 +111,15 @@ void Provisioning::boot_notification_req(const BootReasonEnum& reason, const boo
         this->context.device_model.get_value<std::string>(ControllerComponentVariables::ChargePointVendor);
     charging_station.firmwareVersion.emplace(
         this->context.device_model.get_value<std::string>(ControllerComponentVariables::FirmwareVersion));
-    charging_station.serialNumber.emplace(
-        this->context.device_model.get_value<std::string>(ControllerComponentVariables::ChargeBoxSerialNumber));
+
+    // ChargeBoxSerialNumber is deprecated; ChargePointSerialNumber is the fallback
+    auto serial_number =
+        this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::ChargeBoxSerialNumber);
+    if (!serial_number.has_value()) {
+        serial_number = this->context.device_model.get_optional_value<std::string>(
+            ControllerComponentVariables::ChargePointSerialNumber);
+    }
+    charging_station.serialNumber = serial_number;
 
     auto iccid = this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::ICCID);
     auto imsi = this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::IMSI);

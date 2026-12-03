@@ -64,8 +64,9 @@ public:
     std::string getCentralSystemURI() override;
     void setCentralSystemURI(const std::string& ocpp_uri) override;
     KeyValue getCentralSystemURIKeyValue() override;
-    std::string getChargeBoxSerialNumber() override;
-    KeyValue getChargeBoxSerialNumberKeyValue() override;
+    std::string getSerialNumber() override;
+    std::optional<CiString<25>> getChargeBoxSerialNumber() override;
+    std::optional<KeyValue> getChargeBoxSerialNumberKeyValue() override;
     CiString<20> getChargePointModel() override;
     KeyValue getChargePointModelKeyValue() override;
     std::optional<CiString<25>> getChargePointSerialNumber() override;

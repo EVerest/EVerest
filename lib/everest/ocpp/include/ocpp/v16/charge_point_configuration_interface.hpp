@@ -24,7 +24,8 @@ class ChargePointConfigurationInterface : public ocpp::ConnectivityManagerConfig
 public:
     virtual ~ChargePointConfigurationInterface() = default;
     // UserConfig and Internal
-    virtual std::string getChargeBoxSerialNumber() = 0;
+    virtual std::string getSerialNumber() = 0;
+    virtual std::optional<CiString<25>> getChargeBoxSerialNumber() = 0;
     virtual std::optional<CiString<25>> getChargePointSerialNumber() = 0;
     virtual CiString<50> getFirmwareVersion() = 0;
     virtual std::optional<CiString<20>> getICCID() = 0;
@@ -32,7 +33,7 @@ public:
     virtual std::optional<CiString<25>> getMeterSerialNumber() = 0;
     virtual std::optional<CiString<25>> getMeterType() = 0;
 
-    virtual KeyValue getChargeBoxSerialNumberKeyValue() = 0;
+    virtual std::optional<KeyValue> getChargeBoxSerialNumberKeyValue() = 0;
     virtual KeyValue getFirmwareVersionKeyValue() = 0;
 
     virtual std::optional<KeyValue> getChargePointSerialNumberKeyValue() = 0;

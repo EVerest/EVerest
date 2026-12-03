@@ -565,6 +565,23 @@ TEST_F(DeviceModelTest, test_check_integrity_invalid_missing_required_variable_v
     EXPECT_THROW(dm->check_integrity(evse_connector_structure), DeviceModelError);
 }
 
+TEST_F(DeviceModelTest, test_check_integrity_serial_number_either_value_is_enough) {
+    const auto& box = ControllerComponentVariables::ChargeBoxSerialNumber;
+    const auto& point = ControllerComponentVariables::ChargePointSerialNumber;
+
+    device_model_test_helper.set_variable_attribute_value_null("InternalCtrlr", std::nullopt, std::nullopt,
+                                                               std::nullopt, "ChargeBoxSerialNumber", std::nullopt,
+                                                               AttributeEnum::Actual);
+    dm = device_model_test_helper.get_device_model();
+    EXPECT_THROW(dm->check_integrity(evse_connector_structure), DeviceModelError);
+
+    dm->set_value(point.component, point.variable.value(), AttributeEnum::Actual, "cpserial", "test", true);
+    EXPECT_NO_THROW(dm->check_integrity(evse_connector_structure));
+
+    dm->set_value(box.component, box.variable.value(), AttributeEnum::Actual, "boxserial", "test", true);
+    EXPECT_NO_THROW(dm->check_integrity(evse_connector_structure));
+}
+
 // A registration cannot provide a reserved variable, so the error points at the component config
 TEST_F(DeviceModelTest, test_check_integrity_missing_reserved_variable_names_the_component_config) {
     device_model_test_helper.remove_variable_from_db("OCPPCommCtrlr", std::nullopt, std::nullopt, std::nullopt,

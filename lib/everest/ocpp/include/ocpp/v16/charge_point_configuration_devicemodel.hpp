@@ -164,7 +164,8 @@ public:
     void check_integrity(int32_t expected_number_of_connectors) override;
 
     // UserConfig and Internal
-    std::string getChargeBoxSerialNumber() override;
+    std::string getSerialNumber() override;
+    std::optional<CiString<25>> getChargeBoxSerialNumber() override;
     std::optional<CiString<25>> getChargePointSerialNumber() override;
     CiString<50> getFirmwareVersion() override;
     std::optional<CiString<20>> getICCID() override;
@@ -172,7 +173,7 @@ public:
     std::optional<CiString<25>> getMeterSerialNumber() override;
     std::optional<CiString<25>> getMeterType() override;
 
-    KeyValue getChargeBoxSerialNumberKeyValue() override;
+    std::optional<KeyValue> getChargeBoxSerialNumberKeyValue() override;
     KeyValue getFirmwareVersionKeyValue() override;
 
     std::optional<KeyValue> getChargePointSerialNumberKeyValue() override;

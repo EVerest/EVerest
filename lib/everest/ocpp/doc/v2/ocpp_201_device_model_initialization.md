@@ -243,6 +243,10 @@ There are  some Components that are always required because that is how libocpp 
 When libocpp is started and initialized, all required Variables will be checked and an DeviceModelError is thrown if 
 one of the required Variables is not there.
 
+`InternalCtrlr.ChargeBoxSerialNumber` and `InternalCtrlr.ChargePointSerialNumber` are each optional, but at least one
+of them must have a value. The BootNotification `serialNumber` and the common name of the ChargingStationCertificate
+CSR use `ChargeBoxSerialNumber` and fall back to `ChargePointSerialNumber`.
+
 This also implies, that if you write code that needs a required `Variable`, when trying to get that variable with 
 `DeviceModel::get_value(...)`, you should first check if the Component that Variable belongs to is `Available`.
 
