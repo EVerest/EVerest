@@ -140,12 +140,22 @@ The release related labels are always set by hand:
   label in the format ``backport <branch>`` (e.g. ``backport stable/2026.02``).
   This automatically creates a cherry-pick PR targeting the specified branch once
   the original PR is merged. If the cherry-pick does not apply cleanly, the
-  workflow comments on the original PR and the backport must be performed
-  manually.
+  workflow opens the backport PR as a draft with the conflicts committed, to be
+  resolved by hand.
+- ``no-backport`` records the decision that a PR is not backported.
 - ``include-in-release`` and ``post-release`` steer the merge window of the
   upcoming release.
 - ``EVerestAPI changed``, ``EVerestAPI breaking change``, ``experimental`` and
   ``deprecation`` track changes to the EVerest public API.
+
+Every bug fix PR against ``main`` needs a backport decision before it can be
+merged. A PR counts as a bug fix when its title has the type ``fix``
+(``bugfix`` and ``hotfix`` count as well). The ``backport decision`` check fails until the PR carries either a
+``backport <branch>`` label or ``no-backport``, and it also fails when it
+carries both. Setting labels needs triage permission, so as an author without
+it, say in the description whether the fix affects a stable release and a
+maintainer sets the label during review. PRs of any other type pass the check
+and can still be backported with a ``backport <branch>`` label.
 
 If you need a label that doesn't exist, discuss with maintainers before creating it.
 
