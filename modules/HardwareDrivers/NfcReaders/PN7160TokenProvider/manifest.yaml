@@ -28,11 +28,11 @@ provides:
           Note that this configuration value must be given as hex string and so quoted correctly!
         type: string
         enum:
-          - 0x28
-          - 0x29
-          - 0x2a
-          - 0x2b
-        default: 0x28
+          - "0x28"
+          - "0x29"
+          - "0x2a"
+          - "0x2b"
+        default: "0x28"
       pin_int:
         description: >-
           Defines which input GPIO is connected to the interrupt pin of the PN7160.
