@@ -54,8 +54,13 @@ DC EV stop before or during CableCheck waits while that fault is latched: the
 EV walks to CableCheck and sends CableCheckReq with EVReady false and the code
 at any CP state, against [V2G2-912], instead of going straight to
 SessionStopReq, which has no DC_EVStatus. The hold ends when a CableCheckRes
-answers a request that carried the fault, or when CableCheck finishes. On DIN
-an Ongoing answer sends the fault again.
+answers a request that carried the fault, or on any Finished answer. The EV
+then sends SessionStopReq. An Ongoing answer to a request sent before the fault
+gets another CableCheckReq with the fault. On DIN, an Ongoing answer after the
+hold ends also sends the fault again. An EVSE shutdown wins over the hold. On
+DIN, EVSE_Shutdown or EVSE_EmergencyShutdown in any CableCheckRes leads to
+SessionStopReq, per [V2G-DC-899]. ISO 15118-2 reads them in a Finished answer
+and ends the session without another request.
 
 Response timing
 ---------------
