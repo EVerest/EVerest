@@ -53,6 +53,8 @@ StateBase::Result StateBase::feed(EventType ev) {
             return ctx.vars.iso_session_active ? Result{false, std::make_unique<Stopping>(ctx)} : finish_stopping(ctx);
         }
     }
+    // The wire fault reaches the ISO stack before a handler stops the session.
+    ctx.publish_inlet_lock();
     if (lock_failed && (get_id() == StateId::Charging || get_id() == StateId::ChargingPwmPaused ||
                         get_id() == StateId::Paused || get_id() == StateId::BcbToggling)) {
         ctx.vars.charger_stopped = false;

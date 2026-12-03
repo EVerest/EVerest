@@ -2483,6 +2483,7 @@ TEST_CASE("A DC car stops at once when its locked inlet reports Unlocked", "[evc
     CHECK(std::vector(fx.mocks.bsp.records.begin(), fx.mocks.bsp.records.begin() + 2) ==
           std::vector<std::string>{"set_cp_state(cp_state=B)", "allow_power_on(value=false)"});
     CHECK(machine.get_current_state_id() == StateId::Stopping);
+    ctx->publish_inlet_lock();
     const auto fault = nlohmann::json::parse(last_payload_for(fx.sink, fx.topics.everest_to_extern("fault")));
     CHECK(fault.at("reason") == "inlet_lock_failed");
     CHECK(wire_code == (mode == api::ChargeMode::DcIsoD20
@@ -2504,6 +2505,7 @@ TEST_CASE("An ISO AC car ends its session when its locked inlet reports Unlocked
     const InletLockUpdate unlocked{InletLock::Raw::Unlocked};
     ctx->update_inlet_lock(unlocked);
     machine.feed(Event{unlocked});
+    ctx->publish_inlet_lock();
     CHECK(machine.get_current_state_id() == StateId::Stopping);
     CHECK(ctx->vars.commanded_cp == ::types::ev_board_support::EvCpState::C);
     const auto fault = nlohmann::json::parse(last_payload_for(fx.sink, fx.topics.everest_to_extern("fault")));
@@ -2569,6 +2571,7 @@ TEST_CASE("Basic AC waiting for the inlet lock ends the session without power", 
         const InletLockUpdate failed{InletLockUpdate::Error::LockFailed};
         ctx->update_inlet_lock(failed);
         done = basic->feed(Event{failed}).new_state;
+        ctx->publish_inlet_lock();
         const auto fault = nlohmann::json::parse(last_payload_for(fx.sink, fx.topics.everest_to_extern("fault")));
         CHECK(fault.at("type") == "InletLock");
         CHECK(fault.at("reason") == "inlet_lock_failed");

@@ -529,6 +529,7 @@ TEST_CASE("A trusted inlet lock failure during transfer ends the live session", 
     const InletLockUpdate failure{InletLockUpdate::Error::LockFailed};
     ctx->update_inlet_lock(failure);
     machine.feed(Event{failure});
+    ctx->publish_inlet_lock();
     CHECK(machine.get_current_state_id() == StateId::Stopping);
     CHECK_FALSE(ctx->inlet_lock.power_permitted());
     CHECK(wire_code == "FAILED_ChargerConnectorLockFault");
@@ -804,6 +805,20 @@ TEST_CASE("force_unlock frees a latch in Plugged before any DC session started",
         CHECK(ack.status == api::CommandAckStatus::Rejected);
         CHECK(ack.reason == "session still active");
     }
+}
+
+TEST_CASE("A throwing force_unlock faults the FSM and the loop goes on", "[evctl][force-unlock][fault_isolation]") {
+    ForceUnlockRig rig;
+    rig.fsm = std::make_unique<Machine>(std::make_unique<Plugged>(*rig.ctx));
+    rig.ctx->publish_inlet_lock();
+    rig.fx.sink.fail_once_on = rig.fx.topics.everest_to_extern("inlet_lock");
+    REQUIRE_NOTHROW(rig.force_unlock());
+    REQUIRE(rig.fsm);
+    CHECK(rig.fsm->get_current_state_id() == StateId::Faulted);
+    rig.queue.push(Event{DisableCmd{}});
+    EvCtlRuntime::drain_step(rig.fsm, *rig.ctx, rig.queue, false);
+    REQUIRE(rig.fsm);
+    CHECK(rig.fsm->get_current_state_id() == StateId::Disabled);
 }
 
 TEST_CASE("force_unlock is rejected while a session is active", "[evctl][force-unlock]") {

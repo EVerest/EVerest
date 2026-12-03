@@ -34,7 +34,6 @@ void FsmContext::update_inlet_lock(const InletLockUpdate& update) {
     } else {
         inlet_lock.expire(update.observed_at);
     }
-    publish_inlet_lock();
 }
 
 void FsmContext::publish_inlet_lock() {
@@ -42,15 +41,16 @@ void FsmContext::publish_inlet_lock() {
     if (m_published_inlet == current) {
         return;
     }
-    const bool entered = !m_published_inlet || std::get<0>(*m_published_inlet) != inlet_lock.state();
-    m_published_inlet = current;
+    const bool failed =
+        (!m_published_inlet || std::get<0>(*m_published_inlet) != inlet_lock.state()) && !inlet_lock.reason().empty();
+    if (failed)
+        allow_power_on(false);
     publisher_(topics_.everest_to_extern("inlet_lock"), inlet_lock.report().dump());
-    if (entered && !inlet_lock.reason().empty()) {
+    if (failed) {
         using API_types::ev_controller::LockFailure;
         const auto reason = inlet_lock.state() == InletLock::State::LockFailed ? LockFailure::InletLockFailed
                                                                                : LockFailure::InletUnlockFailed;
         publish_e2m_fault({API_types::ev_controller::FaultType::InletLock, {}, {}, reason});
-        allow_power_on(false);
         if (vars.iso_session_active && vars.selected()) {
             const auto wire = vars.iso20()         ? InletLock::Wire::Iso20
                               : vars.ac_transfer() ? InletLock::Wire::LegacyAc
@@ -59,5 +59,6 @@ void FsmContext::publish_inlet_lock() {
                 peer_actions.iso.set_connector_lock_fault(std::string(fault->code), std::string(fault->explanation));
         }
     }
+    m_published_inlet = current;
 }
 } // namespace module
