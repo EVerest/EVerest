@@ -363,7 +363,6 @@ void EvCtlRuntime::drain_step(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, Fsm
         }
         if (fsm && (&ev == newest_limit_ev || !is_ac_limit(ev))) {
             feed_with_fault_isolation(fsm, ctx, ev);
-            ctx.update_power_flow();
         }
         try {
             publish_passthrough_external(ctx, ev, publish_bsp_measurements);
@@ -385,7 +384,6 @@ void EvCtlRuntime::on_state_timer() {
 void EvCtlRuntime::state_timer_step(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, FsmContext& ctx) {
     Event ev{StateDeadlineEvt{}};
     feed_with_fault_isolation(fsm, ctx, ev);
-    ctx.update_power_flow();
 }
 
 void EvCtlRuntime::tick_step(FsmContext& ctx, std::chrono::steady_clock::time_point now) {

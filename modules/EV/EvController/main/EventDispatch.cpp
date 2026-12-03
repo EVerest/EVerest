@@ -34,6 +34,7 @@ void feed_with_fault_isolation(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, Fs
     handle_with_fault_isolation(fsm, ctx, ev, [&] {
         fsm->feed(ev);
         ctx.publish_inlet_lock();
+        ctx.update_power_flow();
     });
 }
 

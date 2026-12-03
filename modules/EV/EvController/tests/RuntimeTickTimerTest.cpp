@@ -461,3 +461,57 @@ TEST_CASE("A lock confirmation timeout publishes LockFailed before the session r
     const auto fault = nlohmann::json::parse(last_payload_for(fx.sink, fx.topics.everest_to_extern("fault")));
     CHECK(fault.at("reason") == "inlet_lock_failed");
 }
+
+TEST_CASE("A board failure after the feed faults the FSM and the loop goes on", "[evctl][runtime][fault_isolation]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    // Disabled ignores the deadline, so the only board call is the update after the feed. The board holds
+    // another limit, so that update calls it.
+    auto fsm = std::make_unique<fsm::v2::FSM<StateBase>>(std::make_unique<Disabled>(*ctx));
+    ctx->vars.applied_ac_current_a = 1.0f;
+    bool thrown = false;
+    ctx->peer_actions.bsp.set_ac_max_current = [&](float) {
+        if (!std::exchange(thrown, true))
+            throw std::runtime_error("simulated board failure");
+    };
+    everest::lib::util::thread_safe_queue<Event> queue;
+
+    SECTION("from the event queue") {
+        queue.push(Event{QueryStateCmd{}});
+        REQUIRE_NOTHROW(EvCtlRuntime::drain_step(fsm, *ctx, queue, false));
+    }
+    SECTION("from the state timer") {
+        REQUIRE_NOTHROW(EvCtlRuntime::state_timer_step(fsm, *ctx));
+    }
+
+    REQUIRE(thrown);
+    REQUIRE(fsm);
+    CHECK(fsm->get_current_state_id() == StateId::Faulted);
+    queue.push(Event{DisableCmd{}});
+    EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
+    REQUIRE(fsm);
+    CHECK(fsm->get_current_state_id() == StateId::Disabled);
+}
+
+TEST_CASE("Leaving Charging while the board keeps failing faults the FSM", "[evctl][runtime][fault_isolation]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    set_mode(*ctx, api::ChargeMode::AcIso2);
+    ctx->vars.charging_current_a = 16.0f;
+    power_flowing(*ctx);
+    ctx->vars.pwm_duty_cycle = 5;
+    auto fsm = std::make_unique<fsm::v2::FSM<StateBase>>(std::make_unique<Charging>(*ctx));
+    int calls = 0;
+    ctx->peer_actions.bsp.set_ac_max_current = [&](float) {
+        ++calls;
+        throw std::runtime_error("simulated board failure");
+    };
+    everest::lib::util::thread_safe_queue<Event> queue;
+    queue.push(Event{StopSessionCmd{}});
+
+    REQUIRE_NOTHROW(EvCtlRuntime::drain_step(fsm, *ctx, queue, false));
+
+    CHECK(calls > 0);
+    REQUIRE(fsm);
+    CHECK(fsm->get_current_state_id() == StateId::Faulted);
+}
