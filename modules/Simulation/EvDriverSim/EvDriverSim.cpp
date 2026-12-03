@@ -100,7 +100,7 @@ void EvDriverSim::flush_plug(everest::lib::util::monitor_handle<State, std::mute
 
 void EvDriverSim::actuate_inlet(bool lock) {
     auto state = m_state.handle();
-    if (state->stopping || !state->gate.passed()) {
+    if (!state->ready) {
         return;
     }
     if (state->faults.active() == (lock ? Fault::InletLockFailLock : Fault::InletLockFailUnlock)) {
@@ -110,9 +110,7 @@ void EvDriverSim::actuate_inlet(bool lock) {
         state->inlet.actuate(lock);
     }
     m_state.notify_all();
-    if (state->ready) {
-        publish_world_state(*state);
-    }
+    publish_world_state(*state);
 }
 
 void EvDriverSim::on_deadline(State& state) {

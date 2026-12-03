@@ -1324,6 +1324,27 @@ TEST_CASE("Actuator failure persists until its matching clear and forced removal
     }
 }
 
+TEST_CASE("EvDriverSim unlocks the inlet after a locked cable is pulled", "[evdriver][inlet]") {
+    Fixture f;
+    f.init();
+    f.ready();
+    f.command("plug");
+    f.car_command("lock", {});
+    REQUIRE(
+        f.wait_for([](const auto& out) { return !out.lock_feedback.empty() && out.lock_feedback.back() == "Locked"; }));
+    f.command("unplug", R"({"abrupt":true})");
+    REQUIRE(f.last_message<api::CommandAck>("command_ack").status == api::CommandAckStatus::Accepted);
+    const auto publications = f.observations().lock_feedback.size();
+    f.car_command("unlock", {});
+    const auto world_topic = f.base + "e2m/world_state";
+    REQUIRE(f.wait_for([&](const auto& out) {
+        return out.lock_feedback.size() > publications && out.lock_feedback.back() == "Unlocked" &&
+               out.mqtt.back().first == world_topic &&
+               nlohmann::json::parse(out.mqtt.back().second).value("inlet_lock_state", "") == "Unlocked";
+    }));
+    CHECK(f.last_message<api::WorldState>("world_state").pilot == api::PilotState::Withheld);
+}
+
 TEST_CASE("Driver release requires published Unlocked even after the motor opens", "[evdriver][inlet]") {
     Fixture f;
     f.config.inlet_lock_confirmation_delay_ms = 30;
