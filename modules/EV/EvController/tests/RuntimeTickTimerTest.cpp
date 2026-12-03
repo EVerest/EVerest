@@ -18,9 +18,13 @@
 #include "../main/SocIntegrator.hpp"
 #include "../main/states/Charging.hpp"
 #include "../main/states/Disabled.hpp"
+#include "../main/states/Plugged.hpp"
+#include "../main/states/Unplugged.hpp"
+#include "../main/states/V2GNegotiating.hpp"
 #include "TestFixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <everest/util/fsm/fsm.hpp>
 #include <everest/util/queue/thread_safe_queue.hpp>
@@ -29,7 +33,9 @@
 #include <algorithm>
 #include <chrono>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace module;
@@ -330,10 +336,128 @@ TEST_CASE("Late inlet lock failure withdraws power and reports the local reason"
     ctx->inlet_lock = InletLock({}, [](InletLock::Command) {});
     ctx->inlet_lock.decide(InletLock::Hook::Plug, InletLock::Policy::LockOnPlug);
     REQUIRE(ctx->inlet_lock.power_permitted());
-    EvCtlRuntime::apply_passthrough_vars(*ctx, Event{InletLockUpdate{InletLockUpdate::Error::LockFailed}});
+    auto fsm = std::make_unique<fsm::v2::FSM<StateBase>>(std::make_unique<Unplugged>(*ctx));
+    everest::lib::util::thread_safe_queue<Event> queue;
+    ctx->publish_inlet_lock();
+    std::vector<std::size_t> published_before_power_off;
+    ctx->peer_actions.bsp.allow_power_on = [&](bool on) {
+        if (!on)
+            published_before_power_off.push_back(fx.sink.records.size());
+    };
+    queue.push(Event{InletLockUpdate{InletLockUpdate::Error::LockFailed}});
+    fx.sink.records.clear();
+    EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
     CHECK_FALSE(ctx->inlet_lock.power_permitted());
-    CHECK(any_substr(fx.mocks.bsp.records, "allow_power_on(value=false)"));
+    REQUIRE_FALSE(published_before_power_off.empty());
+    CHECK(published_before_power_off.front() == 0);
     const auto fault = nlohmann::json::parse(last_payload_for(fx.sink, fx.topics.everest_to_extern("fault")));
     CHECK(fault.at("type") == "InletLock");
+    CHECK(fault.at("reason") == "inlet_lock_failed");
+}
+
+TEST_CASE("A lock failure whose power withdrawal throws faults the FSM and the loop goes on",
+          "[evctl][runtime][inlet][fault_isolation]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    ctx->inlet_lock = InletLock({}, [](InletLock::Command) {});
+    ctx->inlet_lock.decide(InletLock::Hook::Plug, InletLock::Policy::LockOnPlug);
+    ctx->publish_inlet_lock();
+    auto fsm = std::make_unique<fsm::v2::FSM<StateBase>>(std::make_unique<Unplugged>(*ctx));
+    bool thrown = false;
+    ctx->peer_actions.bsp.allow_power_on = [&](bool) {
+        if (!std::exchange(thrown, true))
+            throw std::runtime_error("simulated board failure");
+    };
+    everest::lib::util::thread_safe_queue<Event> queue;
+    queue.push(Event{InletLockUpdate{InletLockUpdate::Error::LockFailed}});
+    EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
+    REQUIRE(fsm);
+    CHECK(fsm->get_current_state_id() == StateId::Faulted);
+    queue.push(Event{DisableCmd{}});
+    EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
+    REQUIRE(fsm);
+    CHECK(fsm->get_current_state_id() == StateId::Disabled);
+    const auto fault = nlohmann::json::parse(last_payload_for(fx.sink, fx.topics.everest_to_extern("fault")));
+    CHECK(fault.at("type") == "InletLock");
+    CHECK(fault.at("reason") == "inlet_lock_failed");
+}
+
+TEST_CASE("The ISO stack holds the lock fault before the session stop", "[evctl][runtime][inlet]") {
+    TestFixture fx;
+    fx.profile["behaviors"]["lock_fault_report"] = "cable_check";
+    auto ctx = fx.make_ctx();
+    ctx->activate_car();
+    ctx->pilot_present = true;
+    ctx->vars.pwm_duty_cycle = 5;
+    const auto now = std::chrono::steady_clock::now();
+    ctx->inlet_lock = InletLock(std::chrono::seconds(10), [](auto) {});
+    ctx->inlet_lock.decide(InletLock::Hook::Plug, InletLock::Policy::LockOnPlug, now);
+    everest::lib::util::thread_safe_queue<Event> queue;
+    std::unique_ptr<fsm::v2::FSM<StateBase>> fsm;
+    const auto deliver = [&](Event ev) {
+        queue.push(std::move(ev));
+        EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
+    };
+    SECTION("in transfer") {
+        set_mode(*ctx, GENERATE(api::ChargeMode::DcIso2, api::ChargeMode::DcIsoD20));
+        ctx->update_inlet_lock(InletLockUpdate{InletLock::Raw::Locked});
+        fsm = std::make_unique<fsm::v2::FSM<StateBase>>(std::make_unique<V2GNegotiating>(*ctx));
+        deliver(Event{IsoNegotiationEvt{IsoMilestone::PowerReady}});
+        deliver(Event{IsoDcPowerOnEvt{}});
+        REQUIRE(fsm->get_current_state_id() == StateId::Charging);
+        fx.mocks.iso.records.clear();
+        deliver(Event{InletLockUpdate{InletLock::Raw::Unlocked}});
+    }
+    SECTION("at BeforePower, the lock confirmation timing out") {
+        const auto protocol =
+            GENERATE(api::CarProtocol::DIN70121, api::CarProtocol::ISO15118_2, api::CarProtocol::ISO15118_20);
+        set_mode(*ctx, protocol == api::CarProtocol::ISO15118_20 ? api::ChargeMode::DcIsoD20 : api::ChargeMode::DcIso2);
+        ensure_session(*ctx).selected = api::Selected{protocol, api::CarService::DC, api::CarPayment::EIM};
+        fsm = std::make_unique<fsm::v2::FSM<StateBase>>(std::make_unique<V2GNegotiating>(*ctx));
+        deliver(Event{IsoNegotiationEvt{IsoMilestone::PowerReady}});
+        REQUIRE(fsm->get_current_state_id() == StateId::V2GNegotiating);
+        fx.mocks.iso.records.clear();
+        InletLockUpdate timeout;
+        timeout.observed_at = now + std::chrono::seconds(11);
+        deliver(Event{GENERATE_COPY(values({timeout, InletLockUpdate{InletLockUpdate::Error::LockFailed}}))});
+    }
+    CHECK(fsm->get_current_state_id() == StateId::Stopping);
+    const auto fault = index_of_substr(fx.mocks.iso.records, "ChargerConnectorLockFault");
+    const auto stop = index_of_substr(fx.mocks.iso.records, "stop_charging()");
+    REQUIRE(fault >= 0);
+    REQUIRE(stop >= 0);
+    CHECK(fault < stop);
+}
+
+TEST_CASE("A lock confirmation timeout publishes LockFailed before the session releases the inlet",
+          "[evctl][runtime][inlet]") {
+    TestFixture fx;
+    fx.profile["behaviors"]["inlet_lock"] = "lock_before_power";
+    auto ctx = fx.make_ctx();
+    const auto now = std::chrono::steady_clock::now();
+    ctx->inlet_lock = InletLock(std::chrono::seconds(10), [](auto) {});
+    everest::lib::util::thread_safe_queue<Event> queue;
+    auto fsm = std::make_unique<fsm::v2::FSM<StateBase>>(std::make_unique<Plugged>(*ctx));
+    const auto deliver = [&](Event ev) {
+        queue.push(std::move(ev));
+        EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
+    };
+    deliver(Event{BeginSessionEvt{}});
+    deliver(Event{BspMeasurementPayload{50, {}, {}}});
+    REQUIRE(fsm->get_current_state_id() == StateId::AcBasic);
+    REQUIRE(ctx->inlet_lock.state() == InletLock::State::Locking);
+    fx.sink.clear();
+    InletLockUpdate timeout;
+    timeout.observed_at = now + std::chrono::seconds(11);
+    deliver(Event{timeout});
+    CHECK(fsm->get_current_state_id() == StateId::Done);
+    const auto lock_failed = std::any_of(fx.sink.records.begin(), fx.sink.records.end(), [&](const auto& record) {
+        if (record.first != fx.topics.everest_to_extern("inlet_lock"))
+            return false;
+        const auto report = nlohmann::json::parse(record.second);
+        return report.at("state") == "LockFailed" && report.at("reason") == "inlet_lock_failed";
+    });
+    CHECK(lock_failed);
+    const auto fault = nlohmann::json::parse(last_payload_for(fx.sink, fx.topics.everest_to_extern("fault")));
     CHECK(fault.at("reason") == "inlet_lock_failed");
 }

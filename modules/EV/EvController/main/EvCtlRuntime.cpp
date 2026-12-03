@@ -318,7 +318,7 @@ void EvCtlRuntime::drain_step(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, Fsm
         }
         if (std::holds_alternative<API_types::ev_controller::ForceUnlock>(ev.payload)) {
             if (fsm)
-                ctx.force_unlock(fsm->get_current_state_id());
+                handle_with_fault_isolation(fsm, ctx, ev, [&] { ctx.force_unlock(fsm->get_current_state_id()); });
             continue;
         }
         if (std::holds_alternative<QueryStateCmd>(ev.payload))
@@ -347,7 +347,6 @@ void EvCtlRuntime::drain_step(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, Fsm
                     const auto state = fsm->get_current_state_id();
                     if (state == StateId::Done || state == StateId::NoCommonMode || state == StateId::Disabled) {
                         feed_with_fault_isolation(fsm, ctx, Event{InletLockUpdate{}});
-                        ctx.publish_inlet_lock();
                     }
                 }
                 continue;
@@ -364,7 +363,6 @@ void EvCtlRuntime::drain_step(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, Fsm
         }
         if (fsm && (&ev == newest_limit_ev || !is_ac_limit(ev))) {
             feed_with_fault_isolation(fsm, ctx, ev);
-            ctx.publish_inlet_lock();
             ctx.update_power_flow();
         }
         try {
@@ -387,7 +385,6 @@ void EvCtlRuntime::on_state_timer() {
 void EvCtlRuntime::state_timer_step(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, FsmContext& ctx) {
     Event ev{StateDeadlineEvt{}};
     feed_with_fault_isolation(fsm, ctx, ev);
-    ctx.publish_inlet_lock();
     ctx.update_power_flow();
 }
 

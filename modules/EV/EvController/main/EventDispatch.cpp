@@ -31,8 +31,16 @@ void force_internal_fault(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, FsmCont
 } // namespace
 
 void feed_with_fault_isolation(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, FsmContext& ctx, const Event& ev) {
-    try {
+    handle_with_fault_isolation(fsm, ctx, ev, [&] {
         fsm->feed(ev);
+        ctx.publish_inlet_lock();
+    });
+}
+
+void handle_with_fault_isolation(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, FsmContext& ctx, const Event& ev,
+                                 const std::function<void()>& handle) {
+    try {
+        handle();
     } catch (const std::exception& ex) {
         EVLOG_error << "EvController: exception while feeding event kind=" << static_cast<int>(kind_of(ev)) << ": "
                     << ex.what();
