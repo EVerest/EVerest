@@ -582,7 +582,10 @@ std::string_view describe(FsmContext::UnlockRefusal refusal) {
 } // namespace
 
 void FsmContext::force_unlock(StateId state) {
-    auto refusal = session_over(state) ? release_blocker() : UnlockRefusal::SessionActive;
+    // Plugged before any DC session on this plug: a lock-on-plug latch with SLAC or HLC setup stalled.
+    const bool idle_plug =
+        state == StateId::Plugged && vars.dc_sessions_on_plug.state() == InletLock::DcSession::NotStarted;
+    auto refusal = session_over(state) || idle_plug ? release_blocker() : UnlockRefusal::SessionActive;
     if (!inlet_lock.actuated())
         refusal = UnlockRefusal::NoActuator;
     else if (!refusal && vars.inlet_voltage && !InletLock::below_touch_voltage(*vars.inlet_voltage))

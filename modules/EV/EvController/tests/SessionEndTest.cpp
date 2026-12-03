@@ -783,6 +783,29 @@ TEST_CASE("force_unlock frees the inlet after an AC session whose PowerOff never
     CHECK(rig.commands == Commands{InletLock::Command::Lock, InletLock::Command::Unlock});
 }
 
+TEST_CASE("force_unlock frees a latch in Plugged before any DC session started", "[evctl][force-unlock]") {
+    ForceUnlockRig rig;
+    rig.fsm = std::make_unique<Machine>(std::make_unique<Plugged>(*rig.ctx));
+    REQUIRE(rig.fsm->get_current_state_id() == StateId::Plugged);
+    SECTION("accepted with SLAC stalled") {
+        CHECK(rig.force_unlock().status == api::CommandAckStatus::Accepted);
+        CHECK(rig.commands == Commands{InletLock::Command::Lock, InletLock::Command::Unlock});
+    }
+    SECTION("rejected on a fresh 60 V reading") {
+        rig.ctx->vars.inlet_voltage = 60.0;
+        const auto ack = rig.force_unlock();
+        CHECK(ack.status == api::CommandAckStatus::Rejected);
+        CHECK(ack.reason == "inlet reads 60 V or more");
+        CHECK(rig.commands == Commands{InletLock::Command::Lock});
+    }
+    SECTION("rejected once a DC session started on the plug") {
+        rig.dc_session(InletLock::DcSession::StopAcknowledged);
+        const auto ack = rig.force_unlock();
+        CHECK(ack.status == api::CommandAckStatus::Rejected);
+        CHECK(ack.reason == "session still active");
+    }
+}
+
 TEST_CASE("force_unlock is rejected while a session is active", "[evctl][force-unlock]") {
     ForceUnlockRig rig;
     SECTION("DC cable check") {

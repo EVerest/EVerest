@@ -658,14 +658,16 @@ TEST_CASE("EvController subscribes to inlet feedback before ready", "[evctl][inl
     CHECK(observations->publications.at(topic).at("bypassed") == false);
 }
 
-TEST_CASE("A physical disconnect discards the inlet latch on the main loop", "[evctl][inlet]") {
+TEST_CASE("A physical disconnect unlocks the inlet on the main loop", "[evctl][inlet]") {
     TestFixture f;
     auto ctx = f.make_ctx();
     ctx->pilot_present = true;
-    ctx->inlet_lock = InletLock(std::chrono::milliseconds(0), [](InletLock::Command) {});
+    std::vector<InletLock::Command> commands;
+    ctx->inlet_lock = InletLock(std::chrono::milliseconds(0), [&](auto command) { commands.push_back(command); });
     ctx->inlet_lock.decide(InletLock::Hook::Plug, InletLock::Policy::LockOnPlug);
     REQUIRE(ctx->inlet_lock.power_permitted());
     fsm::v2::FSM<StateBase> machine{std::make_unique<Plugged>(*ctx)};
     machine.feed(pilot_input(::types::board_support_common::Event::Disconnected));
-    CHECK(ctx->inlet_lock.state() == InletLock::State::Unlocked);
+    CHECK(commands == std::vector{InletLock::Command::Lock, InletLock::Command::Unlock});
+    CHECK(ctx->inlet_lock.state() == InletLock::State::Unlocking);
 }

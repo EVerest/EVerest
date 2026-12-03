@@ -408,10 +408,11 @@ components:
         readings arrive: no fresh inlet sample below 60 V after DC, or no board PowerOff confirmation
         after AC. Skips only these two waits. Rejected with a command_ack reason: "no inlet actuator"
         without an inlet_lock connection; "session still active" outside Done, NoCommonMode, Disabled,
-        Faulted, ChargerFault and Unplugged, or while a DC session on the plug has not ended;
+        Faulted, ChargerFault, Unplugged and Plugged before any DC session started on the plug, or
+        while a DC session on the plug has not ended;
         "power is on" while power is allowed or the board reports power on; "inlet reads 60 V or more"
-        for an inlet sample taken after the last power withdrawal. After an unlock failure it sends the
-        unlock command again. This override departs from IEC 61851-23 6.3.1.103 when no sample
+        for an inlet sample taken after the last power withdrawal. With an inlet_lock connection, an accepted
+        request always sends the unlock command, unless one is in flight. This override departs from IEC 61851-23 6.3.1.103 when no sample
         confirms the inlet is below 60 V; after an error shutdown the charger has up to 2.5 s to reach
         60 V (Table CC.11 t201 to t206). e2m/inlet_lock then reports release forced. Payload is empty
         or {}.

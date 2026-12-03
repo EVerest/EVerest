@@ -9,8 +9,8 @@ void InletLock::decide(Hook hook, Policy policy, Clock::time_point now) {
     if (hook != Hook::Plug) {
         m_early_attempt = false;
     }
-    if (m_state == State::Unlocking || m_state == State::UnlockFailed || m_state == State::LockFailed ||
-        m_state == State::Locking) {
+    if ((m_state == State::Unlocking && !m_unplugged) || m_state == State::UnlockFailed ||
+        m_state == State::LockFailed || m_state == State::Locking) {
         return;
     }
     const bool was_bypassed = m_bypassed;
@@ -87,16 +87,21 @@ void InletLock::release(DcRelease proof, Clock::time_point now) {
     }
 }
 void InletLock::request_unlock(Clock::time_point now, Release why) {
-    if (m_bypassed && !m_release_required) {
+    const bool forced = why == Release::Forced && m_command;
+    if (!forced && m_bypassed && !m_release_required) {
         m_state = State::Unlocked;
         m_release = why;
         return;
     }
-    if (!m_command || (m_unlock_error && why != Release::Forced) || m_state == State::Unlocking ||
-        (m_state == State::Unlocked && !m_release_required)) {
+    if (!m_command || m_state == State::Unlocking ||
+        (!forced && (m_unlock_error || (m_state == State::Unlocked && !m_release_required)))) {
         return;
     }
     m_release = why;
+    issue_unlock(now);
+}
+void InletLock::issue_unlock(Clock::time_point now) {
+    m_unplugged = false;
     m_unlock_issued = now;
     m_bypassed = false;
     m_locked_latch = false;
@@ -135,17 +140,23 @@ void InletLock::retry_early_dc(bool mated_at_cp_b_in_recovery_window, Clock::tim
 void InletLock::force_unlock(Clock::time_point now) {
     request_unlock(now, Release::Forced);
 }
-void InletLock::disconnected() {
+void InletLock::disconnected(Clock::time_point now) {
+    const bool owed = m_command && (m_release_required || m_locked_latch);
     m_release.reset();
     m_release_required = false;
-    m_raw = Raw::Unknown;
-    m_locked_latch = false;
     m_unlock_error = false;
     m_retried = false;
     m_deadline.reset();
-    m_state = State::Unlocked;
     m_bypassed = !m_command;
     m_confirmation = Confirmation::Pending;
+    if (m_state != State::Unlocking) {
+        m_raw = Raw::Unknown;
+        m_locked_latch = false;
+        m_state = State::Unlocked;
+        if (owed)
+            issue_unlock(now);
+    }
+    m_unplugged = m_state == State::Unlocking;
 }
 void InletLock::expire(Clock::time_point now) {
     if (m_deadline && now >= *m_deadline) {

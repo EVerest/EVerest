@@ -109,7 +109,7 @@ public:
     std::string_view reason() const;
     std::optional<Diagnostic> wire_fault(Wire wire) const;
     void failed(Command command);
-    void disconnected();
+    void disconnected(Clock::time_point now = Clock::now());
     void retry_early_dc(bool mated_at_cp_b_in_recovery_window, Clock::time_point now = Clock::now());
     void cleared(Command command);
     bool removal_permitted() const {
@@ -127,6 +127,7 @@ public:
 
 private:
     void request_unlock(Clock::time_point now, Release why);
+    void issue_unlock(Clock::time_point now);
     void dispatch(Command command);
     std::chrono::milliseconds m_timeout;
     std::function<void(Command)> m_command;
@@ -140,6 +141,8 @@ private:
     bool m_retried{false};
     std::optional<Release> m_release;
     bool m_unlock_error{false};
+    // An unlock is in flight for a cable already removed, so a new plug may lock.
+    bool m_unplugged{false};
     State m_state{m_bypassed ? State::Locked : State::Unknown};
     Confirmation m_confirmation{Confirmation::Pending};
 };
