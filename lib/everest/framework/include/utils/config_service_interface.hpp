@@ -136,6 +136,8 @@ struct LoadFromYamlResult {
     std::string error_message;
 };
 
+using LoadFromModulesResult = LoadFromYamlResult;
+
 // ---------------------------------------------------------------------------
 // Input / event types
 // ---------------------------------------------------------------------------
@@ -143,6 +145,40 @@ struct LoadFromYamlResult {
 struct ConfigParameterUpdate {
     everest::config::ConfigurationParameterIdentifier identifier;
     std::string value;
+};
+
+struct ParameterValue {
+    std::string name;
+    std::string value;
+};
+
+struct ImplementationParameterValues {
+    std::string implementation_id;
+    std::vector<ParameterValue> parameters;
+};
+
+struct ConnectionTarget {
+    std::string module_id;
+    std::string implementation_id;
+};
+
+struct ConnectionDefinition {
+    std::string requirement_id;
+    std::vector<ConnectionTarget> fulfillments;
+};
+
+/// \brief One module of a configuration that is given in structured form instead of as YAML.
+///
+/// Parameter values are strings; they are converted to the datatype the module manifest declares.
+struct ModuleDefinition {
+    std::string module_id;
+    std::string module_name;
+    bool standalone{false};
+    std::vector<ConnectionDefinition> connections;
+    ModuleTierMappings mapping;
+    std::vector<ParameterValue> module_parameters;
+    std::vector<ImplementationParameterValues> implementation_parameters;
+    everest::config::Access access;
 };
 
 struct ActiveSlotUpdate {
@@ -196,7 +232,7 @@ struct GetConfigParametersResult {
 /// while the current one keeps running.
 ///
 /// Responsibilities grouped by the sections below:
-///   * Slot management: list, create (load_from_yaml / duplicate_slot), describe, delete slots
+///   * Slot management: list, create (load_from_yaml / load_from_modules / duplicate_slot), describe, delete slots
 ///     and select which one boots next (mark_active_slot).
 ///   * Active-slot in-memory access: get_active_module_configurations() hands out the immutable
 ///     snapshot the running modules use.
@@ -236,7 +272,19 @@ public:
     virtual DuplicateSlotResult duplicate_slot(int slot_id, std::optional<std::string> description) = 0;
     virtual LoadFromYamlResult load_from_yaml(const std::string& raw_yaml, std::optional<std::string> description,
                                               std::optional<int> slot_id) = 0;
+    /// \brief Store a configuration given in structured form in \p slot_id, or in a new slot.
+    ///
+    /// The counterpart of load_from_yaml() for clients that compose a configuration from the module manifests.
+    /// Unlike in a YAML configuration, an unknown parameter or implementation id is an error.
+    virtual LoadFromModulesResult load_from_modules(const std::vector<ModuleDefinition>& modules,
+                                                    std::optional<std::string> description,
+                                                    std::optional<int> slot_id) = 0;
     virtual bool set_description(int slot_id, const std::string& description) = 0;
+
+    // --- Installed modules ---
+    /// \returns The manifests of all modules installed in the modules directory, with schema defaults applied,
+    ///          keyed by module name. Modules with an invalid manifest are left out.
+    virtual nlohmann::json get_module_manifests() = 0;
 
     // --- Active-slot in-memory access ---
     virtual std::shared_ptr<const everest::config::ModuleConfigurations> get_active_module_configurations() const = 0;
