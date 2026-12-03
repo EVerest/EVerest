@@ -3,8 +3,6 @@
 #include "PilotGate.hpp"
 
 namespace module {
-PilotGate::PilotGate(bool plugged) : m_passed(plugged) {
-}
 bool PilotGate::passed() const {
     return m_passed;
 }

@@ -55,8 +55,7 @@ heartbeat, acknowledgment and intent topics.
 
 In the shipped SIL configurations, each car has its own driver named
 ``<car module id>_driver``. For example, ``config-sil.yaml`` connects one
-car and ``config-sil-two-evse.yaml`` connects two. The pilot starts withheld
-unless ``plugged_at_startup`` is true, as in ``config-sil-ac-temp-derating.yaml``.
+car and ``config-sil-two-evse.yaml`` connects two. The pilot starts withheld.
 
 .. mermaid:: images/wiring.mmd
 
@@ -72,8 +71,12 @@ forwarded unchanged.
 
 ``plug`` changes the gate to ``Passed`` and publishes A to the car. Board events,
 measurements and EV information then pass through. ``unplug`` withholds the
-pilot, commands board CP A and publishes ``Disconnected``. With
-``plugged_at_startup: true``, readiness announces A and starts with the gate open.
+pilot, commands board CP A and publishes ``Disconnected``.
+
+With an optional ``kvs`` connection, the driver stores the plug state under
+``ev_driver_sim.<module id>.plugged`` on every plug and unplug. After a
+restart, readiness publishes ``Disconnected`` and then, if the stored state
+is plugged, plugs again.
 
 ``plug`` while already passed is rejected with reason ``already plugged``.
 ``unplug`` while withheld is rejected with reason ``already unplugged``.
@@ -372,9 +375,6 @@ Configuration
    * - Key
      - Default
      - Meaning
-   * - ``plugged_at_startup``
-     - ``false``
-     - Start with the pilot passed.
    * - ``heartbeat_wait_s``
      - ``10``
      - Startup wait in seconds; zero checks immediately at readiness.

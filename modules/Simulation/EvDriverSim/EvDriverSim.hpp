@@ -17,6 +17,7 @@
 // headers for required interface implementations
 #include <generated/interfaces/ev_board_support/Interface.hpp>
 #include <generated/interfaces/ev_manager/Interface.hpp>
+#include <generated/interfaces/kvs/Interface.hpp>
 #include <generated/interfaces/power_supply_DC/Interface.hpp>
 
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
@@ -27,6 +28,7 @@
 #include <everest/util/async/monitor.hpp>
 #include <everest_api_module_helpers/CommCheckHandler.hpp>
 #include <everest_api_types/utilities/Topics.hpp>
+#include <mutex>
 #include <optional>
 #include <thread>
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
@@ -34,7 +36,6 @@
 namespace module {
 
 struct Conf {
-    bool plugged_at_startup;
     int heartbeat_wait_s;
     int cfg_heartbeat_interval_ms;
     int cfg_communication_check_to_s;
@@ -50,7 +51,8 @@ public:
                 std::unique_ptr<connector_lockImplBase> p_inlet_lock,
                 std::unique_ptr<ev_board_supportIntf> r_ev_board_support,
                 std::vector<std::unique_ptr<power_supply_DCIntf>> r_dc_supply,
-                std::unique_ptr<ev_managerIntf> r_ev_controller, Conf& config) :
+                std::unique_ptr<ev_managerIntf> r_ev_controller, std::vector<std::unique_ptr<kvsIntf>> r_kvs,
+                Conf& config) :
         ModuleBase(info),
         mqtt(mqtt_provider),
         p_board_support(std::move(p_board_support)),
@@ -58,6 +60,7 @@ public:
         r_ev_board_support(std::move(r_ev_board_support)),
         r_dc_supply(std::move(r_dc_supply)),
         r_ev_controller(std::move(r_ev_controller)),
+        r_kvs(std::move(r_kvs)),
         config(config){};
 
     Everest::MqttProvider& mqtt;
@@ -66,6 +69,7 @@ public:
     const std::unique_ptr<ev_board_supportIntf> r_ev_board_support;
     const std::vector<std::unique_ptr<power_supply_DCIntf>> r_dc_supply;
     const std::unique_ptr<ev_managerIntf> r_ev_controller;
+    const std::vector<std::unique_ptr<kvsIntf>> r_kvs;
     const Conf& config;
 
     // ev@1fce4c5e-0ab8-41bb-90f7-14277703d2ac:v1
@@ -90,12 +94,14 @@ private:
 
     // ev@211cfdbe-f69a-4cd6-a4ec-f8aaa3d1b6c8:v1
     struct State {
-        PilotGate gate{false};
+        PilotGate gate;
         WorldFaults faults;
         ScenarioRunner scenario;
         SimulatedInlet inlet{std::chrono::milliseconds{0}, false};
         bool abrupt_removal{false};
         bool inlet_error_pending{false};
+        // Recorded under the state lock and stored to kvs after it is released.
+        std::optional<bool> unstored_plug;
         std::optional<ScenarioRunner::Clock::time_point> next_unwired_voltage_sample;
         std::optional<ScenarioRunner::Clock::time_point> next_deadline() const;
         std::optional<std::string> patch_request_id;
@@ -108,6 +114,11 @@ private:
     everest::lib::util::monitor<State> m_state;
     void publish_inlet(State& state);
     void set_plugged(State& state, bool plugged);
+    void store_plugged(bool plugged);
+    void flush_plug(everest::lib::util::monitor_handle<State, std::mutex>& state);
+    // Orders kvs stores so the last recorded plug state is the one kept.
+    std::mutex m_store_mutex;
+    bool stored_plug();
     void apply(const PilotGate::Out& out);
     void apply(const WorldFaults::Out& out);
     void command(const std::string& name, const std::string& payload);

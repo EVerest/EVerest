@@ -18,7 +18,7 @@ using Runner = module::ScenarioRunner;
 
 struct Fixture {
     Runner runner;
-    module::PilotGate pilot{false};
+    module::PilotGate pilot;
     module::WorldFaults faults;
     std::vector<Runner::Command> commands;
     std::vector<api::ScenarioEvent> events;

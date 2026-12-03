@@ -9,6 +9,8 @@
 #   everest_api/temp_sensor_sim/cmd/set_publish_interval_ms
 #   everest_api/temp_sensor_sim/cmd/stop_publishing
 #   everest_api/temp_sensor_sim/cmd/start_publishing
+#
+# The car starts unplugged; plug it with everest_api/1/ev_driver_sim/ev_manager_1_driver/m2e/plug.
 active_modules:
   iso15118_charger:
     module: Evse15118D20
@@ -82,8 +84,6 @@ active_modules:
           implementation_id: ev
   ev_manager_1_driver:
     module: EvDriverSim
-    config_module:
-      plugged_at_startup: true
     connections:
       ev_controller:
         - module_id: ev_manager_1

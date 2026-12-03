@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <everest/util/async/monitor.hpp>
 #include <everest_api_types/ev_driver_sim/codec.hpp>
+#include <functional>
 #include <future>
 #include <sstream>
 #include <stdexcept>
@@ -100,7 +101,21 @@ struct Adapter : module::stub::QuietModuleAdapterStub {
             error_types, ImplementationIdentifier{"test_driver", "board_support"}, Everest::error::Severity::High);
     }
 
-    Result call_fn(const Requirement&, const std::string& name, Parameters params) override {
+    std::map<std::string, Value> kvs;
+    std::function<void()> on_kvs_store;
+    Result call_fn(const Requirement& req, const std::string& name, Parameters params) override {
+        if (req.id == "kvs") {
+            maybe_throw("kvs:" + name);
+            const auto key = params.at("key").get<std::string>();
+            if (name == "store") {
+                kvs[key] = params.at("value");
+                if (on_kvs_store) {
+                    on_kvs_store();
+                }
+                return {};
+            }
+            return kvs.count(key) ? kvs.at(key) : Value(nullptr);
+        }
         maybe_throw("board:" + name);
         observed.handle()->board.emplace_back(name, params);
         if (echo_cp && !pwm_error_f && name == "set_cp_state") {
@@ -145,7 +160,10 @@ struct Fixture {
     Adapter adapter;
     Everest::MqttProvider mqtt{adapter};
     ModuleInfo info;
-    module::Conf config{false, 10, 0, 0, 0, "publish"};
+    module::Conf config{10, 0, 0, 0, "publish"};
+    bool kvs_connected{false};
+    std::string id{"test_driver"};
+    const std::string plug_key = "ev_driver_sim.test_driver.plugged";
     module::Conf module_config{};
     module::inlet_lock::Conf lock_config;
     module::board_support::Conf board_config;
@@ -154,11 +172,15 @@ struct Fixture {
     const std::string base = "everest_api/1/ev_driver_sim/test_driver/";
 
     void init(bool dc_supply_connected = true) {
-        info.id = "test_driver";
+        info.id = id;
         std::vector<std::unique_ptr<power_supply_DCIntf>> supplies;
         if (dc_supply_connected) {
             supplies.push_back(
                 std::make_unique<power_supply_DCIntf>(&adapter, Requirement{"dc_supply", 0}, "supply", std::nullopt));
+        }
+        std::vector<std::unique_ptr<kvsIntf>> stores;
+        if (kvs_connected) {
+            stores.push_back(std::make_unique<kvsIntf>(&adapter, Requirement{"kvs", 0}, "store", std::nullopt));
         }
         mod = std::make_unique<module::EvDriverSim>(
             info, mqtt, std::make_unique<module::board_support::ev_board_supportImpl>(&adapter, ptr, board_config),
@@ -166,7 +188,7 @@ struct Fixture {
             std::make_unique<ev_board_supportIntf>(&adapter, Requirement{"ev_board_support", 0}, "board", std::nullopt),
             std::move(supplies),
             std::make_unique<ev_managerIntf>(&adapter, Requirement{"ev_controller", 0}, "test_car", std::nullopt),
-            module_config);
+            std::move(stores), module_config);
         module_config = config;
         ptr.set(mod.get());
         adapter.gather_cmds(*mod->p_board_support);
@@ -261,7 +283,8 @@ TEST_CASE("EvDriverSim startup disconnects once and holds board CP A", "[evdrive
 TEST_CASE("EvDriverSim forwards board variables only when ready and passed", "[evdriver]") {
     for (const auto plugged : {false, true}) {
         Fixture f;
-        f.config.plugged_at_startup = plugged;
+        f.kvs_connected = true;
+        f.adapter.kvs[f.plug_key] = plugged;
         f.init();
         const std::map<std::string, Value> values{
             {"bsp_event", types::board_support_common::BspEvent{Event::B}},
@@ -273,12 +296,11 @@ TEST_CASE("EvDriverSim forwards board variables only when ready and passed", "[e
         }
         CHECK(f.observations().car.empty());
         f.ready();
-        CHECK(f.observations().car.front().second.get<types::board_support_common::BspEvent>().event ==
-              (plugged ? Event::A : Event::Disconnected));
+        const auto startup = f.observations().car.size();
         for (const auto& [name, value] : values) {
             f.adapter.board_callbacks.at(name)(value);
         }
-        CHECK(f.observations().car.size() == (plugged ? 4 : 1));
+        CHECK(f.observations().car.size() == startup + (plugged ? 3 : 0));
     }
 }
 
@@ -352,7 +374,8 @@ TEST_CASE("EvDriverSim samples unwired DC pins only while plugged", "[evdriver][
 TEST_CASE("EvDriverSim forwards car commands and gates CP commands", "[evdriver]") {
     for (const auto plugged : {false, true}) {
         Fixture f;
-        f.config.plugged_at_startup = plugged;
+        f.kvs_connected = true;
+        f.adapter.kvs[f.plug_key] = plugged;
         f.init();
         f.ready();
         const std::map<std::string, Parameters> commands{{"enable", {{"value", true}}},
@@ -1316,4 +1339,140 @@ TEST_CASE("Driver release requires published Unlocked even after the motor opens
         CHECK(f.last_message<api::CommandAck>("command_ack").message == "connector_locked");
         CHECK(f.observations().lock_feedback.empty());
     }
+}
+
+TEST_CASE("EvDriverSim restores a stored plug after the startup disconnect", "[evdriver][kvs]") {
+    Fixture f;
+    f.kvs_connected = true;
+    f.adapter.kvs[f.plug_key] = true;
+    f.init();
+    f.ready();
+    const auto out = f.observations();
+    REQUIRE(out.car.size() == 2);
+    CHECK(out.car.at(0).second.get<types::board_support_common::BspEvent>().event == Event::Disconnected);
+    CHECK(out.car.at(1).second.get<types::board_support_common::BspEvent>().event == Event::A);
+    CHECK(f.last_message<api::WorldState>("world_state").pilot == api::PilotState::Passed);
+}
+
+TEST_CASE("EvDriverSim without kvs ignores a stored plug", "[evdriver][kvs]") {
+    Fixture f;
+    f.adapter.kvs[f.plug_key] = true;
+    f.init();
+    f.ready();
+    const auto out = f.observations();
+    REQUIRE(out.car.size() == 1);
+    CHECK(out.car.front().second.get<types::board_support_common::BspEvent>().event == Event::Disconnected);
+}
+
+TEST_CASE("EvDriverSim starts unplugged unless kvs holds a stored plug", "[evdriver][kvs]") {
+    for (const auto& stored :
+         {std::optional<Value>{false}, std::optional<Value>{}, std::optional<Value>{"true"}, std::optional<Value>{1}}) {
+        Fixture f;
+        f.kvs_connected = true;
+        if (stored) {
+            f.adapter.kvs[f.plug_key] = *stored;
+        }
+        f.init();
+        f.ready();
+        const auto out = f.observations();
+        REQUIRE(out.car.size() == 1);
+        CHECK(out.car.front().second.get<types::board_support_common::BspEvent>().event == Event::Disconnected);
+        CHECK(f.last_message<api::WorldState>("world_state").pilot == api::PilotState::Withheld);
+    }
+}
+
+TEST_CASE("EvDriverSim starts unplugged when the kvs load fails", "[evdriver][kvs]") {
+    Fixture f;
+    f.kvs_connected = true;
+    f.adapter.kvs[f.plug_key] = true;
+    f.adapter.fail_next("kvs:load");
+    f.init();
+    f.ready();
+    const auto out = f.observations();
+    REQUIRE(out.car.size() == 1);
+    CHECK(out.car.front().second.get<types::board_support_common::BspEvent>().event == Event::Disconnected);
+}
+
+TEST_CASE("EvDriverSim keeps the plug when the kvs store fails", "[evdriver][kvs]") {
+    SECTION("restored at readiness") {
+        Fixture f;
+        f.kvs_connected = true;
+        f.adapter.kvs[f.plug_key] = true;
+        f.adapter.fail_next("kvs:store");
+        f.init();
+        f.ready();
+        CHECK(f.last_message<api::WorldState>("world_state").pilot == api::PilotState::Passed);
+        f.command("unplug");
+        CHECK(f.last_message<api::CommandAck>("command_ack").status == api::CommandAckStatus::Accepted);
+    }
+    SECTION("plug command") {
+        Fixture f;
+        f.kvs_connected = true;
+        f.init();
+        f.ready();
+        f.adapter.fail_next("kvs:store");
+        f.command("plug");
+        CHECK(f.last_message<api::CommandAck>("command_ack").status == api::CommandAckStatus::Accepted);
+        CHECK(f.last_message<api::WorldState>("world_state").pilot == api::PilotState::Passed);
+    }
+}
+
+TEST_CASE("EvDriverSim stores the plug state without holding its state", "[evdriver][kvs]") {
+    Fixture f;
+    f.kvs_connected = true;
+    f.init();
+    f.ready();
+    std::future<void> heartbeat;
+    auto during_store = std::future_status::deferred;
+    f.adapter.on_kvs_store = [&] {
+        heartbeat = std::async(std::launch::async, [&] {
+            f.adapter.mqtt_callbacks.at("everest_api/1/ev_controller/test_car/e2m/heartbeat")("0");
+        });
+        during_store = heartbeat.wait_for(std::chrono::seconds(1));
+    };
+    f.command("plug");
+    CHECK(during_store == std::future_status::ready);
+    CHECK(f.adapter.kvs.at(f.plug_key) == true);
+}
+
+TEST_CASE("EvDriverSim stores a scenario plug when the car accepts the configuration", "[evdriver][kvs][scenario]") {
+    Fixture f;
+    f.kvs_connected = true;
+    f.config.inlet_lock_confirmation_delay_ms = 60000;
+    f.init();
+    f.adapter.mqtt_callbacks.at("everest_api/1/ev_controller/test_car/e2m/heartbeat")("0");
+    f.ready();
+    f.command("run_scenario", R"({"name":"AcIecBasic","timing":{"stop_after_ms":60000}})");
+    REQUIRE(f.adapter.kvs.count(f.plug_key) == 0);
+    f.car_ack();
+    REQUIRE(f.last_message<api::WorldState>("world_state").pilot == api::PilotState::Passed);
+    CHECK(f.adapter.kvs.count(f.plug_key) == 1);
+}
+
+TEST_CASE("EvDriverSim maps a hyphenated module id to a valid kvs key", "[evdriver][kvs]") {
+    Fixture f;
+    f.kvs_connected = true;
+    f.id = "test-driver";
+    f.adapter.kvs[f.plug_key] = true;
+    f.init();
+    f.ready();
+    CHECK(f.observations().car.size() == 2);
+}
+
+TEST_CASE("EvDriverSim stores the plug state on every plug and unplug", "[evdriver][kvs]") {
+    Fixture f;
+    f.kvs_connected = true;
+    f.init();
+    f.ready();
+    CHECK(f.adapter.kvs.count(f.plug_key) == 0);
+    f.command("plug");
+    CHECK(f.adapter.kvs.at(f.plug_key) == true);
+    f.command("unplug");
+    CHECK(f.adapter.kvs.at(f.plug_key) == false);
+    f.command("plug");
+    CHECK(f.adapter.kvs.at(f.plug_key) == true);
+    f.command("unplug", R"({"abrupt":true})");
+    CHECK(f.last_message<api::WorldState>("world_state").fault == api::WorldFault::AbruptUnplug);
+    CHECK(f.adapter.kvs.at(f.plug_key) == false);
+    CHECK(f.adapter.kvs.size() == 1);
 }

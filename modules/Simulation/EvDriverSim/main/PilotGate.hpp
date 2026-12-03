@@ -15,7 +15,6 @@ public:
         std::vector<types::board_support_common::BspEvent> to_car_events;
         std::optional<types::ev_board_support::EvCpState> to_board_cp;
     };
-    explicit PilotGate(bool plugged);
     Out plug();
     Out unplug();
     Out on_board_reset() const;
@@ -24,7 +23,7 @@ public:
     bool passed() const;
 
 private:
-    bool m_passed;
+    bool m_passed{false};
 };
 
 } // namespace module

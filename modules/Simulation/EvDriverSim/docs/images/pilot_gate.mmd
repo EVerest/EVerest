@@ -2,8 +2,8 @@ stateDiagram-v2
     direction LR
 
     state "Pilot gate" as GateBox {
-        [*] --> Withheld : plugged_at_startup false
-        [*] --> Passed : plugged_at_startup true
+        [*] --> Withheld : readiness / board CP A, Disconnected to car
+        Withheld --> Passed : stored plug after readiness / A to car
         Withheld --> Passed : plug / A to car
         Passed --> Withheld : m2e/unplug [inlet confirmed unlocked] / board CP A, Disconnected to car
         Passed --> Passed : m2e/unplug [locked or uncertain] / Rejected connector_locked

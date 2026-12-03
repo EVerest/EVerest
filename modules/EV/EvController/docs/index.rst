@@ -1594,8 +1594,7 @@ that driver. The driver's board support connects to YetiSimulator. For example:
           connector_id: 1
 
 See :ref:`everest_modules_handwritten_EvDriverSim` for the DC supply connection
-and world API. The driver withholds the pilot at startup by default.
-``config-sil-ac-temp-derating.yaml`` sets ``plugged_at_startup: true``.
+and world API. The driver withholds the pilot at startup unless a connected kvs holds a plug.
 
 Integration coverage
 ~~~~~~~~~~~~~~~~~~~~
