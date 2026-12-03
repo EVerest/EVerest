@@ -671,7 +671,7 @@ TEST_CASE("din_lock_fault_report") {
     SECTION("the SECC answers OK") {
         step<message_din::SessionStopRequest>(*fx, "CableCheck -> SessionStop", res);
     }
-    // [V2G-DC-880] [V2G-DC-886]: the SECC may answer Ongoing, so the EV keeps sending CableCheckReq.
+    // [V2G-DC-886] [V2G-DC-898]: the SECC may answer Ongoing, so the EV keeps sending CableCheckReq.
     SECTION("the SECC answers Ongoing") {
         const auto again = step<message_din::CableCheckRequest>(*fx, "CableCheck Ongoing",
                                                                 cable_check_res(dt::EvseProcessing::Ongoing));

@@ -100,7 +100,7 @@ Result CableCheck::feed(Event ev) {
         return to_session_stop(m_ctx, session::StopReason::EvseTerminate);
     }
 
-    // [V2G-DC-880] [V2G-DC-886]: an Ongoing answer keeps the isolation test running, so a reported lock fault is
+    // [V2G-DC-886] [V2G-DC-898]: an Ongoing answer keeps the isolation test running, so a reported lock fault is
     // sent again until the SECC ends the session or finishes the test.
     if (not result.finished and m_ctx.lock_fault_hold_ended() and m_ctx.get_dc_params().connector_lock_fault) {
         lock_fault_sent = send(m_ctx);
