@@ -108,12 +108,6 @@ Result CableCheck::feed(Event ev) {
         return Result::stopping();
     }
 
-    // The answer is to a request sent before the fault latched: report it in the next request.
-    if (holds_stop_for_lock_fault(m_ctx)) {
-        lock_fault_sent = send(m_ctx);
-        return Result::awaiting();
-    }
-
     if (not result.finished) {
         lock_fault_sent = send(m_ctx);
         return Result::awaiting();
