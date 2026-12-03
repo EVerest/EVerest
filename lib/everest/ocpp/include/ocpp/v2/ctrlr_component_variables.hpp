@@ -109,7 +109,7 @@ extern const Variable Fallback;
 namespace ControllerComponentVariables {
 extern const ComponentVariable InternalCtrlrEnabled;
 extern const RequiredComponentVariable NetworkConnectionProfiles;
-extern const RequiredComponentVariable ChargeBoxSerialNumber;
+extern const ComponentVariable ChargeBoxSerialNumber;
 extern const RequiredComponentVariable ChargePointModel;
 extern const ComponentVariable ChargePointSerialNumber;
 extern const RequiredComponentVariable ChargePointVendor;

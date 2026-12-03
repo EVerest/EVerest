@@ -247,6 +247,14 @@ void DeviceModel::check_required_variables() {
         }
     }
 
+    // ChargeBoxSerialNumber is deprecated; at least one of the two serial numbers must have a value
+    if (!this->get_optional_value<std::string>(ControllerComponentVariables::ChargeBoxSerialNumber).has_value() and
+        !this->get_optional_value<std::string>(ControllerComponentVariables::ChargePointSerialNumber).has_value()) {
+        missing_var_errors.push_back(ControllerComponents::InternalCtrlr.name.get() + "/ChargeBoxSerialNumber or " +
+                                     ControllerComponents::InternalCtrlr.name.get() +
+                                     "/ChargePointSerialNumber: at least one must have a value in the device model");
+    }
+
     // Check controller-specific required variables (if controller is available)
     for (const auto& available_required : required_component_available_variables) {
         const std::optional<bool> available = this->get_optional_value<bool>(available_required.first);

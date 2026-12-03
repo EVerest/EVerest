@@ -1321,6 +1321,14 @@ void ChargePointConfigurationDeviceModel::check_integrity(int32_t expected_numbe
         }
     };
 
+    // Helper: check at least one of the keys is present in storage
+    const auto require_one_of = [&](keys::valid_keys key, keys::valid_keys alternative) {
+        if (!get_optional<std::string>(*storage, resolver, key).has_value() &&
+            !get_optional<std::string>(*storage, resolver, alternative).has_value()) {
+            errors.emplace_back(std::string(keys::convert(key)) + " or " + std::string(keys::convert(alternative)));
+        }
+    };
+
     // Helper: check a NetworkConfiguration slot-backed key is non-empty
     const auto slot = get_active_network_slot(*storage);
     const auto has_non_empty = [&](const v2::ComponentVariable& cv) {
@@ -1373,7 +1381,8 @@ void ChargePointConfigurationDeviceModel::check_integrity(int32_t expected_numbe
     // Internal profile required keys: identity/connectivity are NC slot-backed
     require_nc("CentralSystemURI", NC::OcppCsmsUrl);
     require_nc_with_fallback("ChargePointId", NC::Identity, CC::SecurityCtrlrIdentity);
-    require(keys::valid_keys::ChargeBoxSerialNumber);
+    // ChargeBoxSerialNumber is deprecated; ChargePointSerialNumber is accepted instead if available
+    require_one_of(keys::valid_keys::ChargeBoxSerialNumber, keys::valid_keys::ChargePointSerialNumber);
     require(keys::valid_keys::ChargePointModel);
     require(keys::valid_keys::ChargePointVendor);
     require(keys::valid_keys::FirmwareVersion);
@@ -1622,8 +1631,19 @@ std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::setCusto
 // ----------------------------------------------------------------------------
 // UserConfig and Internal
 
-std::string ChargePointConfigurationDeviceModel::getChargeBoxSerialNumber() {
-    return get_value<std::string>(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
+std::string ChargePointConfigurationDeviceModel::getSerialNumber() {
+    // ChargeBoxSerialNumber is deprecated; ChargePointSerialNumber is the fallback
+    if (const auto serial = get_optional<std::string>(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber)) {
+        return serial.value();
+    }
+    if (const auto serial = get_optional<std::string>(*storage, resolver, keys::valid_keys::ChargePointSerialNumber)) {
+        return serial.value();
+    }
+    EVLOG_AND_THROW(std::runtime_error("Neither ChargeBoxSerialNumber nor ChargePointSerialNumber is configured"));
+}
+
+std::optional<CiString<25>> ChargePointConfigurationDeviceModel::getChargeBoxSerialNumber() {
+    return get_optional<std::string>(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
 }
 
 std::optional<CiString<25>> ChargePointConfigurationDeviceModel::getChargePointSerialNumber() {
@@ -1650,8 +1670,8 @@ std::optional<CiString<25>> ChargePointConfigurationDeviceModel::getMeterType() 
     return get_optional<std::string>(*storage, resolver, keys::valid_keys::MeterType);
 }
 
-KeyValue ChargePointConfigurationDeviceModel::getChargeBoxSerialNumberKeyValue() {
-    return get_key_value(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
+std::optional<KeyValue> ChargePointConfigurationDeviceModel::getChargeBoxSerialNumberKeyValue() {
+    return get_key_value_optional(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
 }
 
 KeyValue ChargePointConfigurationDeviceModel::getFirmwareVersionKeyValue() {

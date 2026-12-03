@@ -230,8 +230,24 @@ std::string ChargePointConfiguration::getChargePointId() {
 std::string ChargePointConfiguration::getCentralSystemURI() {
     return this->config["Internal"]["CentralSystemURI"];
 }
-std::string ChargePointConfiguration::getChargeBoxSerialNumber() {
-    return this->config["Internal"]["ChargeBoxSerialNumber"];
+
+std::string ChargePointConfiguration::getSerialNumber() {
+    // ChargeBoxSerialNumber is deprecated; ChargePointSerialNumber is the fallback
+    if (const auto charge_box_serial_number = this->getChargeBoxSerialNumber()) {
+        return charge_box_serial_number->get();
+    }
+    if (const auto charge_point_serial_number = this->getChargePointSerialNumber()) {
+        return charge_point_serial_number->get();
+    }
+    throw std::runtime_error("Neither ChargeBoxSerialNumber nor ChargePointSerialNumber is configured");
+}
+
+std::optional<CiString<25>> ChargePointConfiguration::getChargeBoxSerialNumber() {
+    std::optional<CiString<25>> charge_box_serial_number = std::nullopt;
+    if (this->config["Internal"].contains("ChargeBoxSerialNumber")) {
+        charge_box_serial_number.emplace(this->config["Internal"]["ChargeBoxSerialNumber"].get<std::string>());
+    }
+    return charge_box_serial_number;
 }
 
 CiString<20> ChargePointConfiguration::getChargePointModel() {
@@ -577,12 +593,17 @@ KeyValue ChargePointConfiguration::getCentralSystemURIKeyValue() {
     return kv;
 }
 
-KeyValue ChargePointConfiguration::getChargeBoxSerialNumberKeyValue() {
-    KeyValue kv;
-    kv.key = "ChargeBoxSerialNumber";
-    kv.readonly = true;
-    kv.value.emplace(this->getChargeBoxSerialNumber());
-    return kv;
+std::optional<KeyValue> ChargePointConfiguration::getChargeBoxSerialNumberKeyValue() {
+    std::optional<KeyValue> charge_box_serial_number_kv = std::nullopt;
+    auto charge_box_serial_number = this->getChargeBoxSerialNumber();
+    if (charge_box_serial_number.has_value()) {
+        KeyValue kv;
+        kv.key = "ChargeBoxSerialNumber";
+        kv.readonly = true;
+        kv.value.emplace(charge_box_serial_number.value());
+        charge_box_serial_number_kv.emplace(kv);
+    }
+    return charge_box_serial_number_kv;
 }
 
 KeyValue ChargePointConfiguration::getChargePointModelKeyValue() {

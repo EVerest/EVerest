@@ -59,7 +59,7 @@ const RequiredComponentVariable NetworkConnectionProfiles = {
         "NetworkConnectionProfiles",
     }),
 };
-const RequiredComponentVariable ChargeBoxSerialNumber = {
+const ComponentVariable ChargeBoxSerialNumber = {
     ControllerComponents::InternalCtrlr,
     std::optional<Variable>({
         "ChargeBoxSerialNumber",
@@ -1615,7 +1615,6 @@ const std::vector<RequiredComponentVariable> required_variables{
     ControllerComponentVariables::SampledDataTxUpdatedMeasurands,
     ControllerComponentVariables::SampledDataTxUpdatedInterval,
     ControllerComponentVariables::NetworkConnectionProfiles,
-    ControllerComponentVariables::ChargeBoxSerialNumber,
     ControllerComponentVariables::ChargePointModel,
     ControllerComponentVariables::ChargePointVendor,
     ControllerComponentVariables::FirmwareVersion,
