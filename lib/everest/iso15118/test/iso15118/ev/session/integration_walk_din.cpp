@@ -700,6 +700,23 @@ TEST_CASE("din_lock_fault_after_an_answered_cable_check") {
                                           cable_check_res(dt::EvseProcessing::Finished));
 }
 
+// [V2G-DC-899]: the EVCC honors an EVSE shutdown in an Ongoing answer, also while it holds a stop for the lock fault.
+TEST_CASE("din_shutdown_ends_a_held_lock_fault") {
+    const auto status = GENERATE(dt::DcEvseStatusCode::EVSE_Shutdown, dt::DcEvseStatusCode::EVSE_EmergencyShutdown);
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = true;
+    auto fx = make_fixture(false, {}, {}, {}, {5ms, 1000ms}, params);
+    walk_sap(*fx, 3, 3);
+    walk_to_charge_parameter_discovery(*fx);
+    step<message_din::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", cpd_res());
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    auto res = cable_check_res(dt::EvseProcessing::Ongoing);
+    res.dc_evse_status.evse_status_code = status;
+    step<message_din::SessionStopRequest>(*fx, "shutdown in the answer to the request sent before the fault", res);
+}
+
 TEST_CASE("din_lock_fault_in_pre_charge_is_not_held") {
     auto params = walk_params();
     params.test_lock_fault_in_cable_check = true;

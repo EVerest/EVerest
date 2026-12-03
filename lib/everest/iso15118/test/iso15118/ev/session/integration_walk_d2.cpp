@@ -1135,6 +1135,30 @@ TEST_CASE("d2_lock_fault_after_an_answered_cable_check") {
                                         cable_check_res(dt::EVSEProcessing::Finished));
 }
 
+TEST_CASE("d2_shutdown_ends_a_held_lock_fault") {
+    const auto status = GENERATE(dt::DC_EVSEStatusCode::EVSE_Shutdown, dt::DC_EVSEStatusCode::EVSE_EmergencyShutdown);
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = true;
+    auto fx =
+        make_fixture({ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121}, params,
+                     message_20::datatypes::ServiceCategory::DC, std::nullopt, std::nullopt, {}, {5ms, 1000ms}, false);
+    walk_sap(*fx, 2, 3);
+    walk_eim_to_authorization(*fx, dt::EnergyTransferMode::DC_extended);
+    step<message_2::ChargeParameterDiscoveryRequest>(*fx, "Authorization -> ChargeParameterDiscovery",
+                                                     authorization_res());
+    step<message_2::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", dc_cpd_res());
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    const auto before = fx->captured.size();
+    auto res = cable_check_res(dt::EVSEProcessing::Finished);
+    res.dc_evse_status.status_code = status;
+    fx->session.on_bytes_received(frame_payload(PT::SAP, serialize_2(res)));
+    REQUIRE(run_reactor_until(
+        fx->reactor, [&]() { return fx->session.is_finished(); }, 1s));
+    CHECK(fx->captured.size() == before);
+}
+
 TEST_CASE("d2_lock_fault_in_pre_charge_is_not_held") {
     auto params = walk_params();
     params.test_lock_fault_in_cable_check = true;
