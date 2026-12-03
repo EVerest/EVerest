@@ -155,43 +155,30 @@ void RemoteTransactionControl::handle_remote_start_transaction_request(Call<Requ
         } else {
             // F02: No active transaction yet and there is an available connector, so just send 'accepted'.
             response.status = RequestStartStopStatusEnum::Accepted;
-
-            this->transaction.set_remote_start_id_for_evse(evse_id, msg.idToken, msg.remoteStartId);
         }
 
         // F01.FR.26 If a Charging Station with support for Smart Charging receives a
         // RequestStartTransactionRequest with an invalid ChargingProfile: The Charging Station SHALL respond
         // with RequestStartTransactionResponse with status = Rejected and optionally with reasonCode =
         // "InvalidProfile" or "InvalidSchedule".
-
-        if (is_smart_charging_enabled) {
-            if (msg.chargingProfile.has_value()) {
-
-                auto charging_profile = msg.chargingProfile.value();
-
-                if (charging_profile.chargingProfilePurpose == ChargingProfilePurposeEnum::TxProfile) {
-
-                    const auto add_profile_response = this->smart_charging->conform_validate_and_add_profile(
-                        msg.chargingProfile.value(), evse_id, ChargingLimitSourceEnumStringType::CSO,
-                        AddChargingProfileSource::RequestStartTransactionRequest);
-                    if (add_profile_response.status == ChargingProfileStatusEnum::Accepted) {
-                        EVLOG_debug << "Accepting SetChargingProfileRequest";
-                    } else {
-                        std::string reason_code = "Unspecified";
-                        std::string additional_info = "unknown";
-                        if (add_profile_response.statusInfo.has_value()) {
-                            const auto status_info = add_profile_response.statusInfo.value();
-                            reason_code = status_info.reasonCode;
-                            if (status_info.additionalInfo.has_value()) {
-                                additional_info = status_info.additionalInfo.value();
-                            }
-                        }
-                        EVLOG_debug << "Rejecting SetChargingProfileRequest:\n reasonCode: " << reason_code
-                                    << "\nadditionalInfo: " << additional_info;
-                        response.statusInfo = add_profile_response.statusInfo;
-                    }
-                }
+        if (response.status == RequestStartStopStatusEnum::Accepted and is_smart_charging_enabled and
+            msg.chargingProfile.has_value() and
+            msg.chargingProfile.value().chargingProfilePurpose == ChargingProfilePurposeEnum::TxProfile) {
+            const auto add_profile_response = this->smart_charging->conform_validate_and_add_profile(
+                msg.chargingProfile.value(), evse_id, ChargingLimitSourceEnumStringType::CSO,
+                AddChargingProfileSource::RequestStartTransactionRequest);
+            if (add_profile_response.status != ChargingProfileStatusEnum::Accepted) {
+                EVLOG_info << "Remote start transaction requested with an invalid charging profile: "
+                           << (add_profile_response.statusInfo.has_value()
+                                   ? add_profile_response.statusInfo.value().reasonCode.get()
+                                   : "Unspecified");
+                response.status = RequestStartStopStatusEnum::Rejected;
+                response.statusInfo = add_profile_response.statusInfo;
             }
+        }
+
+        if (response.status == RequestStartStopStatusEnum::Accepted) {
+            this->transaction.set_remote_start_id_for_evse(evse_id, msg.idToken, msg.remoteStartId);
         }
     } else {
         // F01.FR.07 RequestStartTransactionRequest does not contain an evseId. Accept the request when at least
