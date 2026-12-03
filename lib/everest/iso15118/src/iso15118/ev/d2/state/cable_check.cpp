@@ -100,23 +100,23 @@ Result CableCheck::feed(Event ev) {
         return Result::stopping();
     }
 
+    const auto result = cable_check::handle_response(*res);
+
+    if (result.evse_shutdown) {
+        logf_error("CableCheck finished with the EVSE shutting down; stopping the session");
+        m_ctx.stop_session();
+        return Result::stopping();
+    }
+
     // The answer is to a request sent before the fault latched: report it in the next request.
     if (holds_stop_for_lock_fault(m_ctx)) {
         lock_fault_sent = send(m_ctx);
         return Result::awaiting();
     }
 
-    const auto result = cable_check::handle_response(*res);
-
     if (not result.finished) {
         lock_fault_sent = send(m_ctx);
         return Result::awaiting();
-    }
-
-    if (result.evse_shutdown) {
-        logf_error("CableCheck finished with the EVSE shutting down; stopping the session");
-        m_ctx.stop_session();
-        return Result::stopping();
     }
 
     if (not result.isolation_ok) {

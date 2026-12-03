@@ -93,16 +93,17 @@ Result CableCheck::feed(Event ev) {
         return Result::stopping();
     }
 
-    // The answer is to a request sent before the fault latched: report it in the next request.
-    if (holds_stop_for_lock_fault(m_ctx)) {
-        lock_fault_sent = send(m_ctx);
-        return Result::awaiting();
-    }
-
+    // [V2G-DC-899]: an EVSE shutdown ends CableCheck, also while the lock fault holds the EV stop.
     const auto result = cable_check::handle_response(*res);
     if (result.evse_shutdown) {
         logf_error("CableCheck finished with an EVSE (emergency) shutdown, stopping the session");
         return to_session_stop(m_ctx, session::StopReason::EvseTerminate);
+    }
+
+    // The answer is to a request sent before the fault latched: report it in the next request.
+    if (holds_stop_for_lock_fault(m_ctx)) {
+        lock_fault_sent = send(m_ctx);
+        return Result::awaiting();
     }
 
     // [V2G-DC-880] [V2G-DC-886]: an Ongoing answer keeps the isolation test running, so a reported lock fault is
