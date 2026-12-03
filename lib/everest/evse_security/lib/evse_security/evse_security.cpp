@@ -700,6 +700,39 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
             // TODO(ioan): properly rename key path here for fast retrieval
             // @see 'get_private_key_path_of_certificate' and 'get_certificate_path_of_key'
 
+            // Clean up superseded leaf certificate files. When a new cert is installed, all
+            // older cert/key pairs in the same directory are no longer needed for ISO 15118-2
+            // PnC. In-progress TLS sessions are unaffected since key material is held in memory.
+            // Old certs are identified by having a different private key than the newly installed cert.
+            //
+            // IMPORTANT: Collect all files to delete BEFORE deleting any of them. A cert/key pair
+            // is often stored in two files (single leaf + full chain), both sharing the same key.
+            // Deleting the key mid-iteration would prevent the second file from being matched,
+            // leaving an orphaned cert file that causes PrivateKeyNotFound errors on subsequent calls.
+            try {
+                std::set<fs::path> files_to_delete;
+                X509CertificateBundle all_certs(cert_path, EncodingFormat::PEM);
+                all_certs.for_each_chain([&](const fs::path& old_file, const std::vector<X509Wrapper>& chain) {
+                    // Skip the newly written single cert file
+                    if (chain.empty() || old_file == file_path) {
+                        return true;
+                    }
+                    auto old_key =
+                        get_private_key_path_of_certificate(chain.at(0), key_path, this->private_key_password);
+                    if (old_key.has_value() && old_key.value() != private_key_path) {
+                        files_to_delete.insert(old_file);
+                        files_to_delete.insert(old_key.value());
+                    }
+                    return true;
+                });
+                for (const auto& f : files_to_delete) {
+                    EVLOG_info << "Removing superseded leaf file: " << f;
+                    filesystem_utils::delete_file(f);
+                }
+            } catch (const CertificateLoadException& e) {
+                EVLOG_warning << "Could not clean up old leaf certificates: " << e.what();
+            }
+
             return InstallCertificateResult::Accepted;
         }
         return InstallCertificateResult::WriteError;
