@@ -345,8 +345,8 @@ void FsmContext::update_power_flow() {
     const float draw = vars.ac_transfer() ? flowing_current_a() : 0;
     if (peer_actions.bsp.present && vars.applied_ac_current_a != draw &&
         (vars.applied_ac_current_a || vars.ac_transfer())) {
-        peer_actions.bsp.set_ac_max_current(draw);
         vars.applied_ac_current_a = draw;
+        peer_actions.bsp.set_ac_max_current(draw);
     }
     const auto state = power_flow();
     if (state != vars.published_power_flow) {
