@@ -188,10 +188,19 @@ class FakeWebsocket : public WebsocketBase {
 public:
     // Mirror the real connection options setup and the fresh-connect clear of the suppression flag
     // (WebsocketLibwebsockets::start_connecting clears reconnect_suppressed next to shutting_down).
-    void configure(int max_connection_attempts) {
+    void configure(int max_connection_attempts, int retry_backoff_wait_minimum_s = 0,
+                   int retry_backoff_repeat_times = 0) {
         WebsocketConnectionOptions options{};
         options.max_connection_attempts = max_connection_attempts;
+        options.retry_backoff_wait_minimum_s = retry_backoff_wait_minimum_s;
+        options.retry_backoff_repeat_times = retry_backoff_repeat_times;
+        options.retry_backoff_random_range_s = 0;
         this->set_connection_options_base(options);
+    }
+    // Mirrors WebsocketLibwebsockets::on_conn_connected
+    void simulate_connected() {
+        this->connection_attempts = 1;
+        this->reset_reconnect_backoff();
     }
     bool start_connecting() override {
         this->connection_attempts = 1;
@@ -248,6 +257,35 @@ TEST(WebsocketReconnectSuppression, ExhaustedBudgetStopsRegardlessOfFlag) {
     ws.configure(/*max_connection_attempts=*/1); // exactly one attempt allowed
     // connection_attempts starts at 1 -> after the first attempt the budget is spent.
     EXPECT_FALSE(ws.should_reconnect());
+}
+
+// OCPP 2.0.1 part 4 Reconnecting: the wait doubles after every failed attempt until a successful connection, so
+// starting the next network profile (start_connecting with new options) must not restart it.
+TEST(WebsocketReconnectBackoff, KeepsGrowingAcrossNetworkProfiles) {
+    FakeWebsocket ws;
+    ws.configure(/*max_connection_attempts=*/2, /*retry_backoff_wait_minimum_s=*/13, /*retry_backoff_repeat_times=*/3);
+    ws.start_connecting();
+    EXPECT_EQ(ws.advance_reconnect_backoff(), 13000);
+    EXPECT_EQ(ws.advance_reconnect_backoff(), 26000);
+
+    ws.configure(/*max_connection_attempts=*/2, /*retry_backoff_wait_minimum_s=*/13, /*retry_backoff_repeat_times=*/3);
+    ws.start_connecting();
+    EXPECT_EQ(ws.advance_reconnect_backoff(), 52000);
+    EXPECT_EQ(ws.advance_reconnect_backoff(), 104000);
+    EXPECT_EQ(ws.advance_reconnect_backoff(), 104000);
+}
+
+TEST(WebsocketReconnectBackoff, RestartsAfterSuccessfulConnection) {
+    FakeWebsocket ws;
+    ws.configure(/*max_connection_attempts=*/-1, /*retry_backoff_wait_minimum_s=*/13, /*retry_backoff_repeat_times=*/3);
+    ws.start_connecting();
+    ws.advance_reconnect_backoff();
+    ws.advance_reconnect_backoff();
+
+    ws.simulate_connected();
+
+    EXPECT_EQ(ws.advance_reconnect_backoff(), 13000);
+    EXPECT_EQ(ws.advance_reconnect_backoff(), 26000);
 }
 
 } // namespace
