@@ -372,7 +372,7 @@ InstallCertificateResult EvseSecurity::install_ca_certificate(const std::string&
     try {
         X509Wrapper new_cert(certificate, EncodingFormat::PEM);
 
-        if (!new_cert.is_valid()) {
+        if (!new_cert.is_valid(5)) {
             return InstallCertificateResult::Expired;
         }
 

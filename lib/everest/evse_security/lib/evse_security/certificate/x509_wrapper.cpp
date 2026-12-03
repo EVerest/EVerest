@@ -109,9 +109,27 @@ int64_t X509Wrapper::get_valid_to() const {
     return valid_to;
 }
 
-bool X509Wrapper::is_valid() const {
-    // The valid_in must be in the past and the valid_to must be in the future
-    return (get_valid_in() <= 0) && (get_valid_to() >= 0);
+bool X509Wrapper::is_valid(int64_t near_future_tolerance_seconds) const {
+    const int64_t valid_in = get_valid_in();
+    const int64_t valid_to = get_valid_to();
+
+    if (valid_to < 0) {
+        EVLOG_warning << "Certificate has expired: " << get_common_name();
+        return false;
+    }
+
+    if (valid_in > 0) {
+        if (near_future_tolerance_seconds > 0 && valid_in <= near_future_tolerance_seconds) {
+            EVLOG_warning << "Certificate is not yet valid but within tolerance ("
+                          << valid_in << "s), accepting: " << get_common_name();
+            return true;
+        }
+        EVLOG_warning << "Certificate is not yet valid (" << valid_in
+                      << "s until valid): " << get_common_name();
+        return false;
+    }
+
+    return true;
 }
 
 bool X509Wrapper::is_valid_in_future() const {
