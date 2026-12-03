@@ -127,7 +127,7 @@ cross-compiling without `CMAKE_CROSSCOMPILING_EMULATOR`.
 | `CpoName` | VariableAttribute | `SecurityCtrlr` | `OrganizationName` | `Actual` |
 | `CertSigningWaitMinimum` | VariableAttribute | `SecurityCtrlr` | `CertSigningWaitMinimum` | `Actual` |
 | `CertSigningRepeatTimes` | VariableAttribute | `SecurityCtrlr` | `CertSigningRepeatTimes` | `Actual` |
-| `CertificateStoreMaxLength` | VariableAttribute | `SecurityCtrlr` | `CertificateEntries` | `Actual` |
+| `CertificateStoreMaxLength` | VariableCharacteristics | `SecurityCtrlr` | `CertificateEntries` | `maxLimit` |
 
 ## PnC Profile
 

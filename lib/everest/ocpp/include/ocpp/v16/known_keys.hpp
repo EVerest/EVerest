@@ -125,7 +125,8 @@ namespace ocpp::v16::keys {
     mapping(StopTxnAlignedDataMaxLength, AlignedDataTxEndedMeasurands) \
     mapping(StopTxnSampledDataMaxLength, SampledDataTxEndedMeasurands) \
     mapping(LocalAuthListMaxLength, LocalAuthListCtrlrEntries) \
-    mapping(MaxChargingProfilesInstalled, EntriesChargingProfiles)
+    mapping(MaxChargingProfilesInstalled, EntriesChargingProfiles) \
+    mapping(CertificateStoreMaxLength, CertificateEntries)
 
 // ============================================================================
 // Security Section
@@ -136,8 +137,7 @@ namespace ocpp::v16::keys {
     mapping(CertificateSignedMaxChainSize, MaxCertificateChainSize) \
     mapping(CpoName, OrganizationName) \
     mapping(CertSigningWaitMinimum, CertSigningWaitMinimum) \
-    mapping(CertSigningRepeatTimes, CertSigningRepeatTimes) \
-    mapping(CertificateStoreMaxLength, CertificateEntries)
+    mapping(CertSigningRepeatTimes, CertSigningRepeatTimes)
 
 // ============================================================================
 // PnC Section
