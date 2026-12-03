@@ -151,12 +151,14 @@ SCENARIO("SessionStop carries the inlet fault and reports an explicit end on eit
     ev::feedback::Callbacks callbacks{};
     callbacks.session_stop_acknowledged = [&] { ++acknowledgments; };
     const auto fault = [](FsmStateHelper& helper) {
-        helper.latch(ev::d20::ConnectorLockFault{"inlet_lock_failed", "FAILED_ChargerConnectorLockFault"});
+        helper.latch(
+            ev::d20::ConnectorLockFault{"urn:iso:std:iso:15118:-20:EVTerminationCode:ChargerConnectorLockFault",
+                                        "FAILED_ChargerConnectorLockFault"});
     };
     PrimedState<ev::d20::state::SessionStop> primed{callbacks, fault, stopping_for(ev::session::StopReason::EvStop)};
     const auto request = primed.take_requests().get<message_20::SessionStopRequest>();
     REQUIRE(request);
-    CHECK(request->ev_termination_code == "inlet_lock_failed");
+    CHECK(request->ev_termination_code == "urn:iso:std:iso:15118:-20:EVTerminationCode:ChargerConnectorLockFault");
     CHECK(request->ev_termination_explanation == "FAILED_ChargerConnectorLockFault");
     using Code = message_20::datatypes::ResponseCode;
     const auto code = GENERATE(Code::FAILED, Code::OK);

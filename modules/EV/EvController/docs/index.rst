@@ -168,8 +168,11 @@ Configuration
     PreChargeReq, PowerDeliveryReq and CurrentDemandReq. A stop that arrives
     while a PreChargeReq is in flight goes out as SessionStopReq after the
     PreChargeRes, so that code does not reach the charger. ISO 15118-20
-    reports the fault in SessionStopReq through EVTerminationCode and
-    EVTerminationExplanation, so the behavior has no effect there. Each ISO
+    reports the fault in SessionStopReq with EVTerminationCode
+    ``urn:iso:std:iso:15118:-20:EVTerminationCode:ChargerConnectorLockFault``, the
+    example in the ISO 15118-20 NOTE on EVTerminationCode, which no published
+    edition defines yet, and EVTerminationExplanation
+    ``FAILED_ChargerConnectorLockFault``. The behavior has no effect there. Each ISO
     session start samples the value.
 
 ``cfg_heartbeat_interval_ms``
@@ -616,6 +619,10 @@ release in ``Done`` once the electrical conditions below are satisfied.
 The inlet lock gates every CP C transition and, unless ``lock_fault_report``
 is ``cable_check``, DC CableCheck.
 Pause, standby and charger restart retain the Locked latch until unlock.
+An Unlocked report without an unlock request clears the latch. While locked, it
+is a lock failure, without debounce. It fails the lock only after a real Locked
+report, so with a zero confirmation timeout a lock trusted on its command
+ignores an Unlocked report: an actuator without feedback may publish a stale one.
 After DC power withdrawal and board power-off, release requires an inlet voltage below
 60 V in magnitude acquired strictly after power withdrawal. The controller
 orders local board events by monotonic receipt time. For a board voltage
@@ -704,7 +711,7 @@ non-conformant test mode, like ``none``: Table CC.8 t4 requires checking the
 lock before CP C or D. Intermediate
 feedback and retries do not extend the deadline. Timeout or the final lock
 error enters ``inlet_lock_failed`` and reports the available wire diagnostic. The last Locked
-latch survives pause and wake until the next unlock command discards it.
+latch survives pause and wake until the next unlock command or an Unlocked report discards it.
 Unlock waits for a subsequently published ``Unlocked`` state, including when
 the locking timeout is zero. The lock report exposes raw feedback and its
 confirmation source, so trusted-command behavior is visible.
@@ -967,6 +974,11 @@ paused session and is ignored.
        meets the 50 ms that t502-t504 allow only when the board publishes ``bsp_measurement`` at least
        every 50 ms.
        The session then ends through ``Stopping`` and the car waits for the charger to restart it.
+       A failed inlet lock while a DC car holds C or D also commands B and withdraws power, in
+       every state, outside MCS. The session then ends with the fault. Known limit: the ISO 15118
+       stack is not told the stop is an emergency, so a queued CurrentDemandReq can still carry
+       EVReady true, where IEC 61851-23 CC.13 t401-t405 requires false, and the DC stop still runs
+       welding detection (IEC 61851-23 CC.3.4.3 NOTE).
    * - ``ChargingPwmPaused``
      - none
      - none

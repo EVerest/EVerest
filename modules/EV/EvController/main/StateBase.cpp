@@ -20,13 +20,16 @@ namespace {
 bool oscillating(float duty_pct) {
     return duty_pct >= 3.0f && duty_pct <= 97.0f;
 }
-// A DC EV holding C or D changes to B on the first measurement that shows the oscillator off (IEC 61851-23 Table
-// CC.14 t502-t504: 50 ms). BcbToggling and the MCS wake pulse drive C against an oscillator that is off by design.
-bool dc_oscillator_lost(const SimVars& vars, StateId state, const Event& ev) {
+// A CP-signalled DC transfer. MCS holds C without an oscillator, as in its wake pulse.
+bool dc_at_c_or_d(const SimVars& vars) {
     using Cp = ::types::ev_board_support::EvCpState;
+    return vars.selected() && !vars.ac_transfer() && !vars.mcs_transfer() &&
+           (vars.commanded_cp == Cp::C || vars.commanded_cp == Cp::D);
+}
+// BcbToggling drives C against an oscillator that is off by design.
+bool oscillator_lost(StateId state, const Event& ev) {
     const auto* m = std::get_if<BspMeasurementPayload>(&ev.payload);
-    return m && state != StateId::BcbToggling && vars.selected() && !vars.ac_transfer() && !vars.mcs_transfer() &&
-           (vars.commanded_cp == Cp::C || vars.commanded_cp == Cp::D) && !oscillating(m->cp_pwm_duty_cycle);
+    return m && state != StateId::BcbToggling && !oscillating(m->cp_pwm_duty_cycle);
 }
 } // namespace
 
@@ -35,18 +38,24 @@ StateBase::Result StateBase::feed(EventType ev) {
         if (const auto* fault = std::get_if<InternalFault>(&ev.payload))
             return transition_to_fault(ctx, *fault);
     }
-    if (std::holds_alternative<InletLockUpdate>(ev.payload) && ctx.inlet_lock.state() == InletLock::State::LockFailed &&
-        (get_id() == StateId::Charging || get_id() == StateId::ChargingPwmPaused || get_id() == StateId::Paused ||
-         get_id() == StateId::BcbToggling)) {
-        ctx.vars.charger_stopped = false;
-        return ctx.vars.iso_session_active ? Result{false, std::make_unique<Stopping>(ctx)} : finish_stopping(ctx);
-    }
-    if (dc_oscillator_lost(ctx.vars, get_id(), ev)) {
+    const bool lock_failed =
+        std::holds_alternative<InletLockUpdate>(ev.payload) && ctx.inlet_lock.state() == InletLock::State::LockFailed;
+    const bool oscillator_off = oscillator_lost(get_id(), ev);
+    // Emergency shutdown: a DC EV at C or D changes to B and withdraws power when its inlet lock fails, or on the
+    // first measurement that shows the oscillator off (IEC 61851-23 Table CC.14 t502-t504: 50 ms).
+    if ((lock_failed || oscillator_off) && dc_at_c_or_d(ctx.vars)) {
         ctx.set_cp(::types::ev_board_support::EvCpState::B);
         ctx.allow_power_on(false);
-        if (get_id() == StateId::Stopping)
-            return {false, nullptr};
-        ctx.vars.charger_stopped = true;
+        if (oscillator_off) {
+            if (get_id() == StateId::Stopping)
+                return {false, nullptr};
+            ctx.vars.charger_stopped = true;
+            return ctx.vars.iso_session_active ? Result{false, std::make_unique<Stopping>(ctx)} : finish_stopping(ctx);
+        }
+    }
+    if (lock_failed && (get_id() == StateId::Charging || get_id() == StateId::ChargingPwmPaused ||
+                        get_id() == StateId::Paused || get_id() == StateId::BcbToggling)) {
+        ctx.vars.charger_stopped = false;
         return ctx.vars.iso_session_active ? Result{false, std::make_unique<Stopping>(ctx)} : finish_stopping(ctx);
     }
     std::optional<bool> presence;

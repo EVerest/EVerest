@@ -198,7 +198,8 @@ TEST_CASE("Command transport failure reports the available lock diagnostic", "[i
     REQUIRE(lock.wire_fault(Wire::LegacyDc));
     CHECK(lock.wire_fault(Wire::LegacyDc)->code == "FAILED_ChargerConnectorLockFault");
     REQUIRE(lock.wire_fault(Wire::Iso20));
-    CHECK(lock.wire_fault(Wire::Iso20)->code == "inlet_lock_failed");
+    CHECK(lock.wire_fault(Wire::Iso20)->code ==
+          "urn:iso:std:iso:15118:-20:EVTerminationCode:ChargerConnectorLockFault");
     CHECK(lock.wire_fault(Wire::Iso20)->explanation == "FAILED_ChargerConnectorLockFault");
     lock.release(InletLock::AcRelease{true, true, true});
     REQUIRE(lock.state() == State::UnlockFailed);
@@ -268,6 +269,32 @@ TEST_CASE("Forced physical removal clears pending and retained lock states", "[i
     CHECK(f.lock.state() == State::Unlocked);
     f.lock.decide(Hook::Plug, Policy::LockOnPlug, f.now + 1s);
     CHECK(f.lock.state() == State::Locking);
+}
+
+TEST_CASE("An Unlocked report without an unlock request revokes a reported lock", "[inlet]") {
+    Fixture f;
+    SECTION("while locked") {
+        f.lock.decide(Hook::Plug, Policy::LockOnPlug, f.now);
+        f.lock.feedback(Raw::Locked, f.now);
+        REQUIRE(f.lock.power_permitted());
+        f.lock.feedback(Raw::Unlocked, f.now);
+        CHECK(f.lock.state() == State::LockFailed);
+        CHECK(f.lock.reason() == "inlet_lock_failed");
+        CHECK_FALSE(f.lock.power_permitted());
+        CHECK(f.commands == std::vector{Command::Lock});
+    }
+    SECTION("before a lock decision") {
+        f.lock.feedback(Raw::Locked, f.now);
+        f.lock.feedback(Raw::Unlocked, f.now);
+        f.lock.decide(Hook::Plug, Policy::LockOnPlug, f.now);
+        CHECK(f.lock.state() == State::Locking);
+    }
+    SECTION("while bypassed") {
+        f.lock.decide(Hook::Plug, Policy::None, f.now);
+        f.lock.feedback(Raw::Locked, f.now);
+        f.lock.feedback(Raw::Unlocked, f.now);
+        CHECK(f.lock.power_permitted());
+    }
 }
 
 TEST_CASE("A queued Unlocked observation from before unlock cannot confirm removal", "[inlet]") {
