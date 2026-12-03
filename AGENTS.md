@@ -33,7 +33,9 @@ module's public behavior (interface or type YAML, config keys, state machines, e
 semantics), check the module's `docs/index.rst` and any `docs/source/` page describing
 that behavior, and fix what went stale. Libraries document themselves in
 `lib/everest/<lib>/README.md` and their own doc trees (`docs/` usually, `doc/` in
-libocpp); internal library changes count too when they touch documented behavior. When
+libocpp); internal library changes count too when they touch documented behavior. A
+libocpp change that implements or fixes a numbered OCPP 2.x functional requirement also
+updates its row in `lib/everest/ocpp/doc/v2/ocpp_2x_status.md`. When
 a change to build, run, test or codegen mechanics makes this file wrong, fix it here.
 Put new detail in the docs that own it, and add a pointer here only when agents would
 otherwise miss it.
