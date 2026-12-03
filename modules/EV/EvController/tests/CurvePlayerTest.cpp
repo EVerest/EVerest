@@ -18,7 +18,7 @@ namespace api = everest::lib::API::V1_0::types::ev_controller;
 namespace {
 
 // arm_next computes delay = due_at(step) - elapsed where `elapsed` is the time between
-// start_at_ and now. Allow a small symmetric slack so assertions stay stable
+// m_start_at and now. Allow a small symmetric slack so assertions stay stable
 // on busy CI runners regardless of which direction jitter falls.
 bool arm_close_to(std::chrono::milliseconds actual, std::chrono::milliseconds expected) {
     constexpr auto slack = std::chrono::milliseconds(50);
@@ -141,7 +141,7 @@ TEST_CASE("CurvePlayer ChargingCurve handling", "[evctl][curve][curve]") {
 TEST_CASE("CurvePlayer rearm precision and loop disarm", "[evctl][curve][rearm]") {
     TestFixture fx;
 
-    // Build a 3-step list using append_steps so the dispatcher seeds start_at_
+    // Build a 3-step list using append_steps so the dispatcher seeds m_start_at
     // to "now" and treats offsets as relative to it. mark_loop(1, 3) marks
     // [Pause, Resume] as the loop body; the offset-0 step fires inline and
     // is outside the loop.
@@ -271,7 +271,7 @@ TEST_CASE("CurvePlayer forward-progress guard", "[evctl][curve][loop-guard]") {
         CHECK(fx.timer.curve_timer_arms.empty());
         CHECK_FALSE(ctx->curve.active());
         // Many copies of the step were enqueued before the guard tripped, bounded by
-        // steps_.size() + 128 + 1 ~= 130 here. Includes the initial on_timer_fire enqueue and
+        // m_steps.size() + 128 + 1 ~= 130 here. Includes the initial on_timer_fire enqueue and
         // the inline-flushed copies.
         CHECK(fx.timer.enqueued_events.size() > 1);
         CHECK(fx.timer.enqueued_events.size() < 200);

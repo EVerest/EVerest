@@ -31,7 +31,7 @@ public:
     }
     // Number of stored steps, including steps that have fired.
     std::size_t step_count() const {
-        return steps_.size();
+        return m_steps.size();
     }
 
     // Append a contiguous block and return its first index. Offsets are relative to this call.
@@ -57,18 +57,18 @@ private:
     void clear_loop();
     // Whether the step repeats on rewind.
     bool within_loop_body(std::size_t idx) const;
-    // When steps_[idx] is due, as an offset from start_at_.
+    // When m_steps[idx] is due, as an offset from m_start_at.
     std::chrono::milliseconds due_at(std::size_t idx) const;
     // Enqueue the step and rewind if it completes a loop.
     void dispatch(std::size_t idx, FsmContext& ctx);
 
     // Fired steps stay in place, so indices handed to mark_loop stay valid.
-    std::vector<Slot> steps_;
-    std::chrono::steady_clock::time_point start_at_{};
-    std::optional<std::size_t> loop_start_idx_;
-    std::optional<std::size_t> loop_end_idx_;
-    // How far the loop body's rewinds have moved its clock from start_at_.
-    std::chrono::milliseconds loop_shift_{0};
+    std::vector<Slot> m_steps;
+    std::chrono::steady_clock::time_point m_start_at{};
+    std::optional<std::size_t> m_loop_start_idx;
+    std::optional<std::size_t> m_loop_end_idx;
+    // How far the loop body's rewinds have moved its clock from m_start_at.
+    std::chrono::milliseconds m_loop_shift{0};
 };
 
 } // namespace module

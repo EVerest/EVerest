@@ -345,27 +345,27 @@ public:
 
     // State timer (per-state deadline; default StateBase::leave() cancels)
     void arm_timer(std::chrono::milliseconds ms) {
-        timer_arm_(ms);
+        m_timer_arm(ms);
     }
     void cancel_timer() {
-        timer_cancel_();
+        m_timer_cancel();
     }
 
     // SoC tick (Charging.enter arms; Charging.leave disarms)
     void arm_tick(int interval_ms) {
-        tick_arm_(interval_ms);
+        m_tick_arm(interval_ms);
     }
     void disarm_tick() {
-        tick_disarm_();
+        m_tick_disarm();
     }
 
     // Curve playback reaches the runtime queue and curve timer
     // through injected callbacks so they never depend on EvCtlRuntime.
     void enqueue(Event ev) {
-        enqueue_event_(std::move(ev));
+        m_enqueue_event(std::move(ev));
     }
     void arm_curve_timer(std::chrono::milliseconds ms) {
-        curve_timer_arm_(ms);
+        m_curve_timer_arm(ms);
     }
 
     // Out-of-band error raise/clear, invoked from the loop thread when a
@@ -421,14 +421,14 @@ private:
     std::optional<float> m_reported_soc;
     std::optional<float> m_reported_capacity;
     std::optional<decltype(inlet_lock.status())> m_published_inlet;
-    Publisher publisher_;
-    TimerArm timer_arm_;
-    TimerCancel timer_cancel_;
-    TickArm tick_arm_;
-    TickDisarm tick_disarm_;
-    CurveEnqueue enqueue_event_;
-    CurveTimerArm curve_timer_arm_;
-    const ev_API::Topics& topics_;
+    Publisher m_publisher;
+    TimerArm m_timer_arm;
+    TimerCancel m_timer_cancel;
+    TickArm m_tick_arm;
+    TickDisarm m_tick_disarm;
+    CurveEnqueue m_enqueue_event;
+    CurveTimerArm m_curve_timer_arm;
+    const ev_API::Topics& m_topics;
 };
 
 // Running PWM, as EvManager's iso_wait_pwm_is_running (car_simulation.cpp:362-366).

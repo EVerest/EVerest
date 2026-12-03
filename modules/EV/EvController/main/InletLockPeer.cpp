@@ -45,7 +45,7 @@ void FsmContext::publish_inlet_lock() {
         (!m_published_inlet || std::get<0>(*m_published_inlet) != inlet_lock.state()) && !inlet_lock.reason().empty();
     if (failed)
         allow_power_on(false);
-    publisher_(topics_.everest_to_extern("inlet_lock"), inlet_lock.report().dump());
+    m_publisher(m_topics.everest_to_extern("inlet_lock"), inlet_lock.report().dump());
     if (failed) {
         using API_types::ev_controller::LockFailure;
         const auto reason = inlet_lock.state() == InletLock::State::LockFailed ? LockFailure::InletLockFailed

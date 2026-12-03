@@ -79,14 +79,14 @@ FsmContext::FsmContext(PeerActions actions, Publisher pub, TimerArm timer_arm, T
     external_soc(cfg.soc_source == "external"),
     base_car(API_types::ev_controller::deserialize<API_types::ev_controller::CarProfile>(cfg.car)),
     pending_car(base_car),
-    publisher_(std::move(pub)),
-    timer_arm_(std::move(timer_arm)),
-    timer_cancel_(std::move(timer_cancel)),
-    tick_arm_(std::move(tick_arm)),
-    tick_disarm_(std::move(tick_disarm)),
-    enqueue_event_(std::move(enqueue_event)),
-    curve_timer_arm_(std::move(curve_timer_arm)),
-    topics_(topics) {
+    m_publisher(std::move(pub)),
+    m_timer_arm(std::move(timer_arm)),
+    m_timer_cancel(std::move(timer_cancel)),
+    m_tick_arm(std::move(tick_arm)),
+    m_tick_disarm(std::move(tick_disarm)),
+    m_enqueue_event(std::move(enqueue_event)),
+    m_curve_timer_arm(std::move(curve_timer_arm)),
+    m_topics(topics) {
     if (!external_soc && cfg.soc_source != "internal")
         throw std::invalid_argument("Invalid soc_source: " + cfg.soc_source);
     seed_car();
@@ -600,7 +600,7 @@ void FsmContext::force_unlock(StateId state) {
 }
 
 void FsmContext::publish_behaviors() {
-    publisher_(topics_.everest_to_extern("behaviors"), serialize(behaviors()));
+    m_publisher(m_topics.everest_to_extern("behaviors"), serialize(behaviors()));
 }
 
 bool FsmContext::selection_lock_failed() {
@@ -675,26 +675,27 @@ void FsmContext::select(API_types::ev_controller::Selected selection, std::optio
         apply_dc_current();
     if (ac_phases)
         bsp_apply_ac_params_clamped(*ac_phases == 3);
-    publisher_(topics_.everest_to_extern("selected"), serialize(selection));
+    m_publisher(m_topics.everest_to_extern("selected"), serialize(selection));
 }
 
 void FsmContext::publish_no_common_mode(API_types::ev_controller::MismatchReason reason) {
-    publisher_(topics_.everest_to_extern("no_common_mode"), serialize(API_types::ev_controller::NoCommonMode{reason}));
+    m_publisher(m_topics.everest_to_extern("no_common_mode"),
+                serialize(API_types::ev_controller::NoCommonMode{reason}));
 }
 
 void FsmContext::publish_e2m_state(API_types::ev_controller::StateReport s) {
     using namespace API_types::ev_controller;
-    publisher_(topics_.everest_to_extern("state"), serialize(s));
+    m_publisher(m_topics.everest_to_extern("state"), serialize(s));
 }
 
 void FsmContext::publish_e2m_fault(const API_types::ev_controller::FaultReport& f) {
     using namespace API_types::ev_controller;
-    publisher_(topics_.everest_to_extern("fault"), serialize(f));
+    m_publisher(m_topics.everest_to_extern("fault"), serialize(f));
 }
 
 void FsmContext::publish_e2m_iso_session_event(API_types::ev_controller::IsoSessionEvent e) {
     using namespace API_types::ev_controller;
-    publisher_(topics_.everest_to_extern("iso_session_event"), serialize(e));
+    m_publisher(m_topics.everest_to_extern("iso_session_event"), serialize(e));
 }
 
 void FsmContext::publish_e2m_der_negotiated_functions(const ::types::iso15118::DerNegotiatedFunctions& value) {
@@ -704,7 +705,7 @@ void FsmContext::publish_e2m_der_negotiated_functions(const ::types::iso15118::D
         flavor, flavor == api::DerFlavor::IEC
                     ? function_names(value.iec_functions, ::types::iso15118::der_iec_function_to_string)
                     : function_names(value.sae_functions, ::types::iso15118::der_sae_function_to_string)};
-    publisher_(topics_.everest_to_extern("der_negotiated_functions"), api::serialize(out));
+    m_publisher(m_topics.everest_to_extern("der_negotiated_functions"), api::serialize(out));
 }
 
 void FsmContext::publish_e2m_der_control(const ::types::iso15118::DerControlReceived& value) {
@@ -715,7 +716,7 @@ void FsmContext::publish_e2m_der_control(const ::types::iso15118::DerControlRece
     }
     const api::DerControl out{to_api(value.flavor), to_api(value.source), value.permit_service,      enabled_functions,
                               value.problems,       value.dso_q_setpoint, value.dso_cos_phi_setpoint};
-    publisher_(topics_.everest_to_extern("der_control"), api::serialize(out));
+    m_publisher(m_topics.everest_to_extern("der_control"), api::serialize(out));
 }
 
 void FsmContext::publish_e2m_ev_info() {
@@ -731,7 +732,7 @@ void FsmContext::publish_e2m_ev_info() {
             state == PowerFlow::Discharging ? 0.0F - loop.max_discharge_current : loop.target_current;
         info.target_voltage_v = info.target_current_a != 0 ? loop.target_voltage : 0;
     }
-    publisher_(topics_.everest_to_extern("ev_info"), serialize(info));
+    m_publisher(m_topics.everest_to_extern("ev_info"), serialize(info));
 }
 
 void FsmContext::publish_e2m_slac_state() {
@@ -745,7 +746,7 @@ void FsmContext::publish_e2m_slac_state() {
         k = SlacStateKind::Matched;
     }
     SlacState s{k};
-    publisher_(topics_.everest_to_extern("slac_state"), serialize(s));
+    m_publisher(m_topics.everest_to_extern("slac_state"), serialize(s));
 }
 
 void FsmContext::publish_e2m_bsp_event(const ::types::board_support_common::BspEvent& e) {
@@ -781,7 +782,7 @@ void FsmContext::publish_e2m_bsp_event(const ::types::board_support_common::BspE
         break;
     }
     BspEvent ext{kind};
-    publisher_(topics_.everest_to_extern("bsp_event"), serialize(ext));
+    m_publisher(m_topics.everest_to_extern("bsp_event"), serialize(ext));
 }
 
 void FsmContext::publish_e2m_bsp_measurement(const BspMeasurementPayload& m) {
@@ -791,21 +792,21 @@ void FsmContext::publish_e2m_bsp_measurement(const BspMeasurementPayload& m) {
     if (m.rcd_current_mA) {
         j["rcd_current_mA"] = *m.rcd_current_mA;
     }
-    publisher_(topics_.everest_to_extern("bsp_measurement"), j.dump());
+    m_publisher(m_topics.everest_to_extern("bsp_measurement"), j.dump());
 }
 
 void FsmContext::publish_e2m_command_ack(const std::string& command, const std::string& reason,
                                          const std::optional<std::string>& request_id) {
     using namespace API_types::ev_controller;
     CommandAck ack{command, CommandAckStatus::Rejected, reason, request_id};
-    publisher_(topics_.everest_to_extern("command_ack"), serialize(ack));
+    m_publisher(m_topics.everest_to_extern("command_ack"), serialize(ack));
 }
 
 void FsmContext::publish_e2m_command_ack_accepted(const std::string& command, const std::string& note,
                                                   const std::optional<std::string>& request_id) {
     using namespace API_types::ev_controller;
     CommandAck ack{command, CommandAckStatus::Accepted, note, request_id};
-    publisher_(topics_.everest_to_extern("command_ack"), serialize(ack));
+    m_publisher(m_topics.everest_to_extern("command_ack"), serialize(ack));
 }
 
 void FsmContext::publish_internal_bsp_event(const ::types::board_support_common::BspEvent& e) {
