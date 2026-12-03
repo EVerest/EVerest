@@ -856,3 +856,76 @@ types:
           OCPP protocol version in use on the connection (e.g. ocpp1.6, ocpp2.0.1 or
           ocpp2.1)
         type: string
+  OcppProtocolVersion:
+    description: OCPP protocol version of a request
+    type: string
+    enum:
+      - v16
+      - v201
+      - v21
+  RemoteStartValidationStatus:
+    description: Verdict on a remote start request
+    type: string
+    enum:
+      - Accepted
+      - Rejected
+  RemoteStartValidationRequest:
+    description: A remote start request from the CSMS, to be accepted or rejected
+    type: object
+    additionalProperties: false
+    required:
+      - request_id
+      - timeout_ms
+      - ocpp_version
+      - id_token
+      - evse_ids
+      - has_charging_profile
+    properties:
+      request_id:
+        description: Unique id of this validation request (UUID)
+        type: string
+      timeout_ms:
+        description: Time in ms the validator has for its answer; after it the request is rejected
+        type: integer
+        minimum: 1
+      ocpp_version:
+        description: OCPP protocol version the request was received with
+        type: string
+        $ref: /ocpp#/OcppProtocolVersion
+      id_token:
+        description: idTag (1.6) or idToken (2.x) of the request
+        type: object
+        $ref: /authorization#/IdToken
+      group_id_token:
+        description: groupIdToken of the request (2.x only)
+        type: object
+        $ref: /authorization#/IdToken
+      evse_ids:
+        description: >-
+          EVSE the request names: evseId (2.x) or the EVSE of connectorId (1.6). Empty if
+          the request names none; any EVSE may then be used.
+        type: array
+        items:
+          type: integer
+          minimum: 1
+      remote_start_id:
+        description: remoteStartId of the request (2.x only)
+        type: integer
+      has_charging_profile:
+        description: True if the request contains a charging profile
+        type: boolean
+  RemoteStartValidationResponse:
+    description: Verdict on a remote start request
+    type: object
+    additionalProperties: false
+    required:
+      - status
+    properties:
+      status:
+        description: Whether the remote start request is accepted
+        type: string
+        $ref: /ocpp#/RemoteStartValidationStatus
+      status_info:
+        description: Reason for the verdict. Sent as statusInfo in OCPP 2.x, logged only in 1.6.
+        type: object
+        $ref: /ocpp#/StatusInfoType

@@ -27,6 +27,7 @@ struct ConfigStub : public ocpp_multi::ConfigInterface {
     int Ocpp16NetworkConfigSlot{1};
     std::string MessageLogPath{"log"};
     int MessageQueueResumeDelay{120};
+    int RemoteStartValidationTimeoutMs{0};
     int RequestCompositeScheduleDurationS{600};
     std::string RequestCompositeScheduleUnit{"A"};
     int ResetStopDelay{0};
@@ -88,6 +89,9 @@ struct ConfigStub : public ocpp_multi::ConfigInterface {
     }
     [[nodiscard]] int getMessageQueueResumeDelay() const override {
         return MessageQueueResumeDelay;
+    }
+    [[nodiscard]] int getRemoteStartValidationTimeoutMs() const override {
+        return RemoteStartValidationTimeoutMs;
     }
     [[nodiscard]] int getRequestCompositeScheduleDurationS() const override {
         return RequestCompositeScheduleDurationS;

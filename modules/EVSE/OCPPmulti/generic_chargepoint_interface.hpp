@@ -77,6 +77,19 @@ struct GenericChargePointCallbacks {
         std::optional<ocpp::v2::IdToken> group_id_token;
     };
 
+    struct RemoteStartRequest {
+        ocpp::v2::IdToken token;
+        std::optional<ocpp::v2::IdToken> group_id_token; // v2.x only
+        std::optional<std::int32_t> evse_id;             // the EVSE the request names, if any
+        std::optional<std::int32_t> remote_start_id;     // v2.x only
+        bool has_charging_profile{false};
+    };
+
+    struct RemoteStartVerdict {
+        bool accepted{false};
+        std::optional<ocpp::v2::StatusInfo> status_info;
+    };
+
     virtual void cb_all_connectors_unavailable() = 0;
     virtual void cb_boot_notification(const ocpp::v2::BootNotificationResponse& boot_notification_response) = 0;
     virtual bool cb_cancel_reservation(std::int32_t reservation_id) = 0;
@@ -123,6 +136,9 @@ struct GenericChargePointCallbacks {
     virtual void cb_powermeter(std::int32_t evse_id, const types::powermeter::Powermeter& power_meter) = 0;
     virtual void cb_powermeter_public_key_ocmf(std::int32_t evse_id, const std::string& public_key) = 0;
     virtual void cb_provide_token(const IdToken& id_token) = 0;
+    /// \brief Decides whether a remote start request of the CSMS is accepted. Blocks the caller, which is
+    /// libocpp's message thread, until the verdict is known.
+    virtual RemoteStartVerdict cb_validate_remote_start(const RemoteStartRequest& request) = 0;
     virtual void cb_ready(std::int32_t evse_id, bool ready) = 0;
     virtual void cb_reservation_update(types::reservation::ReservationUpdateStatus status) = 0;
     virtual ocpp::v2::ReserveNowStatusEnum cb_reserve_now(const ocpp::v2::ReserveNowRequest& request) = 0;

@@ -494,6 +494,39 @@ The configuration parameter **GridSupportHeartbeatS** sets the interval (in seco
 directive set is re-sent for every registered EVSE. A value of ``0`` disables the heartbeat; the set is then sent only
 when it changes.
 
+.. _handwritten_ocppmulti_requires-remote_start_validator:
+
+Requires: remote_start_validator (0-1)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+**Interface**: :ref:`ocpp_remote_start_validator <everest_interfaces_ocpp_remote_start_validator>`
+
+Lets another module accept or reject a remote start of the CSMS (**RemoteStartTransaction.req** in OCPP 1.6,
+**RequestStartTransactionRequest** in OCPP 2.x) before the charging station answers it. The validation is switched
+on with the configuration key ``RemoteStartValidationTimeoutMs``:
+
+* ``0`` (default): remote starts are answered as before, the connected module is not asked.
+* above ``0``: for every remote start that passed the checks of the charging station itself (connector available,
+  not reserved for another token, valid charging profile), **validate_remote_start** is called. The request names
+  the id token, the EVSE if the CSMS named one, and the time the answer may take. Only on ``Accepted`` the charging
+  profile is installed and the token is handed to the authorization. On ``Rejected`` the CSMS receives *Rejected*;
+  in OCPP 2.x the reason of the validator is sent as ``statusInfo``, in OCPP 1.6 it is only logged.
+
+With the validation switched on, a remote start is rejected whenever no *Accepted* arrives in time: the validator
+does not answer within ``RemoteStartValidationTimeoutMs``, the call fails, or the requirement is not connected. The
+last case is also logged as an error at start-up.
+
+The call blocks the thread that handles messages of the CSMS. While a remote start is validated, the charging
+station handles no other message of the CSMS, including the responses to its own requests. OCPPmulti ends the wait
+500 ms after the timeout at the latest, so the worst case is ``RemoteStartValidationTimeoutMs`` + 0.5 s per remote
+start. Keep the timeout well below the response timeout of the CSMS; 5000 is a reasonable value.
+
+One request is validated at a time. If a validation was given up on and its call has not returned yet, further
+remote starts are rejected until it has.
+
+The :ref:`ocpp_consumer_API <everest_modules_handwritten_ocpp_consumer_API>` module provides this interface for
+applications outside EVerest.
+
 Requires: reservation (0-1)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

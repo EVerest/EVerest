@@ -16,6 +16,7 @@ namespace {
 
 using namespace ocpp_multi;
 using testing::_;
+using testing::DoAll;
 using testing::NiceMock;
 using testing::Return;
 using testing::SaveArg;
@@ -264,6 +265,41 @@ TEST_F(ChargePointV2Test, remoteStartForwardsGroupIdToken) {
     EXPECT_EQ(provided.group_id_token->idToken.get(), "PARENT456");
     EXPECT_EQ(provided.evse_id, EVSE_ID);
     EXPECT_EQ(provided.request_id, 42);
+}
+
+// RequestStartTransaction is handed to the module for validation before it is accepted
+TEST_F(ChargePointV2Test, remoteStartValidationForwardsRequestAndVerdict) {
+    auto callbacks = m_chargepoint.configure_callbacks();
+    ASSERT_TRUE(callbacks.validate_remote_start_callback.has_value());
+
+    ocpp::v2::RequestStartTransactionRequest request;
+    request.idToken.idToken = "TOKEN123";
+    request.idToken.type = "ISO14443";
+    request.groupIdToken = ocpp::v2::IdToken{};
+    request.groupIdToken->idToken = "PARENT456";
+    request.groupIdToken->type = "ISO14443";
+    request.evseId = EVSE_ID;
+    request.remoteStartId = 42;
+
+    GenericChargePointCallbacks::RemoteStartRequest forwarded;
+    GenericChargePointCallbacks::RemoteStartVerdict verdict;
+    verdict.accepted = false;
+    verdict.status_info = ocpp::v2::StatusInfo{};
+    verdict.status_info->reasonCode = "SiteBusy";
+    EXPECT_CALL(m_callbacks, cb_validate_remote_start(_)).WillOnce(DoAll(SaveArg<0>(&forwarded), Return(verdict)));
+    EXPECT_CALL(m_callbacks, cb_provide_token(_)).Times(0);
+
+    const auto result = callbacks.validate_remote_start_callback.value()(request);
+
+    EXPECT_EQ(result.status, ocpp::v2::RequestStartStopStatusEnum::Rejected);
+    ASSERT_TRUE(result.status_info.has_value());
+    EXPECT_EQ(result.status_info->reasonCode.get(), "SiteBusy");
+    EXPECT_EQ(forwarded.token.idToken.get(), "TOKEN123");
+    ASSERT_TRUE(forwarded.group_id_token.has_value());
+    EXPECT_EQ(forwarded.group_id_token->idToken.get(), "PARENT456");
+    EXPECT_EQ(forwarded.evse_id, EVSE_ID);
+    EXPECT_EQ(forwarded.remote_start_id, 42);
+    EXPECT_FALSE(forwarded.has_charging_profile);
 }
 
 // The configure_network callback forwards slot and profile to the module callback sink and returns its future

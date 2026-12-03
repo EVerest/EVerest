@@ -220,6 +220,21 @@ ocpp::ReservationCheckStatus ChargePointV16::cb_is_token_reserved_for_connector(
     return status;
 }
 
+ocpp::v16::RemoteStartStopStatus
+ChargePointV16::cb_validate_remote_start(const ocpp::v16::RemoteStartTransactionRequest& request) {
+    ocpp_multi::GenericChargePointCallbacks::RemoteStartRequest remote_start;
+    remote_start.token = {request.idTag.get(), "Central"};
+    if (request.connectorId.has_value()) {
+        if (const auto evse = evse_from_ocpp_connector(request.connectorId.value())) {
+            remote_start.evse_id = evse->evse_id;
+        }
+    }
+    remote_start.has_charging_profile = request.chargingProfile.has_value();
+    return m_callbacks_ptr->cb_validate_remote_start(remote_start).accepted
+               ? ocpp::v16::RemoteStartStopStatus::Accepted
+               : ocpp::v16::RemoteStartStopStatus::Rejected;
+}
+
 void ChargePointV16::cb_provide_token(const std::string& id_token, std::vector<std::int32_t> referenced_connectors,
                                       bool prevalidated) {
     ocpp_multi::GenericChargePointCallbacks::IdToken token;
@@ -497,6 +512,8 @@ void ChargePointV16::configure_callbacks() {
     m_charge_point->register_signed_update_firmware_callback(
         [this](auto&&... args) { return cb_signed_update_firmware(args...); });
     m_charge_point->register_provide_token_callback([this](auto&&... args) { cb_provide_token(args...); });
+    m_charge_point->register_validate_remote_start_callback(
+        [this](auto&&... args) { return cb_validate_remote_start(args...); });
     m_charge_point->register_disable_evse_callback([this](auto&&... args) { return cb_disable_evse(args...); });
     m_charge_point->register_set_system_time_callback([this](auto&&... args) { return cb_set_system_time(args...); });
     m_charge_point->register_enable_evse_callback([this](auto&&... args) { return cb_enable_evse(args...); });

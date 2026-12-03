@@ -74,6 +74,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::cb_update_allowed_energy_transfer_modes;
     using ocpp_multi::GenericOcpp::cb_update_firmware_request;
     using ocpp_multi::GenericOcpp::cb_validate_network_profile;
+    using ocpp_multi::GenericOcpp::cb_validate_remote_start;
     using ocpp_multi::GenericOcpp::cb_variable_monitor;
     using ocpp_multi::GenericOcpp::cb_variable_set;
     using ocpp_multi::GenericOcpp::cb_waiting_for_external_ready;

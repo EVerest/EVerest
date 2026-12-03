@@ -304,6 +304,20 @@ ChargePointV2::cb_remote_start_transaction(const ocpp::v2::RequestStartTransacti
     return ocpp::v2::RequestStartStopStatusEnum::Accepted;
 }
 
+ocpp::v2::RemoteStartValidationResult
+ChargePointV2::cb_validate_remote_start(const ocpp::v2::RequestStartTransactionRequest& request) {
+    ocpp_multi::GenericChargePointCallbacks::RemoteStartRequest remote_start;
+    remote_start.token = request.idToken;
+    remote_start.group_id_token = request.groupIdToken;
+    remote_start.evse_id = request.evseId;
+    remote_start.remote_start_id = request.remoteStartId;
+    remote_start.has_charging_profile = request.chargingProfile.has_value();
+    const auto verdict = m_callbacks_ptr->cb_validate_remote_start(remote_start);
+    return {verdict.accepted ? ocpp::v2::RequestStartStopStatusEnum::Accepted
+                             : ocpp::v2::RequestStartStopStatusEnum::Rejected,
+            verdict.status_info};
+}
+
 void ChargePointV2::cb_reset(const std::optional<const std::int32_t>& evse_id, const ocpp::v2::ResetEnum& type) {
     m_callbacks_ptr->cb_reset(evse_id, convert(type));
 }
@@ -405,6 +419,7 @@ ocpp::v2::Callbacks ChargePointV2::configure_callbacks() {
     callbacks.remote_start_transaction_callback = [this](auto&&... args) {
         return cb_remote_start_transaction(args...);
     };
+    callbacks.validate_remote_start_callback = [this](auto&&... args) { return cb_validate_remote_start(args...); };
     callbacks.reset_callback = [this](auto&&... args) { cb_reset(args...); };
     callbacks.stop_transaction_callback = [this](auto&&... args) { return cb_stop_transaction(args...); };
     callbacks.tariff_message_callback = [this](auto&&... args) { cb_tariff_message(args...); };
