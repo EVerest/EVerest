@@ -28,8 +28,8 @@ bool holds_lock_fault(const FsmContext& ctx) {
 
 void Stopping::enter() {
     ctx.iso_end_session();
-    // CP stays C until the SECC accepts PowerDelivery(Stop). An abort sends none, and
-    // without a live session nothing answers.
+    // CP stays C until PowerDelivery(Stop) is written (AC) or accepted (DC). An abort sends
+    // none, and without a live session nothing answers.
     if (ctx.vars.abort_on_stop || !ctx.vars.iso_session_active) {
         release_cp(ctx);
     }

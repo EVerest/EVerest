@@ -123,6 +123,12 @@ void stop_power_delivery() {
     }
 }
 
+void write_power_delivery_stop() {
+    if (const auto* feedback = running_feedback()) {
+        feedback->power_delivery_stop_sent();
+    }
+}
+
 void select(const iso15118::ev::config::Selection& selection) {
     if (const auto* feedback = running_feedback())
         feedback->selected(selection);

@@ -143,6 +143,9 @@ BasePointerType to_power_delivery(Context& ctx, PowerDelivery::Phase phase) {
         std::function<void()> on_sent;
         if (progress == dt::ChargeProgress::Start) {
             on_sent = [&ctx] { ctx.feedback.power_delivery_start_sent(); };
+        } else if (progress == dt::ChargeProgress::Stop) {
+            // [V2G2-848]: CP B is due within 250 ms of sending Stop, whatever the response.
+            on_sent = [&ctx] { ctx.feedback.power_delivery_stop_sent(); };
         }
         ctx.send_request(power_delivery::create_ac_request(progress, tuple_id, std::move(profile)), std::move(on_sent));
     }

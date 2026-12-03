@@ -60,6 +60,8 @@ void install_contract(const std::string& chain_pem, const std::string& key_pem, 
 void offer_ac_evse_max_current(float current);
 // From a loop body: reports the SECC's PowerDelivery(Stop) acceptance, as the engines do.
 void stop_power_delivery();
+// From a loop body: reports an AC PowerDelivery(Stop) written, as the -2 and -20 engines do.
+void write_power_delivery_stop();
 void select(const iso15118::ev::config::Selection& selection);
 void establish_session(iso15118::ProtocolId protocol);
 void acknowledge_session_stop();

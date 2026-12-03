@@ -10,10 +10,6 @@ the EV side is observed through EvController's own e2m variables, and the charge
 EvseManager's session_logging on, Evse15118D20 publishes the id of every V2G message it exchanges
 on v2g_messages, so two charge-loop requests are evidence that the EV ran the loop, and a
 SessionStopReq that it ended the session cleanly.
-
-A -20 AC session ends without SessionStop here, with Ev15118 as well: the SIL board does not report
-the AC contactor open within the SECC's 1400 ms, so the SECC fails PowerDelivery(Stop) and closes
-the connection. Those tests stop at V2GFinished.
 """
 
 import logging
@@ -88,10 +84,9 @@ class Session:
     async def expect_loop(self, request_id):
         await wait_for_v2g_message(self.messages, request_id, timeout=30, min_count=2)
 
-    async def stop(self, session_stop=True):
+    async def stop(self):
         await stop_iso_session(self.controller, self.events)
-        if session_stop:
-            await wait_for_v2g_message(self.messages, "SessionStopReq", timeout=10)
+        await wait_for_v2g_message(self.messages, "SessionStopReq", timeout=10)
 
 
 def inproc(config, *adaptions, probe=PROBE_CONNECTIONS):
@@ -120,7 +115,7 @@ async def test_evctl_inproc_d20_ac_charge_loop(evctl_test_controller, everest_co
     await session.expect_service("AC")
     await session.expect_event("PowerReady")
     await session.expect_loop("AcChargeLoopReq")
-    await session.stop(session_stop=False)
+    await session.stop()
 
 
 @inproc("config-sil-ac-bpt-d20.yaml")
@@ -134,7 +129,7 @@ async def test_evctl_inproc_d20_ac_bpt_charge_loop(evctl_test_controller, everes
     await session.expect_service("AC_BPT", bpt=True)
     await session.expect_event("PowerReady")
     await session.expect_loop("AcChargeLoopReq")
-    await session.stop(session_stop=False)
+    await session.stop()
 
 
 @inproc("config-sil-dc-bpt-d20.yaml")
@@ -185,7 +180,7 @@ async def test_evctl_inproc_d20_ac_der_iec_session(evctl_test_controller, everes
     await session.expect_service("AC_DER_IEC")
     functions = await wait_for_match(negotiated, lambda value: value["flavor"] == "IEC")
     assert functions["functions"] == ["WattCosPhiMode"]
-    await session.stop(session_stop=False)
+    await session.stop()
 
 
 @inproc(
@@ -208,7 +203,7 @@ async def test_evctl_inproc_d20_ac_der_sae_session(evctl_test_controller, everes
     await session.expect_protocol(D20_AC_PROTOCOL)
     await session.expect_service("AC_DER_SAE")
     await wait_for_match(negotiated, lambda value: value["flavor"] == "SAE")
-    await session.stop(session_stop=False)
+    await session.stop()
 
 
 @inproc("config-sil-dc-d20-iso2-din.yaml")
@@ -289,23 +284,45 @@ async def test_evctl_inproc_iso15118_2_ac_session(evctl_test_controller, everest
 AC_TIMING_PROBE = {**PROBE_CONNECTIONS, "board": [Requirement("connector_1_powerpath", "ev_board_support")]}
 
 
-async def measure_ac_start(controller, everest_core, caplog, protocol):
+def written_ns(caplog, progress):
+    written = re.search(rf"AC PowerDelivery {progress} written at (\d+) ns", caplog.text)
+    assert written, f"missing {progress} transport write timestamp"
+    return int(written.group(1))
+
+
+async def start_ac_timing(controller, everest_core, caplog, protocol):
     caplog.set_level(logging.DEBUG)
     session = Session(everest_core, controller)
     pilot = []
     session.probe.subscribe_variable("board", "bsp_event", lambda value: pilot.append((value["event"], monotonic_ns())))
     await session.start([protocol], "AC")
     await session.expect_loop("AcChargeLoopReq" if protocol == "ISO15118_20" else "ChargingStatusReq")
-    written = re.search(r"AC PowerDelivery Start written at (\d+) ns", caplog.text)
-    assert written, "missing transport write timestamp"
+    return session, pilot
+
+
+async def measure_ac_start(controller, everest_core, caplog, protocol):
+    session, pilot = await start_ac_timing(controller, everest_core, caplog, protocol)
     states = [state for state, _ in pilot]
     first_c = states.index("C")
-    written_ns = int(written.group(1))
-    assert any(state == "B" and stamp < written_ns for state, stamp in pilot[:first_c])
-    elapsed_ms = (pilot[first_c][1] - written_ns) / 1_000_000
+    written = written_ns(caplog, "Start")
+    assert any(state == "B" and stamp < written for state, stamp in pilot[:first_c])
+    elapsed_ms = (pilot[first_c][1] - written) / 1_000_000
     logging.info("%s AC Start write to board CP C observation: %.3f ms", protocol, elapsed_ms)
     assert 0 <= elapsed_ms <= 250
-    await session.stop(session_stop=protocol == "ISO15118_2")
+    await session.stop()
+
+
+# [V2G2-848] [V2G20-848]: CP B no later than 250 ms after sending PowerDeliveryReq(Stop).
+async def measure_ac_stop(controller, everest_core, caplog, protocol):
+    session, pilot = await start_ac_timing(controller, everest_core, caplog, protocol)
+    await session.stop()
+    written = written_ns(caplog, "Stop")
+    cp = [(state, stamp) for state, stamp in pilot if state in ("A", "B", "C", "D", "E", "F")]
+    assert [state for state, stamp in cp if stamp < written][-1] == "C"
+    first_b = next(stamp for state, stamp in cp if state == "B" and stamp >= written)
+    elapsed_ms = (first_b - written) / 1_000_000
+    logging.info("%s AC Stop write to board CP B observation: %.3f ms", protocol, elapsed_ms)
+    assert elapsed_ms <= 250
 
 
 @inproc("config-sil-ac-d20-iso2.yaml", probe=AC_TIMING_PROBE)
@@ -316,3 +333,13 @@ async def test_iso2_ac_start_to_board_cp_c(evctl_test_controller, everest_core, 
 @inproc("config-sil-ac-d20-plaintext.yaml", probe=AC_TIMING_PROBE)
 async def test_iso20_ac_start_to_board_cp_c(evctl_test_controller, everest_core, caplog):
     await measure_ac_start(evctl_test_controller, everest_core, caplog, "ISO15118_20")
+
+
+@inproc("config-sil-ac-d20-iso2.yaml", probe=AC_TIMING_PROBE)
+async def test_iso2_ac_stop_to_board_cp_b(evctl_test_controller, everest_core, caplog):
+    await measure_ac_stop(evctl_test_controller, everest_core, caplog, "ISO15118_2")
+
+
+@inproc("config-sil-ac-d20-plaintext.yaml", probe=AC_TIMING_PROBE)
+async def test_iso20_ac_stop_to_board_cp_b(evctl_test_controller, everest_core, caplog):
+    await measure_ac_stop(evctl_test_controller, everest_core, caplog, "ISO15118_20")

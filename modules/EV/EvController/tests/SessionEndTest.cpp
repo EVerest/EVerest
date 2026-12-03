@@ -486,11 +486,25 @@ TEST_CASE("a pause releases CP C when PowerDelivery(Stop) is accepted", "[evctl]
     CHECK(contains_substr(fx.mocks.bsp.records, cp_b));
 }
 
-TEST_CASE("an ISO 15118-20 AC pause releases CP C at once", "[evctl][session-end][stop-hold]") {
+// [V2G20-848] [V2G20-849]: CP stays C until PowerDeliveryReq(Stop) is sent.
+TEST_CASE("an ISO 15118-20 AC pause releases CP C once PowerDelivery(Stop) is written",
+          "[evctl][session-end][stop-hold]") {
     TestFixture fx;
     auto ctx = fx.make_ctx();
     set_mode(*ctx, api::ChargeMode::AcIsoD20);
     ctx->vars.iso_session_active = true;
+    Machine machine{std::make_unique<Paused>(*ctx)};
+    CHECK_FALSE(contains_substr(fx.mocks.bsp.records, cp_b));
+    machine.feed(Event{IsoPowerDeliveryStoppedEvt{}});
+    CHECK(machine.get_current_state_id() == StateId::Paused);
+    CHECK(index_of_substr(fx.mocks.bsp.records, "allow_power_on(value=false)") <
+          index_of_substr(fx.mocks.bsp.records, cp_b));
+}
+
+TEST_CASE("an ISO 15118-20 AC pause without a live session releases CP C at once", "[evctl][session-end][stop-hold]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    set_mode(*ctx, api::ChargeMode::AcIsoD20);
     Machine machine{std::make_unique<Paused>(*ctx)};
     CHECK(contains_substr(fx.mocks.bsp.records, cp_b));
 }

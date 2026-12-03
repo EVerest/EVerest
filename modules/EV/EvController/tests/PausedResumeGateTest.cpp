@@ -476,7 +476,7 @@ TEST_CASE("EvController leaving Paused during the X1 wait drops the resume", "[e
 }
 
 // AC ISO pauses wait for X1 the same way: AcIso2 re-matches SLAC after the
-// wake-up, and ISO 15118-20 AC drops CP to B on entry while the session is live.
+// wake-up, and ISO 15118-20 AC drops CP to B once PowerDelivery(Stop) is written.
 TEST_CASE("EvController AC EV pause resumes wait for X1", "[evctl][group2]") {
     SECTION("AcIso2 re-matches SLAC and starts on the re-applied PWM") {
         EvPauseRig rig{api::ChargeMode::AcIso2};
@@ -498,7 +498,7 @@ TEST_CASE("EvController AC EV pause resumes wait for X1", "[evctl][group2]") {
         CHECK(contains_substr(rig.fx.mocks.iso.records, "start_charging"));
     }
 
-    SECTION("AcIsoD20 waits although CP went to B at once") {
+    SECTION("AcIsoD20 waits although CP went to B on the Stop write") {
         EvPauseRig rig{api::ChargeMode::AcIsoD20};
         CHECK(contains_substr(rig.fx.mocks.bsp.records, "set_cp_state(cp_state=B)"));
         rig.feed(Event{EventKind::ResumeSession});

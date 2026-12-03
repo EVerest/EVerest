@@ -274,8 +274,10 @@ The ISO 15118 session (in-process, ``main/IsoSession.cpp``)
     ``power_delivery_stopped``, DC
     present values, AC limits, DER summaries and welding failure) is enqueued
     as events tagged with their session, and the worker's last act is the
-    session's ``IsoV2GFinished``. The loop admits a tagged event only while
-    its session is live. A queued explicit end for an earlier DC session
+    session's ``IsoV2GFinished``. An AC PowerDelivery(Stop) is enqueued as
+    ``IsoPowerDeliveryStopped`` once written, before its response, as CP B
+    is due within 250 ms of sending it ([V2G2-848], [V2G20-848]). The loop
+    admits a tagged event only while its session is live. A queued explicit end for an earlier DC session
     can still satisfy that session's inlet release requirement on the same plug.
     A welding failure is reported on ``e2m/fault`` as
     ``ChargerFault``; the session end follows. An EVSE AC maximum current or
@@ -995,8 +997,8 @@ paused session and is ignored.
        pause, 2 s settle, then a new 1 h watchdog for the PWM
      - none
      - Withdraw power. An EV-initiated ISO pause also calls
-       ``iso_pause_charging``. With no live session or with ISO 15118-20 AC,
-       command B immediately. Otherwise command B on
+       ``iso_pause_charging``. With no live session, command B
+       immediately. Otherwise command B on
        ``IsoPowerDeliveryStopped`` or ``IsoV2GFinished``. A stop enters
        ``Stopping`` while a session is live. With no live session it clears
        the stored pause and finishes the stop.
@@ -1068,8 +1070,8 @@ A pause withdraws power permission. Basic AC resumes on nominal PWM after
 checking the inlet lock. ISO pause and resume depend on who initiated the pause.
 
 - **EV pause.** The controller asks ISO to pause. It commands CP B on
-  accepted PowerDelivery(Stop) or session finish. With no live session
-  or with ISO 15118-20 AC, it commands B on entry.
+  PowerDelivery(Stop), written for AC and accepted for DC, or session
+  finish. With no live session, it commands B on entry.
 - **EV resume.** A resume requested with a live ISO worker waits for
   ``IsoV2GFinished``, with a 15 s fallback. After session finish, running
   PWM can hold the request until PWM stops or a separate 15 s bound
