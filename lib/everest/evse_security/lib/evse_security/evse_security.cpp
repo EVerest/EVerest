@@ -1487,6 +1487,9 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
                 if (not chain.empty()) {
                     is_valid |= chain.at(0).is_valid();
 
+                    const int64_t valid_in = chain.at(0).get_valid_in();
+                    const int64_t valid_to = chain.at(0).get_valid_to();
+
                     if (params.include_future_valid) {
                         is_valid |= chain.at(0).is_valid_in_future();
                     }
