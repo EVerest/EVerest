@@ -63,6 +63,7 @@ create_serialize_interface(RemoteStartValidationSource);
 create_serialize_interface(RemoteStartValidationRequest);
 create_serialize_interface(RemoteStartValidationResponse);
 create_serialize_interface(RemoteStartValidationOutcome);
+create_serialize_interface(RemoteStartResult);
 
 #undef create_serialize_interface
 

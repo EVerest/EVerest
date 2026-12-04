@@ -985,4 +985,22 @@ RemoteStartValidationResponse_External to_external_api(RemoteStartValidationResp
     return result;
 }
 
+RemoteStartResult_Internal to_internal_api(RemoteStartResult_External const& val) {
+    RemoteStartResult_Internal result;
+    result.request_id = val.request_id;
+    result.status = to_internal_api(val.status);
+    result.status_info =
+        srcToTarOpt(val.status_info, [](const auto& status_info) { return to_internal_api(status_info); });
+    return result;
+}
+
+RemoteStartResult_External to_external_api(RemoteStartResult_Internal const& val) {
+    RemoteStartResult_External result;
+    result.request_id = val.request_id;
+    result.status = to_external_api(val.status);
+    result.status_info =
+        srcToTarOpt(val.status_info, [](const auto& status_info) { return to_external_api(status_info); });
+    return result;
+}
+
 } // namespace everest::lib::API::V1_0::types::ocpp

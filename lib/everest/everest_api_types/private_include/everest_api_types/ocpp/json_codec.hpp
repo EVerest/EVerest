@@ -63,6 +63,7 @@ create_json_interface(RemoteStartValidationSource);
 create_json_interface(RemoteStartValidationRequest);
 create_json_interface(RemoteStartValidationResponse);
 create_json_interface(RemoteStartValidationOutcome);
+create_json_interface(RemoteStartResult);
 
 #undef create_json_interface
 

@@ -1641,6 +1641,7 @@ GenericOcpp::RemoteStartVerdict GenericOcpp::cb_validate_remote_start(const Remo
     *pending = std::async(std::launch::async, [validator, validation_request]() {
         return validator->call_validate_remote_start(validation_request);
     });
+    *m_validated_remote_start.handle() = validation_request.request_id;
 
     // the validator gets timeout_ms for its answer; the grace time lets that answer travel back
     constexpr auto grace = 500ms;
@@ -1674,6 +1675,40 @@ GenericOcpp::RemoteStartVerdict GenericOcpp::cb_validate_remote_start(const Remo
                     << ": validation failed: " << e.what();
         return reject("ValidationFailed", "The remote start validation failed");
     }
+}
+
+void GenericOcpp::cb_remote_start_response(bool accepted, const std::optional<ocpp::v2::StatusInfo>& status_info) {
+    std::optional<std::string> request_id;
+    {
+        auto validated = m_validated_remote_start.handle();
+        std::swap(*validated, request_id);
+    }
+    if (!request_id.has_value() or mv_requires.remote_start_validator.empty()) {
+        return;
+    }
+
+    types::ocpp::RemoteStartResult result;
+    result.request_id = request_id.value();
+    result.status = accepted ? types::ocpp::RemoteStartValidationStatus::Accepted
+                             : types::ocpp::RemoteStartValidationStatus::Rejected;
+    if (status_info.has_value()) {
+        types::ocpp::StatusInfoType info;
+        info.reason_code = status_info.value().reasonCode.get();
+        if (status_info.value().additionalInfo.has_value()) {
+            info.additional_info = status_info.value().additionalInfo.value().get();
+        }
+        result.status_info = info;
+    }
+
+    auto* validator = mv_requires.remote_start_validator.at(0).get();
+    m_remote_start_result_sender.run([validator, result]() {
+        try {
+            validator->call_remote_start_result(result);
+        } catch (const std::exception& e) {
+            EVLOG_warning << "Could not report the result of remote start request " << result.request_id << ": "
+                          << e.what();
+        }
+    });
 }
 
 void GenericOcpp::cb_reservation_update(types::reservation::ReservationUpdateStatus status) {

@@ -175,6 +175,8 @@ struct GenericChargePointCallbacksMock : public ocpp_multi::GenericChargePointCa
     MOCK_METHOD(void, cb_powermeter_public_key_ocmf, (std::int32_t evse_id, const std::string& public_key), (override));
     MOCK_METHOD(void, cb_provide_token, (const IdToken& id_token), (override));
     MOCK_METHOD(RemoteStartVerdict, cb_validate_remote_start, (const RemoteStartRequest& request), (override));
+    MOCK_METHOD(void, cb_remote_start_response, (bool accepted, const std::optional<ocpp::v2::StatusInfo>& status_info),
+                (override));
     MOCK_METHOD(void, cb_ready, (std::int32_t evse_id, bool ready), (override));
     MOCK_METHOD(void, cb_reservation_update, (types::reservation::ReservationUpdateStatus status), (override));
     MOCK_METHOD(ocpp::v2::ReserveNowStatusEnum, cb_reserve_now, (const ocpp::v2::ReserveNowRequest& request),

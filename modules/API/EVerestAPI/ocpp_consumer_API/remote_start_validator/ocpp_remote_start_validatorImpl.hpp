@@ -36,6 +36,7 @@ protected:
     // command handler functions (virtual)
     virtual types::ocpp::RemoteStartValidationResponse
     handle_validate_remote_start(types::ocpp::RemoteStartValidationRequest& request) override;
+    virtual void handle_remote_start_result(types::ocpp::RemoteStartResult& result) override;
 
     // ev@d2d1847a-7b88-41dd-ad07-92785f06f5c4:v1
     // insert your protected definitions here

@@ -70,6 +70,7 @@ create_serialize_impl(RemoteStartValidationSource);
 create_serialize_impl(RemoteStartValidationRequest);
 create_serialize_impl(RemoteStartValidationResponse);
 create_serialize_impl(RemoteStartValidationOutcome);
+create_serialize_impl(RemoteStartResult);
 
 #undef create_serialize_impl
 

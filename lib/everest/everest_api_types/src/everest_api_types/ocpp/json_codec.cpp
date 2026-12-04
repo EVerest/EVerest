@@ -945,4 +945,18 @@ void from_json(const json& j, RemoteStartValidationOutcome& k) {
     set_obj(source);
 }
 
+void to_json(json& j, RemoteStartResult const& k) noexcept {
+    j = json{
+        {"request_id", k.request_id},
+        {"status", k.status},
+    };
+    set_json_optional(status_info);
+}
+
+void from_json(const json& j, RemoteStartResult& k) {
+    set_obj(request_id);
+    set_obj(status);
+    set_obj_optional(status_info);
+}
+
 } // namespace everest::lib::API::V1_0::types::ocpp

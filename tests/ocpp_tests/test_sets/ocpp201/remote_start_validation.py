@@ -5,6 +5,7 @@
 
 import time
 from copy import deepcopy
+from queue import Queue
 from typing import Dict
 from unittest.mock import Mock
 
@@ -45,7 +46,9 @@ class RemoteStartValidatorConfigurationAdjustment(EverestConfigAdjustmentStrateg
 async def test_remote_start_is_decided_by_the_validator(verdict, evse_id, evse_ids, central_system: CentralSystem,
                                                         probe_module):
     validator = Mock(return_value=verdict)
+    results = Queue()
     probe_module.implement_command(VALIDATOR, "validate_remote_start", validator)
+    probe_module.implement_command(VALIDATOR, "remote_start_result", lambda arg: results.put(arg["result"]))
     probe_module.start()
     await probe_module.wait_to_be_ready()
     charge_point = await central_system.wait_for_chargepoint()
@@ -57,7 +60,8 @@ async def test_remote_start_is_decided_by_the_validator(verdict, evse_id, evse_i
 
     validator.assert_called_once()
     validated = validator.call_args.args[0]["request"]
-    assert validated.pop("request_id")
+    request_id = validated.pop("request_id")
+    assert request_id
     assert validated == {
         "timeout_ms": TIMEOUT_MS,
         "ocpp_version": "v201",
@@ -71,6 +75,7 @@ async def test_remote_start_is_decided_by_the_validator(verdict, evse_id, evse_i
     else:
         assert response.status == RequestStartStopStatusEnumType.rejected
         assert response.status_info == verdict["status_info"]
+    assert results.get(timeout=10) == {"request_id": request_id, **verdict}
 
 
 @pytest.mark.asyncio
@@ -82,7 +87,9 @@ async def test_remote_start_is_rejected_when_the_validator_is_too_slow(central_s
         time.sleep(TIMEOUT_MS / 1000 + 2)
         return {"status": "Accepted"}
 
+    results = Queue()
     probe_module.implement_command(VALIDATOR, "validate_remote_start", slow_validator)
+    probe_module.implement_command(VALIDATOR, "remote_start_result", lambda arg: results.put(arg["result"]))
     probe_module.start()
     await probe_module.wait_to_be_ready()
     charge_point = await central_system.wait_for_chargepoint()
@@ -92,3 +99,6 @@ async def test_remote_start_is_rejected_when_the_validator_is_too_slow(central_s
 
     assert response.status == RequestStartStopStatusEnumType.rejected
     assert response.status_info["reason_code"] == "ValidationTimeout"
+    result = results.get(timeout=10)
+    assert result["status"] == "Rejected"
+    assert result["status_info"]["reason_code"] == "ValidationTimeout"

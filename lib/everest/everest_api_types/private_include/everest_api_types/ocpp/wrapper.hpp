@@ -62,6 +62,7 @@ create_interface(OcppProtocolVersion);
 create_interface(RemoteStartValidationStatus);
 create_interface(RemoteStartValidationRequest);
 create_interface(RemoteStartValidationResponse);
+create_interface(RemoteStartResult);
 
 // MonitorVariableRequest is a ComponentVariable
 using MonitorVariableRequest_Internal = ::types::ocpp::ComponentVariable;

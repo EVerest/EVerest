@@ -230,9 +230,10 @@ ChargePointV16::cb_validate_remote_start(const ocpp::v16::RemoteStartTransaction
         }
     }
     remote_start.has_charging_profile = request.chargingProfile.has_value();
-    return m_callbacks_ptr->cb_validate_remote_start(remote_start).accepted
-               ? ocpp::v16::RemoteStartStopStatus::Accepted
-               : ocpp::v16::RemoteStartStopStatus::Rejected;
+    const auto verdict = m_callbacks_ptr->cb_validate_remote_start(remote_start);
+    // nothing changes the status of the response after the validation
+    m_callbacks_ptr->cb_remote_start_response(verdict.accepted, verdict.status_info);
+    return verdict.accepted ? ocpp::v16::RemoteStartStopStatus::Accepted : ocpp::v16::RemoteStartStopStatus::Rejected;
 }
 
 void ChargePointV16::cb_provide_token(const std::string& id_token, std::vector<std::int32_t> referenced_connectors,

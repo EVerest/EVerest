@@ -23,6 +23,9 @@
 #include <generated/interfaces/ocpp_data_transfer/Interface.hpp>
 #include <generated/interfaces/ocpp_device_model/Interface.hpp>
 #include <generated/interfaces/ocpp_remote_start_validator/Interface.hpp>
+
+#include <everest/util/async/monitor.hpp>
+#include <everest/util/async/thread_pool.hpp>
 #include <generated/interfaces/reservation/Interface.hpp>
 #include <generated/interfaces/session_cost/Implementation.hpp>
 #include <generated/interfaces/system/Interface.hpp>
@@ -51,6 +54,7 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <thread>
 #include <utility>
@@ -256,6 +260,10 @@ private:
     // The call to the remote start validator. It runs off the caller's thread so that the caller can give up
     // on it; while a call that was given up on has not returned, further requests are rejected.
     everest::lib::util::monitor<std::future<types::ocpp::RemoteStartValidationResponse>> m_remote_start_validation;
+    // request_id of the remote start the validator was asked about and whose response is not known yet
+    everest::lib::util::monitor<std::optional<std::string>> m_validated_remote_start;
+    // Sends the result to the validator off the caller's thread, which is libocpp's message thread.
+    everest::lib::util::thread_pool m_remote_start_result_sender{1};
 
     // Queue the event if OCPP hasn't started yet; returns true when it was queued.
     bool enqueue_if_not_started(std::int32_t evse_id, const Event& event);
@@ -426,6 +434,7 @@ protected:
     void cb_powermeter_public_key_ocmf(std::int32_t evse_id, const std::string& public_key) override;
     void cb_provide_token(const IdToken& id_token) override;
     RemoteStartVerdict cb_validate_remote_start(const RemoteStartRequest& request) override;
+    void cb_remote_start_response(bool accepted, const std::optional<ocpp::v2::StatusInfo>& status_info) override;
     void cb_ready(std::int32_t evse_id, bool ready) override;
     void cb_reservation_update(types::reservation::ReservationUpdateStatus status) override;
     ocpp::v2::ReserveNowStatusEnum cb_reserve_now(const ocpp::v2::ReserveNowRequest& request) override;

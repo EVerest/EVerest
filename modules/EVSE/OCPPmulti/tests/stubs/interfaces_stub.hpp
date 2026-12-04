@@ -178,6 +178,8 @@ protected:
     virtual std::optional<json> ocpp_data_transfer_call_data_transfer(const Requirement& req, const json& args);
     virtual std::optional<json> ocpp_remote_start_validator_call_validate_remote_start(const Requirement& req,
                                                                                        const json& args);
+    virtual std::optional<json> ocpp_remote_start_validator_call_remote_start_result(const Requirement& req,
+                                                                                     const json& args);
     virtual std::optional<json> reservation_call_cancel_reservation(const Requirement& req, const json& args);
     virtual std::optional<json> reservation_call_exists_reservation(const Requirement& req, const json& args);
     virtual std::optional<json> reservation_call_reserve_now(const Requirement& req, const json& args);

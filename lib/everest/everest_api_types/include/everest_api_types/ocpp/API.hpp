@@ -342,4 +342,10 @@ struct RemoteStartValidationOutcome {
     RemoteStartValidationSource source;
 };
 
+struct RemoteStartResult {
+    std::string request_id;
+    RemoteStartValidationStatus status;
+    std::optional<StatusInfoType> status_info;
+};
+
 } // namespace everest::lib::API::V1_0::types::ocpp

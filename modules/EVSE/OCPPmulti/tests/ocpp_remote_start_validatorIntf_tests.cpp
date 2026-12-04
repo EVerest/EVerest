@@ -3,11 +3,13 @@
 
 // cmds:
 //   validate_remote_start:
+//   remote_start_result:
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <mutex>
 #include <thread>
 
 #include <generic_ocpp.hpp>
@@ -22,11 +24,34 @@ using RemoteStartRequest = ocpp_multi::GenericChargePointCallbacks::RemoteStartR
 class RemoteStartValidatorTester : public GenericOcppRequiresTester {
 protected:
     std::vector<json> received;
+    std::mutex results_mutex;
+    std::vector<json> results;
 
     void SetUp() override {
         GenericOcppRequiresTester::SetUp();
         interfaces->subscribe_var("ocpp_remote_start_validator", "call_validate_remote_start",
                                   [this](const auto&, const auto&, const auto& data) { received.push_back(data); });
+        interfaces->subscribe_var("ocpp_remote_start_validator", "call_remote_start_result",
+                                  [this](const auto&, const auto&, const auto& data) {
+                                      const std::lock_guard lock(results_mutex);
+                                      results.push_back(data);
+                                  });
+    }
+
+    // the result is sent off the calling thread
+    std::vector<json> wait_for_results(std::size_t count, std::chrono::milliseconds timeout = 2000ms) {
+        const auto end = std::chrono::steady_clock::now() + timeout;
+        while (std::chrono::steady_clock::now() < end) {
+            {
+                const std::lock_guard lock(results_mutex);
+                if (results.size() >= count) {
+                    return results;
+                }
+            }
+            std::this_thread::sleep_for(10ms);
+        }
+        const std::lock_guard lock(results_mutex);
+        return results;
     }
 
     static RemoteStartRequest make_request() {
@@ -127,6 +152,54 @@ TEST_F(RemoteStartValidatorTester, rejectedByValidatorPassesReason) {
     EXPECT_EQ(verdict.status_info->additionalInfo->get(), "try later");
 }
 
+TEST_F(RemoteStartValidatorTester, resultIsReportedForAValidatedRequest) {
+    interfaces->add_remote_start_validator("validator");
+    config.RemoteStartValidationTimeoutMs = 1000;
+    interfaces->add_cmd_result(R"({"status":"Accepted"})"_json);
+
+    ocpp->cb_validate_remote_start(make_request());
+    ocpp->cb_remote_start_response(true, std::nullopt);
+    // a response without a validated request before it is not reported
+    ocpp->cb_remote_start_response(true, std::nullopt);
+
+    const auto reported = wait_for_results(2, 300ms);
+    ASSERT_EQ(reported.size(), 1);
+    const auto& result = reported[0].at("result");
+    EXPECT_EQ(result.at("request_id"), received.at(0).at("request").at("request_id"));
+    EXPECT_EQ(result.at("status"), "Accepted");
+    EXPECT_FALSE(result.contains("status_info"));
+}
+
+TEST_F(RemoteStartValidatorTester, rejectedResultCarriesTheReason) {
+    interfaces->add_remote_start_validator("validator");
+    config.RemoteStartValidationTimeoutMs = 1000;
+    interfaces->add_cmd_result(R"({"status":"Accepted"})"_json);
+
+    ocpp->cb_validate_remote_start(make_request());
+    ocpp::v2::StatusInfo status_info;
+    status_info.reasonCode = "InternalError";
+    status_info.additionalInfo = "profile not stored";
+    ocpp->cb_remote_start_response(false, status_info);
+
+    const auto reported = wait_for_results(1);
+    ASSERT_EQ(reported.size(), 1);
+    const auto& result = reported[0].at("result");
+    EXPECT_EQ(result.at("request_id"), received.at(0).at("request").at("request_id"));
+    EXPECT_EQ(result.at("status"), "Rejected");
+    EXPECT_EQ(result.at("status_info").at("reason_code"), "InternalError");
+    EXPECT_EQ(result.at("status_info").at("additional_info"), "profile not stored");
+}
+
+TEST_F(RemoteStartValidatorTester, noResultWhenTheValidatorWasNotAsked) {
+    interfaces->add_remote_start_validator("validator");
+    config.RemoteStartValidationTimeoutMs = 0;
+
+    ocpp->cb_validate_remote_start(make_request());
+    ocpp->cb_remote_start_response(true, std::nullopt);
+
+    EXPECT_TRUE(wait_for_results(1, 200ms).empty());
+}
+
 TEST_F(RemoteStartValidatorTester, failingValidatorRejects) {
     interfaces->add_remote_start_validator("validator");
     config.RemoteStartValidationTimeoutMs = 1000;
@@ -156,6 +229,10 @@ TEST_F(RemoteStartValidatorTester, slowValidatorRejectsAndBlocksRequestsUntilItR
     EXPECT_EQ(verdict.status_info->reasonCode.get(), "ValidationTimeout");
     EXPECT_GE(waited, 500ms);
     EXPECT_LT(waited, 1400ms);
+    ocpp->cb_remote_start_response(false, verdict.status_info);
+    auto reported = wait_for_results(1);
+    ASSERT_EQ(reported.size(), 1);
+    EXPECT_EQ(reported[0].at("result").at("status_info").at("reason_code"), "ValidationTimeout");
 
     // the first call is still running
     verdict = ocpp->cb_validate_remote_start(make_request());
@@ -163,6 +240,9 @@ TEST_F(RemoteStartValidatorTester, slowValidatorRejectsAndBlocksRequestsUntilItR
     ASSERT_TRUE(verdict.status_info.has_value());
     EXPECT_EQ(verdict.status_info->reasonCode.get(), "ValidatorBusy");
     EXPECT_EQ(received.size(), 1);
+    // the validator never saw this request, so there is no result for it
+    ocpp->cb_remote_start_response(false, verdict.status_info);
+    EXPECT_EQ(wait_for_results(2, 200ms).size(), 1);
 
     // once it has returned, requests are validated again
     interfaces->set_remote_start_validator_behaviour(0ms);

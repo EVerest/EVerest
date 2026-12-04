@@ -52,5 +52,10 @@ ocpp_remote_start_validatorImpl::handle_validate_remote_start(types::ocpp::Remot
     return response;
 }
 
+void ocpp_remote_start_validatorImpl::handle_remote_start_result(types::ocpp::RemoteStartResult& result) {
+    mod->mqtt_v.publish(mod->helper.get_topics().everest_to_extern("remote_start_result"),
+                        API_types_ext::serialize(API_types_ext::to_external_api(result)));
+}
+
 } // namespace remote_start_validator
 } // namespace module

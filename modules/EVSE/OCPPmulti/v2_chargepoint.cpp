@@ -420,6 +420,10 @@ ocpp::v2::Callbacks ChargePointV2::configure_callbacks() {
         return cb_remote_start_transaction(args...);
     };
     callbacks.validate_remote_start_callback = [this](auto&&... args) { return cb_validate_remote_start(args...); };
+    callbacks.remote_start_response_callback = [this](const auto& /* request */, const auto& response) {
+        m_callbacks_ptr->cb_remote_start_response(response.status == ocpp::v2::RequestStartStopStatusEnum::Accepted,
+                                                  response.statusInfo);
+    };
     callbacks.reset_callback = [this](auto&&... args) { cb_reset(args...); };
     callbacks.stop_transaction_callback = [this](auto&&... args) { return cb_stop_transaction(args...); };
     callbacks.tariff_message_callback = [this](auto&&... args) { cb_tariff_message(args...); };

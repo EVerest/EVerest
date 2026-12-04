@@ -17,3 +17,13 @@ cmds:
       description: Verdict on the remote start request
       type: object
       $ref: /ocpp#/RemoteStartValidationResponse
+  remote_start_result:
+    description: >-
+      Reports what the CSMS was told for a request that was passed to validate_remote_start.
+      The result can be Rejected although the validator accepted the request, for example
+      when its verdict came too late.
+    arguments:
+      result:
+        description: The response sent to the CSMS
+        type: object
+        $ref: /ocpp#/RemoteStartResult

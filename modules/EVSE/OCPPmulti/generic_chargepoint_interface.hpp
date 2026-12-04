@@ -139,6 +139,9 @@ struct GenericChargePointCallbacks {
     /// \brief Decides whether a remote start request of the CSMS is accepted. Blocks the caller, which is
     /// libocpp's message thread, until the verdict is known.
     virtual RemoteStartVerdict cb_validate_remote_start(const RemoteStartRequest& request) = 0;
+    /// \brief Reports the response to a remote start request of the CSMS. Must be called for every request that
+    /// was passed to cb_validate_remote_start; a call for any other request is ignored.
+    virtual void cb_remote_start_response(bool accepted, const std::optional<ocpp::v2::StatusInfo>& status_info) = 0;
     virtual void cb_ready(std::int32_t evse_id, bool ready) = 0;
     virtual void cb_reservation_update(types::reservation::ReservationUpdateStatus status) = 0;
     virtual ocpp::v2::ReserveNowStatusEnum cb_reserve_now(const ocpp::v2::ReserveNowRequest& request) = 0;

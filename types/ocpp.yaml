@@ -929,3 +929,22 @@ types:
         description: Reason for the verdict. Sent as statusInfo in OCPP 2.x, logged only in 1.6.
         type: object
         $ref: /ocpp#/StatusInfoType
+  RemoteStartResult:
+    description: What the CSMS was told for a remote start request that was passed to the validator
+    type: object
+    additionalProperties: false
+    required:
+      - request_id
+      - status
+    properties:
+      request_id:
+        description: request_id of the validation request
+        type: string
+      status:
+        description: Status of the response sent to the CSMS
+        type: string
+        $ref: /ocpp#/RemoteStartValidationStatus
+      status_info:
+        description: Reason given by the Charging Station when the request was rejected
+        type: object
+        $ref: /ocpp#/StatusInfoType

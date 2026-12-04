@@ -4,6 +4,7 @@
 """A module connected to remote_start_validator decides on RemoteStartTransaction.req."""
 
 from copy import deepcopy
+from queue import Queue
 from typing import Dict
 from unittest.mock import Mock
 
@@ -40,7 +41,9 @@ class RemoteStartValidatorConfigurationAdjustment(EverestConfigAdjustmentStrateg
 async def test_remote_start_is_decided_by_the_validator(status, connector_id, evse_ids, central_system: CentralSystem,
                                                         probe_module):
     validator = Mock(return_value={"status": status})
+    results = Queue()
     probe_module.implement_command(VALIDATOR, "validate_remote_start", validator)
+    probe_module.implement_command(VALIDATOR, "remote_start_result", lambda arg: results.put(arg["result"]))
     probe_module.start()
     await probe_module.wait_to_be_ready()
     charge_point = await central_system.wait_for_chargepoint()
@@ -52,7 +55,8 @@ async def test_remote_start_is_decided_by_the_validator(status, connector_id, ev
 
     validator.assert_called_once()
     validated = validator.call_args.args[0]["request"]
-    assert validated.pop("request_id")
+    request_id = validated.pop("request_id")
+    assert request_id
     assert validated == {
         "timeout_ms": TIMEOUT_MS,
         "ocpp_version": "v16",
@@ -62,3 +66,4 @@ async def test_remote_start_is_decided_by_the_validator(status, connector_id, ev
     }
     expected = RemoteStartStopStatus.accepted if status == "Accepted" else RemoteStartStopStatus.rejected
     assert response.status == expected
+    assert results.get(timeout=10) == {"request_id": request_id, "status": status}

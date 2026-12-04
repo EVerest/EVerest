@@ -302,6 +302,24 @@ TEST_F(ChargePointV2Test, remoteStartValidationForwardsRequestAndVerdict) {
     EXPECT_FALSE(forwarded.has_charging_profile);
 }
 
+// The response to a RequestStartTransaction is passed on to the module
+TEST_F(ChargePointV2Test, remoteStartResponseIsForwarded) {
+    auto callbacks = m_chargepoint.configure_callbacks();
+    ASSERT_TRUE(callbacks.remote_start_response_callback.has_value());
+
+    ocpp::v2::RequestStartTransactionResponse response;
+    response.status = ocpp::v2::RequestStartStopStatusEnum::Rejected;
+    response.statusInfo = ocpp::v2::StatusInfo{};
+    response.statusInfo->reasonCode = "InternalError";
+    std::optional<ocpp::v2::StatusInfo> forwarded;
+    EXPECT_CALL(m_callbacks, cb_remote_start_response(false, _)).WillOnce(SaveArg<1>(&forwarded));
+
+    callbacks.remote_start_response_callback.value()(ocpp::v2::RequestStartTransactionRequest{}, response);
+
+    ASSERT_TRUE(forwarded.has_value());
+    EXPECT_EQ(forwarded->reasonCode.get(), "InternalError");
+}
+
 // The configure_network callback forwards slot and profile to the module callback sink and returns its future
 TEST_F(ChargePointV2Test, configureNetworkCallbackForwardsToModuleCallbacks) {
     auto callbacks = m_chargepoint.configure_callbacks();

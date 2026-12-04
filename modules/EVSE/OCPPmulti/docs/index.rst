@@ -524,6 +524,11 @@ start. Keep the timeout well below the response timeout of the CSMS; 5000 is a r
 One request is validated at a time. If a validation was given up on and its call has not returned yet, further
 remote starts are rejected until it has.
 
+For every remote start the validator was asked about, **remote_start_result** reports what the CSMS was told, with
+the ``request_id`` of the validation request. It is *Rejected* although the validator accepted when the verdict
+came too late or, in OCPP 2.x, when the charging profile of the request could not be stored. In OCPP 2.x it is
+reported after the response was handed over for sending, in OCPP 1.6 directly after the validation.
+
 The :ref:`ocpp_consumer_API <everest_modules_handwritten_ocpp_consumer_API>` module provides this interface for
 applications outside EVerest.
 

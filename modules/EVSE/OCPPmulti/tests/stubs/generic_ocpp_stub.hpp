@@ -54,6 +54,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::cb_powermeter_public_key_ocmf;
     using ocpp_multi::GenericOcpp::cb_provide_token;
     using ocpp_multi::GenericOcpp::cb_ready;
+    using ocpp_multi::GenericOcpp::cb_remote_start_response;
     using ocpp_multi::GenericOcpp::cb_reservation_update;
     using ocpp_multi::GenericOcpp::cb_reserve_now;
     using ocpp_multi::GenericOcpp::cb_reset;

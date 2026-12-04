@@ -22,6 +22,7 @@ accepted (see :ref:`handwritten_ocppmulti_requires-remote_start_validator`):
 #. The application replies ``Accepted`` or ``Rejected`` on the ``replyTo`` topic of the request.
 #. EVerest publishes ``e2m/remote_start_validation_outcome`` with the ``request_id`` of the request, the result this
    module returned to EVerest and its ``source``.
+#. EVerest publishes ``e2m/remote_start_result`` with the ``request_id`` and what the CSMS was told.
 
 ``config/config-sil-ocpp-API.yaml`` connects the two modules and leaves the validation switched off.
 
@@ -41,8 +42,12 @@ Without a usable reply the remote start is rejected. The ``source`` of the outco
 * ``CommunicationCheckFailed``: the communication check had failed, so the application was not asked.
 
 To detect a reply that came too late, watch the outcome for the ``request_id``: if its ``source`` is not
-``Application``, the reply was not used. The outcome is what this module returned; OCPPmulti can still reject the
-remote start if that result does not reach it within 500 ms after the timeout.
+``Application``, the reply was not used.
+
+The outcome is what this module returned, not yet what the CSMS was told: OCPPmulti rejects the remote start if the
+outcome does not reach it within 500 ms after the timeout or, in OCPP 2.x, if the charging profile of the request
+cannot be stored. ``e2m/remote_start_result`` carries the status of the response sent to the CSMS and, on
+``Rejected``, the reason the charging station gave. Use it to know whether the remote start goes ahead.
 
 The communication check is not required for the validation. While it is failing, requests are rejected at once
 instead of after the timeout. With the check disabled, an application that is not running is noticed only by the

@@ -54,6 +54,11 @@ channels:
     messages:
       receive_remote_start_validation_outcome:
         $ref: '#/components/messages/receive_remote_start_validation_outcome'
+  receive_remote_start_result:
+    address: 'e2m/remote_start_result'
+    messages:
+      receive_remote_start_result:
+        $ref: '#/components/messages/receive_remote_start_result'
 
   ########## ocpp_data_transfer (outgoing)
   send_request_data_transfer_outgoing:
@@ -317,6 +322,15 @@ operations:
       Direction: EVerest to Module. Published for every validation request: the result the
       API module returned to EVerest. A source other than Application means the reply was
       missing, late or invalid.
+  receive_remote_start_result:
+    title: 'Final result of a remote start'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_remote_start_result'
+    description: >-
+      Direction: EVerest to Module. Published for every remote start request the application
+      was asked to validate: what the CSMS was told. It can be Rejected although the
+      application accepted the request.
 
   ########## ocpp_data_transfer (outgoing)
   send_request_data_transfer_outgoing:
@@ -763,6 +777,25 @@ components:
             request_id: 4f1c2f0e-7b0a-4f5e-9d53-0a3c1c3b9a77
             status: Rejected
             source: Timeout
+    receive_remote_start_result:
+      name: receive_remote_start_result
+      title: 'Receive the final result of a remote start'
+      summary: 'What the CSMS was told for a remote start request the application was asked to validate'
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/RemoteStartResult'
+      examples:
+        - summary: "The remote start was accepted"
+          payload:
+            request_id: 4f1c2f0e-7b0a-4f5e-9d53-0a3c1c3b9a77
+            status: Accepted
+        - summary: "The verdict of the application came too late"
+          payload:
+            request_id: 4f1c2f0e-7b0a-4f5e-9d53-0a3c1c3b9a77
+            status: Rejected
+            status_info:
+              reason_code: ValidationTimeout
+              additional_info: No verdict on the remote start request in time
 
     ########## ocpp_data_transfer (outgoing)
     send_request_data_transfer_outgoing:
@@ -2459,6 +2492,25 @@ components:
           description: Where the result comes from
           type: string
           $ref: '#/components/schemas/RemoteStartValidationSource'
+    RemoteStartResult:
+      description: What the CSMS was told for a remote start request that was passed to the application
+      type: object
+      additionalProperties: true
+      required:
+        - request_id
+        - status
+      properties:
+        request_id:
+          description: request_id of the validation request
+          type: string
+        status:
+          description: Status of the response sent to the CSMS
+          type: string
+          $ref: '#/components/schemas/RemoteStartValidationStatus'
+        status_info:
+          description: Reason given by the Charging Station when the request was rejected
+          type: object
+          $ref: '#/components/schemas/StatusInfoType'
     CustomIdToken:
       description: 'Type for a custom id token with a free-form type'
       type: object

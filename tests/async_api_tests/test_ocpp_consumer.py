@@ -8,7 +8,8 @@ additionally derives the deprecated boolean e2m/is_connected from its connected 
 so external consumers written against is_connected keep working unchanged.
 
 Remote starts of the CSMS are offered to the application on e2m/validate_remote_start; the
-result the bridge returned is published on e2m/remote_start_validation_outcome.
+result the bridge returned is published on e2m/remote_start_validation_outcome and what
+the CSMS was told on e2m/remote_start_result.
 """
 
 import asyncio
@@ -327,3 +328,24 @@ async def test_remote_start_validation_rejects_at_once_when_the_communication_ch
     assert await _validate_remote_start(probe_module, 5000) == {"status": "Rejected"}
     assert (await _get_from_queue(outcomes))["source"] == "CommunicationCheckFailed"
     assert requests.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_core_config("probe-ocpp-consumer.yaml")
+async def test_remote_start_result_is_published(
+    everest_core: EverestCore,
+    async_api_mqtt_handler: AsyncApiMqttHandler,
+    probe_module: ProbeModule,
+):
+    prefix = everest_core.mqtt_external_prefix
+    results = await _subscribe_to_queue(async_api_mqtt_handler, f"{prefix}{API_BASE}/e2m/remote_start_result")
+    result = {
+        "request_id": "4f1c2f0e-7b0a-4f5e-9d53-0a3c1c3b9a77",
+        "status": "Rejected",
+        "status_info": {"reason_code": "ValidationTimeout"},
+    }
+
+    await asyncio.wait_for(
+        probe_module.call_command("remote_start_validator", "remote_start_result", {"result": result}), timeout=10.0)
+
+    assert await _get_from_queue(results) == result
