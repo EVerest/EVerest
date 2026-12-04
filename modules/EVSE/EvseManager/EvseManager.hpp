@@ -53,6 +53,7 @@
 #include "VarContainer.hpp"
 #include "bsp_capabilities_store.hpp"
 #include "cable_check/PowerSupplyMeasurementWaiter.hpp"
+#include "d20_ac_target.hpp"
 #include "latest_value_forwarder.hpp"
 #include "over_voltage/OverVoltageMonitor.hpp"
 #include "scoped_lock_timeout.hpp"
@@ -333,7 +334,7 @@ public:
     std::atomic<std::chrono::seconds> random_delay_max_duration;
     std::atomic<std::chrono::time_point<std::chrono::steady_clock>> timepoint_ready_for_charging;
 
-    bool session_is_iso_d20_ac_bpt();
+    bool session_is_iso_d20_ac_bidirectional();
     bool session_is_iso_d20_dc_bpt();
 
     /// \brief Capabilities of the DC power supply (including external derating) for internal
@@ -599,6 +600,8 @@ private:
     bool initial_powermeter_value_received{false};
 
     std::optional<types::iso15118::ServiceCategory> selected_d20_energy_service{std::nullopt};
+    void send_d20_ac_target_values(float ampere);
+    D20AcTarget d20_ac_target{[this](float ampere) { send_d20_ac_target_values(ampere); }};
 
     std::atomic<types::power_supply_DC::ChargingPhase> power_supply_DC_charging_phase{
         types::power_supply_DC::ChargingPhase::Other};
