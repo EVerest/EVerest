@@ -2,7 +2,6 @@ project(everest-evse_security VERSION 0.10.1
         DESCRIPTION "Implementation of EVSE related security operations"
 		LANGUAGES CXX C
 )
-
 # options
 option(USING_TPM2 "Include code for using OpenSSL 3 and the tpm2 provider" OFF)
 option(USING_CUSTOM_PROVIDER "Include code for using OpenSSL 3 and the custom provider" OFF)
@@ -35,7 +34,6 @@ endif()
 if (DISABLE_EDM)
     find_package(date REQUIRED)
 endif()
-
 option(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL "Default OpenSSL cryptography supplier" ON)
 
 # dependencies
