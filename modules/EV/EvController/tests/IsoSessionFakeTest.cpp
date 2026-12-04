@@ -382,6 +382,44 @@ TEST_CASE("stop, pause and resume", "[evctl][iso_session_fake]") {
         CHECK_FALSE(fake_controller::constructions().back().resume.has_value());
     }
 
+    SECTION("a resume started while the loop handles the finish releases the paused session itself") {
+        fake_controller::set_paused_session(paused_session(7));
+        fake_controller::set_loop_body(nullptr);
+        REQUIRE(start(f.iso, start_of(CM::DcIsoD20)));
+        std::optional<Event> finish;
+        while (not finish) {
+            auto ev = f.queue.try_pop(std::chrono::seconds(10));
+            REQUIRE(ev);
+            if (std::holds_alternative<IsoV2GFinishedEvt>(ev->payload)) {
+                finish = ev;
+            }
+        }
+        CHECK(f.iso.admit(finish->iso_session, false));
+        bool stopped = false;
+        fake_controller::set_loop_body([&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (not stopped and std::chrono::steady_clock::now() < deadline) {
+                stopped = fake_controller::stop_requests() > 0;
+            }
+        });
+
+        REQUIRE(start(f.iso, start_of(CM::DcIsoD20)));
+        fake_controller::set_paused_session(std::nullopt);
+
+        const auto built = fake_controller::constructions();
+        REQUIRE(built.size() == 2);
+        if (const auto& resume = built[1].resume) {
+            CHECK(resume->session_id[0] == 7);
+        } else {
+            FAIL("the second start resumed no session");
+        }
+        CHECK_FALSE(f.iso.admit(finish->iso_session, true));
+        f.iso.stop_charging();
+        f.finish();
+        CHECK(stopped);
+        CHECK(fake_controller::stop_requests() == 1);
+    }
+
     SECTION("a session that failed leaves nothing to resume") {
         fake_controller::set_paused_session(paused_session(7));
         f.run(start_of(CM::DcIsoD20), [] { throw std::runtime_error("session failed"); });
