@@ -75,8 +75,8 @@ struct IsoPeer {
     // at the consumer, so a partial update is additive rather than a reset.
     std::function<void(const ::types::iso15118::EvPresentValues&)> update_present_values;
     // Called on the loop thread before an event tagged with a session (Event::iso_session)
-    // reaches the FSM. False drops it: the session ended or was replaced. `ended` marks the
-    // session's own IsoV2GFinished, which also releases it.
+    // reaches the FSM. False drops it: the session ended or was replaced. Called again with
+    // `ended` once the FSM has handled the session's own IsoV2GFinished, which releases it.
     std::function<bool(std::uint32_t /*session*/, bool /*ended*/)> admit;
 };
 

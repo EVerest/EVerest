@@ -324,21 +324,22 @@ void EvCtlRuntime::drain_step(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, Fsm
         }
         if (std::holds_alternative<QueryStateCmd>(ev.payload))
             ctx.publish_behaviors();
-        // An event of a session that ended or was replaced is not this session's.
-        if (ev.iso_session != 0) {
-            bool admitted = false;
+        const bool finished = std::holds_alternative<IsoV2GFinishedEvt>(ev.payload);
+        const auto admit = [&ctx, &ev](bool ended) {
             try {
-                admitted =
-                    ctx.peer_actions.iso.admit(ev.iso_session, std::holds_alternative<IsoV2GFinishedEvt>(ev.payload));
+                return ctx.peer_actions.iso.admit(ev.iso_session, ended);
             } catch (const std::exception& ex) {
                 EVLOG_error << "EvController: exception admitting an ISO 15118 session event: " << ex.what();
             } catch (...) {
                 EVLOG_error << "EvController: unknown exception admitting an ISO 15118 session event";
             }
-            if (!admitted) {
+            return false;
+        };
+        // An event of a session that ended or was replaced is not this session's.
+        if (ev.iso_session != 0) {
+            if (!admit(false)) {
                 const auto* update = std::get_if<IsoNegotiationEvt>(&ev.payload);
                 const auto* milestone = update ? std::get_if<IsoMilestone>(&update->value) : nullptr;
-                const bool finished = std::holds_alternative<IsoV2GFinishedEvt>(ev.payload);
                 const bool acknowledged = milestone && *milestone == IsoMilestone::SessionStopAcknowledged;
                 if ((acknowledged || finished) &&
                     ctx.vars.dc_sessions_on_plug.end(ev.iso_session, acknowledged
@@ -364,6 +365,11 @@ void EvCtlRuntime::drain_step(std::unique_ptr<fsm::v2::FSM<StateBase>>& fsm, Fsm
         }
         if (fsm && (&ev == newest_limit_ev || !is_ac_limit(ev))) {
             feed_with_fault_isolation(fsm, ctx, ev);
+        }
+        // Released once the FSM has handled the finish: the EV leaves CP C or D before the
+        // connection closes ([V2G2-728]).
+        if (ev.iso_session != 0 && finished) {
+            admit(true);
         }
         try {
             publish_passthrough_external(ctx, ev, publish_bsp_measurements);
