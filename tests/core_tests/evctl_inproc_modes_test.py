@@ -17,6 +17,7 @@ import ctypes
 import json
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import monotonic_ns
 from unittest.mock import Mock
@@ -325,6 +326,76 @@ async def test_evctl_inproc_d20_ac_der_sae_session(evctl_test_controller, everes
     await session.expect_service("AC_DER_SAE")
     await wait_for_match(negotiated, lambda value: value["flavor"] == "SAE")
     await session.stop()
+
+
+EXPORT_ONLY_PROBE = {
+    "charger": [Requirement("iso15118_charger", "charger")],
+    "evse_manager": [Requirement("evse_manager", "evse")],
+    "api_sink": [Requirement("api_sink", "external_limits")],
+}
+
+
+async def expect_export_only_limit_discharge(session, service):
+    """Pushes an export-only limit (import 0 W, export 6900 W) on the EVSE sink, starts service and
+    expects the car to report Discharging with a negative current."""
+    session.probe.start()
+    await session.probe.wait_to_be_ready()
+    assert await session.probe.call_command("evse_manager", "set_der_available", {"available": True}) == "Accepted"
+    if service == "AC_DER_IEC":
+        assert await session.probe.call_command(
+            "grid_support", "set_active_directives", {"directives": WATT_PF_DIRECTIVES}
+        ) == {"accepted": True}
+    # The EnergyManager's first slot starts at the full hour, so the limit must already hold then.
+    since = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+
+    def entry(power_w, current_a):
+        return {
+            "timestamp": since,
+            "limits_to_leaves": {
+                "total_power_W": {"value": power_w, "source": "test"},
+                "ac_max_current_A": {"value": current_a, "source": "test"},
+            },
+            "limits_to_root": {},
+        }
+
+    await session.probe.call_command(
+        "api_sink",
+        "set_external_limits",
+        {"value": {"schedule_import": [entry(0, 0)], "schedule_export": [entry(6900, 10)], "schedule_setpoints": []}},
+    )
+    session.events = await start_iso_session(
+        session.controller, ["ISO15118_20"], service, "EIM",
+        ac={"max_discharge_power_w": 11000}, battery={"discharge_min_soc_pct": 20},
+    )
+    await session.expect_service(service)
+    collector = session.controller.state_collector
+    for _ in range(300):
+        discharging = [info for info in collector.ev_infos if info["power_flow"] == "Discharging"]
+        if discharging:
+            break
+        await asyncio.sleep(0.1)
+    assert discharging, f"no Discharging ev_info; last {collector.ev_infos[-2:]}"
+    assert discharging[0]["target_current_a"] < 0, discharging[0]
+    await session.stop()
+
+
+@inproc("config-sil-ac-d20-der-sae.yaml", probe=EXPORT_ONLY_PROBE)
+async def test_evctl_inproc_d20_ac_der_sae_export_only_limit_discharges(
+    evctl_test_controller, everest_core: EverestCore
+):
+    """AcIsoD20DerSae under an export-only EnergyManager limit: the car discharges."""
+    await expect_export_only_limit_discharge(Session(everest_core, evctl_test_controller), "AC_DER_SAE")
+
+
+@inproc(
+    "config-sil-ac-der-d20.yaml",
+    probe={**EXPORT_ONLY_PROBE, "grid_support": [Requirement("iso15118_charger", "grid_support")]},
+)
+async def test_evctl_inproc_d20_ac_der_iec_export_only_limit_discharges(
+    evctl_test_controller, everest_core: EverestCore
+):
+    """AcIsoD20DerIec under an export-only EnergyManager limit: the car discharges."""
+    await expect_export_only_limit_discharge(Session(everest_core, evctl_test_controller), "AC_DER_IEC")
 
 
 @inproc("config-sil-dc-d20-iso2-din.yaml")
