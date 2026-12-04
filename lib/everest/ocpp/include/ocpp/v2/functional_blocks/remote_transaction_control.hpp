@@ -40,6 +40,8 @@ using RemoteStartTransactionCallback = std::function<RequestStartStopStatusEnum(
     const RequestStartTransactionRequest& request, const bool authorize_remote_start)>;
 using ValidateRemoteStartCallback =
     std::function<RemoteStartValidationResult(const RequestStartTransactionRequest& request)>;
+using RemoteStartResponseCallback =
+    std::function<void(const RequestStartTransactionRequest& request, const RequestStartTransactionResponse& response)>;
 using StopTransactionCallback =
     std::function<RequestStartStopStatusEnum(const std::int32_t evse_id, const ReasonEnum& stop_reason)>;
 
@@ -57,6 +59,7 @@ public:
                              ProvisioningInterface& provisioning, UnlockConnectorCallback unlock_connector_callback,
                              RemoteStartTransactionCallback remote_start_transaction_callback,
                              std::optional<ValidateRemoteStartCallback> validate_remote_start_callback,
+                             std::optional<RemoteStartResponseCallback> remote_start_response_callback,
                              StopTransactionCallback stop_transaction_callback,
                              std::atomic<RegistrationStatusEnum>& registration_status,
                              std::atomic<UploadLogStatusEnum>& upload_log_status,
@@ -79,6 +82,7 @@ private:
     UnlockConnectorCallback unlock_connector_callback;
     RemoteStartTransactionCallback remote_start_transaction_callback;
     std::optional<ValidateRemoteStartCallback> validate_remote_start_callback;
+    std::optional<RemoteStartResponseCallback> remote_start_response_callback;
     StopTransactionCallback stop_transaction_callback;
 
     std::atomic<RegistrationStatusEnum>& registration_status;

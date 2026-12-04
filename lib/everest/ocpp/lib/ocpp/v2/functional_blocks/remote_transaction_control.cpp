@@ -63,6 +63,7 @@ RemoteTransactionControl::RemoteTransactionControl(
     ProvisioningInterface& provisioning, UnlockConnectorCallback unlock_connector_callback,
     RemoteStartTransactionCallback remote_start_transaction_callback,
     std::optional<ValidateRemoteStartCallback> validate_remote_start_callback,
+    std::optional<RemoteStartResponseCallback> remote_start_response_callback,
     StopTransactionCallback stop_transaction_callback, std::atomic<RegistrationStatusEnum>& registration_status,
     std::atomic<UploadLogStatusEnum>& upload_log_status, std::atomic<std::int32_t>& upload_log_status_id) :
     context(functional_block_context),
@@ -77,6 +78,7 @@ RemoteTransactionControl::RemoteTransactionControl(
     unlock_connector_callback(unlock_connector_callback),
     remote_start_transaction_callback(remote_start_transaction_callback),
     validate_remote_start_callback(std::move(validate_remote_start_callback)),
+    remote_start_response_callback(std::move(remote_start_response_callback)),
     stop_transaction_callback(stop_transaction_callback),
     registration_status(registration_status),
     upload_log_status(upload_log_status),
@@ -244,6 +246,10 @@ void RemoteTransactionControl::handle_remote_start_transaction_request(Call<Requ
 
     const ocpp::CallResult<RequestStartTransactionResponse> call_result(response, call.uniqueId);
     this->context.message_dispatcher.dispatch_call_result(call_result);
+
+    if (this->remote_start_response_callback.has_value()) {
+        this->remote_start_response_callback.value()(msg, response);
+    }
 }
 
 void RemoteTransactionControl::handle_remote_stop_transaction_request(Call<RequestStopTransactionRequest> call) {

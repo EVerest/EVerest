@@ -16,6 +16,8 @@ bool Callbacks::all_callbacks_valid(std::shared_ptr<DeviceModelAbstract> device_
         this->set_charging_profiles_callback != nullptr and
         (!this->validate_remote_start_callback.has_value() or
          this->validate_remote_start_callback.value() != nullptr) and
+        (!this->remote_start_response_callback.has_value() or
+         this->remote_start_response_callback.value() != nullptr) and
         (!this->variable_changed_callback.has_value() or this->variable_changed_callback.value() != nullptr) and
         (!this->validate_network_profile_callback.has_value() or
          this->validate_network_profile_callback.value() != nullptr) and
