@@ -38,6 +38,7 @@ cc_test(
     srcs = [
         # Test sources
         "tests/BspCapabilitiesStoreTest.cpp",
+        "tests/D20AcTargetTest.cpp",
         "tests/EventQueueTest.cpp",
         "tests/ErrorHandlingTest.cpp",
         "tests/IECStateMachineTest.cpp",
