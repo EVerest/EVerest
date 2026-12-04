@@ -6,15 +6,53 @@
 
 #include <fmt/chrono.h>
 
+#include <cerrno>
+#include <cstring>
+
+#include <poll.h>
+
 namespace module {
 
-const bool PROMISC_MODE = true;
-// Packets are handed over at the latest after this time. It also bounds how long stopping a capture takes, as the
-// capture thread is not interrupted but left to collect what was received until the stop request
-const int PACKET_BUFFER_TIMEOUT_MS = 100;
+const int PROMISC_MODE = 1;
+const int IMMEDIATE_MODE = 1;
+const int NONBLOCKING = 1;
 const int ALL_PACKETS_PROCESSED = -1;
-const int WAIT_FOR_MS = 10;
+// The capture thread waits at most this long for packets before it checks for a stop request
+const int POLL_TIMEOUT_MS = 100;
 const int BUFFERSIZE = 8192;
+
+namespace {
+/// Opens \p device for capturing. The handle is non-blocking and in immediate mode: the capture thread waits for
+/// packets with poll() and a received packet can be read right away. pcap_dispatch() on a blocking handle does not
+/// return while the device is idle, and packets that libpcap still buffers would be lost when the capture is stopped.
+/// \returns nullptr and sets \p error on failure
+pcap_t* open_device(const std::string& device, std::string& error) {
+    char errbuf[PCAP_ERRBUF_SIZE]{""};
+    pcap_t* handle = pcap_create(device.c_str(), errbuf);
+    if (handle == nullptr) {
+        error = errbuf;
+        return nullptr;
+    }
+
+    pcap_set_snaplen(handle, BUFFERSIZE);
+    pcap_set_promisc(handle, PROMISC_MODE);
+    pcap_set_immediate_mode(handle, IMMEDIATE_MODE);
+
+    const int status = pcap_activate(handle);
+    if (status < 0) {
+        error = pcap_statustostr(status);
+    } else if (pcap_setnonblock(handle, NONBLOCKING, errbuf) == PCAP_ERROR) {
+        error = errbuf;
+    } else if (pcap_get_selectable_fd(handle) == PCAP_ERROR) {
+        error = "no file descriptor to wait for packets";
+    } else {
+        return handle;
+    }
+
+    pcap_close(handle);
+    return nullptr;
+}
+} // namespace
 
 PacketSniffer::~PacketSniffer() {
     stop_capture();
@@ -22,9 +60,8 @@ PacketSniffer::~PacketSniffer() {
 
 void PacketSniffer::init() {
     // The device is opened again for every session, this only checks that it can be captured from
-    char errbuf[PCAP_ERRBUF_SIZE]{""};
-    pcap_t* handle = pcap_open_live(config.device.c_str(), BUFFERSIZE, PROMISC_MODE, PACKET_BUFFER_TIMEOUT_MS, errbuf);
-    std::string errb{errbuf};
+    std::string errb;
+    pcap_t* handle = open_device(config.device, errb);
     if (handle == nullptr) {
         EVLOG_error << fmt::format("Could not open device \"{}\", Sniffing disabled.{}", config.device,
                                    errb.size() > 0 ? (std::string(" Error: ") + errb) : "");
@@ -85,11 +122,11 @@ void PacketSniffer::start_capture(const std::string& logpath, const std::string&
 
     // A handle per session: packets buffered while no session was active and a device that was re-created do not carry
     // over to the next session
-    char errbuf[PCAP_ERRBUF_SIZE]{""};
-    p_handle = pcap_open_live(config.device.c_str(), BUFFERSIZE, PROMISC_MODE, PACKET_BUFFER_TIMEOUT_MS, errbuf);
+    std::string error;
+    p_handle = open_device(config.device, error);
     if (p_handle == nullptr) {
         EVLOG_error << fmt::format("Could not open device \"{}\", not capturing to {}. Error: {}", config.device, fn,
-                                   errbuf);
+                                   error);
         return;
     }
 
@@ -119,9 +156,8 @@ void PacketSniffer::finish_capture() {
         return;
     }
 
-    // No pcap_breakloop() here: it would drop the packets that are buffered but not handed over yet, and a request
-    // that is not consumed by a pcap_dispatch() call stays pending in the handle. The capture thread returns within
-    // the packet buffer timeout.
+    // No pcap_breakloop() here: a request that is not consumed by a pcap_dispatch() call stays pending in the handle.
+    // The capture thread notices the stop request within POLL_TIMEOUT_MS.
     capturing_stopped = true;
     capture_thread.join();
 
@@ -133,11 +169,21 @@ void PacketSniffer::finish_capture() {
 }
 
 void PacketSniffer::capture(pcap_t* handle, pcap_dumper_t* dumpfile) {
+    const std::string base_msg = fmt::format("Error reading packets from interface \"{}\"", config.device);
+    pollfd pfd{pcap_get_selectable_fd(handle), POLLIN, 0};
+
     bool stop_requested = false;
     while (true) {
+        if (not stop_requested) {
+            const int ready = poll(&pfd, 1, POLL_TIMEOUT_MS);
+            if (ready < 0 and errno != EINTR) {
+                EVLOG_error << fmt::format("{}, poll failed: {}", base_msg, std::strerror(errno));
+                break;
+            }
+        }
+
         const int ret = pcap_dispatch(handle, ALL_PACKETS_PROCESSED, &pcap_dump, reinterpret_cast<u_char*>(dumpfile));
         if (ret <= PCAP_ERROR) {
-            const std::string base_msg = fmt::format("Error reading packets from interface \"{}\"", config.device);
             if (ret == PCAP_ERROR) {
                 EVLOG_error << fmt::format("{}, error: {}", base_msg, pcap_geterr(handle));
             } else {
@@ -145,16 +191,21 @@ void PacketSniffer::capture(pcap_t* handle, pcap_dumper_t* dumpfile) {
             }
             break;
         }
+        if (ret == 0 and (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+            // a non-blocking pcap_dispatch() does not report this, poll() would return immediately from now on
+            EVLOG_error << fmt::format("{}, the interface went down or disappeared", base_msg);
+            break;
+        }
+
         if (stop_requested) {
             break;
         }
         // after the stop request, read once more to get the packets received up to it
         stop_requested = capturing_stopped;
-        if (not stop_requested) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(WAIT_FOR_MS));
-        }
     }
 
+    // the file is closed when the capture is stopped; if the capture ended on its own that can be much later
+    pcap_dump_flush(dumpfile);
     capture_running = false;
 }
 
