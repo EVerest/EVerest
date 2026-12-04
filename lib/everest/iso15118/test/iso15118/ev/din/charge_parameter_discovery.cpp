@@ -176,7 +176,9 @@ SCENARIO("DIN 70121 EV ChargeParameterDiscovery derives the power limit when the
 SCENARIO("DIN 70121 EV ChargeParameterDiscovery diverts to SessionStop when the SECC signals no energy") {
     bool power_ready = false;
     ev::feedback::Callbacks callbacks{};
+    int stops_from_charger = 0;
     callbacks.ev_power_ready = [&power_ready]() { power_ready = true; };
+    callbacks.stop_from_charger = [&stops_from_charger]() { ++stops_from_charger; };
 
     SECTION("EVSENotification StopCharging") {
         PrimedState<State> primed{callbacks, seed_params};
@@ -187,6 +189,7 @@ SCENARIO("DIN 70121 EV ChargeParameterDiscovery diverts to SessionStop when the 
 
         REQUIRE(primed.fsm.get_current_state_id() == StateID::SessionStop);
         REQUIRE(power_ready == false);
+        REQUIRE(stops_from_charger == 1);
         REQUIRE(primed.take_requests().get<message_din::SessionStopRequest>().has_value());
     }
     SECTION("a shutdown status code") {
@@ -198,6 +201,7 @@ SCENARIO("DIN 70121 EV ChargeParameterDiscovery diverts to SessionStop when the 
 
         REQUIRE(primed.fsm.get_current_state_id() == StateID::SessionStop);
         REQUIRE(power_ready == false);
+        REQUIRE(stops_from_charger == 1);
     }
 }
 

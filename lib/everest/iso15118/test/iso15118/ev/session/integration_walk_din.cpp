@@ -723,6 +723,31 @@ TEST_CASE("din_shutdown_ends_a_held_lock_fault") {
     step<message_din::SessionStopRequest>(*fx, "shutdown in the answer to the request sent before the fault", res);
 }
 
+// [V2G-DC-899]: an EVSE StopCharging ends CableCheck like a shutdown, also while the lock fault holds the EV stop
+// or is sent again.
+TEST_CASE("din_evse_stop_charging_ends_a_lock_fault_cable_check") {
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = true;
+    auto fx = make_fixture(false, {}, {}, {}, {5ms, 1000ms}, params);
+    walk_sap(*fx, 3, 3);
+    walk_to_charge_parameter_discovery(*fx);
+    step<message_din::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", cpd_res());
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    auto res = cable_check_res(dt::EvseProcessing::Ongoing);
+    res.dc_evse_status.evse_notification = dt::EvseNotification::StopCharging;
+    SECTION("the hold is active") {
+        step<message_din::SessionStopRequest>(*fx, "StopCharging in the answer to the request sent before the fault",
+                                              res);
+    }
+    SECTION("the lock fault is sent again") {
+        step<message_din::CableCheckRequest>(*fx, "answer to the request sent before the fault",
+                                             cable_check_res(dt::EvseProcessing::Ongoing));
+        step<message_din::SessionStopRequest>(*fx, "StopCharging in the answer to the lock fault", res);
+    }
+}
+
 TEST_CASE("din_lock_fault_in_pre_charge_is_not_held") {
     auto params = walk_params();
     params.test_lock_fault_in_cable_check = true;
