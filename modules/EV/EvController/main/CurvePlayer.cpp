@@ -7,7 +7,6 @@
 
 #include <everest/logging.hpp>
 
-#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <utility>
@@ -17,46 +16,55 @@ namespace module {
 void CurvePlayer::reset() {
     clear_loop();
     m_steps.clear();
+    m_pending.clear();
 }
 
 void CurvePlayer::clear_loop() {
     if (m_loop_start_idx.has_value() && m_loop_end_idx.has_value()) {
         // The body keeps the due times its rewinds gave it.
         for (std::size_t i = *m_loop_start_idx; i < *m_loop_end_idx; ++i) {
-            m_steps[i].step.at += m_loop_shift;
+            m_steps[i].at += m_loop_shift;
         }
     }
+    for (const auto& [at, idx] : m_loop_pending) {
+        m_pending.emplace(at + m_loop_shift, idx);
+    }
+    m_loop_pending.clear();
     m_loop_start_idx.reset();
     m_loop_end_idx.reset();
     m_loop_shift = std::chrono::milliseconds{0};
 }
 
 std::optional<std::size_t> CurvePlayer::next_pending() const {
-    std::optional<std::size_t> next;
-    for (std::size_t i = 0; i < m_steps.size(); ++i) {
-        if (m_steps[i].pending && (!next.has_value() || due_at(i) < due_at(*next))) {
-            next = i;
+    std::optional<PendingKey> next;
+    if (!m_pending.empty()) {
+        next = *m_pending.begin();
+    }
+    if (!m_loop_pending.empty()) {
+        const auto& [at, idx] = *m_loop_pending.begin();
+        const PendingKey body{at + m_loop_shift, idx};
+        if (!next.has_value() || body < *next) {
+            next = body;
         }
     }
-    return next;
+    if (!next.has_value()) {
+        return std::nullopt;
+    }
+    return next->second;
 }
 
 void CurvePlayer::try_rewind_loop() {
-    if (!m_loop_start_idx.has_value() || !m_loop_end_idx.has_value()) {
+    if (!m_loop_start_idx.has_value() || !m_loop_end_idx.has_value() || !m_loop_pending.empty()) {
         return;
     }
-    const auto body_begin = m_steps.begin() + static_cast<std::ptrdiff_t>(*m_loop_start_idx);
-    const auto body_end = m_steps.begin() + static_cast<std::ptrdiff_t>(*m_loop_end_idx);
-    if (std::any_of(body_begin, body_end, [](const Slot& s) { return s.pending; })) {
-        return;
+    for (std::size_t i = *m_loop_start_idx; i < *m_loop_end_idx; ++i) {
+        m_loop_pending.emplace(m_steps[i].at, i);
     }
-    std::for_each(body_begin, body_end, [](Slot& s) { s.pending = true; });
     // Rewinding the body preserves due times of points outside it.
-    const auto earliest =
-        std::min_element(body_begin, body_end, [](const Slot& a, const Slot& b) { return a.step.at < b.step.at; });
+    const auto earliest = m_loop_pending.begin()->first;
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - m_start_at);
-    m_loop_shift = elapsed - earliest->step.at;
+    m_loop_shift = elapsed - earliest;
 }
 
 bool CurvePlayer::within_loop_body(std::size_t idx) const {
@@ -65,17 +73,18 @@ bool CurvePlayer::within_loop_body(std::size_t idx) const {
 }
 
 std::chrono::milliseconds CurvePlayer::due_at(std::size_t idx) const {
-    return m_steps[idx].step.at + (within_loop_body(idx) ? m_loop_shift : std::chrono::milliseconds{0});
+    return m_steps[idx].at + (within_loop_body(idx) ? m_loop_shift : std::chrono::milliseconds{0});
 }
 
 void CurvePlayer::dispatch(std::size_t idx, FsmContext& ctx) {
     // A loop reuses its stored event on the next pass.
     if (within_loop_body(idx)) {
-        ctx.enqueue(m_steps[idx].step.ev);
+        m_loop_pending.erase({m_steps[idx].at, idx});
+        ctx.enqueue(m_steps[idx].ev);
     } else {
-        ctx.enqueue(std::move(m_steps[idx].step.ev));
+        m_pending.erase({m_steps[idx].at, idx});
+        ctx.enqueue(std::move(m_steps[idx].ev));
     }
-    m_steps[idx].pending = false;
     try_rewind_loop();
 }
 
@@ -116,7 +125,8 @@ std::size_t CurvePlayer::append_steps(std::vector<CurveStep> steps, bool loop, F
     const auto first_idx = m_steps.size();
     for (auto& s : steps) {
         s.at += elapsed;
-        m_steps.push_back(Slot{std::move(s)});
+        m_pending.emplace(s.at, m_steps.size());
+        m_steps.push_back(std::move(s));
     }
 
     // A point at offset zero can fire inside arm_next, so mark the loop first.
@@ -137,6 +147,11 @@ void CurvePlayer::mark_loop(std::size_t begin_idx, std::size_t end_idx) {
     clear_loop();
     m_loop_start_idx = begin_idx;
     m_loop_end_idx = end_idx;
+    for (std::size_t i = begin_idx; i < end_idx; ++i) {
+        if (m_pending.erase({m_steps[i].at, i}) > 0) {
+            m_loop_pending.emplace(m_steps[i].at, i);
+        }
+    }
 }
 
 void CurvePlayer::on_timer_fire(FsmContext& ctx) {
