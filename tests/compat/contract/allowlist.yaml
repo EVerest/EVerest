@@ -16,3 +16,9 @@
     The default was dropped to tell "unset" from an explicit true (#2514). Left unset, connectors
     are disabled at Downloaded or SignatureVerified as before. Only an explicit true also disables
     them at InstallScheduled.
+
+- pointer: modules/PN7160TokenProvider/provides/main/config/i2c_address/*
+  reason: >-
+    The manifest gave the default and the enum values of this string option as numbers (#3536).
+    The manager refused every configuration that uses the module, so no deployment relied on the
+    numeric values.
