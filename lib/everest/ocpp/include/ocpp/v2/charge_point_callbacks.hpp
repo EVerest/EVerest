@@ -84,9 +84,11 @@ struct Callbacks {
     std::function<UnlockConnectorResponse(const std::int32_t evse_id, const std::int32_t connecor_id)>
         unlock_connector_callback;
     /// \brief Decides whether a RequestStartTransactionRequest is accepted. It is called after the checks of the
-    /// charging station have passed and before the response is sent, so it blocks the handling of further messages
-    /// until it returns. On Rejected neither the remote start id nor the charging profile is stored and the
-    /// remote_start_transaction_callback is not called. If left empty, such requests are accepted.
+    /// charging station have passed, the validation of the charging profile included, and before the response is
+    /// sent, so it blocks the handling of further messages until it returns. On Rejected neither the remote start id
+    /// nor the charging profile is stored and the remote_start_transaction_callback is not called. After Accepted
+    /// the request is still rejected if the charging profile cannot be stored. If left empty, such requests are
+    /// accepted.
     std::optional<std::function<RemoteStartValidationResult(const RequestStartTransactionRequest& request)>>
         validate_remote_start_callback;
     // callback to be called when the request can be accepted. authorize_remote_start indicates if Authorize.req needs

@@ -167,10 +167,11 @@ void RemoteTransactionControl::handle_remote_start_transaction_request(Call<Requ
         // RequestStartTransactionRequest with an invalid ChargingProfile: The Charging Station SHALL respond
         // with RequestStartTransactionResponse with status = Rejected and optionally with reasonCode =
         // "InvalidProfile" or "InvalidSchedule".
+        std::optional<ChargingProfile> validated_profile;
         if (response.status == RequestStartStopStatusEnum::Accepted and has_tx_profile) {
-            auto profile = msg.chargingProfile.value();
-            const auto validation_result = this->smart_charging->conform_and_validate_profile(
-                profile, evse_id, AddChargingProfileSource::RequestStartTransactionRequest);
+            validated_profile = msg.chargingProfile.value();
+            const auto validation_result = this->smart_charging->conform_and_validate_profile_for_add(
+                validated_profile.value(), evse_id, AddChargingProfileSource::RequestStartTransactionRequest);
             if (validation_result != ProfileValidationResultEnum::Valid) {
                 EVLOG_info << "Remote start transaction requested with an invalid charging profile: "
                            << conversions::profile_validation_result_to_string(validation_result);
@@ -188,15 +189,14 @@ void RemoteTransactionControl::handle_remote_start_transaction_request(Call<Requ
             response.status = RequestStartStopStatusEnum::Rejected;
         }
 
-        if (response.status == RequestStartStopStatusEnum::Accepted and has_tx_profile) {
-            const auto add_profile_response = this->smart_charging->conform_validate_and_add_profile(
-                msg.chargingProfile.value(), evse_id, ChargingLimitSourceEnumStringType::CSO,
-                AddChargingProfileSource::RequestStartTransactionRequest);
+        if (response.status == RequestStartStopStatusEnum::Accepted and validated_profile.has_value()) {
+            const auto add_profile_response = this->smart_charging->add_profile(validated_profile.value(), evse_id,
+                                                                                ChargingLimitSourceEnumStringType::CSO);
             if (add_profile_response.status != ChargingProfileStatusEnum::Accepted) {
-                EVLOG_info << "Remote start transaction requested with an invalid charging profile: "
-                           << (add_profile_response.statusInfo.has_value()
-                                   ? add_profile_response.statusInfo.value().reasonCode.get()
-                                   : "Unspecified");
+                EVLOG_error << "Remote start transaction rejected, its charging profile could not be stored: "
+                            << (add_profile_response.statusInfo.has_value()
+                                    ? add_profile_response.statusInfo.value().reasonCode.get()
+                                    : "Unspecified");
                 response.status = RequestStartStopStatusEnum::Rejected;
                 response.statusInfo = add_profile_response.statusInfo;
             }

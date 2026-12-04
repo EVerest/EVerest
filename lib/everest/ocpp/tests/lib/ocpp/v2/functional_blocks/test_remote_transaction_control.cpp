@@ -396,8 +396,10 @@ TEST_F(RemoteTransactionControlTest, RemoteStartWithValidProfileAddsProfileAndAc
     SetChargingProfileResponse add_profile_response;
     add_profile_response.status = ChargingProfileStatusEnum::Accepted;
     EXPECT_CALL(smart_charging,
-                conform_validate_and_add_profile(_, 1, _, AddChargingProfileSource::RequestStartTransactionRequest))
-        .WillOnce(Return(add_profile_response));
+                conform_and_validate_profile_for_add(_, 1, AddChargingProfileSource::RequestStartTransactionRequest))
+        .WillOnce(Return(ProfileValidationResultEnum::Valid));
+    EXPECT_CALL(smart_charging, add_profile(_, 1, _)).WillOnce(Return(add_profile_response));
+    EXPECT_CALL(smart_charging, conform_validate_and_add_profile(_, _, _, _)).Times(0);
     EXPECT_CALL(transaction, set_remote_start_id_for_evse(1, _, 123));
     EXPECT_CALL(remote_start_transaction_callback, Call(_, _)).WillOnce(Return(RequestStartStopStatusEnum::Accepted));
     expect_response_status(RequestStartStopStatusEnum::Accepted);
@@ -409,18 +411,28 @@ TEST_F(RemoteTransactionControlTest, RemoteStartWithInvalidProfileRejected) {
     // F01.FR.26
     set_smart_charging_enabled(true);
 
-    SetChargingProfileResponse add_profile_response;
-    add_profile_response.status = ChargingProfileStatusEnum::Rejected;
-    add_profile_response.statusInfo = make_rejection("InvalidProfile");
-    EXPECT_CALL(smart_charging, conform_validate_and_add_profile(_, 1, _, _)).WillOnce(Return(add_profile_response));
+    const auto validation_result = ProfileValidationResultEnum::ChargingProfileRateLimitExceeded;
+    EXPECT_CALL(smart_charging, conform_and_validate_profile_for_add(_, 1, _)).WillOnce(Return(validation_result));
+    EXPECT_CALL(smart_charging, add_profile(_, _, _)).Times(0);
     EXPECT_CALL(transaction, set_remote_start_id_for_evse(_, _, _)).Times(0);
     EXPECT_CALL(remote_start_transaction_callback, Call(_, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
-        const auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<RequestStartTransactionResponse>();
-        EXPECT_EQ(response.status, RequestStartStopStatusEnum::Rejected);
-        ASSERT_TRUE(response.statusInfo.has_value());
-        EXPECT_EQ(response.statusInfo.value().reasonCode.get(), "InvalidProfile");
-    }));
+    expect_rejection_with_reason(conversions::profile_validation_result_to_reason_code(validation_result));
+
+    remote_transaction_control->handle_message(create_remote_start_request(1, create_tx_profile()));
+}
+
+TEST_F(RemoteTransactionControlTest, RemoteStartRejectedWhenProfileCannotBeStored) {
+    set_smart_charging_enabled(true);
+
+    SetChargingProfileResponse add_profile_response;
+    add_profile_response.status = ChargingProfileStatusEnum::Rejected;
+    add_profile_response.statusInfo = make_rejection("InternalError");
+    EXPECT_CALL(smart_charging, conform_and_validate_profile_for_add(_, 1, _))
+        .WillOnce(Return(ProfileValidationResultEnum::Valid));
+    EXPECT_CALL(smart_charging, add_profile(_, 1, _)).WillOnce(Return(add_profile_response));
+    EXPECT_CALL(transaction, set_remote_start_id_for_evse(_, _, _)).Times(0);
+    EXPECT_CALL(remote_start_transaction_callback, Call(_, _)).Times(0);
+    expect_rejection_with_reason("InternalError");
 
     remote_transaction_control->handle_message(create_remote_start_request(1, create_tx_profile()));
 }
@@ -429,8 +441,8 @@ TEST_F(RemoteTransactionControlTest, RemoteStartForOccupiedEvseDoesNotAddProfile
     set_smart_charging_enabled(true);
     set_evse_occupied(1);
 
-    EXPECT_CALL(smart_charging, conform_and_validate_profile(_, _, _)).Times(0);
-    EXPECT_CALL(smart_charging, conform_validate_and_add_profile(_, _, _, _)).Times(0);
+    EXPECT_CALL(smart_charging, conform_and_validate_profile_for_add(_, _, _)).Times(0);
+    EXPECT_CALL(smart_charging, add_profile(_, _, _)).Times(0);
     EXPECT_CALL(transaction, set_remote_start_id_for_evse(_, _, _)).Times(0);
     EXPECT_CALL(remote_start_transaction_callback, Call(_, _)).Times(0);
     expect_response_status(RequestStartStopStatusEnum::Rejected);
@@ -444,7 +456,7 @@ TEST_F(RemoteTransactionControlTest, RemoteStartValidationAcceptsInOrder) {
     set_smart_charging_enabled(true);
 
     testing::InSequence sequence;
-    EXPECT_CALL(smart_charging, conform_and_validate_profile(_, 1, _))
+    EXPECT_CALL(smart_charging, conform_and_validate_profile_for_add(_, 1, _))
         .WillOnce(Return(ProfileValidationResultEnum::Valid));
     EXPECT_CALL(validate_remote_start_callback, Call(_))
         .WillOnce(Invoke([](const RequestStartTransactionRequest& request) {
@@ -452,7 +464,7 @@ TEST_F(RemoteTransactionControlTest, RemoteStartValidationAcceptsInOrder) {
             EXPECT_EQ(request.remoteStartId, 123);
             return RemoteStartValidationResult{RequestStartStopStatusEnum::Accepted, std::nullopt};
         }));
-    EXPECT_CALL(smart_charging, conform_validate_and_add_profile(_, 1, _, _));
+    EXPECT_CALL(smart_charging, add_profile(_, 1, _));
     EXPECT_CALL(transaction, set_remote_start_id_for_evse(1, _, 123));
     EXPECT_CALL(remote_start_transaction_callback, Call(_, _)).WillOnce(Return(RequestStartStopStatusEnum::Accepted));
     expect_response_status(RequestStartStopStatusEnum::Accepted);
@@ -466,7 +478,7 @@ TEST_F(RemoteTransactionControlTest, RemoteStartValidationRejectsWithEvseId) {
 
     EXPECT_CALL(validate_remote_start_callback, Call(_))
         .WillOnce(Return(RemoteStartValidationResult{RequestStartStopStatusEnum::Rejected, make_rejection("Busy")}));
-    EXPECT_CALL(smart_charging, conform_validate_and_add_profile(_, _, _, _)).Times(0);
+    EXPECT_CALL(smart_charging, add_profile(_, _, _)).Times(0);
     EXPECT_CALL(transaction, set_remote_start_id_for_evse(_, _, _)).Times(0);
     EXPECT_CALL(remote_start_transaction_callback, Call(_, _)).Times(0);
     expect_rejection_with_reason("Busy");
@@ -516,10 +528,10 @@ TEST_F(RemoteTransactionControlTest, RemoteStartValidationNotAskedForInvalidProf
     use_validate_remote_start_callback();
     set_smart_charging_enabled(true);
 
-    EXPECT_CALL(smart_charging, conform_and_validate_profile(_, 1, _))
+    EXPECT_CALL(smart_charging, conform_and_validate_profile_for_add(_, 1, _))
         .WillOnce(Return(ProfileValidationResultEnum::InvalidProfileType));
     EXPECT_CALL(validate_remote_start_callback, Call(_)).Times(0);
-    EXPECT_CALL(smart_charging, conform_validate_and_add_profile(_, _, _, _)).Times(0);
+    EXPECT_CALL(smart_charging, add_profile(_, _, _)).Times(0);
     EXPECT_CALL(transaction, set_remote_start_id_for_evse(_, _, _)).Times(0);
     EXPECT_CALL(remote_start_transaction_callback, Call(_, _)).Times(0);
     expect_response_status(RequestStartStopStatusEnum::Rejected);
