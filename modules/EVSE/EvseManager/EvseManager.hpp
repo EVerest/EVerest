@@ -599,6 +599,8 @@ private:
     bool initial_powermeter_value_received{false};
 
     std::optional<types::iso15118::ServiceCategory> selected_d20_energy_service{std::nullopt};
+    std::mutex hlc_ac_target_mutex;
+    float last_signalled_max_current_A{0.f};
 
     std::atomic<types::power_supply_DC::ChargingPhase> power_supply_DC_charging_phase{
         types::power_supply_DC::ChargingPhase::Other};
@@ -624,6 +626,7 @@ private:
     void recompute_and_publish_supported_dc_energy_transfers();
     std::mutex hlc_ac_parameters_mutex;
     void update_hlc_ac_parameters();
+    void forward_max_current_to_hlc(float ampere);
     // ev@211cfdbe-f69a-4cd6-a4ec-f8aaa3d1b6c8:v1
 };
 

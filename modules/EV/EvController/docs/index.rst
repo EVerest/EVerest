@@ -1226,6 +1226,25 @@ module log.
 Negotiated functions and received controls appear on
 ``e2m/der_negotiated_functions`` and ``e2m/der_control``.
 
+The charger side needs two things before the car plugs in, which a SIL config
+cannot express on its own and OCPP normally supplies:
+
+- ``set_der_available`` with ``{"available": true}`` on the EvseManager
+  ``evse`` implementation. Until it answers ``Accepted``, EvseManager offers
+  neither AC DER service and the car's request finds no matching service.
+  Advertising also needs a BSP that reports export capability, and
+  EvseManager's ``iso15118_der_flavor`` picks whether IEC or SAE is offered.
+- ``set_active_directives`` on the Evse15118D20 ``grid_support``
+  implementation. For IEC the directives select the offered control functions,
+  for example a ``WattPF`` directive offers ``WattCosPhiMode``; without one
+  the SECC offers no DER control function. For SAE the default grid code
+  withholds PermitService until an ``EnterService`` directive is relayed.
+  Evse15118D20 relays a set pushed before AC_DER_SAE is advertised once it is.
+
+With Evse15118D20, whose grid_support relay supplies no DSO setpoint, IEC
+``e2m/der_control`` carries only ``flavor`` and ``source``.
+``tests/core_tests/evctl_inproc_modes_test.py`` drives both flavors this way.
+
 AC IEC: basic charge
 ~~~~~~~~~~~~~~~~~~~~
 

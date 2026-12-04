@@ -25,6 +25,7 @@ from everest.testing.core_utils.everest_core import EverestCore
 from everest.testing.core_utils.probe_module import ProbeModule
 
 from ev_iso15118d20_common import (
+    ENTER_SERVICE_DIRECTIVES,
     WATT_PF_DIRECTIVES,
     observe_controller_variable,
     start_iso_session,
@@ -44,6 +45,25 @@ DIN_PROTOCOL = "DIN70121"
 BPT_CHANNELS = ("Unified", "Separated")
 
 PROBE_CONNECTIONS = {"charger": [Requirement("iso15118_charger", "charger")]}
+DER_PROBE_CONNECTIONS = {
+    **PROBE_CONNECTIONS,
+    "extensions": [Requirement("iso15118_charger", "extensions")],
+    "grid_support": [Requirement("iso15118_charger", "grid_support")],
+    "evse_manager": [Requirement("evse_manager", "evse")],
+}
+
+# The car's AC block from the retired EvManager DER config: it declares more IEC control functions than
+# the SECC offers, so the negotiated set is an intersection rather than a copy.
+IEC_DER_CAR_AC = {
+    "max_charge_power_w": 11040,
+    "min_charge_power_w": 4140,
+    "max_discharge_power_w": 11040,
+    "min_discharge_power_w": 4140,
+    "der": {
+        "stop_on_unsupported_functions": True,
+        "iec_functions": ["VoltVarMode", "WattCosPhiMode", "DSOQSetpointProvision"],
+    },
+}
 
 
 class Session:
@@ -60,10 +80,16 @@ class Session:
         self.probe.subscribe_variable("charger", "selected_service_parameters", self.service)
         self.probe.subscribe_variable("charger", "v2g_messages", self.messages)
         self.events = None
+        self.is_ready = False
+
+    async def ready(self):
+        if not self.is_ready:
+            self.probe.start()
+            await self.probe.wait_to_be_ready()
+            self.is_ready = True
 
     async def start(self, protocols, service, payment="EIM", **fields):
-        self.probe.start()
-        await self.probe.wait_to_be_ready()
+        await self.ready()
         self.events = await start_iso_session(self.controller, protocols, service, payment, **fields)
 
     async def expect_protocol(self, expected):
@@ -159,50 +185,60 @@ async def test_evctl_inproc_d20_dc_tls_charge_loop(evctl_test_controller, everes
     await session.stop()
 
 
-@inproc(
-    "config-sil-ac-der-d20.yaml",
-    probe={
-        "charger": [Requirement("iso15118_charger", "charger")],
-        "grid_support": [Requirement("iso15118_charger", "grid_support")],
-        "evse_manager": [Requirement("evse_manager", "evse")],
-    },
-)
+@inproc("config-sil-ac-d20-der-iec.yaml", probe=DER_PROBE_CONNECTIONS)
 async def test_evctl_inproc_d20_ac_der_iec_session(evctl_test_controller, everest_core: EverestCore):
-    """AcIsoD20DerIec: AC_DER_IEC is selected and the negotiated set is the offered WattCosPhiMode."""
+    """AcIsoD20DerIec: AC_DER_IEC with the offered WattCosPhiMode negotiated, a DER control and the AC loop."""
     session = Session(everest_core, evctl_test_controller)
     negotiated = observe_controller_variable(evctl_test_controller, "der_negotiated_functions")
+    control = observe_controller_variable(evctl_test_controller, "der_control")
+    needs = Mock()
+    session.probe.subscribe_variable("extensions", "charging_needs", needs)
     assert await session.probe.call_command("evse_manager", "set_der_available", {"available": True}) == "Accepted"
     assert await session.probe.call_command(
         "grid_support", "set_active_directives", {"directives": WATT_PF_DIRECTIVES}
     ) == {"accepted": True}
-    await session.start(["ISO15118_20"], "AC_DER_IEC")
+    await session.start(["ISO15118_20"], "AC_DER_IEC", ac=IEC_DER_CAR_AC)
     await session.expect_protocol(D20_AC_PROTOCOL)
     await session.expect_service("AC_DER_IEC")
+    charging_needs = await wait_for_match(needs, lambda value: "der_charging_parameters" in value)
+    assert charging_needs["requested_energy_transfer"] == "AC_DER_IEC"
+    await session.expect_event("PowerReady")
+    await session.expect_loop("AcDerChargeLoopReq")
+    await wait_for_call(control)
+    assert control.call_args_list[0][0][0] == {"flavor": "IEC", "source": "ChargeParameterDiscovery"}
     functions = await wait_for_match(negotiated, lambda value: value["flavor"] == "IEC")
     assert functions["functions"] == ["WattCosPhiMode"]
     await session.stop()
 
 
-@inproc(
-    "config-sil-ac-d20-der-sae.yaml",
-    probe={
-        "charger": [Requirement("iso15118_charger", "charger")],
-        "evse_manager": [Requirement("evse_manager", "evse")],
-    },
-)
+@inproc("config-sil-ac-d20-der-sae.yaml", probe=DER_PROBE_CONNECTIONS)
 async def test_evctl_inproc_d20_ac_der_sae_session(evctl_test_controller, everest_core: EverestCore):
-    """AcIsoD20DerSae: AC_DER_SAE is selected and the EV reports the SAE modes it enabled.
+    """AcIsoD20DerSae: AC_DER_SAE with an EnterService pushed before the mode is advertised.
 
-    SAE runs the SECC's inert default grid code (grid_support directives reach IEC only), so the
-    gate is the service and the SAE flavor of the negotiated set, not its content.
+    The directive must still reach the SECC's SAE grid code as PermitService, and the dynamic loop
+    must have a target power from its first request.
     """
     session = Session(everest_core, evctl_test_controller)
     negotiated = observe_controller_variable(evctl_test_controller, "der_negotiated_functions")
+    control = observe_controller_variable(evctl_test_controller, "der_control")
+    evse_ready = Mock()
+    session.probe.subscribe_variable("evse_manager", "ready", evse_ready)
+    await session.ready()
+    await wait_for_match(evse_ready, lambda value: value)
+    assert await session.probe.call_command(
+        "grid_support", "set_active_directives", {"directives": ENTER_SERVICE_DIRECTIVES}
+    ) == {"accepted": True}
     assert await session.probe.call_command("evse_manager", "set_der_available", {"available": True}) == "Accepted"
     await session.start(["ISO15118_20"], "AC_DER_SAE")
     await session.expect_protocol(D20_AC_PROTOCOL)
     await session.expect_service("AC_DER_SAE")
     await wait_for_match(negotiated, lambda value: value["flavor"] == "SAE")
+    await wait_for_call(control)
+    assert control.call_args_list[0][0][0] == {
+        "flavor": "SAE", "source": "ChargeParameterDiscovery", "permit_service": True, "enabled_functions": [],
+    }
+    await session.expect_event("PowerReady")
+    await session.expect_loop("AcDerSaeChargeLoopReq")
     await session.stop()
 
 

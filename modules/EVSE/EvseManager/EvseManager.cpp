@@ -10,6 +10,7 @@
 #include "IECStateMachine.hpp"
 #include "SessionLog.hpp"
 #include "Timeout.hpp"
+#include "ac_target_values.hpp"
 #include "dc_setpoint.hpp"
 #include "energy_transfer_modes.hpp"
 #include "powermeter_limits.hpp"
@@ -1107,7 +1108,11 @@ void EvseManager::ready() {
 
         r_hlc[0]->subscribe_selected_service_parameters(
             [this](types::iso15118::SelectedServiceParameters const& parameters) {
-                selected_d20_energy_service.emplace(parameters.energy_transfer);
+                {
+                    std::scoped_lock lock(hlc_ac_target_mutex);
+                    selected_d20_energy_service.emplace(parameters.energy_transfer);
+                    forward_max_current_to_hlc(last_signalled_max_current_A);
+                }
                 charger->set_hlc_d20_active(parameters.control_mode == types::iso15118::ControlMode::DynamicControl);
 
                 session_log.car(true,
@@ -1474,37 +1479,9 @@ void EvseManager::ready() {
     }
 
     charger->signal_max_current.connect([this](float ampere) {
-        // The charger changed the max current setting. Forward to HLC
-        if (hlc_enabled) {
-            if (not selected_d20_energy_service.has_value()) {
-                // ISO-2 has no discharge direction, so a negative target is not forwarded.
-                if (ampere >= 0.0f) {
-                    r_hlc[0]->call_update_ac_max_current(ampere); // ISO-2
-                }
-                return;
-            }
-
-            // The AC DER services carry the same AC target values: a DER charge loop that never
-            // receives one advertises a zero target for the whole session rather than omitting it.
-            if (selected_d20_energy_service.value() == types::iso15118::ServiceCategory::AC or
-                selected_d20_energy_service.value() == types::iso15118::ServiceCategory::AC_BPT or
-                selected_d20_energy_service.value() == types::iso15118::ServiceCategory::AC_DER_IEC or
-                selected_d20_energy_service.value() == types::iso15118::ServiceCategory::AC_DER_SAE) {
-
-                // The sign of ampere carries the direction (see Charger::set_max_current), so an export
-                // target scales by the export phase count.
-                const auto hw_caps = hw_capabilities.get();
-                const auto phase_count =
-                    ampere < 0.0f ? hw_caps.max_phase_count_export : hw_caps.max_phase_count_import;
-
-                types::units::Power target_power = {ampere * static_cast<float>(config.ac_nominal_voltage) *
-                                                    phase_count};
-
-                // TODO(SL): Adding target frequency
-                // TODO(SL): Adding reactive power
-                r_hlc[0]->call_update_ac_target_values({target_power});
-            }
-        }
+        std::scoped_lock lock(hlc_ac_target_mutex);
+        last_signalled_max_current_A = ampere;
+        forward_max_current_to_hlc(ampere);
     });
 
     // Cancel reservations if charger is faulted
@@ -2175,6 +2152,27 @@ void EvseManager::update_hlc_ac_parameters() {
         ac_parameters.evse_max_reactive_power = static_cast<float>(config.ac_max_reactive_power);
     }
     r_hlc[0]->call_update_ac_parameters(ac_parameters);
+}
+
+void EvseManager::forward_max_current_to_hlc(float ampere) {
+    if (not hlc_enabled) {
+        return;
+    }
+
+    if (not selected_d20_energy_service.has_value()) {
+        // ISO-2 has no discharge direction, so a negative target is not forwarded.
+        if (ampere >= 0.0f) {
+            r_hlc[0]->call_update_ac_max_current(ampere); // ISO-2
+        }
+        return;
+    }
+
+    // TODO(SL): Adding target frequency
+    // TODO(SL): Adding reactive power
+    if (const auto target = ac_target_values_for(selected_d20_energy_service, ampere, config.ac_nominal_voltage,
+                                                 hw_capabilities.get())) {
+        r_hlc[0]->call_update_ac_target_values(target.value());
+    }
 }
 
 void EvseManager::log_v2g_message(types::iso15118::V2gMessages const& v2g_messages) {
