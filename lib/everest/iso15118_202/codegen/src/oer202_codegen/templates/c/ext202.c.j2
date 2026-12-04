@@ -1,0 +1,52 @@
+static const ext202_ext_t {{ c.p }}_exts[] = {
+{% for e in ext.exts %}
+{% set tf = plan.roots[loop.index0] %}
+    // {{ e.slot }}
+    {{ "{{" }}{{ c.uuid_init(e.uuid) }}},
+     {{ c.field_init(tf) }}},
+{% endfor %}
+};
+
+const ext202_set_t {{ c.p }}_extension_set = {{ "{{" }}{{ c.p }}_fields, {{ c.p }}_types}, {{ c.p }}_exts, {{ ext.exts | length }}u};
+
+#if OER_ENABLE_ENCODE
+oer_result_t {{ c.p }}_encode_begin({{ c.p }}_encoder_t* enc, uint8_t* buf, size_t cap) {
+    return ext202_encode_begin(enc, &{{ c.p }}_extension_set, buf, cap);
+}
+{% for e in ext.exts %}
+
+oer_result_t {{ c.p }}_encode_{{ e.slot }}({{ c.p }}_encoder_t* enc, const {{ c.decl(e.field) }}* value) {
+    return ext202_encode_add(enc, {{ loop.index0 }}u, value);
+}
+{% endfor %}
+
+oer_result_t {{ c.p }}_encode_present({{ c.p }}_encoder_t* enc, const {{ c.ext_type() }}* in) {
+{% for e in ext.exts %}
+    if ((in->present & {{ c.ext_bit(e.slot) }}) != 0u) {
+        (void){{ c.p }}_encode_{{ e.slot }}(enc, &in->{{ e.slot }});
+    }
+{% endfor %}
+    return (oer_result_t)enc->err;
+}
+
+oer_result_t {{ c.p }}_encode_end({{ c.p }}_encoder_t* enc, size_t* out_len) {
+    return ext202_encode_end(enc, out_len);
+}
+#endif
+
+#if OER_ENABLE_DECODE
+OER_STATIC_ASSERT({{ ext.exts | length }}u <= EXT202_MAX_EXTS, max_exts);
+
+oer_result_t {{ c.p }}_scan(const uint8_t* buf, size_t len, {{ c.p }}_msg_t* m) {
+    return ext202_scan(&{{ c.p }}_extension_set, buf, len, m);
+}
+{% if "extract" in api %}
+{% for e in ext.exts %}
+
+oer_result_t {{ c.p }}_extract_{{ e.slot }}(const {{ c.p }}_msg_t* m, {{ c.decl(e.field) }}* out) {
+    memset(out, 0, sizeof(*out));
+    return ext202_extract(&{{ c.p }}_extension_set, m, {{ loop.index0 }}u, out);
+}
+{% endfor %}
+{% endif %}
+#endif

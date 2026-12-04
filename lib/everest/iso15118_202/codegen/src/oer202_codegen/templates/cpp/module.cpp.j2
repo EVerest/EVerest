@@ -1,0 +1,84 @@
+{% include "banner.j2" %}
+//
+// Converts between the C++ values ({{ c.p }}_oer.hpp) and the C structs ({{ c.p }}_oer.h); oer.c
+// encodes and decodes the C structs.
+#include "{{ c.p }}_oer.hpp"
+
+#include <memory>
+
+#include "{{ c.p }}_oer.h"
+#include "oer_detail.hpp"
+{% if ext %}
+#ifndef {{ c.P }}_OER_EXTRACT
+#error "{{ c.p }}_oer.cpp needs {{ c.p }}_oer.h of a C target with api: extract"
+#endif
+{% endif %}
+
+namespace {{ ns }}::{{ c.p }} {
+namespace {
+
+//
+// C structs -> values (copies)
+//
+
+{% for tname, s in mod.seqs.items() %}
+{{ n.type(tname) }} from_wire(const {{ c.ctype(tname) }}& w) {
+    {{ n.type(tname) }} v;
+{% for f in s.fields %}
+{% set m = n.member(f) %}
+{% if f.optional and f.kind == "SEQOF" %}
+    if (w.has_{{ f.cname }}) {
+        auto& list = v.{{ m }}.emplace();
+{% for line in n.read_lines(f, "list", "w." ~ f.cname) %}
+        {{ line }}
+{% endfor %}
+    }
+{% elif f.optional %}
+    if (w.has_{{ f.cname }}) {
+{% for line in n.read_lines(f, "v." ~ m, "w." ~ f.cname) %}
+        {{ line }}
+{% endfor %}
+    }
+{% else %}
+{% for line in n.read_lines(f, "v." ~ m, "w." ~ f.cname) %}
+    {{ line }}
+{% endfor %}
+{% endif %}
+{% endfor %}
+    return v;
+}
+
+{% endfor %}
+//
+// Values -> C structs (strings and byte arrays are referenced: valid while `v` lives)
+//
+
+{% for tname, s in mod.seqs.items() %}
+bool to_wire(const {{ n.type(tname) }}& v, {{ c.ctype(tname) }}& w) {
+{% for f in s.fields %}
+{% set m = n.member(f) %}
+{% if f.optional %}
+    if (v.{{ m }}) {
+        w.has_{{ f.cname }} = true;
+{% for line in n.write_lines(f, "(*v." ~ m ~ ")", "w." ~ f.cname) %}
+        {{ line }}
+{% endfor %}
+    }
+{% else %}
+{% for line in n.write_lines(f, "v." ~ m, "w." ~ f.cname) %}
+    {{ line }}
+{% endfor %}
+{% endif %}
+{% endfor %}
+    return true;
+}
+
+{% endfor %}
+} // namespace
+
+{% if ext %}
+{% include "cpp/ext202.cpp.j2" %}
+{% else %}
+{% include "cpp/plain.cpp.j2" %}
+{% endif %}
+} // namespace {{ ns }}::{{ c.p }}

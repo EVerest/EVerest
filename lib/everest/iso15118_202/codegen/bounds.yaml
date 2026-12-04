@@ -1,0 +1,44 @@
+# Module configuration for the ISO 15118-202 OER code generator (schema paths are relative to this file).
+#
+# Every SEQUENCE (SIZE (1..MAX)) OF needs a local array bound for the static C structs.
+# The bound is not part of the encoding: an OER quantity field does not depend on the
+# upper size bound, so these values can be changed without affecting interoperability.
+# A received list that exceeds its bound is still validated by <prefix>_scan, which sets the
+# extension's bit in msg.oversized; <prefix>_extract_<ext> then returns OER_ERR_BOUND. The C++
+# decode() lists such extensions in Extensions::oversized.
+#
+# The generated header wraps each bound in #ifndef, so it can also be overridden with -D. The macro
+# is <PREFIX>_<component without "List">_MAX_COUNT, e.g. IPv6SocketTuple.securityProfileList ->
+# ESDP_SECURITY_PROFILE_MAX_COUNT (the owning type is added if two lists would get the same name).
+
+modules:
+  ESDPExtensions:
+    schema: ../schemas/ESDPExtensions.asn
+    prefix: esdp
+    profile: ext202  # the ISO 15118-202 extension list API (backends/ext202.py)
+    bounds:
+      ElectricalChargingSystemExtension.electricalChargingSystemsList: 8
+      ElectricalChargingSystemExtension.controlPilotBCBToggleSupport: 2
+      IPv6SocketExtension.ipv6SocketTuplesList: 4
+      IPv6SocketTuple.securityProfileList: 4
+      TLS12InfoExtension.caRootKeyIdentifiersList: 8
+      ChargingServiceExtension.chargingServiceTuplesList: 7
+      PricingInformation.pricingTypesList: 3
+      ChargingServiceTuple.securityProfileTupleList: 4
+      SecurityProfileTuple.authorizationMethodList: 3
+      SecurityProfileTuple.energyTransferModeTupleList: 12
+      EMSPInfoExtension.emspIdentifiersTuplesList: 4
+      EMSPIdentifiersTuple.emspIdentifiersList: 16
+      EMSPIdentifiersTuple.authorizationMethodsList: 3
+      ACChargingParametersExtension.nominalVoltageList: 4
+      ACChargingParametersExtension.gridFrequencyList: 2
+
+  ENPExtensions:
+    schema: ../schemas/ENPExtensions.asn
+    prefix: enp
+    profile: ext202
+    # The normative ENPExtensions.asn maps the stop/derating extension IDs to the bare
+    # ENUMERATED types (open type = 1 enum octet); the PDF tables name the
+    # *Extension SEQUENCE wrappers instead (open type = preamble + enum octet).
+    # false follows the normative schema file (V2G202-0322).
+    reason_as_sequence: false
