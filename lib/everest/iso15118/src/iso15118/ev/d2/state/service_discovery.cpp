@@ -6,7 +6,6 @@
 
 #include <iso15118/detail/helper.hpp>
 #include <iso15118/ev/d2/state/payment_service_selection.hpp>
-#include <iso15118/ev/d2/state/session_stop.hpp>
 #include <iso15118/ev/detail/d2/context_helper.hpp>
 #include <iso15118/ev/detail/d2/state/service_discovery.hpp>
 
@@ -58,7 +57,7 @@ Result ServiceDiscovery::feed(Event ev) {
     }
     if (!selected) {
         m_ctx.feedback.no_match({config::Mismatch::NoCommonService, ProtocolId::ISO15118_2});
-        return to_session_stop(m_ctx, session::StopReason::EvStop);
+        return error_stop(m_ctx, session::StopReason::EvStop);
     }
     m_ctx.select_transfer_mode(selected->mode);
 
