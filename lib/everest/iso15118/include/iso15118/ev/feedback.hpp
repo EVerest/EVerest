@@ -7,6 +7,7 @@
 #include <string>
 
 #include <iso15118/d20/ac_powers.hpp>
+#include <iso15118/ev/config/preferences.hpp>
 #include <iso15118/ev/d20/der/sae_validation.hpp>
 #include <iso15118/ev/d20/evse_session_info.hpp>
 #include <iso15118/io/ipv6_endpoint.hpp>
@@ -88,6 +89,16 @@ struct Callbacks {
     // AC_DER_IEC: the selected parameter set's demand as iec::DERControlName positions, fired once in
     // ServiceDetail. A resumed session skips ServiceDetail and fires none.
     std::function<void(std::uint32_t)> iec_demanded_functions;
+    std::function<void(float)> ac_voltage_out_of_range;
+    std::function<void(const config::Selection&)> selected;
+    std::function<void(const config::SelectionMismatch&)> no_match;
+    // [V2G2-846] [V2G2-847] [V2G20-847]
+    std::function<void()> power_delivery_start_sent;
+    // [V2G2-848] [V2G20-848]: AC PowerDelivery(Stop) written; CP B is due within 250 ms.
+    std::function<void()> power_delivery_stop_sent;
+    std::function<void(config::Phase)> selection_phase;
+    std::function<void()> invalid_sap;
+    std::function<void()> session_stop_acknowledged;
 };
 
 } // namespace iso15118::ev::feedback
@@ -101,6 +112,9 @@ public:
     void connected(const io::Ipv6EndPoint&) const;
     void v2g_message(const V2gMessageType&) const;
     void signal(feedback::Signal) const;
+    void ac_voltage_out_of_range(float) const;
+    void selected(const config::Selection&) const;
+    void no_match(const config::SelectionMismatch&) const;
     void selected_protocol(ProtocolId) const;
     void evse_id(const std::string&) const;
     void dc_evse_present_limits(const feedback::DcMaximumLimits&) const;
@@ -110,6 +124,11 @@ public:
                                 const std::string& emaid) const;
     void timed_out() const;
     void stopped() const;
+    void power_delivery_start_sent();
+    void power_delivery_stop_sent() const;
+    void selection_phase(config::Phase phase) const;
+    void invalid_sap() const;
+    void session_stop_acknowledged() const;
     void power_delivery_stopped() const;
     void welding_detection_failed(float last_voltage_v, int cycles) const;
     void evse_session_info(const d20::EVSESessionInfo&) const;

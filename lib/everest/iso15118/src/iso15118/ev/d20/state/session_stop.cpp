@@ -17,7 +17,12 @@ message_20::SessionStopRequest SessionStop::make_request(session::StopReason rea
 
 BasePointerType to_session_stop(Context& ctx, session::StopReason reason) {
     const auto raised = session::raise_to_latched_stop(ctx, reason);
-    ctx.send_request(SessionStop::make_request(raised));
+    auto req = SessionStop::make_request(raised);
+    if (const auto& fault = ctx.connector_lock_fault()) {
+        req.ev_termination_code = fault->code;
+        req.ev_termination_explanation = fault->explanation;
+    }
+    ctx.send_request(req);
     return ctx.create_state<SessionStop>(raised);
 }
 
@@ -32,6 +37,7 @@ Result SessionStop::feed(Event ev) {
     if (expect_response<message_20::SessionStopResponse>(m_ctx, *variant) == nullptr) {
         return Result::stopping();
     }
+    m_ctx.feedback.session_stop_acknowledged();
     if (session::is_pause(m_reason)) {
         // An acknowledged pause keeps the session id joinable.
         m_ctx.pause_session();

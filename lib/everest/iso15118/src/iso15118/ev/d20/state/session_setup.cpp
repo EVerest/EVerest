@@ -98,6 +98,8 @@ Result SessionSetup::feed(Event ev) {
                          static_cast<int>(retained->service), static_cast<int>(m_ctx.selected_service()));
         }
         m_ctx.restore_service_selection(*retained);
+        m_ctx.feedback.selected(resume->selection.value_or(
+            config::Selection{ProtocolId::ISO15118_20, retained->service, config::Payment::ExternalPayment}));
         accept_session(m_ctx, *res);
         // The SECC continues the retained selection with ChargeParameterDiscovery.
         return to_charge_parameter_discovery(m_ctx);

@@ -16,5 +16,6 @@ namespace everest::lib::API {
 /// \returns \p j as an RFC 3339 date-time in UTC with milliseconds
 /// \throws nlohmann::json::type_error if \p j is no string, std::invalid_argument if it is no date-time
 std::string date_time_from_json(const nlohmann::json& j);
+std::string acquisition_time_from_json(const nlohmann::json& j);
 
 } // namespace everest::lib::API

@@ -10,6 +10,7 @@ add_executable(test_ev_session
     integration_walk.cpp
     integration_walk_d2.cpp
     integration_walk_din.cpp
+    preferences.cpp
     protocol_handover.cpp
     sap_offer.cpp
     session_lifecycle.cpp

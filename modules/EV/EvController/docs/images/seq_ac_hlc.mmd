@@ -1,0 +1,99 @@
+%%{init: {"sequence":{"actorMargin":14,"width":105,"height":30,"messageMargin":0,"noteMargin":2,"boxMargin":3,"actorFontSize":14,"messageFontSize":14,"noteFontSize":14,"mirrorActors":false},"themeVariables":{"fontSize":"14px"}}}%%
+sequenceDiagram
+    autonumber
+    participant Test as Test driver<br/>(MQTT API)
+    participant Driver as EvDriverSim
+    participant Car as EvController
+    participant EV as libiso15118<br/>EV session
+    participant PLC as EV SLAC peer
+    participant Ch as Charger
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    Note over Test,Ch: One plug with the default car and lock_on_plug.
+    Note over Test,Ch: AC charger offers only ISO 15118-2, AC service and EIM payment.
+    rect rgb(239, 246, 252)
+        Test->>Driver: m2e/plug
+        Driver-->>Car: bsp_event A (physical presence)
+        Car->>Driver: inlet_lock.lock (lock_on_plug)
+        Car->>Driver: set_cp_state(B), allow_power_on(false)
+        Driver->>Ch: CP B
+        Car-->>Test: e2m/state Plugged, substate null
+        Driver-->>Car: inlet_lock.lock_state Locked
+        Ch-->>Driver: PWM 5 percent
+        Driver-->>Car: bsp_measurement PWM 5 percent
+    end
+    rect rgb(240, 249, 242)
+        Car-->>Test: e2m/state SlacMatching, substate null
+        Car->>PLC: ev_slac.trigger_matching()
+        alt EvSlac with PLC hardware
+            PLC->>Ch: CM_SLAC_PARM.REQ
+            Ch-->>PLC: CM_SLAC_PARM.CNF
+            PLC-->>Car: state MATCHING
+            PLC->>Ch: CM_START_ATTEN_CHAR.IND, then CM_MNBC_SOUND.IND
+            Ch-->>PLC: CM_ATTEN_CHAR.IND
+            PLC->>Ch: CM_ATTEN_CHAR.RSP, then CM_SLAC_MATCH.REQ
+            Ch-->>PLC: CM_SLAC_MATCH.CNF
+            Note over PLC: CM_SET_KEY.REQ/CNF with the local EV modem
+        else SlacSimulator
+            PLC-->>Car: state MATCHING
+            Note over PLC: Armed EVSE side reaches MATCHING. The simulation loop completes the match.
+        end
+        PLC-->>Car: state MATCHED
+        Car->>EV: start_charging with pilot-eligible preferences
+        Car-->>Test: e2m/state V2GNegotiating, substate SAP
+        Note over EV,Ch: SDP and TCP connection
+        EV->>Ch: SupportedAppProtocolReq
+        Ch-->>EV: Res(ISO15118_2)
+        EV-->>Car: selected_protocol(ISO15118_2)
+        EV->>Ch: SessionSetupReq
+        Ch-->>EV: SessionSetupRes
+        EV->>Ch: ServiceDiscoveryReq
+        Ch-->>EV: ServiceDiscoveryRes(AC, EIM only)
+        Note over EV,Ch: First common service in [DC, AC] is AC. EIM is the first common payment in [Contract, EIM].
+        EV-->>Car: selection_phase(Payment2)
+        EV->>Ch: PaymentServiceSelectionReq(EIM)
+        Ch-->>EV: PaymentServiceSelectionRes
+        EV-->>Car: selected (AC phase count from transfer mode)
+        Car-->>Test: e2m/selected ISO15118_2, AC, EIM
+        Note over EV,Ch: AuthorizationReq/Res(Finished), then ChargeParameterDiscoveryReq/Res
+        EV-->>Car: AC current limit, ev_power_ready
+        Car->>Driver: stage available AC current
+        Car->>EV: set_ac_power_permission(true)
+        EV->>Ch: PowerDeliveryReq(Start)
+        EV-->>Car: power_delivery_start_sent wakes the waiting board loop
+        par EvController handles the write
+            Car->>Driver: set_cp_state(C)
+            Driver->>Ch: CP C within 250 ms of Start
+            Note over Car: The FSM processes the queued Start event in order
+            Car->>Driver: allow_power_on(true)
+            Car-->>Test: e2m/state Charging, substate Transfer
+        and ISO session receives the reply
+            Ch-->>EV: PowerDeliveryRes
+        end
+        EV->>Ch: ChargingStatusReq
+        Ch-->>EV: ChargingStatusRes
+    end
+    rect rgb(250, 245, 235)
+        Test->>Car: m2e/stop_session
+        Car->>EV: request_stop
+        Car-->>Test: e2m/state Stopping, substate null
+        EV->>Ch: PowerDeliveryReq(Stop)
+        Ch-->>EV: PowerDeliveryRes
+        EV-->>Car: power_delivery_stopped
+        par EvController handles the stop callback
+            Car->>Driver: allow_power_on(false), set_cp_state(B)
+            Driver-->>Car: fresh PowerOff feedback
+        and ISO session ends
+            EV->>Ch: SessionStopReq(Terminate)
+            Ch-->>EV: SessionStopRes
+            EV-->>Car: session_stop_acknowledged, then worker finish
+        end
+        Car->>Driver: inlet_lock.unlock
+        Car-->>Test: e2m/state Done, substate null
+        Driver-->>Car: inlet_lock.lock_state Unlocked
+        Car-->>Test: e2m/inlet_lock Unlocked
+        Test->>Driver: m2e/unplug (normal)
+        Driver->>Ch: CP A, cable removed
+        Driver-->>Car: bsp_event Disconnected
+        Car-->>Test: e2m/state Unplugged, substate null
+    end

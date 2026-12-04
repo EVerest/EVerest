@@ -9,3 +9,29 @@ types:
       - C
       - D
       - 'E'
+  InletCircuit:
+    description: Circuit of the vehicle inlet a voltage reading measures.
+    type: string
+    enum:
+      - DC
+      - AC
+  InletVoltage:
+    description: Voltage measured across the vehicle inlet.
+    type: object
+    additionalProperties: false
+    required:
+      - voltage_V
+      - timestamp
+      - circuit
+    properties:
+      voltage_V:
+        description: Measured voltage in volts.
+        type: number
+      timestamp:
+        description: Acquisition time on the UTC clock shared with the EV controller.
+        type: string
+        format: date-time
+      circuit:
+        description: Circuit the reading measures.
+        type: string
+        $ref: /ev_board_support#/InletCircuit

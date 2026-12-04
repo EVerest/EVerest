@@ -6,6 +6,8 @@
 #include "helper.hpp"
 
 #include <iso15118/ev/d20/state/session_stop.hpp>
+#include <iso15118/ev/detail/d2/state/state_helper.hpp>
+#include <iso15118/ev/detail/din/state/state_helper.hpp>
 #include <iso15118/message/authorization.hpp>
 #include <iso15118/message/session_stop.hpp>
 #include <iso15118/message/type.hpp>
@@ -142,4 +144,33 @@ SCENARIO("ISO15118-20 EV SessionStop raises a carried pause to an EV stop latche
                          message_20::SessionStopResponse{SESSION_HEADER, message_20::datatypes::ResponseCode::OK},
                          ev::d20::StateID::SessionStop);
     REQUIRE(primed.ctx.is_session_paused() == false);
+}
+
+SCENARIO("SessionStop carries the inlet fault and reports an explicit end on either response", "[inlet-stop]") {
+    int acknowledgments = 0;
+    ev::feedback::Callbacks callbacks{};
+    callbacks.session_stop_acknowledged = [&] { ++acknowledgments; };
+    const auto fault = [](FsmStateHelper& helper) {
+        helper.latch(
+            ev::d20::ConnectorLockFault{"urn:iso:std:iso:15118:-20:EVTerminationCode:ChargerConnectorLockFault",
+                                        "FAILED_ChargerConnectorLockFault"});
+    };
+    PrimedState<ev::d20::state::SessionStop> primed{callbacks, fault, stopping_for(ev::session::StopReason::EvStop)};
+    const auto request = primed.take_requests().get<message_20::SessionStopRequest>();
+    REQUIRE(request);
+    CHECK(request->ev_termination_code == "urn:iso:std:iso:15118:-20:EVTerminationCode:ChargerConnectorLockFault");
+    CHECK(request->ev_termination_explanation == "FAILED_ChargerConnectorLockFault");
+    using Code = message_20::datatypes::ResponseCode;
+    const auto code = GENERATE(Code::FAILED, Code::OK);
+    expect_stops_session(primed, message_20::SessionStopResponse{SESSION_HEADER, code}, ev::d20::StateID::SessionStop);
+    CHECK(acknowledgments == 1);
+}
+
+TEST_CASE("DIN and ISO 15118-2 DC status carry an inlet lock fault", "[inlet-stop]") {
+    ev::params::DcChargeParams params{};
+    params.connector_lock_fault = true;
+    CHECK(ev::din::state::make_dc_ev_status(params, false).ev_error_code ==
+          message_din::datatypes::DcEvErrorCode::FAILED_ChargerConnectorLockFault);
+    CHECK(ev::d2::state::make_dc_ev_status(params, false).ev_error_code ==
+          message_2::datatypes::DC_EVErrorCode::FAILED_ChargerConnectorLockFault);
 }

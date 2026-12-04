@@ -16,6 +16,7 @@ add_executable(test_ev_d2
     pre_charge.cpp
     send_on_transition.cpp
     service_detail.cpp
+    session_stop.cpp
     service_discovery.cpp
     welding_detection.cpp
     helper.cpp

@@ -86,7 +86,7 @@ SCENARIO("ISO15118-20 EV SessionSetup request carries the EVCCID") {
 }
 
 SCENARIO("ISO15118-20 EV ServiceDiscovery request names only the selected service") {
-    const auto req = state::ServiceDiscovery::make_request(dt::ServiceCategory::AC_BPT);
+    const auto req = state::make_discovery_request({dt::ServiceCategory::AC_BPT});
 
     REQUIRE(req.supported_service_ids.has_value());
     REQUIRE(req.supported_service_ids->size() == 1);

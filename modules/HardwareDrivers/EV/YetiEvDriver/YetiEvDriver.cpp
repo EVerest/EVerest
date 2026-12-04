@@ -60,10 +60,12 @@ void YetiEvDriver::ready() {
         case Event_InterfaceEvent::Event_InterfaceEvent_EF:
             [[fallthrough]];
         case Event_InterfaceEvent::Event_InterfaceEvent_ERROR_RELAIS:
-            [[fallthrough]];
+            break;
         case Event_InterfaceEvent::Event_InterfaceEvent_RELAIS_ON:
-            [[fallthrough]];
+            bspe.event = types::board_support_common::Event::PowerOn;
+            break;
         case Event_InterfaceEvent::Event_InterfaceEvent_RELAIS_OFF:
+            bspe.event = types::board_support_common::Event::PowerOff;
             break;
         }
 

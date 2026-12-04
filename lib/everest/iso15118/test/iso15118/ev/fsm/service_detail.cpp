@@ -319,8 +319,9 @@ SCENARIO("ISO15118-20 EV ServiceDetail stops session when no set carries a reada
 
     auto set = make_param_set(5, ControlMode::Dynamic);
     set.parameter[1] = {"ControlMode", std::string{"Dynamic"}};
-    expect_stops_session(primed, make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::DC, {set}),
-                         ev::d20::StateID::ServiceDetail);
+    primed.handle_response(make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::DC, {set}));
+    REQUIRE(primed.feed(ev::d20::Event::V2GTP_MESSAGE).transitioned());
+    REQUIRE(primed.fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
 }
 
 SCENARIO("ISO15118-20 EV ServiceDetail stops session on empty parameter list") {
@@ -329,7 +330,9 @@ SCENARIO("ISO15118-20 EV ServiceDetail stops session on empty parameter list") {
 
     auto res = make_dc_response(SESSION_HEADER, ResponseCode::OK);
     res.service_parameter_list.clear();
-    expect_stops_session(primed, res, ev::d20::StateID::ServiceDetail);
+    primed.handle_response(res);
+    REQUIRE(primed.feed(ev::d20::Event::V2GTP_MESSAGE).transitioned());
+    REQUIRE(primed.fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
 }
 
 SCENARIO("ISO15118-20 EV ServiceDetail rejects malformed responses") {
@@ -386,11 +389,11 @@ SCENARIO("ISO15118-20 EV ServiceDetail stops the session when no AC_DER_IEC set 
     ctx.get_session().set_id(SESSION_HEADER.session_id);
     auto fsm = fsm::v2::FSM<ev::d20::StateBase>{ctx.create_state<ev::d20::state::ServiceDetail>()};
 
-    expect_stops_session(
-        helper, fsm,
+    helper.handle_response(
         make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::AC_DER_IEC,
-                      {make_der_param_set(5, ControlMode::Dynamic, der_mask({DERControlName::VoltWattMode}))}),
-        ev::d20::StateID::ServiceDetail);
+                      {make_der_param_set(5, ControlMode::Dynamic, der_mask({DERControlName::VoltWattMode}))}));
+    REQUIRE(fsm.feed(ev::d20::Event::V2GTP_MESSAGE).transitioned());
+    REQUIRE(fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
 }
 
 SCENARIO("ISO15118-20 EV ServiceDetail selects a set demanding unsupported functions when not strict") {
@@ -468,10 +471,10 @@ SCENARIO("ISO15118-20 EV ServiceDetail stops on AC_DER_IEC functions above the s
     auto fsm = fsm::v2::FSM<ev::d20::StateBase>{ctx.create_state<ev::d20::state::ServiceDetail>()};
 
     // The only Dynamic set demands a function the EV models no bit for.
-    expect_stops_session(helper, fsm,
-                         make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::AC_DER_IEC,
-                                       {make_der_param_set_raw(5, ControlMode::Dynamic, UNKNOWN_FUNCTION_BIT)}),
-                         ev::d20::StateID::ServiceDetail);
+    helper.handle_response(make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::AC_DER_IEC,
+                                         {make_der_param_set_raw(5, ControlMode::Dynamic, UNKNOWN_FUNCTION_BIT)}));
+    REQUIRE(fsm.feed(ev::d20::Event::V2GTP_MESSAGE).transitioned());
+    REQUIRE(fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
 }
 
 SCENARIO("ISO15118-20 EV ServiceDetail warns on AC_DER_IEC functions above the supported width when not strict") {
@@ -555,9 +558,8 @@ SCENARIO("ISO15118-20 EV ServiceDetail treats a non-integer DERControlFunctions 
     helper.handle_response(make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::AC_DER_IEC, {set}));
     const auto result = fsm.feed(ev::d20::Event::V2GTP_MESSAGE);
 
-    REQUIRE(result.transitioned() == false);
-    REQUIRE(fsm.get_current_state_id() == ev::d20::StateID::ServiceDetail);
-    REQUIRE(ctx.is_session_stopped() == true);
+    REQUIRE(result.transitioned());
+    REQUIRE(fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
     REQUIRE(logs.has_warning_containing("non-integer DERControlFunctions"));
 }
 
@@ -903,9 +905,9 @@ SCENARIO("ISO15118-20 EV ServiceDetail stops the session when AC_DER_SAE is offe
     const ev::feedback::Callbacks callbacks{};
     PrimedState<ev::d20::state::ServiceDetail> primed{callbacks, ServiceCategory::AC_DER_SAE, seed_ac_lines(3)};
 
-    expect_stops_session(primed,
-                         make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::AC_DER_SAE,
-                                       {make_param_set(1, ControlMode::Scheduled, SINGLE_PHASE),
-                                        make_param_set(2, ControlMode::Scheduled, THREE_PHASE)}),
-                         ev::d20::StateID::ServiceDetail);
+    primed.handle_response(make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::AC_DER_SAE,
+                                         {make_param_set(1, ControlMode::Scheduled, SINGLE_PHASE),
+                                          make_param_set(2, ControlMode::Scheduled, THREE_PHASE)}));
+    REQUIRE(primed.fsm.feed(ev::d20::Event::V2GTP_MESSAGE).transitioned());
+    REQUIRE(primed.fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
 }

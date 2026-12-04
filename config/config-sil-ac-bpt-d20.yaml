@@ -7,17 +7,6 @@ active_modules:
       security:
         - module_id: evse_security
           implementation_id: main
-  iso15118_car:
-    module: Ev15118
-    config_module:
-      supported_protocols: ISO15118_20
-      device: auto
-      evcc_id: "AA:BB:CC:DD:EE:01"
-      response_timeout_ms: 8000
-      ac_max_charge_power_w: 11040
-      ac_min_charge_power_w: 4140
-      ac_max_discharge_power_w: 11040
-      ac_min_discharge_power_w: 4140
   evse_manager:
     module: EvseManager
     config_module:
@@ -70,22 +59,41 @@ active_modules:
   slac:
     module: SlacSimulator
   ev_manager:
-    module: EvManager
+    module: EvController
     config_module:
-      connector_id: 1
-      auto_enable: true
-      auto_exec: false
-      auto_exec_commands: sleep 3;iso_wait_slac_matched;iso_start_v2g_session AC_BPT;iso_wait_pwr_ready;iso_draw_power_regulated 16,3;iso_wait_for_stop 20;iso_wait_v2g_session_stopped;unplug
+      car: >-
+        {"mode":"conformant",
+         "protocols":["ISO15118_20","IEC61851"],
+         "services":["AC_BPT","AC"],
+         "payment":["Contract","EIM"],
+         "inlet":"Combo",
+         "battery":{"capacity_wh":60000,"initial_soc_pct":30,"target_soc_pct":100,"soc_curve":[{"soc_pct":80,"current_fraction":1},{"soc_pct":100,"current_fraction":0.2}]},
+         "ac":{"nominal_voltage":230,"voltage_min":207,"voltage_max":253,"max_current_a":16,"phases":3,"max_charge_power_w":11040,"min_charge_power_w":4140,"max_discharge_power_w":11040,"min_discharge_power_w":4140},
+         "dc":{"max_current_a":300,"max_power_w":150000,"voltage_min":150,"voltage_max":900,"target_current_a":5,"target_voltage_v":200},
+         "behaviors":{"slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback","on_pwm_off_during_iso":"hold_c","at_target":"stop","inlet_lock":"lock_on_plug"},
+         "session":{"departure_time_s":86400,"e_amount_wh":0}}
+      hlc_device: auto
+      evcc_id: "AA:BB:CC:DD:EE:01"
+      response_timeout_ms: 8000
     connections:
+      inlet_lock:
+        - module_id: ev_manager_driver
+          implementation_id: inlet_lock
       ev_board_support:
-        - module_id: connector_1_powerpath
-          implementation_id: ev_board_support
-      ev:
-        - module_id: iso15118_car
-          implementation_id: ev
+        - module_id: ev_manager_driver
+          implementation_id: board_support
       slac:
         - module_id: slac
           implementation_id: ev
+  ev_manager_driver:
+    module: EvDriverSim
+    connections:
+      ev_controller:
+        - module_id: ev_manager
+          implementation_id: main
+      ev_board_support:
+        - module_id: connector_1_powerpath
+          implementation_id: ev_board_support
   auth:
     module: Auth
     config_module:

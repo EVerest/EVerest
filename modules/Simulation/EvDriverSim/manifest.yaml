@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright Pionix GmbH and Contributors to EVerest
+description: >-
+  SIL world driver that gates the EV pilot and injects electrical faults.
+provides:
+  board_support:
+    interface: ev_board_support
+    description: >-
+      Gated board support for the EV controller. While plugged in, it publishes
+      timestamped DC inlet voltage from the wired supply or 0 V if unwired.
+  inlet_lock:
+    interface: connector_lock
+    description: >-
+      Simulated EV inlet latch.
+requires:
+  ev_board_support:
+    interface: ev_board_support
+  dc_supply:
+    interface: power_supply_DC
+    min_connections: 0
+    max_connections: 1
+  ev_controller:
+    interface: ev_manager
+  kvs:
+    interface: kvs
+    min_connections: 0
+    max_connections: 1
+config:
+  heartbeat_timeout_s:
+    description: >-
+      Seconds without an EV controller heartbeat, from readiness or the last heartbeat, before
+      the driver raises generic/CommunicationFault EvControllerHeartbeat. The next heartbeat
+      clears it. The EvController cfg_heartbeat_interval_ms must be nonzero and shorter than this:
+      0 raises the fault for good, and an interval at or above it makes the fault flap.
+    type: integer
+    minimum: 1
+    default: 10
+  cfg_heartbeat_interval_ms:
+    description: >-
+      External API heartbeat interval in milliseconds; zero disables it.
+    type: integer
+    minimum: 0
+    default: 1000
+  cfg_communication_check_to_s:
+    description: >-
+      External API communication check timeout in seconds; zero disables it.
+    type: integer
+    minimum: 0
+    default: 0
+  inlet_lock_confirmation_delay_ms:
+    description: >-
+      Delay from startup or actuator operation to lock_state publication. A nonzero
+      EvController inlet_lock_confirmation_timeout_ms must exceed it for a lock to confirm.
+    type: integer
+    minimum: 0
+    default: 0
+enable_external_mqtt: true
+metadata:
+  license: https://opensource.org/licenses/Apache-2.0
+  authors:
+    - Martin Litre
