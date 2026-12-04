@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -86,6 +87,10 @@ protected:
     ChargePointV16 m_chargepoint{m_callbacks, m_security};
     fs::path m_work_dir;
 
+    virtual fs::path message_log_path() const {
+        return m_work_dir / "logs";
+    }
+
     void SetUp() override {
         m_work_dir = fs::temp_directory_path() / "ocppmulti_v16_chargepoint_tests" /
                      testing::UnitTest::GetInstance()->current_test_info()->name();
@@ -94,7 +99,7 @@ protected:
         fs::create_directory_symlink(fs::absolute(LIBOCPP_V16_CONFIG_DIR), m_work_dir / "share" / "OCPP");
 
         GenericChargePointInterface::init_args_t args;
-        args.message_log_path = m_work_dir / "logs";
+        args.message_log_path = message_log_path();
         args.share_path = m_work_dir / "share";
         args.v16_database_path = m_work_dir;
         args.v2_device_model_config_path = fs::absolute(LIBOCPP_COMPONENT_CONFIG_DIR);
@@ -146,6 +151,24 @@ protected:
         return values.front().attributeValue->get();
     }
 };
+
+class ChargePointV16LoggingTest : public ChargePointV16ConfigurationTest, public testing::WithParamInterface<bool> {
+protected:
+    fs::path message_log_path() const override {
+        if (GetParam()) {
+            std::ofstream(m_work_dir / "parent") << "Blocks directory creation";
+        }
+        return m_work_dir / "parent" / "nested" / "logs";
+    }
+};
+
+TEST_P(ChargePointV16LoggingTest, initializesWithMissingLogDirectory) {
+    if (!GetParam()) {
+        EXPECT_TRUE(fs::is_directory(m_work_dir / "parent" / "nested" / "logs"));
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(MessageLogPath, ChargePointV16LoggingTest, testing::Bool());
 
 TEST(ChargePointV16, defaultIsFault) {
     Everest::error::Error error;
