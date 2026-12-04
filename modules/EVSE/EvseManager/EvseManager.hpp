@@ -333,7 +333,7 @@ public:
     std::atomic<std::chrono::seconds> random_delay_max_duration;
     std::atomic<std::chrono::time_point<std::chrono::steady_clock>> timepoint_ready_for_charging;
 
-    bool session_is_iso_d20_ac_bpt();
+    bool session_is_iso_d20_ac_bidirectional();
     bool session_is_iso_d20_dc_bpt();
 
     /// \brief Capabilities of the DC power supply (including external derating) for internal
