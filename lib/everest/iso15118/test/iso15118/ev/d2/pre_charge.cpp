@@ -186,6 +186,34 @@ SCENARIO("ISO15118-2 EV PreCharge answers charger StopCharging with PowerDeliver
     CHECK_FALSE(request->dc_ev_power_delivery_parameter->dc_ev_status.ev_ready);
 }
 
+// A shutdown status code stops the EV even when the notification is None.
+SCENARIO("ISO15118-2 EV PreCharge answers an EVSE shutdown status code with PowerDelivery(Stop)") {
+    const auto code = GENERATE(dt::DC_EVSEStatusCode::EVSE_Shutdown, dt::DC_EVSEStatusCode::EVSE_EmergencyShutdown);
+    const auto voltage = GENERATE(100.0, 395.0);
+    int stops = 0;
+    bool power_on = false;
+    ev::feedback::Callbacks callbacks{};
+    callbacks.stop_from_charger = [&stops]() { ++stops; };
+    callbacks.dc_power_on = [&power_on]() { power_on = true; };
+    PrimedState<ev::d2::state::PreCharge> primed{callbacks, d2_no_seed, by_cable_check};
+    auto res = make_response(d2_header(), dt::ResponseCode::OK, voltage);
+    res.dc_evse_status.notification = dt::EVSENotification::None;
+    res.dc_evse_status.status_code = code;
+
+    primed.handle_response(res);
+    const auto result = primed.feed(ev::d2::Event::V2GTP_MESSAGE);
+
+    CHECK(result.output == ev::d2::Disposition::Transitioning);
+    CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::PowerDelivery);
+    CHECK(stops == 1);
+    CHECK_FALSE(power_on);
+    const auto request = primed.take_requests().get<message_2::PowerDeliveryRequest>();
+    REQUIRE(request.has_value());
+    CHECK(request->charge_progress == dt::ChargeProgress::Stop);
+    REQUIRE(request->dc_ev_power_delivery_parameter.has_value());
+    CHECK_FALSE(request->dc_ev_power_delivery_parameter->dc_ev_status.ev_ready);
+}
+
 // In PreCharge no power flowed and dc_power_on is not out, so the stop skips welding detection.
 SCENARIO("ISO15118-2 EV PreCharge's charger stop ends with SessionStop after PowerDeliveryRes") {
     const bool ev_pause = GENERATE(false, true);

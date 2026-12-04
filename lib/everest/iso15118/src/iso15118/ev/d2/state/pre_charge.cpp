@@ -49,7 +49,8 @@ Result PreCharge::feed(Event ev) {
         return Result::stopping();
     }
 
-    if (auto stop = stop_after_pre_charge<PowerDelivery::StopBeforeStart>(m_ctx, res->dc_evse_status.notification)) {
+    if (auto stop =
+            stop_after_pre_charge<PowerDelivery::StopBeforeStart>(m_ctx, evse_requests_stop(res->dc_evse_status))) {
         return std::move(*stop);
     }
 
