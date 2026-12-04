@@ -80,28 +80,22 @@ SCENARIO("ISO15118-2 EV ServiceDiscovery transitions to PaymentServiceSelection"
     REQUIRE(primed.ctx.evse_info.certificate_service_offered == true);
 }
 
-SCENARIO("ISO15118-2 EV ServiceDiscovery diverts to SessionStop without a usable payment option") {
+SCENARIO("ISO15118-2 EV ServiceDiscovery closes without a usable payment option") {
     const ev::feedback::Callbacks callbacks{};
     PrimedState<ev::d2::state::ServiceDiscovery> primed{callbacks, d2_no_seed};
 
     primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK, false, true, false));
-    const auto result = primed.feed(ev::d2::Event::V2GTP_MESSAGE);
-
-    REQUIRE(result.transitioned() == true);
-    REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
-    REQUIRE(primed.take_requests().get<message_2::SessionStopRequest>().has_value());
+    require_error_stop(primed, primed.feed(ev::d2::Event::V2GTP_MESSAGE));
+    REQUIRE_FALSE(primed.ctx.is_session_paused());
 }
 
-SCENARIO("ISO15118-2 EV ServiceDiscovery diverts to SessionStop on a latched stop") {
+SCENARIO("ISO15118-2 EV ServiceDiscovery closes on a latched stop") {
     const ev::feedback::Callbacks callbacks{};
     PrimedState<ev::d2::state::ServiceDiscovery> primed{callbacks, d2_no_seed};
 
     primed.ctx.set_stop_charging_requested(true);
     primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK));
-    const auto result = primed.feed(ev::d2::Event::V2GTP_MESSAGE);
-
-    REQUIRE(result.transitioned() == true);
-    REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
+    require_error_stop(primed, primed.feed(ev::d2::Event::V2GTP_MESSAGE));
 }
 
 SCENARIO("ISO15118-2 EV ServiceDiscovery ignores control messages") {
@@ -225,10 +219,7 @@ SCENARIO("ISO15118-2 EV stops without a ServiceDetail exchange when ExternalPaym
     }
     PrimedState<ev::d2::state::ServiceDiscovery> primed{callbacks, params, false, d2_no_seed};
     primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK, false, true, certificate_service));
-    REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).transitioned());
-    const auto requests = primed.take_requests();
-    REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
-    REQUIRE(requests.types() == std::vector<message_2::Type>{message_2::Type::SessionStopReq});
+    require_error_stop(primed, primed.feed(ev::d2::Event::V2GTP_MESSAGE));
 }
 
 SCENARIO("AC CPD on a DC-only offer requires the installation fixture",
@@ -239,10 +230,12 @@ SCENARIO("AC CPD on a DC-only offer requires the installation fixture",
         params.preferences.transfer_modes = {dt::EnergyTransferMode::AC_three_phase_core};
         PrimedState<ev::d2::state::ServiceDiscovery> primed{{}, params, false, d2_no_seed};
         primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK));
-        primed.feed(ev::d2::Event::V2GTP_MESSAGE);
-        REQUIRE(primed.fsm.get_current_state_id() ==
-                (enabled ? ev::d2::StateID::PaymentServiceSelection : ev::d2::StateID::SessionStop));
-        if (enabled)
+        const auto result = primed.feed(ev::d2::Event::V2GTP_MESSAGE);
+        if (enabled) {
+            REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::PaymentServiceSelection);
             CHECK(primed.ctx.params().energy_transfer_mode == dt::EnergyTransferMode::AC_three_phase_core);
+        } else {
+            require_error_stop(primed, result);
+        }
     }
 }

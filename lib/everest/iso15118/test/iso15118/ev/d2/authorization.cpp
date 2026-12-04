@@ -87,15 +87,14 @@ SCENARIO("ISO15118-2 EV Authorization resends on Ongoing") {
     REQUIRE_FALSE(request.gen_challenge.has_value());
 }
 
-SCENARIO("ISO15118-2 EV Authorization leaves an Ongoing poll on a latched pause request") {
+SCENARIO("ISO15118-2 EV Authorization closes an Ongoing poll on a latched pause request") {
     const ev::feedback::Callbacks callbacks{};
     PrimedState<ev::d2::state::Authorization> primed{callbacks, d2_no_seed};
 
     primed.ctx.set_pause_charging_requested(true);
     primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Ongoing));
-    REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).transitioned() == true);
-
-    REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
+    require_error_stop(primed, primed.feed(ev::d2::Event::V2GTP_MESSAGE));
+    REQUIRE(primed.ctx.is_session_paused());
 }
 
 SCENARIO("ISO15118-2 EV Authorization transitions to ChargeParameterDiscovery on Finished") {
@@ -105,19 +104,6 @@ SCENARIO("ISO15118-2 EV Authorization transitions to ChargeParameterDiscovery on
     primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Finished));
     REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).transitioned() == true);
     REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::ChargeParameterDiscovery);
-}
-
-SCENARIO("ISO15118-2 EV Authorization diverts to SessionStop on a latched pause") {
-    const ev::feedback::Callbacks callbacks{};
-    PrimedState<ev::d2::state::Authorization> primed{callbacks, d2_no_seed};
-
-    primed.ctx.set_pause_charging_requested(true);
-    primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Finished));
-    REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).transitioned() == true);
-    REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
-    const auto stop = primed.take_requests().get<message_2::SessionStopRequest>();
-    REQUIRE(stop.has_value());
-    REQUIRE(stop->charging_session == dt::ChargingSession::Pause);
 }
 
 SCENARIO("ISO15118-2 EV Authorization's request is signed on the PaymentDetails transition of a Contract session") {

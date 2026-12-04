@@ -45,6 +45,17 @@ failed response as a protocol failure. A timeout or transport loss alone
 leaves the callback silent. EvController also checks power withdrawal and
 a fresh inlet voltage below 60 V in magnitude before releasing a DC inlet.
 
+Before PowerDeliveryReq(Start), the ISO 15118-2 SECC takes only the next
+request in sequence ([V2G2-538]). An ISO 15118-2 EV stop or pause, a charger
+stop in ChargeParameterDiscovery or CableCheck, or no usable charge service or
+payment option ends the session without SessionStopReq, and the connection
+closes ([V2G2-728], [V2G2-025]). A pause still ends the session paused. Where
+the spec offers a message exit, the EV takes it instead: after PreChargeRes
+([V2G2-587]) and after a Finished AC ChargeParameterDiscoveryRes ([V2G2-573])
+it sends PowerDeliveryReq(Stop) and then SessionStopReq. DIN SPEC 70121 sends
+SessionStopReq on these paths ([V2G-DC-648]). For DC, the charger stops with
+EVSENotification StopCharging, EVSE_Shutdown or EVSE_EmergencyShutdown.
+
 A live EV controller accepts an inlet lock diagnostic through
 `Controller::set_connector_lock_fault`. DIN and ISO 15118-2 DC requests that
 carry DC_EVStatus report `FAILED_ChargerConnectorLockFault`. ISO 15118-20
@@ -60,17 +71,17 @@ With `EvSessionParams::test_lock_fault_in_cable_check`, a DIN or ISO 15118-2
 DC EV stop before or during CableCheck waits while that fault is latched: the
 EV walks to CableCheck and sends CableCheckReq with EVReady false and the code
 at any CP state, against [V2G2-912], instead of going straight to
-SessionStopReq, which has no DC_EVStatus. The hold ends when a CableCheckRes
-answers a request that carried the fault, or on any Finished answer. The EV
-then sends SessionStopReq. An Ongoing answer to a request sent before the fault
+SessionStopReq (DIN) or closing (ISO 15118-2), neither of which carries
+DC_EVStatus. The hold ends when a CableCheckRes answers a request that carried
+the fault, or on any Finished answer. The EV then sends SessionStopReq (DIN)
+or closes (ISO 15118-2). An Ongoing answer to a request sent before the fault
 gets another CableCheckReq with the fault. On DIN, an Ongoing answer after the
 hold ends also sends the fault again. An EVSE stop wins over the hold. On DIN,
 EVSE_Shutdown, EVSE_EmergencyShutdown or EVSENotification StopCharging in any
 CableCheckRes leads to SessionStopReq, per [V2G-DC-650] and [V2G-DC-899].
 StopCharging alone is honored although [V2G-DC-500] keeps EVSENotification at
 None on DC, because SECCs send it for a no-energy stop. ISO 15118-2 reads the
-shutdown codes in a Finished answer and ends the session without another
-request.
+same three in any CableCheckRes and closes.
 
 Response timing
 ---------------
@@ -128,7 +139,8 @@ AC current limit from charge parameter discovery before readiness.
 first AC PowerDelivery(Start) request. With DC CP feedback enabled, the EV
 waits for C or D before sending CableCheck. A stop while the engine still
 holds the unsent CableCheck or PowerDelivery(Start) replaces it with
-SessionStop.
+SessionStop; ISO 15118-2 closes instead of an unsent CableCheck and sends
+PowerDelivery(Stop) instead of an unsent PowerDelivery(Start).
 
 ISO 15118-20 charge loops include DisplayParameters after the vehicle
 supplies an SoC. The EV rounds to the nearest percent, clamps to 0 through

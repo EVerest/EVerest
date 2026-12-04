@@ -99,12 +99,12 @@ SCENARIO("ISO15118-2 EV falls back when ServiceDetail does not offer installatio
     REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).transitioned());
     REQUIRE(primed.take_requests().types() == std::vector<message_2::Type>{message_2::Type::ServiceDetailReq});
     primed.handle_response(response);
-    REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).transitioned());
-    const auto requests = primed.take_requests();
+    const auto result = primed.feed(ev::d2::Event::V2GTP_MESSAGE);
     if (not eim and expected == dt::PaymentOption::ExternalPayment) {
-        REQUIRE(requests.types() == std::vector<message_2::Type>{message_2::Type::SessionStopReq});
+        require_error_stop(primed, result);
     } else {
-        const auto request = requests.get<message_2::PaymentServiceSelectionRequest>();
+        REQUIRE(result.transitioned());
+        const auto request = primed.take_requests().get<message_2::PaymentServiceSelectionRequest>();
         REQUIRE(request.has_value());
         REQUIRE(request->selected_payment_option == expected);
         REQUIRE(request->selected_service_list.size() == 1);
@@ -127,11 +127,10 @@ SCENARIO("ISO15118-2 EV validates ServiceDetail before selecting a service") {
     REQUIRE(primed.feed(ev::d2::Event::CONTROL_MESSAGE).output == ev::d2::Disposition::Ignored);
     REQUIRE(primed.take_requests().empty());
 
-    SECTION("a latched stop sends SessionStop") {
+    SECTION("a latched stop closes") {
         primed.ctx.set_stop_charging_requested(true);
         primed.handle_response(detail(1));
-        REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).transitioned());
-        REQUIRE(primed.take_requests().types() == std::vector<message_2::Type>{message_2::Type::SessionStopReq});
+        require_error_stop(primed, primed.feed(ev::d2::Event::V2GTP_MESSAGE));
     }
 }
 
