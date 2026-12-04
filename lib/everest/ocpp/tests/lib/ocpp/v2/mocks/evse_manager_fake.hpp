@@ -10,6 +10,15 @@
 
 namespace ocpp::v2 {
 
+// reports itself as stored without writing to the database
+struct StoredTransactionFake : public EnhancedTransaction {
+    explicit StoredTransactionFake(DatabaseHandler& database_handler) : EnhancedTransaction(database_handler, false) {
+    }
+    bool is_stored() const override {
+        return true;
+    }
+};
+
 class EvseManagerFake : public EvseManagerInterface {
 private:
     using EvseIteratorImpl = VectorOfUniquePtrIterator<EvseInterface>;
@@ -92,9 +101,14 @@ public:
         return std::nullopt;
     }
 
-    void open_transaction(int evse_id, const std::string& transaction_id, const DateTime& start_time = DateTime()) {
+    void open_transaction(int evse_id, const std::string& transaction_id, const DateTime& start_time = DateTime(),
+                          bool stored = false) {
         auto& transaction = this->transactions.at(evse_id - 1);
-        transaction = std::make_unique<EnhancedTransaction>(db_handler, false);
+        if (stored) {
+            transaction = std::make_unique<StoredTransactionFake>(db_handler);
+        } else {
+            transaction = std::make_unique<EnhancedTransaction>(db_handler, false);
+        }
         transaction->transactionId = transaction_id;
         transaction->start_time = start_time;
 

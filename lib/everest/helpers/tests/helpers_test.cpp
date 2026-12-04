@@ -124,3 +124,16 @@ TEST(HelpersTest, phase_rotation_handles_missing_optional_fields) {
     EXPECT_FALSE(rotated.voltage_V.has_value());
     EXPECT_FALSE(rotated.current_A.has_value());
 }
+
+TEST(HelpersTest, id_token_match_hash_ignores_case) {
+    EXPECT_EQ(id_token_match_hash("DEADBEEF"), id_token_match_hash("deadbeef"));
+}
+
+TEST(HelpersTest, id_token_match_hash_differs_between_tokens) {
+    EXPECT_NE(id_token_match_hash("DEADBEEF"), id_token_match_hash("DEADBEEG"));
+}
+
+TEST(HelpersTest, id_token_match_hash_is_sha256_hex_of_lower_case_value) {
+    // sha256("abc")
+    EXPECT_EQ(id_token_match_hash("ABC"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}

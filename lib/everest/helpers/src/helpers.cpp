@@ -4,12 +4,15 @@
 #include <everest/helpers/helpers.hpp>
 #include <everest/tls/openssl_util.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <unordered_map>
 
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include <generated/types/authorization.hpp>
 
@@ -74,6 +77,17 @@ bool is_equal_case_insensitive(const types::authorization::ProvidedIdToken& toke
                                const types::authorization::ProvidedIdToken& token2) {
     return is_equal_case_insensitive(token1.id_token.value, token2.id_token.value) &&
            token1.id_token.type == token2.id_token.type;
+}
+
+std::string id_token_match_hash(const std::string& value) {
+    std::string lower_case{value};
+    std::transform(lower_case.begin(), lower_case.end(), lower_case.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    openssl::sha_256_digest_t digest{};
+    if (not openssl::sha_256(lower_case.data(), lower_case.size(), digest)) {
+        return {};
+    }
+    return fmt::format("{:02x}", fmt::join(digest, ""));
 }
 
 namespace {

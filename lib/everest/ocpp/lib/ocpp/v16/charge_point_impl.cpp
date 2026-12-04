@@ -284,6 +284,9 @@ ChargePointImpl::ChargePointImpl(
 ChargePointImpl::~ChargePointImpl() {
     // Suppress deferred websocket callbacks before any member is destroyed.
     this->connectivity_manager->disarm_connection_callbacks();
+    if (this->reset_thread.joinable()) {
+        this->reset_thread.join();
+    }
 }
 
 std::unique_ptr<ocpp::MessageQueue<v16::MessageType>> ChargePointImpl::create_message_queue() {
@@ -575,6 +578,11 @@ void ChargePointImpl::try_resume_transactions(const std::set<std::string>& resum
         return;
     }
     for (const auto& transaction_entry : transactions) {
+        const bool stop_queued =
+            this->message_queue->contains_stop_transaction_message(transaction_entry.transaction_id);
+        const bool resume =
+            not stop_queued and resuming_session_ids.find(transaction_entry.session_id) != resuming_session_ids.end();
+        // sampling starts with on_transaction_resumed(), once the owner continues the transaction
         const std::shared_ptr<Transaction> transaction = std::make_shared<Transaction>(
             this->transaction_handler->get_negative_random_transaction_id(), transaction_entry.connector,
             transaction_entry.session_id, CiString<20>(transaction_entry.id_tag_start), transaction_entry.meter_start,
@@ -603,13 +611,13 @@ void ChargePointImpl::try_resume_transactions(const std::set<std::string>& resum
         EVLOG_info << "Trying to resume transaction with session_id: " << transaction_entry.session_id
                    << " and transaction_id: " << transaction_entry.transaction_id;
 
-        if (this->message_queue->contains_stop_transaction_message(transaction_entry.transaction_id)) {
+        if (stop_queued) {
             // StopTransaction.req is already queued for the transaction in the database, so we mark the transaction as
             // stopped and wait for the StopTransaction.conf
             transaction->set_finished();
             this->transaction_handler->add_stopped_transaction(transaction->get_connector());
         } else {
-            if (resuming_session_ids.find(transaction_entry.session_id) == resuming_session_ids.end()) {
+            if (not resume) {
                 EVLOG_info << "Queuing StopTransaction.req for transaction with id: "
                            << transaction_entry.transaction_id
                            << " because it hasn't been acknowledged by CSMS and shall not be resumed.";
@@ -1423,6 +1431,14 @@ void ChargePointImpl::stop_all_transactions(Reason reason) {
 }
 
 bool ChargePointImpl::stop() {
+    return this->stop_charge_point(true);
+}
+
+bool ChargePointImpl::stop_keeping_transactions() {
+    return this->stop_charge_point(false);
+}
+
+bool ChargePointImpl::stop_charge_point(bool stop_transactions) {
     if (!this->stopped) {
         EVLOG_info << "Stopping OCPP Chargepoint";
         if (this->boot_notification_timer != nullptr) {
@@ -1453,7 +1469,12 @@ bool ChargePointImpl::stop() {
             }
         }
 
-        this->stop_all_transactions();
+        if (stop_transactions) {
+            this->stop_all_transactions();
+        } else {
+            // the message queue and the database are closed next
+            this->transaction_handler->stop_sampling_meter_values();
+        }
 
         this->message_queue->stop();
         this->security_profile_revert_timer.stop();
@@ -2514,8 +2535,11 @@ void ChargePointImpl::handleResetRequest(ocpp::Call<ResetRequest> call) {
     const auto reset_type = call.msg.type;
     ResetResponse response;
 
-    if (this->is_reset_allowed_callback == nullptr || this->reset_callback == nullptr ||
-        !this->is_reset_allowed_callback(reset_type)) {
+    if (this->reset_running) {
+        EVLOG_warning << "Rejecting Reset.req: a reset is already in progress";
+        response.status = ResetStatus::Rejected;
+    } else if (this->is_reset_allowed_callback == nullptr || this->reset_callback == nullptr ||
+               !this->is_reset_allowed_callback(reset_type)) {
         response.status = ResetStatus::Rejected;
     } else {
         // reset is allowed
@@ -2527,6 +2551,22 @@ void ChargePointImpl::handleResetRequest(ocpp::Call<ResetRequest> call) {
     this->message_dispatcher->dispatch_call_result(call_result);
 
     if (response.status == ResetStatus::Accepted) {
+        // a previous reset that did not restart the charge point has finished
+        if (this->reset_thread.joinable()) {
+            this->reset_thread.join();
+        }
+        this->reset_running = true;
+    }
+
+    if (response.status == ResetStatus::Accepted and
+        this->configuration.getResumeTransactionsOnReset().value_or(false)) {
+        // Deviation from OCPP 1.6: the transactions are not stopped and resume after the reset. The owner stops the
+        // charge point with stop_keeping_transactions() once it carries out the reset.
+        this->reset_thread = std::thread([this, reset_type]() {
+            this->reset_callback(reset_type);
+            this->reset_running = false;
+        });
+    } else if (response.status == ResetStatus::Accepted) {
         // gracefully stop all transactions and send StopTransaction. Restart software afterwards
         this->reset_thread = std::thread([this, reset_type]() {
             EVLOG_debug << "Waiting until all transactions are stopped...";
@@ -2545,6 +2585,7 @@ void ChargePointImpl::handleResetRequest(ocpp::Call<ResetRequest> call) {
             // this is executed after all transactions have been stopped
             // it is expected that the user properly shuts down the software, including calling stop()
             this->reset_callback(reset_type);
+            this->reset_running = false;
         });
         if (call.msg.type == ResetType::Soft) {
             this->stop_all_transactions(Reason::SoftReset);
@@ -4617,16 +4658,8 @@ void ChargePointImpl::on_session_stopped(const std::int32_t connector, const std
     }
 }
 
-void ChargePointImpl::on_transaction_started(const std::int32_t& connector, const std::string& session_id,
-                                             const std::string& id_token, const double meter_start,
-                                             std::optional<std::int32_t> reservation_id,
-                                             const ocpp::DateTime& timestamp,
-                                             std::optional<std::string> signed_meter_value) {
-    if (this->status->get_state(connector) == ChargePointStatus::Reserved) {
-        this->status->submit_event(connector, FSMEvent::UsageInitiated, ocpp::DateTime());
-    }
-
-    auto meter_values_sample_timer = std::make_unique<Everest::SteadyTimer>(&this->io_context, [this, connector]() {
+std::unique_ptr<Everest::SteadyTimer> ChargePointImpl::create_meter_values_sample_timer(const std::int32_t connector) {
+    auto timer = std::make_unique<Everest::SteadyTimer>(&this->io_context, [this, connector]() {
         const auto meter_value = this->get_latest_meter_value(
             connector, this->configuration.getMeterValuesSampledDataVector(), ReadingContext::Sample_Periodic);
         if (meter_value.has_value()) {
@@ -4659,7 +4692,32 @@ void ChargePointImpl::on_transaction_started(const std::int32_t& connector, cons
                 << connector;
         }
     });
-    meter_values_sample_timer->interval(std::chrono::seconds(this->configuration.getMeterValueSampleInterval()));
+    timer->interval(std::chrono::seconds(this->configuration.getMeterValueSampleInterval()));
+    return timer;
+}
+
+bool ChargePointImpl::on_transaction_resumed(const std::int32_t connector, const std::string& session_id) {
+    const auto transaction = this->transaction_handler->get_transaction(connector);
+    if (transaction == nullptr or not transaction->is_active() or transaction->is_finished() or
+        transaction->get_session_id() != session_id) {
+        EVLOG_warning << "No open transaction with session_id " << session_id << " to resume on connector "
+                      << connector;
+        return false;
+    }
+    transaction->set_meter_values_sample_timer(this->create_meter_values_sample_timer(connector));
+    return true;
+}
+
+void ChargePointImpl::on_transaction_started(const std::int32_t& connector, const std::string& session_id,
+                                             const std::string& id_token, const double meter_start,
+                                             std::optional<std::int32_t> reservation_id,
+                                             const ocpp::DateTime& timestamp,
+                                             std::optional<std::string> signed_meter_value) {
+    if (this->status->get_state(connector) == ChargePointStatus::Reserved) {
+        this->status->submit_event(connector, FSMEvent::UsageInitiated, ocpp::DateTime());
+    }
+
+    auto meter_values_sample_timer = this->create_meter_values_sample_timer(connector);
     const std::shared_ptr<Transaction> transaction = std::make_shared<Transaction>(
         this->transaction_handler->get_negative_random_transaction_id(), connector, session_id, CiString<20>(id_token),
         meter_start, reservation_id, timestamp, std::move(meter_values_sample_timer));

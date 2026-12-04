@@ -56,6 +56,21 @@ static SessionEvent get_transaction_started_event(const ProvidedIdToken provided
     return session_event;
 }
 
+// as EvseManager announces a transaction resumed after a restart: hashes instead of token values
+static SessionEvent get_transaction_resumed_event(const ProvidedIdToken& provided_token) {
+    SessionEvent session_event = get_transaction_started_event(provided_token);
+    session_event.event = SessionEventEnum::TransactionResumed;
+    auto& transaction_started = session_event.transaction_started.value();
+    transaction_started.id_token_hash = everest::helpers::id_token_match_hash(provided_token.id_token.value);
+    if (provided_token.parent_id_token.has_value()) {
+        transaction_started.parent_id_token_hash =
+            everest::helpers::id_token_match_hash(provided_token.parent_id_token->value);
+    }
+    transaction_started.id_tag.id_token.value.clear();
+    transaction_started.id_tag.parent_id_token.reset();
+    return session_event;
+}
+
 static ProvidedIdToken get_provided_token(const std::string& id_token,
                                           std::optional<std::vector<int32_t>> connectors = std::nullopt,
                                           std::optional<bool> prevalidated = std::nullopt) {
@@ -393,6 +408,80 @@ TEST_F(AuthTest, test_stop_transaction) {
     ASSERT_TRUE(result == TokenHandlingResult::USED_TO_STOP_TRANSACTION);
     ASSERT_FALSE(this->auth_receiver->get_authorization(0));
     ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief Test that a transaction resumed after a restart is stopped by the token that started it, matched by its hash
+TEST_F(AuthTest, test_stop_resumed_transaction) {
+    std::vector<int32_t> connectors{1};
+    this->auth_handler->handle_session_event(
+        1, get_transaction_resumed_event(get_provided_token(VALID_TOKEN_1, connectors)));
+    // matched case-insensitively, like the token of a transaction started in this run
+    ProvidedIdToken provided_token = get_provided_token("valid_rfid_1", connectors);
+
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Processing))
+        .Times(1);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::UsedToStop))
+        .Times(1);
+
+    const auto result = this->auth_handler->on_token(provided_token);
+    ASSERT_TRUE(result == TokenHandlingResult::USED_TO_STOP_TRANSACTION);
+}
+
+/// \brief Test that the EVSE of a resumed transaction is not handed to another token
+TEST_F(AuthTest, test_resumed_transaction_occupies_evse) {
+    std::vector<int32_t> connectors{1};
+    ProvidedIdToken resumed_token = get_provided_token(VALID_TOKEN_1, connectors);
+    ProvidedIdToken other_token = get_provided_token(VALID_TOKEN_2, connectors);
+
+    this->auth_handler->handle_session_event(1, get_transaction_resumed_event(resumed_token));
+
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, other_token.id_token), TokenValidationStatus::Processing))
+        .Times(1);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, other_token.id_token), TokenValidationStatus::Rejected))
+        .Times(1);
+
+    const auto result = this->auth_handler->on_token(other_token);
+    ASSERT_TRUE(result == TokenHandlingResult::NO_CONNECTOR_AVAILABLE);
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+}
+
+/// \brief Test that a transaction resumed after a restart is stopped by a token with the same parent id token
+TEST_F(AuthTest, test_stop_resumed_transaction_with_parent_id) {
+    std::vector<int32_t> connectors{1};
+    ProvidedIdToken resumed_token = get_provided_token(VALID_TOKEN_1, connectors);
+    resumed_token.parent_id_token = {PARENT_ID_TOKEN, types::authorization::IdTokenType::ISO14443};
+    this->auth_handler->handle_session_event(1, get_transaction_resumed_event(resumed_token));
+
+    ProvidedIdToken provided_token = get_provided_token(VALID_TOKEN_3, connectors);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Processing));
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::UsedToStop));
+    EXPECT_CALL(mock_stop_transaction_callback, Call(0, _)).Times(1);
+
+    const auto result = this->auth_handler->on_token(provided_token);
+    ASSERT_TRUE(result == TokenHandlingResult::USED_TO_STOP_TRANSACTION);
+}
+
+/// \brief Test that the authorisation of a resumed transaction is withdrawn for its id token, matched by its hash
+TEST_F(AuthTest, test_withdraw_resumed_transaction_by_id_token) {
+    std::vector<int32_t> connectors{1};
+    this->auth_handler->handle_session_event(
+        1, get_transaction_resumed_event(get_provided_token(VALID_TOKEN_1, connectors)));
+    EXPECT_CALL(mock_stop_transaction_callback, Call(0, _)).Times(1);
+
+    types::authorization::WithdrawAuthorizationRequest other_token;
+    other_token.id_token = types::authorization::IdToken{VALID_TOKEN_2, types::authorization::IdTokenType::ISO14443};
+    EXPECT_EQ(this->auth_handler->handle_withdraw_authorization(other_token),
+              WithdrawAuthorizationResult::AuthorizationNotFound);
+
+    types::authorization::WithdrawAuthorizationRequest request;
+    request.id_token = types::authorization::IdToken{"valid_rfid_1", types::authorization::IdTokenType::ISO14443};
+    EXPECT_EQ(this->auth_handler->handle_withdraw_authorization(request), WithdrawAuthorizationResult::Accepted);
 }
 
 /// \brief Test that a BankCard token that started a transaction stops it when presented again, without invoking the

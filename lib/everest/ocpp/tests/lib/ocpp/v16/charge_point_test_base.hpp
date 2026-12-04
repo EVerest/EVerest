@@ -52,8 +52,10 @@ protected:
 
         ON_CALL(*this->connectivity_manager, is_websocket_connected()).WillByDefault(::testing::Return(true));
         ON_CALL(*this->connectivity_manager, set_message_callback(::testing::_))
-            .WillByDefault(::testing::Invoke(
-                [this](const std::function<void(const std::string&)>& callback) { this->to_charge_point = callback; }));
+            .WillByDefault(::testing::Invoke([this](const std::function<void(const std::string&)>& callback) {
+                const std::lock_guard<std::mutex> lock(this->delivery_mtx);
+                this->to_charge_point = callback;
+            }));
         ON_CALL(*this->connectivity_manager, send_to_websocket(::testing::_))
             .WillByDefault(
                 ::testing::Invoke([this](const std::string& message) { return this->record_and_answer(message); }));
@@ -148,6 +150,7 @@ protected:
                 response = this->pending_responses.front();
                 this->pending_responses.pop_front();
             }
+            std::unique_lock<std::mutex> delivery_lock(this->delivery_mtx);
             if (this->to_charge_point) {
                 std::optional<std::string> failure;
                 try {
@@ -157,6 +160,7 @@ protected:
                 } catch (...) {
                     failure = "non-std exception";
                 }
+                delivery_lock.unlock();
                 {
                     const std::lock_guard<std::mutex> lock(this->mtx);
                     this->delivered += 1;
@@ -167,6 +171,13 @@ protected:
                 this->cv.notify_all();
             }
         }
+    }
+
+    /// \brief Stop delivering answers to the charge point, so that it can be stopped or destroyed while answers are
+    /// pending. Starting a charge point attaches it again.
+    void detach_charge_point() {
+        const std::lock_guard<std::mutex> lock(this->delivery_mtx);
+        this->to_charge_point = nullptr;
     }
 
     /// \brief Wait until every call sent so far that is answered has been answered and the answer was processed.
@@ -232,6 +243,8 @@ protected:
     std::vector<std::string> escaped_exceptions;
     std::size_t delivered{0};
     std::size_t unanswered{0};
+    /// \brief Held while an answer is delivered, so that detach_charge_point() waits for a delivery in progress
+    std::mutex delivery_mtx;
     std::function<void(const std::string&)> to_charge_point;
     std::thread responder;
     bool stop_responder{false};
