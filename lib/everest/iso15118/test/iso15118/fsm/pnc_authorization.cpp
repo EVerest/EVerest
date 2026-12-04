@@ -603,6 +603,43 @@ TEST_CASE("ISO 15118-20: a re-signed repetition of the same authorization is not
     CHECK(ctx.session.authorization.authorized);
 }
 
+TEST_CASE("ISO 15118-20: authorization does not stop a timer that is not running") {
+    const auto pki = make_pki("secp521r1");
+    Recorded recorded;
+    std::optional<d20::PauseContext> pause;
+    FsmStateHelper helper(session::SessionConfig(pnc_setup(pki.root_bundle_path)), pause, make_callbacks(recorded));
+    auto& ctx = helper.get_context();
+    fsm::v2::FSM<d20::StateBase> fsm{ctx.create_state<d20::state::AuthorizationSetup>()};
+    const auto challenge = run_authorization_setup(helper, ctx, fsm);
+
+    std::vector<std::string> timer_warnings;
+    io::set_logging_callback([&timer_warnings](LogLevel level, std::string message) {
+        if (level == LogLevel::Warning and message.find("is not started") != std::string::npos) {
+            timer_warnings.push_back(std::move(message));
+        }
+    });
+
+    SECTION("a successful authorization") {
+        const auto req = signed_authorization_req(pki, ctx, challenge);
+        REQUIRE(feed_authorization(helper, ctx, fsm, req).evse_processing == dt::Processing::Ongoing);
+        helper.set_active_control_event(d20::AuthorizationResponse{true});
+        fsm.feed(d20::Event::CONTROL_MESSAGE);
+        const auto res = feed_authorization(helper, ctx, fsm, req);
+        CHECK(res.response_code == dt::ResponseCode::OK);
+        CHECK(res.evse_processing == dt::Processing::Finished);
+    }
+    SECTION("a request that finishes without waiting for the backend") {
+        dt::GenChallenge wrong = challenge;
+        wrong[0] ^= 0xff;
+        const auto res = feed_authorization(helper, ctx, fsm, signed_authorization_req(pki, ctx, wrong));
+        CHECK(res.response_code == dt::ResponseCode::WARNING_ChallengeInvalid);
+        CHECK(res.evse_processing == dt::Processing::Finished);
+    }
+
+    io::set_logging_callback([](LogLevel, std::string) {});
+    CHECK(timer_warnings == std::vector<std::string>{});
+}
+
 TEST_CASE("ISO 15118-20: a repeated authorization still verifies its signature") {
     const auto pki = make_pki("secp521r1");
     Recorded recorded;
