@@ -148,12 +148,13 @@ The release related labels are always set by hand:
 - ``EVerestAPI changed``, ``EVerestAPI breaking change``, ``experimental`` and
   ``deprecation`` track changes to the EVerest public API.
 
-Every bug fix PR against ``main`` needs a backport decision before it can be
-merged. A PR counts as a bug fix when its title has the type ``fix``
-(``bugfix`` and ``hotfix`` count as well). The ``backport decision`` check fails until the PR carries either a
+Every bug fix, test or CI PR against ``main`` needs a backport decision before
+it can be merged. A PR counts as one when its title has the type ``fix``,
+``test`` or ``ci`` (``bugfix``, ``hotfix`` and ``tests`` count as well). The
+``backport decision`` check fails until the PR carries either a
 ``backport <branch>`` label or ``no-backport``, and it also fails when it
 carries both. Setting labels needs triage permission, so as an author without
-it, say in the description whether the fix affects a stable release and a
+it, say in the description whether the change affects a stable release and a
 maintainer sets the label during review. PRs of any other type pass the check
 and can still be backported with a ``backport <branch>`` label.
 
