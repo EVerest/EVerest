@@ -735,6 +735,57 @@ Errors raised by the EvseManager itself.
 
 ``evse_manager/Inoperative`` is the result of the evaluation, not a cause.
 
+Retry after a soft over current error
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+During AC charging the EvseManager compares the currents reported by the billing powermeter with the current it signals
+to the EV (config options ``soft_over_current_tolerance_percent``, ``soft_over_current_measurement_noise_A`` and
+``soft_over_current_timeout_ms``). If the EV draws too much, it raises ``evse_manager/MREC4OverCurrentFailure``, which
+causes an emergency shutdown: PWM is switched off (state X1) and the relays are opened. The session stays in
+``ChargingPausedEVSE`` with the transaction open.
+
+By default the error is cleared only when the EV is unplugged. With ``soft_over_current_max_retries`` greater than 0 the
+EvseManager clears the error itself ``soft_over_current_retry_timeout_s`` after charging was suspended. If no other
+blocking error is active, charging resumes as after any other cleared error: PWM is enabled again and the relays close
+once the EV requests power. A new over current starts the same sequence again. A retry counts once charging resumes, so
+a retry held back by another blocking error is not used up. After ``soft_over_current_max_retries`` retries per plug-in
+the error stays active until the EV is unplugged. The retry counter is reset on unplug and when the EVSE is disabled and
+enabled again.
+
+State F is not signalled in this sequence, whatever ``state_F_after_fault_ms`` is set to. The EV caused the over
+current and the EVSE intends to deliver energy again, so PWM is only switched off (IEC 61851-1:2017, text after Table A.5:
+without a fault condition in the EV supply equipment, state X1 and not state F signals that no energy is delivered).
+
+.. mermaid::
+
+    sequenceDiagram
+        participant EV
+        participant EVSE as EvseManager
+        participant BSP
+
+        Note over EV,BSP: Charging, state C2
+        EV->>EVSE: draws more than signalled for soft_over_current_timeout_ms
+        EVSE->>EVSE: raise evse_manager/MREC4OverCurrentFailure
+        EVSE->>BSP: PWM off (X1), open relays
+        Note over EV,BSP: ChargingPausedEVSE, state C1 or B1, transaction stays open
+        EVSE->>EVSE: wait soft_over_current_retry_timeout_s
+        alt retries left
+            EVSE->>EVSE: clear evse_manager/MREC4OverCurrentFailure
+            EVSE->>BSP: PWM on (state B2 or C2)
+            EV->>EVSE: requests power (state C2)
+            EVSE->>BSP: close relays
+            Note over EV,BSP: Charging, the retry is counted
+        else retries used up
+            Note over EV,BSP: error stays active until unplug
+        end
+
+Limitations:
+
+* Only basic charging sessions are retried. In an ISO 15118 session the emergency shutdown ends the V2G session, and the
+  error stays active until the EV is unplugged.
+* Only the error raised by the EvseManager itself is cleared. ``evse_board_support/MREC4OverCurrentFailure`` is owned by
+  the BSP driver, which decides when to clear it.
+
 evse_board_support
 ------------------
 
