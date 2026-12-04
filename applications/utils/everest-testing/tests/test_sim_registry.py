@@ -169,6 +169,10 @@ def test_driving_before_start_fails(tmp_path):
 _CONFIG_YAML_TWO_EV = _wired(("ev_sim_1", 1, "ev_sim_1_world"), ("ev_sim_2", 2, "ev_sim_2_world"))
 
 
+def _board_event(event):
+    return json.dumps({"msg_type": "Var", "data": {"data": {"event": event}}}).encode()
+
+
 class _FakeMqttClient:
     """Minimal paho stand-in that records subscriptions and can inject messages."""
 
@@ -182,6 +186,8 @@ class _FakeMqttClient:
         # that put the CONNACK handshake itself under test set this False.
         self.autoconnack = True
         self.auto_ack_commands = False
+        # Charger boards report CP A for every unplug.
+        self.auto_board_unplug = True
         # e2m/state payloads answered to each m2e/query_state, oldest first.
         self.state_replies = []
 
@@ -199,6 +205,9 @@ class _FakeMqttClient:
         if self.auto_ack_commands and topic.endswith(("/m2e/patch_car", "/m2e/reset_car", "/m2e/unplug")):
             ack_topic = topic.split("/m2e/")[0] + "/e2m/command_ack"
             self.deliver(ack_topic, json.dumps({"command": topic.rsplit("/", 1)[1], "status": "Accepted"}).encode())
+        if self.auto_board_unplug and topic.endswith("/m2e/unplug"):
+            for board_topic in [t for t in self._callbacks if t.endswith("/var/event")]:
+                self.deliver(board_topic, _board_event("A"))
         if self.state_replies and topic.endswith("/m2e/query_state"):
             self.deliver(topic.replace("/m2e/query_state", "/e2m/state"), self.state_replies.pop(0))
         return mqtt.MQTTMessageInfo(1)
@@ -439,12 +448,12 @@ def test_reconnect_reissues_subscriptions(monkeypatch, two_ev_config):
     ctrl.start()
 
     before = [t for k, t in fake.events if k == "subscribe"]
-    assert len(before) == 18, fake.events
+    assert len(before) == 20, fake.events
 
     fake.fire_connack()
 
     after = [t for k, t in fake.events if k == "subscribe"]
-    assert len(after) == 36, fake.events
+    assert len(after) == 40, fake.events
     assert sorted(set(after)) == sorted(set(before)), fake.events
 
 
@@ -641,6 +650,26 @@ def test_plug_out_iso_unplugs_once_the_session_has_stopped(
     worker.join(2.0)
     assert not worker.is_alive()
     assert fake_client.published[-1] == unplug
+
+
+def test_unplug_waits_until_the_charger_board_reports_a(monkeypatch, driver_config, fake_client):
+    """A plug sent before the board samples A would continue the old session at the charger."""
+    ctrl = _started(monkeypatch, driver_config, fake_client)
+    fake_client.deliver_heartbeats()
+    fake_client.auto_ack_commands = True
+    fake_client.auto_board_unplug = False
+    board = "everest_test-uuid/modules/car_board/impl/board_support/var/event"
+    fake_client.deliver(board, _board_event("B"))
+    worker = threading.Thread(target=ctrl.plug_out, kwargs={"connector_id": 7, "abrupt": True})
+    worker.start()
+    worker.join(0.3)
+    assert worker.is_alive()
+    fake_client.deliver(board, _board_event("PowerOff"))
+    worker.join(0.3)
+    assert worker.is_alive()
+    fake_client.deliver(board, _board_event("A"))
+    worker.join(2.0)
+    assert not worker.is_alive()
 
 
 def test_registry_mqtt_client_has_its_own_id(monkeypatch, two_ev_config):
