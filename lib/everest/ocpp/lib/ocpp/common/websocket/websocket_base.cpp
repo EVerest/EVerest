@@ -178,14 +178,17 @@ void WebsocketBase::log_on_fail(const std::error_code& ec, const boost::system::
                 << ", Transport error category: " << transport_ec.category().name();
 }
 
-long WebsocketBase::get_reconnect_interval() {
-    // Delegate to the shared section 5.3 backoff formula so the per-profile attempt loop here and the
-    // ConnectivityManager cross-attempt/fallback scheduling stay in lockstep. connection_attempts is
-    // 1 on the first try, matching get_reconnect_backoff_ms()'s attempt_number convention.
+long WebsocketBase::advance_reconnect_backoff() {
+    const int attempt_number = ++this->m_reconnects_since_connected;
     this->reconnect_backoff_ms = static_cast<int>(get_reconnect_backoff_ms(
-        this->connection_attempts, this->reconnect_backoff_ms, this->connection_options.retry_backoff_wait_minimum_s,
+        attempt_number, this->reconnect_backoff_ms, this->connection_options.retry_backoff_wait_minimum_s,
         this->connection_options.retry_backoff_repeat_times, this->connection_options.retry_backoff_random_range_s));
     return this->reconnect_backoff_ms;
+}
+
+void WebsocketBase::reset_reconnect_backoff() {
+    this->m_reconnects_since_connected = 0;
+    this->reconnect_backoff_ms = 0;
 }
 
 void WebsocketBase::cancel_reconnect_timer() {

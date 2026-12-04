@@ -47,6 +47,10 @@ void Websocket::reconnect(long delay) {
     this->websocket->reconnect(delay);
 }
 
+long Websocket::advance_reconnect_backoff() {
+    return this->websocket->advance_reconnect_backoff();
+}
+
 bool Websocket::is_connected() {
     return this->websocket->is_connected();
 }

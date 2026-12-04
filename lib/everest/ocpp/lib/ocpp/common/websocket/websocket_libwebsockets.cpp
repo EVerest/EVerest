@@ -862,7 +862,7 @@ void WebsocketLibwebsockets::thread_websocket_client_loop(std::shared_ptr<Connec
 
             if (this->should_reconnect()) {
                 local_data->update_state(EConnectionState::RECONNECTING);
-                reconnect_delay = this->get_reconnect_interval();
+                reconnect_delay = this->advance_reconnect_backoff();
                 try_reconnect = true;
 
                 // Increment reconn attempts
@@ -1631,6 +1631,7 @@ void WebsocketLibwebsockets::on_conn_connected(ConnectionData* conn_data) {
                << (failed_attempts > 0 ? " after " + std::to_string(failed_attempts) + " failed attempts" : "");
 
     this->connection_attempts = 1; // reset connection attempts
+    this->reset_reconnect_backoff();
     this->m_is_connected = true;
 
     this->set_websocket_ping_interval(this->connection_options.ping_interval_s,

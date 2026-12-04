@@ -52,7 +52,7 @@ bool should_attempt_reconnect(int attempts_made, int max_connection_attempts);
 
 /// \brief Compute the reconnect backoff wait in milliseconds per OCPP 2.0.1 part 4 section 5.3:
 /// RetryBackOffWaitMinimum plus random jitter in [0, RetryBackOffRandomRange], doubled per attempt
-/// up to RetryBackOffRepeatTimes doublings. Shared by WebsocketBase and ConnectivityManager.
+/// up to RetryBackOffRepeatTimes doublings.
 /// \param attempt_number 1-based attempt index; values <= 1 yield the first wait.
 /// \param previous_backoff_ms Result for the previous attempt; the base that is doubled.
 /// \param retry_backoff_random_range_s 0 makes the result deterministic (used by tests).
@@ -79,6 +79,9 @@ protected:
     std::mutex reconnect_mutex;
     std::mutex connection_mutex;
     std::atomic_int reconnect_backoff_ms;
+    /// \brief Failed attempts since the last successful connection, drives the reconnect backoff
+    std::atomic_int m_reconnects_since_connected{0};
+    /// \brief Attempts on the current network profile, limited by max_connection_attempts
     std::atomic_int connection_attempts;
     std::atomic_bool shutting_down;
     /// \brief When set, the internal retry loop schedules no further connection attempts, even for
@@ -102,9 +105,8 @@ protected:
     static void log_on_fail(const std::error_code& ec, const boost::system::error_code& transport_ec,
                             const int http_status);
 
-    /// \brief Calculates and returns the reconnect interval based on int retry_backoff_random_range_s,
-    /// retry_backoff_repeat_times, int retry_backoff_wait_minimum_s of the WebsocketConnectionOptions
-    long get_reconnect_interval();
+    /// \brief Restarts the reconnect backoff at RetryBackOffWaitMinimum, called on a successful connection
+    void reset_reconnect_backoff();
 
     // \brief cancels the reconnect timer
     void cancel_reconnect_timer();
@@ -132,6 +134,12 @@ public:
 
     /// \brief reconnect the websocket after the delay
     virtual void reconnect(long delay) = 0;
+
+    /// \brief Advances the reconnect backoff by one failed attempt, using the RetryBackOff* values of the
+    /// connection options. The backoff keeps growing when the network profile changes and restarts only after a
+    /// successful connection (OCPP 2.0.1 part 4, Reconnecting).
+    /// \return The wait in milliseconds before the next connection attempt
+    long advance_reconnect_backoff();
 
     /// \brief disconnect the websocket
     void disconnect(const WebsocketCloseReason code);
