@@ -178,6 +178,55 @@ class _MqttSimDriver:
         )
 
 
+class ChargerBoardEvents:
+    """The CP events the charger's board publishes to its EvseManager.
+
+    The board samples CP on its own period, so a plug that follows an unplug
+    too closely can hide the unplug from the charger.
+    """
+
+    def __init__(self, mqtt_client, topic: str):
+        self._client = mqtt_client
+        self._topic = topic
+        self._events: List[str] = []
+        self._changed = threading.Condition()
+        self._armed = False
+
+    def arm(self) -> None:
+        if self._armed:
+            return
+        self._armed = True
+        self._client.subscribe(self._topic)
+        self._client.message_callback_add(self._topic, self._on_message)
+
+    def resubscribe_all(self) -> None:
+        if self._armed:
+            self._client.subscribe(self._topic)
+
+    def _on_message(self, _client, _userdata, msg) -> None:
+        try:
+            event = json.loads(msg.payload)["data"]["data"]["event"]
+        except (ValueError, KeyError, TypeError):
+            return
+        with self._changed:
+            self._events.append(event)
+            self._changed.notify_all()
+
+    def count(self) -> int:
+        with self._changed:
+            return len(self._events)
+
+    def last(self) -> Optional[str]:
+        with self._changed:
+            return self._events[-1] if self._events else None
+
+    def wait_for(self, event: str, after: int, timeout: float = 10.0) -> None:
+        with self._changed:
+            if not self._changed.wait_for(lambda: event in self._events[after:], timeout):
+                raise AssertionError(f"charger board did not report {event} within {timeout:.1f}s "
+                                     f"on {self._topic}; saw {self._events[after:]}")
+
+
 class EvControllerDriver(_MqttSimDriver):
     """Publish-side wrapper for a single EvController module instance."""
 
@@ -186,6 +235,7 @@ class EvControllerDriver(_MqttSimDriver):
         self._car_command_locks = {name: threading.Lock() for name in ("patch_car", "reset_car", "set_behaviors", "force_unlock")}
         self._outstanding_commands: Dict[str, int] = {}
         self.world_driver: Optional[EvDriverSimDriver] = None
+        self.charger_board: Optional[ChargerBoardEvents] = None
 
     def arm(self) -> None:
         """Also record the car's state and events from boot.
@@ -417,9 +467,12 @@ class SimRegistry:
         mqtt_external_prefix: str,
         config_path: Path,
         readiness_timeout: float = 15.0,
+        everest_prefix: str = "",
     ):
         self._mqtt = mqtt_client
         self._prefix = mqtt_external_prefix
+        self._everest_prefix = everest_prefix
+        self._boards: List[ChargerBoardEvents] = []
         self._readiness_timeout = readiness_timeout
         self._ready = False
         self._by_module: Dict[str, EvControllerDriver | EvDriverSimDriver] = {}
@@ -436,7 +489,8 @@ class SimRegistry:
         else:
             client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
                                  client_id=client_id)
-        registry = cls(client, core.mqtt_external_prefix, Path(core.everest_config_path))
+        registry = cls(client, core.mqtt_external_prefix, Path(core.everest_config_path),
+                       everest_prefix=f"everest_{core.everest_uuid}/")
         connected = threading.Event()
 
         def on_connect(_client, _userdata, _flags, rc, *_rest):
@@ -499,6 +553,10 @@ class SimRegistry:
                 raise ValueError(f"{self._by_connector[connector_id].module_id} and {mid} "
                                  f"both resolve to connector_id {connector_id}")
             car.world_driver = world
+            bsp = evses[0]["connections"]["bsp"][0]
+            car.charger_board = ChargerBoardEvents(
+                self._mqtt, f"{self._everest_prefix}modules/{bsp['module_id']}/impl/{bsp['implementation_id']}/var/event")
+            self._boards.append(car.charger_board)
             self._by_connector[connector_id] = car
 
     @property
@@ -517,11 +575,15 @@ class SimRegistry:
         """
         for drv in self._by_module.values():
             drv.arm()
+        for board in self._boards:
+            board.arm()
 
     def resubscribe(self) -> None:
         """Re-issue every driver's subscriptions after a reconnect."""
         for drv in self._by_module.values():
             drv.resubscribe_all()
+        for board in self._boards:
+            board.resubscribe_all()
 
     def _pending_ready(self, timeout: float) -> List[str]:
         """Return the ids still missing a heartbeat after one shared timeout."""

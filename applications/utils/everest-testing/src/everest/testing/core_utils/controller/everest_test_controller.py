@@ -152,30 +152,36 @@ class EverestTestController(TestController):
     def plug_out(self, connector_id=1, abrupt=False):
         """Unplug. Ends an active session cleanly first; abrupt=True pulls the plug mid-session."""
         if abrupt:
-            self._world_drv(connector_id).unplug(abrupt=True).wait()
+            self._unplug(connector_id, abrupt=True)
             return
         drv = self._ev_drv(connector_id)
-        world = self._world_drv(connector_id)
         states = drv.state_reports
         if states and states[-1]["state"] not in _SESSION_ENDED:
             self._stop_session(drv)
-        self._unplug_when_released(world)
+        self._unplug_when_released(connector_id)
 
     def plug_out_iso(self, connector_id=1):
-        drv = self._ev_drv(connector_id)
-        world = self._world_drv(connector_id)
-        self._stop_session(drv)
-        self._unplug_when_released(world)
+        self._stop_session(self._ev_drv(connector_id))
+        self._unplug_when_released(connector_id)
 
-    @staticmethod
-    def _unplug_when_released(world):
+    def _unplug_when_released(self, connector_id):
         def released(state):
             return not state.get("inlet_locked") and state.get("inlet_lock_state", "Unlocked") == "Unlocked"
 
+        world = self._world_drv(connector_id)
         after = world.payload_count("world_state")
         if not released(world.world_state or {}):
             world.wait_for("world_state", released, timeout=30, after=after)
-        world.unplug().wait()
+        self._unplug(connector_id)
+
+    def _unplug(self, connector_id, abrupt=False):
+        """Unplug, then wait until the charger's board has reported CP A, so a plug that follows is a new session."""
+        board = self._car(connector_id).charger_board
+        after = board.count()
+        unplugged_before = board.last() == "A"
+        self._world_drv(connector_id).unplug(abrupt=abrupt).wait()
+        if not unplugged_before:
+            board.wait_for("A", after)
 
     def _stop_session(self, drv: EvControllerDriver):
         after = drv.payload_count("state")

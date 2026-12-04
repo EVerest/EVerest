@@ -629,6 +629,12 @@ def test_wait_for_soc_progress_times_out_when_flat():
     assert collector.wait_for_soc_progress(min_increase=0.1, timeout=0.05) is False
 
 
+def _report_unplug_at_charger(callbacks):
+    """Each charger board reports CP A, as YetiSimulator does on its next sample after an unplug."""
+    for topic in [t for t in callbacks if t.endswith("/var/event")]:
+        callbacks[topic](None, None, _make_msg(topic, {"msg_type": "Var", "data": {"data": {"event": "A"}}}))
+
+
 @pytest.fixture
 def world_controller(monkeypatch, mock_everest_core):
     import everest.testing.core_utils.sim_registry as mod
@@ -648,6 +654,8 @@ def world_controller(monkeypatch, mock_everest_core):
             ack_topic = topic.split("/m2e/")[0] + "/e2m/command_ack"
             callbacks[ack_topic](None, None, _make_msg(
                 ack_topic, {"command": topic.rsplit("/", 1)[1], "status": "Accepted"}))
+            if topic.endswith("/m2e/unplug"):
+                _report_unplug_at_charger(callbacks)
         elif topic.endswith("/m2e/query_state"):
             state_topic = f"{ctrl.base_e2m}/state"
             callbacks[state_topic](None, None, _make_msg(state_topic, {"state": "Done", "substate": None}))
@@ -884,6 +892,8 @@ def two_car_controller(monkeypatch, mock_everest_core):
             ack_topic = topic.split("/m2e/")[0] + "/e2m/command_ack"
             callbacks[ack_topic](None, None, _make_msg(
                 ack_topic, {"command": topic.rsplit("/", 1)[1], "status": "Accepted"}))
+            if topic.endswith("/m2e/unplug"):
+                _report_unplug_at_charger(callbacks)
         return mqtt.MQTTMessageInfo(1)
 
     fake.publish.side_effect = accept_configuration
