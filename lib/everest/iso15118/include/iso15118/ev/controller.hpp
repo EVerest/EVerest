@@ -60,6 +60,10 @@ public:
     // Graceful EV-initiated stop (StopCharging), bounded by a grace timer.
     void request_stop();
 
+    // An EV emergency shutdown (CP C/D to B, IEC 61851-23 CC.3.4.3) stops like request_stop(). DIN and ISO 15118-2 DC
+    // drop a queued CurrentDemandReq for PowerDeliveryReq(Stop) and skip welding detection.
+    void emergency_shutdown();
+
     // Graceful EV-initiated pause (PauseCharging): SessionStop(Pause); paused_session() afterwards.
     void request_pause();
 

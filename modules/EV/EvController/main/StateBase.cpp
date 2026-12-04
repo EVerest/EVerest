@@ -43,18 +43,22 @@ StateBase::Result StateBase::feed(EventType ev) {
     const bool oscillator_off = oscillator_lost(get_id(), ev);
     // Emergency shutdown: a DC EV at C or D changes to B and withdraws power when its inlet lock fails, or on the
     // first measurement that shows the oscillator off (IEC 61851-23 Table CC.14 t502-t504: 50 ms).
-    if ((lock_failed || oscillator_off) && dc_at_c_or_d(ctx.vars)) {
+    const bool emergency = (lock_failed || oscillator_off) && dc_at_c_or_d(ctx.vars);
+    if (emergency) {
         ctx.set_cp(::types::ev_board_support::EvCpState::B);
         ctx.allow_power_on(false);
-        if (oscillator_off) {
-            if (get_id() == StateId::Stopping)
-                return {false, nullptr};
-            ctx.vars.charger_stopped = true;
-            return ctx.vars.iso_session_active ? Result{false, std::make_unique<Stopping>(ctx)} : finish_stopping(ctx);
-        }
     }
-    // The wire fault reaches the ISO stack before a handler stops the session.
+    // The wire fault reaches the ISO stack before the emergency or a handler stops the session.
     ctx.publish_inlet_lock();
+    if (emergency) {
+        ctx.peer_actions.iso.emergency_shutdown();
+    }
+    if (emergency && oscillator_off) {
+        if (get_id() == StateId::Stopping)
+            return {false, nullptr};
+        ctx.vars.charger_stopped = true;
+        return ctx.vars.iso_session_active ? Result{false, std::make_unique<Stopping>(ctx)} : finish_stopping(ctx);
+    }
     if (lock_failed && (get_id() == StateId::Charging || get_id() == StateId::ChargingPwmPaused ||
                         get_id() == StateId::Paused || get_id() == StateId::BcbToggling)) {
         ctx.vars.charger_stopped = false;

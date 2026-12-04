@@ -85,5 +85,6 @@ ChannelCalls channel_calls();
 std::size_t stop_requests();
 std::size_t pause_requests();
 std::size_t terminations();
+std::size_t emergency_shutdowns();
 
 } // namespace fake_controller

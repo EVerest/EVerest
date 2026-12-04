@@ -9,6 +9,7 @@
 #include <iso15118/ev/detail/din/state/power_delivery.hpp>
 #include <iso15118/ev/detail/din/state/state_helper.hpp>
 #include <iso15118/ev/din/state/current_demand.hpp>
+#include <iso15118/ev/din/state/session_stop.hpp>
 #include <iso15118/ev/din/state/welding_detection.hpp>
 
 namespace iso15118::ev::din::state {
@@ -36,6 +37,10 @@ Result accepted(Context& ctx, PowerDelivery::Start) {
 
 Result accepted(Context& ctx, const PowerDelivery::Stop& stop) {
     ctx.feedback.power_delivery_stopped();
+    // IEC 61851-23 CC.3.4.3 NOTE: after an emergency shutdown the EV cannot perform welding detection [V2G-DC-428].
+    if (ctx.is_emergency_shutdown()) {
+        return to_session_stop(ctx, stop.reason);
+    }
     return to_welding_detection(ctx, stop.reason);
 }
 

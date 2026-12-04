@@ -168,6 +168,7 @@ PeerActions EvCtlRuntime::build_peer_actions() {
             [this] { ctx->set_cp(::types::ev_board_support::EvCpState::C); });
     };
     a.iso.stop_charging = [iso]() { iso->stop_charging(); };
+    a.iso.emergency_shutdown = [iso] { iso->emergency_shutdown(); };
     a.iso.pause_charging = [iso]() { iso->pause_charging(); };
     a.iso.update_dc_current_limits = [iso](float target, float charge_limit, float discharge_limit) {
         iso->update_dc_current_limits(target, charge_limit, discharge_limit);
