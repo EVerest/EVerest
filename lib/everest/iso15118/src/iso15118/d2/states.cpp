@@ -23,8 +23,8 @@ Result StateBase::feed(Event ev) {
     // to one message, and the spec orders neither.
     //
     // SessionStopReq is deliberately not special-cased: Figures 103/104 place it in two states only, and
-    // [V2G2-538] makes it a sequence error everywhere else. The spec's abort path is a connection
-    // teardown ([V2G2-737] -> [V2G2-728] -> [V2G2-025]), not a SessionStopReq.
+    // [V2G2-538] makes it a sequence error everywhere else. An EV abort is an error stop followed by a
+    // connection teardown ([V2G2-728] -> [V2G2-025]), not a SessionStopReq.
     if (state::reject_unknown_session(m_ctx, variant->get_type(), variant->get_session_id())) {
         return {};
     }
