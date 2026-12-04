@@ -67,19 +67,26 @@ inline std::optional<Result> stop_before_start(Context& ctx) {
 }
 
 // [V2G2-359]/[V2G2-365] (Tables 93/96), [V2G2-679]: honor StopCharging within NotificationMaxDelay.
-inline std::optional<session::StopReason> charger_stop(Context& ctx,
-                                                       message_2::datatypes::EVSENotification notification) {
-    if (notification != message_2::datatypes::EVSENotification::StopCharging) {
+inline std::optional<session::StopReason> charger_stop(Context& ctx, bool requested) {
+    if (not requested) {
         return std::nullopt;
     }
     ctx.feedback.stop_from_charger();
     return session::StopReason::EvseTerminate;
 }
 
+// The DC EVSE asks to stop: StopCharging, or a shutdown status code whatever the notification says.
+inline bool evse_requests_stop(const message_2::datatypes::DC_EVSEStatus& status) {
+    namespace dt = message_2::datatypes;
+    return status.notification == dt::EVSENotification::StopCharging or
+           status.status_code == dt::DC_EVSEStatusCode::EVSE_Shutdown or
+           status.status_code == dt::DC_EVSEStatusCode::EVSE_EmergencyShutdown;
+}
+
 // ChargeParameterDiscovery and CableCheck: the charger's stop goes straight to SessionStop.
 inline std::optional<Result> charger_stop_before_start(Context& ctx,
                                                        message_2::datatypes::EVSENotification notification) {
-    if (const auto reason = charger_stop(ctx, notification)) {
+    if (const auto reason = charger_stop(ctx, notification == message_2::datatypes::EVSENotification::StopCharging)) {
         return Result{state::to_session_stop(ctx, *reason)};
     }
     return std::nullopt;
@@ -87,9 +94,8 @@ inline std::optional<Result> charger_stop_before_start(Context& ctx,
 
 // [V2G2-587]: from PreChargeRes until PowerDeliveryReq(Start) is sent, the SECC takes only PreChargeReq or
 // PowerDeliveryReq, so a stop is a PowerDelivery StopPhase. The charger's stop wins over the EV's.
-template <typename StopPhase>
-std::optional<Result> stop_after_pre_charge(Context& ctx, message_2::datatypes::EVSENotification notification) {
-    auto reason = charger_stop(ctx, notification);
+template <typename StopPhase> std::optional<Result> stop_after_pre_charge(Context& ctx, bool charger_requests_stop) {
+    auto reason = charger_stop(ctx, charger_requests_stop);
     if (not reason) {
         reason = session::requested_by_ev(ctx);
     }
