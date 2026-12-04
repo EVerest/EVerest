@@ -5,6 +5,7 @@
 // against the signing key over the SignedInfo it emitted, and the contract-key decryption must recover a
 // scalar encrypted with the ISO 15118-2 7.9.2.4.3 scheme.
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <cstring>
@@ -829,6 +830,8 @@ SCENARIO("EV DomainComponent checks match only their own role") {
 // [V2G2-896]: a response that verifies against the trusted root is still discarded unless its signer
 // carries DomainComponent=CPS.
 SCENARIO("EV CertificateInstallation accepts only a response signed by a CPS") {
+    // Unset: nothing latched; else whether the latched request is a pause.
+    const auto latched_pause = GENERATE(as<std::optional<bool>>{}, std::nullopt, false, true);
     std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> root_key{gen_p256(), EVP_PKEY_free};
     std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> signer_key{gen_p256(), EVP_PKEY_free};
     std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> contract_key{gen_p256(), EVP_PKEY_free};
@@ -882,12 +885,23 @@ SCENARIO("EV CertificateInstallation accepts only a response signed by a CPS") {
     D2StateHelper helper{{}, params};
     auto& ctx = helper.get_context();
     ctx.set_session_id(D2_SESSION_ID);
+    if (latched_pause) {
+        helper.latch(*latched_pause ? ev::d20::ControlEvent{ev::d20::PauseCharging{true}}
+                                    : ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    }
     auto state = ctx.create_state<ev::d2::state::CertificateInstallation>();
     helper.get_message_exchange().set_response(
         std::make_unique<message_2::ResponseVariant>(io::StreamInputView{exi.data(), exi.size()}));
     auto result = state->feed(ev::d2::Event::V2GTP_MESSAGE);
 
-    if (cps_signer) {
+    if (cps_signer and latched_pause) {
+        // [V2G2-538]: no SessionStopReq before PowerDeliveryReq(Start); the session ends with an error.
+        REQUIRE(result.output == ev::d2::Disposition::Stopping);
+        REQUIRE(ctx.is_session_stopped());
+        REQUIRE(ctx.is_session_paused() == *latched_pause);
+        REQUIRE_FALSE(helper.get_message_exchange().has_request());
+        REQUIRE(ctx.pnc.contract.has_value());
+    } else if (cps_signer) {
         REQUIRE(result.output == ev::d2::Disposition::Transitioning);
         REQUIRE(result.new_state->get_id() == ev::d2::StateID::PaymentDetails);
         REQUIRE(ctx.pnc.contract.has_value());

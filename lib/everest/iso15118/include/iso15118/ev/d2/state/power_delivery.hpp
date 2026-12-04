@@ -21,8 +21,8 @@ struct PowerDelivery : public StateBase {
         }
         session::StopReason reason;
     };
-    // A Stop from PreCharge: no power flowed and dc_power_on is not out, so SessionStop follows without welding
-    // detection.
+    // A Stop from PreCharge or a Finished AC ChargeParameterDiscovery: no power flowed, so SessionStop follows
+    // without welding detection.
     struct StopBeforeStart {
         explicit StopBeforeStart(session::StopReason stop_reason) : reason(stop_reason) {
         }

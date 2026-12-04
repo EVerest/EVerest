@@ -53,15 +53,28 @@ inline bool holds_stop_for_lock_fault(const Context& ctx) {
            is_dc_mode(ctx.params().energy_transfer_mode) and not ctx.lock_fault_hold_ended();
 }
 
-// Before PreCharge, or before an AC PowerDelivery(Start) is sent: an EV stop or pause goes straight to SessionStop.
+// [V2G2-538]: before PowerDeliveryReq(Start) the SECC takes only the next request in sequence, so a stop
+// sends nothing and ends the session with an error, closing the connection [V2G2-728] [V2G2-025].
+inline Result error_stop(Context& ctx, session::StopReason reason) {
+    if (ctx.has_request()) {
+        ctx.discard_request();
+    }
+    if (session::is_pause(reason)) {
+        ctx.pause_session();
+    } else {
+        ctx.stop_session();
+    }
+    return Result::stopping();
+}
+
+// Before PreCharge, or in AC ChargeParameterDiscovery without a PowerDelivery exit: an EV stop or pause is an error
+// stop.
 inline std::optional<Result> stop_before_start(Context& ctx) {
     if (holds_stop_for_lock_fault(ctx)) {
         return std::nullopt;
     }
     if (const auto reason = session::requested_by_ev(ctx)) {
-        if (ctx.has_request())
-            ctx.discard_request();
-        return Result{state::to_session_stop(ctx, *reason)};
+        return error_stop(ctx, *reason);
     }
     return std::nullopt;
 }
@@ -83,18 +96,19 @@ inline bool evse_requests_stop(const message_2::datatypes::DC_EVSEStatus& status
            status.status_code == dt::DC_EVSEStatusCode::EVSE_EmergencyShutdown;
 }
 
-// ChargeParameterDiscovery and CableCheck: the charger's stop goes straight to SessionStop.
-inline std::optional<Result> charger_stop_before_start(Context& ctx,
-                                                       message_2::datatypes::EVSENotification notification) {
-    if (const auto reason = charger_stop(ctx, notification == message_2::datatypes::EVSENotification::StopCharging)) {
-        return Result{state::to_session_stop(ctx, *reason)};
+// ChargeParameterDiscovery and CableCheck: the charger's stop is an error stop.
+inline std::optional<Result> charger_stop_before_start(Context& ctx, bool requested) {
+    if (const auto reason = charger_stop(ctx, requested)) {
+        return error_stop(ctx, *reason);
     }
     return std::nullopt;
 }
 
-// [V2G2-587]: from PreChargeRes until PowerDeliveryReq(Start) is sent, the SECC takes only PreChargeReq or
-// PowerDeliveryReq, so a stop is a PowerDelivery StopPhase. The charger's stop wins over the EV's.
-template <typename StopPhase> std::optional<Result> stop_after_pre_charge(Context& ctx, bool charger_requests_stop) {
+// [V2G2-587] [V2G2-573]: from PreChargeRes, or a Finished AC ChargeParameterDiscoveryRes, until
+// PowerDeliveryReq(Start) is sent, the SECC takes PowerDeliveryReq, so a stop is a PowerDelivery StopPhase.
+// The charger's stop wins over the EV's.
+template <typename StopPhase>
+std::optional<Result> stop_through_power_delivery(Context& ctx, bool charger_requests_stop) {
     auto reason = charger_stop(ctx, charger_requests_stop);
     if (not reason) {
         reason = session::requested_by_ev(ctx);
