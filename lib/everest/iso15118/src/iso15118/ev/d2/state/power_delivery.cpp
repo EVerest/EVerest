@@ -95,7 +95,8 @@ Result accepted(Context& ctx, bool, PowerDelivery::Renegotiate) {
 
 Result accepted(Context& ctx, bool is_dc, const PowerDelivery::Stop& stop) {
     ctx.feedback.power_delivery_stopped();
-    if (is_dc) {
+    // IEC 61851-23 CC.3.4.3 NOTE: after an emergency shutdown the EV cannot perform welding detection [V2G2-619].
+    if (is_dc and not ctx.is_emergency_shutdown()) {
         // Charging has ended; the EV is no longer ready to take power (DIN mirror).
         ctx.send_request(welding_detection::create_request(make_dc_ev_status(ctx.get_dc_params(), false)));
         return ctx.create_state<WeldingDetection>(stop.reason);

@@ -90,6 +90,11 @@ void CurrentDemand::enter() {
 }
 
 Result CurrentDemand::feed(Event ev) {
+    // IEC 61851-23 Table CC.13 t401-t405: no request after an emergency shutdown carries EVReady true.
+    if (ev == Event::CONTROL_MESSAGE and m_ctx.has_request() and m_ctx.is_emergency_shutdown()) {
+        m_ctx.discard_request();
+        return to_power_delivery(m_ctx, PowerDelivery::Stop{session::StopReason::EvStop});
+    }
     if (ev != Event::V2GTP_MESSAGE) {
         return Result::ignored();
     }

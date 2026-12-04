@@ -375,6 +375,15 @@ void Controller::request_stop() {
     });
 }
 
+void Controller::emergency_shutdown() {
+    reactor.add_action([this]() {
+        if (session) {
+            session->deliver_control_event(d20::ControlEvent{d20::EmergencyShutdown{}});
+        }
+        arm_stop_grace();
+    });
+}
+
 void Controller::request_pause() {
     reactor.add_action([this]() {
         if (session) {
