@@ -1,6 +1,6 @@
-# Fails a bug fix pull request against main until it carries a backport decision:
-# a "backport <branch>" label, which on_label.yaml acts on after the merge, or
-# "no-backport". Whether a pull request is a bug fix is read from the
+# Fails a bug fix, test or CI pull request against main until it carries a
+# backport decision: a "backport <branch>" label, which on_label.yaml acts on
+# after the merge, or "no-backport". The kind of pull request is read from the
 # Conventional Commit type of its title, as in on_pr_auto-label.yaml. Runs on
 # pull_request_target so the check cannot be edited away by the pull request
 # itself; nothing from the PR is checked out or executed. Title and labels are
@@ -47,11 +47,11 @@ jobs:
               ...context.repo,
               pull_number: context.payload.pull_request.number,
             });
-            const fixTypes = ['fix', 'bugfix', 'hotfix'];
+            const decisionTypes = ['fix', 'bugfix', 'hotfix', 'test', 'tests', 'ci'];
             // Optional "[Backport stable/2026.02] " prefix, then type(scope)!: subject
             const match = pr.title.match(/^(?:\[[^\]]*\]\s*)?([A-Za-z]+)(?:\(([^)]*)\))?!?:/);
-            if (!match || !fixTypes.includes(match[1].toLowerCase())) {
-              core.info('Not a bug fix by its title, no backport decision needed');
+            if (!match || !decisionTypes.includes(match[1].toLowerCase())) {
+              core.info('Not a bug fix, test or CI change by its title, no backport decision needed');
               return;
             }
 
@@ -68,7 +68,7 @@ jobs:
             }
             if (targets.length === 0 && !declined) {
               core.setFailed(
-                'This bug fix has no backport decision. A maintainer adds either a ' +
+                'This pull request has no backport decision. A maintainer adds either a ' +
                   '"backport <branch>" label (for example "backport stable/2026.10") or ' +
                   `"no-backport". See ${docs}`
               );
