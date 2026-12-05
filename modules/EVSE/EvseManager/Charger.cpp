@@ -1035,6 +1035,11 @@ void Charger::run_state_machine() {
         case EvseState::ChargingPausedEV:
 
             if (initialize_state) {
+                // No route into a pause may leave the supply on. The isolation monitor stop skips a monitor that
+                // welding detection holds as its voltage source.
+                if (config_context.charge_mode == ChargeMode::DC) {
+                    signal_dc_supply_off();
+                }
                 signal_simple_event(types::evse_manager::SessionEventEnum::ChargingPausedEV);
             }
 
@@ -1126,6 +1131,9 @@ void Charger::run_state_machine() {
 
         case EvseState::ChargingPausedEVSE:
             if (initialize_state) {
+                if (config_context.charge_mode == ChargeMode::DC) {
+                    signal_dc_supply_off();
+                }
                 if (not shared_context.hlc_charging_active or not shared_context.flag_transaction_active) {
                     // Basic Charging: just turn off PWM
                     cp_state_X1();
