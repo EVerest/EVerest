@@ -340,6 +340,32 @@ TEST_F(ChargePointCommonTestFixtureV2, K01FR02_CallbacksValidityChecksIfUnlockCo
     EXPECT_FALSE(callbacks.all_callbacks_valid(device_model, evse_connector_structure));
 }
 
+TEST_F(ChargePointCommonTestFixtureV2,
+       K01FR02_CallbacksValidityChecksIfOptionalValidateRemoteStartCallbackIsNotSetOrNotNull) {
+    configure_callbacks_with_mocks();
+
+    callbacks.validate_remote_start_callback = nullptr;
+    EXPECT_FALSE(callbacks.all_callbacks_valid(device_model, evse_connector_structure));
+
+    testing::MockFunction<RemoteStartValidationResult(const RequestStartTransactionRequest& request)> callback_mock;
+    callbacks.validate_remote_start_callback = callback_mock.AsStdFunction();
+    EXPECT_TRUE(callbacks.all_callbacks_valid(device_model, evse_connector_structure));
+}
+
+TEST_F(ChargePointCommonTestFixtureV2,
+       K01FR02_CallbacksValidityChecksIfOptionalRemoteStartResponseCallbackIsNotSetOrNotNull) {
+    configure_callbacks_with_mocks();
+
+    callbacks.remote_start_response_callback = nullptr;
+    EXPECT_FALSE(callbacks.all_callbacks_valid(device_model, evse_connector_structure));
+
+    testing::MockFunction<void(const RequestStartTransactionRequest& request,
+                               const RequestStartTransactionResponse& response)>
+        callback_mock;
+    callbacks.remote_start_response_callback = callback_mock.AsStdFunction();
+    EXPECT_TRUE(callbacks.all_callbacks_valid(device_model, evse_connector_structure));
+}
+
 TEST_F(ChargePointCommonTestFixtureV2, K01FR02_CallbacksValidityChecksIfRemoteStartTransactionCallbackExists) {
     configure_callbacks_with_mocks();
     callbacks.remote_start_transaction_callback = nullptr;

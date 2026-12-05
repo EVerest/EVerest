@@ -2460,22 +2460,32 @@ void ChargePointImpl::handleRemoteStartTransactionRequest(ocpp::Call<RemoteStart
 
     if (call.msg.chargingProfile) {
         // TODO(kai): A charging profile was provided, forward to the charger
-        if (call.msg.connectorId &&
-            call.msg.chargingProfile.value().chargingProfilePurpose == ChargingProfilePurposeType::TxProfile &&
-            this->smart_charging_handler->validate_profile(
+        if (!call.msg.connectorId or
+            call.msg.chargingProfile.value().chargingProfilePurpose != ChargingProfilePurposeType::TxProfile or
+            !this->smart_charging_handler->validate_profile(
                 call.msg.chargingProfile.value(), call.msg.connectorId.value(), true,
                 this->configuration.getChargeProfileMaxStackLevel(),
                 this->configuration.getMaxChargingProfilesInstalled(),
                 this->configuration.getChargingScheduleMaxPeriods(),
                 this->configuration.getChargingScheduleAllowedChargingRateUnitVector())) {
-            this->smart_charging_handler->add_tx_profile(call.msg.chargingProfile.value(),
-                                                         call.msg.connectorId.value());
-        } else {
             response.status = RemoteStartStopStatus::Rejected;
             const ocpp::CallResult<RemoteStartTransactionResponse> call_result(response, call.uniqueId);
             this->message_dispatcher->dispatch_call_result(call_result);
             return;
         }
+    }
+
+    if (this->validate_remote_start_callback != nullptr and
+        this->validate_remote_start_callback(call.msg) != RemoteStartStopStatus::Accepted) {
+        EVLOG_info << "RemoteStartTransactionRequest rejected by the validate_remote_start_callback";
+        response.status = RemoteStartStopStatus::Rejected;
+        const ocpp::CallResult<RemoteStartTransactionResponse> call_result(response, call.uniqueId);
+        this->message_dispatcher->dispatch_call_result(call_result);
+        return;
+    }
+
+    if (call.msg.chargingProfile) {
+        this->smart_charging_handler->add_tx_profile(call.msg.chargingProfile.value(), call.msg.connectorId.value());
     }
 
     response.status = RemoteStartStopStatus::Accepted;
@@ -5005,6 +5015,11 @@ void ChargePointImpl::register_pause_charging_callback(const std::function<bool(
 
 void ChargePointImpl::register_resume_charging_callback(const std::function<bool(std::int32_t connector)>& callback) {
     this->resume_charging_callback = callback;
+}
+
+void ChargePointImpl::register_validate_remote_start_callback(
+    const std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)>& callback) {
+    this->validate_remote_start_callback = callback;
 }
 
 void ChargePointImpl::register_provide_token_callback(
