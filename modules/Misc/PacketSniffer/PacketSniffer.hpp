@@ -15,6 +15,11 @@
 
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
 // insert your custom include headers here
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <thread>
+
 #include <pcap.h>
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
 
@@ -36,6 +41,7 @@ public:
 
     // ev@1fce4c5e-0ab8-41bb-90f7-14277703d2ac:v1
     // insert your public definitions here
+    ~PacketSniffer();
     // ev@1fce4c5e-0ab8-41bb-90f7-14277703d2ac:v1
 
 protected:
@@ -50,12 +56,20 @@ private:
 
     // ev@211cfdbe-f69a-4cd6-a4ec-f8aaa3d1b6c8:v1
     // insert your private definitions here
-    void capture(const std::string& logpath, const std::string& session_id);
+    void start_capture(const std::string& logpath, const std::string& session_id);
+    void stop_capture();
+    void finish_capture(); // requires capture_mutex
+    void capture(pcap_t* handle, pcap_dumper_t* dumpfile);
+
+    /// Serialises start_capture() and stop_capture(); guards the members below
+    std::mutex capture_mutex;
+    /// The pcap handle and the dump file only exist while a session is being captured
     pcap_t* p_handle{nullptr};
     pcap_dumper_t* pdumpfile{nullptr};
-    char errbuf[PCAP_ERRBUF_SIZE]{""};
+    std::string dump_filename;
+    std::thread capture_thread;
     std::atomic_bool capturing_stopped{false};
-    std::atomic_bool already_started{false};
+    std::atomic_bool capture_running{false};
     // ev@211cfdbe-f69a-4cd6-a4ec-f8aaa3d1b6c8:v1
 };
 
