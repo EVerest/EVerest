@@ -6,6 +6,10 @@
 The bridge forwards the ocpp interface var connection_status to e2m/connection_status and
 additionally derives the deprecated boolean e2m/is_connected from its connected property,
 so external consumers written against is_connected keep working unchanged.
+
+Remote starts of the CSMS are offered to the application on e2m/validate_remote_start; the
+result the bridge returned is published on e2m/remote_start_validation_outcome and what
+the CSMS was told on e2m/remote_start_result.
 """
 
 import asyncio
@@ -213,3 +217,135 @@ async def test_latched_var_not_yet_published_is_served_as_null(
     # the probe never publishes connection_status, so nothing is cached for either var
     for variable in ("connection_status", "is_connected"):
         assert await _get_latched_until_reply(async_api_mqtt_handler, prefix, variable) is None
+
+
+def _validation_request(timeout_ms: int) -> dict:
+    return {
+        "request_id": "4f1c2f0e-7b0a-4f5e-9d53-0a3c1c3b9a77",
+        "timeout_ms": timeout_ms,
+        "ocpp_version": "v201",
+        "id_token": {"value": "DEADBEEF", "type": "ISO14443"},
+        "evse_ids": [1],
+        "remote_start_id": 42,
+        "has_charging_profile": False,
+    }
+
+
+async def _validate_remote_start(probe_module: ProbeModule, timeout_ms: int) -> dict:
+    return await asyncio.wait_for(
+        probe_module.call_command(
+            "remote_start_validator", "validate_remote_start", {"request": _validation_request(timeout_ms)}),
+        timeout=timeout_ms / 1000 + 10.0)
+
+
+async def _reply_to_validation(handler: AsyncApiMqttHandler, prefix: str, reply: str, delay_s: float = 0.0) -> Queue:
+    """Answers every validation request with reply and returns the requests seen."""
+    requests = Queue()
+
+    async def on_request(payload: str):
+        message = json.loads(payload)
+        requests.put(message["payload"])
+        await asyncio.sleep(delay_s)
+        await handler.publish(f"{prefix}{message['headers']['replyTo']}", reply)
+
+    await handler.register_handler(f"{prefix}{API_BASE}/e2m/validate_remote_start", on_request)
+    return requests
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_core_config("probe-ocpp-consumer.yaml")
+@pytest.mark.parametrize("status", ["Accepted", "Rejected"])
+async def test_remote_start_validation_returns_the_reply_of_the_application(
+    everest_core: EverestCore,
+    async_api_mqtt_handler: AsyncApiMqttHandler,
+    probe_module: ProbeModule,
+    status: str,
+):
+    prefix = everest_core.mqtt_external_prefix
+    reply = {"status": status, "status_info": {"reason_code": "SiteBusy"}}
+    requests = await _reply_to_validation(async_api_mqtt_handler, prefix, json.dumps(reply))
+    outcomes = await _subscribe_to_queue(
+        async_api_mqtt_handler, f"{prefix}{API_BASE}/e2m/remote_start_validation_outcome")
+
+    assert await _validate_remote_start(probe_module, 5000) == reply
+    assert await _get_from_queue(requests) == _validation_request(5000)
+    assert await _get_from_queue(outcomes) == {
+        "request_id": _validation_request(5000)["request_id"], "status": status, "source": "Application"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_core_config("probe-ocpp-consumer.yaml")
+async def test_remote_start_validation_rejects_without_reply_and_ignores_a_late_one(
+    everest_core: EverestCore,
+    async_api_mqtt_handler: AsyncApiMqttHandler,
+    probe_module: ProbeModule,
+):
+    prefix = everest_core.mqtt_external_prefix
+    requests = await _reply_to_validation(
+        async_api_mqtt_handler, prefix, json.dumps({"status": "Accepted"}), delay_s=1.5)
+    outcomes = await _subscribe_to_queue(
+        async_api_mqtt_handler, f"{prefix}{API_BASE}/e2m/remote_start_validation_outcome")
+
+    assert await _validate_remote_start(probe_module, 500) == {"status": "Rejected"}
+    assert (await _get_from_queue(outcomes))["source"] == "Timeout"
+    assert (await _get_from_queue(requests))["timeout_ms"] == 500
+
+    await asyncio.sleep(2.0)
+    assert outcomes.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_core_config("probe-ocpp-consumer.yaml")
+async def test_remote_start_validation_rejects_an_invalid_reply(
+    everest_core: EverestCore,
+    async_api_mqtt_handler: AsyncApiMqttHandler,
+    probe_module: ProbeModule,
+):
+    prefix = everest_core.mqtt_external_prefix
+    await _reply_to_validation(async_api_mqtt_handler, prefix, json.dumps({"status": "Maybe"}))
+    outcomes = await _subscribe_to_queue(
+        async_api_mqtt_handler, f"{prefix}{API_BASE}/e2m/remote_start_validation_outcome")
+
+    assert await _validate_remote_start(probe_module, 5000) == {"status": "Rejected"}
+    assert await _get_from_queue(outcomes) == {
+        "request_id": _validation_request(5000)["request_id"], "status": "Rejected", "source": "InvalidReply"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_core_config("probe-ocpp-consumer-comm-check.yaml")
+async def test_remote_start_validation_rejects_at_once_when_the_communication_check_failed(
+    everest_core: EverestCore,
+    async_api_mqtt_handler: AsyncApiMqttHandler,
+    probe_module: ProbeModule,
+):
+    prefix = everest_core.mqtt_external_prefix
+    requests = await _reply_to_validation(async_api_mqtt_handler, prefix, json.dumps({"status": "Accepted"}))
+    outcomes = await _subscribe_to_queue(
+        async_api_mqtt_handler, f"{prefix}{API_BASE}/e2m/remote_start_validation_outcome")
+
+    # nothing sends the communication check, so it fails once its first interval has passed
+    await asyncio.sleep(2.5)
+    assert await _validate_remote_start(probe_module, 5000) == {"status": "Rejected"}
+    assert (await _get_from_queue(outcomes))["source"] == "CommunicationCheckFailed"
+    assert requests.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_core_config("probe-ocpp-consumer.yaml")
+async def test_remote_start_result_is_published(
+    everest_core: EverestCore,
+    async_api_mqtt_handler: AsyncApiMqttHandler,
+    probe_module: ProbeModule,
+):
+    prefix = everest_core.mqtt_external_prefix
+    results = await _subscribe_to_queue(async_api_mqtt_handler, f"{prefix}{API_BASE}/e2m/remote_start_result")
+    result = {
+        "request_id": "4f1c2f0e-7b0a-4f5e-9d53-0a3c1c3b9a77",
+        "status": "Rejected",
+        "status_info": {"reason_code": "ValidationTimeout"},
+    }
+
+    await asyncio.wait_for(
+        probe_module.call_command("remote_start_validator", "remote_start_result", {"result": result}), timeout=10.0)
+
+    assert await _get_from_queue(results) == result

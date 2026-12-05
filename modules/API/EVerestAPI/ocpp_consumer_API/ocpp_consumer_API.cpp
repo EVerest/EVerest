@@ -27,6 +27,7 @@ using ev_API::deserialize_request;
 
 void ocpp_consumer_API::init() {
     invoke_init(*p_main);
+    invoke_init(*p_remote_start_validator);
     invoke_init(*p_generic_error);
 
     API_types_entry::CommunicationParameters comm_params{};
@@ -48,6 +49,7 @@ void ocpp_consumer_API::init() {
 
 void ocpp_consumer_API::ready() {
     invoke_ready(*p_main);
+    invoke_ready(*p_remote_start_validator);
     invoke_ready(*p_generic_error);
 
     // setup commands now, as the target modules are ready
@@ -71,6 +73,16 @@ auto ocpp_consumer_API::forward_and_cache_api_var(std::string const& var) {
         using namespace API_generic;
         return serialize(to_external_api(val));
     });
+}
+
+void ocpp_consumer_API::shutdown() {
+    invoke_shutdown(*p_main);
+    invoke_shutdown(*p_remote_start_validator);
+    invoke_shutdown(*p_generic_error);
+}
+
+bool ocpp_consumer_API::communication_check_failed() {
+    return comm_check.check_error();
 }
 
 void ocpp_consumer_API::generate_api_cmd_data_transfer() {

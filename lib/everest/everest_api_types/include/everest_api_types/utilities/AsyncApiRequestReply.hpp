@@ -13,6 +13,7 @@
 #include <future>
 #include <optional>
 #include <utility>
+#include <variant>
 
 #include <everest_api_types/utilities/Topics.hpp>
 
@@ -29,13 +30,25 @@ static const auto empty_payload = json();
 
 using namespace std::chrono_literals;
 
+enum class RequestReplyFailure {
+    Timeout,
+    InvalidReply,
+};
+
 template <class ValueT> class AsyncApiRequestReply {
 public:
     AsyncApiRequestReply(Mqtt::MqttProviderInterface& mqtt_, Topics const& topic_generator_,
-                         std::chrono::seconds timeout_ = 5s) :
+                         std::chrono::milliseconds timeout_ = 5s) :
         mqtt(mqtt_), topic_generator(topic_generator_), timeout(timeout_) {
     }
     std::optional<ValueT> create(std::string const& topic_id, json payload = json()) {
+        auto result = create_or_failure(topic_id, std::move(payload));
+        if (auto* value = std::get_if<ValueT>(&result)) {
+            return std::move(*value);
+        }
+        return std::nullopt;
+    }
+    std::variant<ValueT, RequestReplyFailure> create_or_failure(std::string const& topic_id, json payload = json()) {
         using namespace std::literals::chrono_literals;
         using weak_promise = std::weak_ptr<std::promise<ValueT>>;
         // thread_local: constructing the generator seeds it from the entropy
@@ -71,11 +84,12 @@ public:
         }
         mqtt.publish(topic_generator.everest_to_extern(topic_id), req.dump());
 
-        std::optional<ValueT> result = std::nullopt;
+        std::variant<ValueT, RequestReplyFailure> result = RequestReplyFailure::Timeout;
         if (value_fut.wait_for(timeout) == std::future_status::ready) {
             try {
                 result = value_fut.get();
             } catch (...) {
+                result = RequestReplyFailure::InvalidReply;
             }
         }
         unsubscribe();
@@ -85,7 +99,7 @@ public:
 private:
     Mqtt::MqttProviderInterface& mqtt;
     Topics const& topic_generator;
-    std::chrono::seconds timeout;
+    std::chrono::milliseconds timeout;
 };
 
 template <class ReplyT, class ReqT>
@@ -103,6 +117,25 @@ auto request_reply_handler(Mqtt::MqttProviderInterface& mqtt, Topics const& topi
         EVLOG_info << "topic: '" << topic + "' -> Reply to requested topic" << std::endl;
     }
     return result;
+}
+
+/// Sends \p request and waits at most \p timeout for the reply. Unlike request_reply_handler it tells a missing
+/// reply from one that could not be used.
+template <class ReplyT, class ReqT>
+auto request_reply_handler_ms(Mqtt::MqttProviderInterface& mqtt, Topics const& topic_generator, ReqT const& request,
+                              std::string const& topic, std::chrono::milliseconds timeout) {
+    using namespace internal;
+    using ResultT = std::variant<decltype(to_internal_api(std::declval<ReplyT>())), RequestReplyFailure>;
+    AsyncApiRequestReply<ReplyT> requestReply(mqtt, topic_generator, timeout);
+    auto reply = requestReply.create_or_failure(topic, request);
+    if (auto* value = std::get_if<ReplyT>(&reply)) {
+        try {
+            return ResultT{to_internal_api(*value)};
+        } catch (...) {
+            return ResultT{RequestReplyFailure::InvalidReply};
+        }
+    }
+    return ResultT{std::get<RequestReplyFailure>(reply)};
 }
 
 template <class ReplyT>

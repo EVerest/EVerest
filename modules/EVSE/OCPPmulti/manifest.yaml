@@ -171,6 +171,19 @@ config:
       legacy config's SecurityProfile in that case.
     type: integer
     default: 1
+  RemoteStartValidationTimeoutMs:
+    description: >-
+      OCPP 1.6
+      OCPP 2.0.1
+      Time (milliseconds) the module connected to remote_start_validator has to accept or reject a remote start
+      request of the CSMS. 0 disables the validation: remote starts are answered without asking. With a value above
+      0 every remote start is rejected that is not accepted in time, also when remote_start_validator is not
+      connected. OCPP communication is blocked while a request is validated, at most for this time plus 500 ms.
+      Recommended value when used: 5000.
+    type: integer
+    default: 0
+    minimum: 0
+    maximum: 10000
   RequestCompositeScheduleDurationS:
     description: >-
       OCPP 1.6 (called PublishChargingScheduleDurationS)
@@ -259,6 +272,10 @@ requires:
     interface: grid_support
     min_connections: 0
     max_connections: 128
+  remote_start_validator:
+    interface: ocpp_remote_start_validator
+    min_connections: 0
+    max_connections: 1
   reservation:
     interface: reservation
     min_connections: 0

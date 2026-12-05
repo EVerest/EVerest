@@ -164,6 +164,8 @@ active_modules:
       Mode: Only1.6
       EnableLegacyConfigMigration: true
       ChargePointConfigPath: config-docker.json
+      # above 0 an application has to accept every remote start on the ocpp_consumer API
+      RemoteStartValidationTimeoutMs: 0
     connections:
       evse_manager:
         - module_id: evse_manager_1
@@ -195,6 +197,9 @@ active_modules:
       device_model:
         - module_id: device_model_api
           implementation_id: main
+      remote_start_validator:
+        - module_id: ocpp_api
+          implementation_id: remote_start_validator
   device_model_api:
     module: ocpp_device_model_API
     config_module:

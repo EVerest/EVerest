@@ -660,6 +660,24 @@ std::optional<json> ModuleAdapter::ocpp_data_transfer_call_data_transfer(const R
     return result;
 }
 
+std::optional<json> ModuleAdapter::ocpp_remote_start_validator_call_validate_remote_start(const Requirement& req,
+                                                                                          const json& args) {
+    EVLOG_debug << "Call call_validate_remote_start: " << args.dump();
+    publish_fn("ocpp_remote_start_validator", "call_validate_remote_start", args);
+    std::this_thread::sleep_for(m_validate_remote_start_delay.load());
+    if (m_validate_remote_start_fails) {
+        throw std::runtime_error("validate_remote_start failed");
+    }
+    return get_cmd_response(R"({"status":"Rejected"})"_json);
+}
+
+std::optional<json> ModuleAdapter::ocpp_remote_start_validator_call_remote_start_result(const Requirement& req,
+                                                                                        const json& args) {
+    EVLOG_debug << "Call call_remote_start_result: " << args.dump();
+    publish_fn("ocpp_remote_start_validator", "call_remote_start_result", args);
+    return {};
+}
+
 std::optional<json> ModuleAdapter::reservation_call_cancel_reservation(const Requirement& req, const json& args) {
     // reservation interface
     // cancel_reservation:
@@ -1017,6 +1035,10 @@ ModuleAdapter::ModuleAdapter() : m_error_type_map(std::make_shared<Everest::erro
     m_call_implementations.insert({"data_transfer", &ModuleAdapter::ocpp_data_transfer_call_data_transfer});
     m_call_implementations.insert({"enable_disable", &ModuleAdapter::evse_manager_call_enable_disable});
     m_call_implementations.insert({"exists_reservation", &ModuleAdapter::reservation_call_exists_reservation});
+    m_call_implementations.insert(
+        {"validate_remote_start", &ModuleAdapter::ocpp_remote_start_validator_call_validate_remote_start});
+    m_call_implementations.insert(
+        {"remote_start_result", &ModuleAdapter::ocpp_remote_start_validator_call_remote_start_result});
     m_call_implementations.insert(
         {"external_ready_to_start_charging", &ModuleAdapter::evse_manager_call_external_ready_to_start_charging});
     m_call_implementations.insert({"force_unlock", &ModuleAdapter::evse_manager_call_force_unlock});

@@ -15,6 +15,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -106,6 +108,12 @@ private:
     std::shared_ptr<Everest::error::ErrorManagerReq> m_error_manager_req;
     std::shared_ptr<Everest::error::ErrorManagerReqGlobal> m_error_manager_req_global;
     std::map<std::string, call_function_t> m_call_implementations;
+
+public:
+    std::atomic<std::chrono::milliseconds> m_validate_remote_start_delay{std::chrono::milliseconds(0)};
+    std::atomic_bool m_validate_remote_start_fails{false};
+
+private:
     std::shared_ptr<Everest::MQTTAbstraction> m_mqtt_abstraction;
     std::shared_ptr<Everest::config::ConfigServiceClient> m_config_client;
     std::map<std::string, std::string, std::less<>> m_module_names;
@@ -168,6 +176,10 @@ protected:
     virtual std::optional<json> iso15118_extensions_call_set_get_certificate_response(const Requirement& req,
                                                                                       const json& args);
     virtual std::optional<json> ocpp_data_transfer_call_data_transfer(const Requirement& req, const json& args);
+    virtual std::optional<json> ocpp_remote_start_validator_call_validate_remote_start(const Requirement& req,
+                                                                                       const json& args);
+    virtual std::optional<json> ocpp_remote_start_validator_call_remote_start_result(const Requirement& req,
+                                                                                     const json& args);
     virtual std::optional<json> reservation_call_cancel_reservation(const Requirement& req, const json& args);
     virtual std::optional<json> reservation_call_exists_reservation(const Requirement& req, const json& args);
     virtual std::optional<json> reservation_call_reserve_now(const Requirement& req, const json& args);
@@ -308,6 +320,7 @@ public:
     std::vector<std::unique_ptr<charger_informationIntf>> r_charger_information;
     std::vector<std::unique_ptr<ocpp_data_transferIntf>> r_data_transfer;
     std::vector<std::unique_ptr<display_messageIntf>> r_display_message;
+    std::vector<std::unique_ptr<ocpp_remote_start_validatorIntf>> r_remote_start_validator;
     std::vector<std::unique_ptr<ocpp_device_modelIntf>> r_device_model;
     std::vector<std::unique_ptr<external_energy_limitsIntf>> r_evse_energy_sink;
     std::vector<std::unique_ptr<evse_managerIntf>> r_evse_manager;
@@ -381,6 +394,19 @@ public:
         r_grid_support.emplace_back(std::make_unique<grid_supportIntf>(&m_adapter, req, module_id, Mapping{evse}));
     }
 
+    void add_remote_start_validator(const std::string& module_id) {
+        auto req = m_requirement;
+        req.index = r_remote_start_validator.size();
+        r_remote_start_validator.emplace_back(
+            std::make_unique<ocpp_remote_start_validatorIntf>(&m_adapter, req, module_id, std::nullopt));
+    }
+
+    // how the stubbed validate_remote_start command behaves: it answers after the delay, or throws
+    void set_remote_start_validator_behaviour(std::chrono::milliseconds delay, bool fail = false) {
+        m_adapter.m_validate_remote_start_delay = delay;
+        m_adapter.m_validate_remote_start_fails = fail;
+    }
+
     void add_reservation(const std::string& module_id) {
         auto req = m_requirement;
         req.index = r_reservation.size();
@@ -441,9 +467,10 @@ public:
 
 private:
     provides_t m_provides{p_auth_validator, p_auth_provider, p_data_transfer, p_ocpp_generic, p_session_cost};
-    requires_t m_requires{r_auth,         r_charger_information, r_data_transfer, r_display_message,
-                          r_device_model, r_evse_energy_sink,    r_evse_manager,  r_extensions_15118,
-                          r_grid_support, r_reservation,         r_security,      r_system};
+    requires_t m_requires{r_auth,         r_charger_information,    r_data_transfer, r_display_message,
+                          r_device_model, r_evse_energy_sink,       r_evse_manager,  r_extensions_15118,
+                          r_grid_support, r_remote_start_validator, r_reservation,   r_security,
+                          r_system};
 };
 
 } // namespace stubs

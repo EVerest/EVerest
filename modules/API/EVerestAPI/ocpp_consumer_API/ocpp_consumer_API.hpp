@@ -5,7 +5,7 @@
 
 //
 // AUTO GENERATED - MARKED REGIONS WILL BE KEPT
-// template version 2
+// template version 7
 //
 
 #include "ld-ev.hpp"
@@ -13,6 +13,7 @@
 // headers for provided interface implementations
 #include <generated/interfaces/generic_error/Implementation.hpp>
 #include <generated/interfaces/ocpp_data_transfer/Implementation.hpp>
+#include <generated/interfaces/ocpp_remote_start_validator/Implementation.hpp>
 
 // headers for required interface implementations
 #include <generated/interfaces/ocpp/Interface.hpp>
@@ -42,11 +43,13 @@ public:
     ocpp_consumer_API() = delete;
     ocpp_consumer_API(const ModuleInfo& info, Everest::MqttProvider& mqtt_provider,
                       std::unique_ptr<ocpp_data_transferImplBase> p_main,
+                      std::unique_ptr<ocpp_remote_start_validatorImplBase> p_remote_start_validator,
                       std::unique_ptr<generic_errorImplBase> p_generic_error, std::unique_ptr<ocppIntf> r_ocpp,
                       std::unique_ptr<ocpp_data_transferIntf> r_data_transfer, Conf& config) :
         ModuleBase(info),
         mqtt(mqtt_provider),
         p_main(std::move(p_main)),
+        p_remote_start_validator(std::move(p_remote_start_validator)),
         p_generic_error(std::move(p_generic_error)),
         r_ocpp(std::move(r_ocpp)),
         r_data_transfer(std::move(r_data_transfer)),
@@ -54,6 +57,7 @@ public:
 
     Everest::MqttProvider& mqtt;
     const std::unique_ptr<ocpp_data_transferImplBase> p_main;
+    const std::unique_ptr<ocpp_remote_start_validatorImplBase> p_remote_start_validator;
     const std::unique_ptr<generic_errorImplBase> p_generic_error;
     const std::unique_ptr<ocppIntf> r_ocpp;
     const std::unique_ptr<ocpp_data_transferIntf> r_data_transfer;
@@ -63,6 +67,7 @@ public:
     // insert your public definitions here
     ev_API::Mqtt::ValidatingMqttProxy mqtt_v{mqtt};
     ev_API::ApiHelper helper{info, mqtt_v, {{"ocpp_consumer", 1}}, get_config_service_client()};
+    bool communication_check_failed();
     // ev@1fce4c5e-0ab8-41bb-90f7-14277703d2ac:v1
 
 protected:
@@ -74,6 +79,7 @@ private:
     friend class LdEverest;
     void init();
     void ready();
+    void shutdown();
 
     // ev@211cfdbe-f69a-4cd6-a4ec-f8aaa3d1b6c8:v1
     // insert your private definitions here

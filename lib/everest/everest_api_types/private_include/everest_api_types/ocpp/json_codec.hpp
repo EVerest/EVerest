@@ -57,6 +57,13 @@ create_json_interface(V2XFreqWattPointType);
 create_json_interface(MessageDirection);
 create_json_interface(Message);
 create_json_interface(ConnectionStatus);
+create_json_interface(OcppProtocolVersion);
+create_json_interface(RemoteStartValidationStatus);
+create_json_interface(RemoteStartValidationSource);
+create_json_interface(RemoteStartValidationRequest);
+create_json_interface(RemoteStartValidationResponse);
+create_json_interface(RemoteStartValidationOutcome);
+create_json_interface(RemoteStartResult);
 
 #undef create_json_interface
 

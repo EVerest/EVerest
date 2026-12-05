@@ -2,6 +2,7 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 
 #include "ocpp/wrapper.hpp"
+#include "auth/wrapper.hpp"
 #include "ocpp/API.hpp"
 #include <vector>
 
@@ -893,6 +894,112 @@ ConnectionStatus_External to_external_api(ConnectionStatus_Internal const& val) 
     result.ocpp_interface = val.ocpp_interface;
     result.ocpp_transport = val.ocpp_transport;
     result.ocpp_version = val.ocpp_version;
+    return result;
+}
+
+OcppProtocolVersion_Internal to_internal_api(OcppProtocolVersion_External const& val) {
+    using SrcT = OcppProtocolVersion_External;
+    using TarT = OcppProtocolVersion_Internal;
+    switch (val) {
+        enum_case(v16);
+        enum_case(v201);
+        enum_case(v21);
+    }
+    throw std::out_of_range("Unexpected value for everest::lib::API::V1_0::types::ocpp::OcppProtocolVersion_External");
+}
+
+OcppProtocolVersion_External to_external_api(OcppProtocolVersion_Internal const& val) {
+    using SrcT = OcppProtocolVersion_Internal;
+    using TarT = OcppProtocolVersion_External;
+    switch (val) {
+        enum_case(v16);
+        enum_case(v201);
+        enum_case(v21);
+    }
+    throw std::out_of_range("Unexpected value for everest::lib::API::V1_0::types::ocpp::OcppProtocolVersion_Internal");
+}
+
+RemoteStartValidationStatus_Internal to_internal_api(RemoteStartValidationStatus_External const& val) {
+    using SrcT = RemoteStartValidationStatus_External;
+    using TarT = RemoteStartValidationStatus_Internal;
+    switch (val) {
+        enum_case(Accepted);
+        enum_case(Rejected);
+    }
+    throw std::out_of_range(
+        "Unexpected value for everest::lib::API::V1_0::types::ocpp::RemoteStartValidationStatus_External");
+}
+
+RemoteStartValidationStatus_External to_external_api(RemoteStartValidationStatus_Internal const& val) {
+    using SrcT = RemoteStartValidationStatus_Internal;
+    using TarT = RemoteStartValidationStatus_External;
+    switch (val) {
+        enum_case(Accepted);
+        enum_case(Rejected);
+    }
+    throw std::out_of_range(
+        "Unexpected value for everest::lib::API::V1_0::types::ocpp::RemoteStartValidationStatus_Internal");
+}
+
+RemoteStartValidationRequest_Internal to_internal_api(RemoteStartValidationRequest_External const& val) {
+    RemoteStartValidationRequest_Internal result;
+    result.request_id = val.request_id;
+    result.timeout_ms = val.timeout_ms;
+    result.ocpp_version = to_internal_api(val.ocpp_version);
+    result.id_token = auth::to_internal_api(val.id_token);
+    result.group_id_token =
+        srcToTarOpt(val.group_id_token, [](const auto& token) { return auth::to_internal_api(token); });
+    result.evse_ids = val.evse_ids;
+    result.remote_start_id = val.remote_start_id;
+    result.has_charging_profile = val.has_charging_profile;
+    return result;
+}
+
+RemoteStartValidationRequest_External to_external_api(RemoteStartValidationRequest_Internal const& val) {
+    RemoteStartValidationRequest_External result;
+    result.request_id = val.request_id;
+    result.timeout_ms = val.timeout_ms;
+    result.ocpp_version = to_external_api(val.ocpp_version);
+    result.id_token = auth::to_external_api(val.id_token);
+    result.group_id_token =
+        srcToTarOpt(val.group_id_token, [](const auto& token) { return auth::to_external_api(token); });
+    result.evse_ids = val.evse_ids;
+    result.remote_start_id = val.remote_start_id;
+    result.has_charging_profile = val.has_charging_profile;
+    return result;
+}
+
+RemoteStartValidationResponse_Internal to_internal_api(RemoteStartValidationResponse_External const& val) {
+    RemoteStartValidationResponse_Internal result;
+    result.status = to_internal_api(val.status);
+    result.status_info =
+        srcToTarOpt(val.status_info, [](const auto& status_info) { return to_internal_api(status_info); });
+    return result;
+}
+
+RemoteStartValidationResponse_External to_external_api(RemoteStartValidationResponse_Internal const& val) {
+    RemoteStartValidationResponse_External result;
+    result.status = to_external_api(val.status);
+    result.status_info =
+        srcToTarOpt(val.status_info, [](const auto& status_info) { return to_external_api(status_info); });
+    return result;
+}
+
+RemoteStartResult_Internal to_internal_api(RemoteStartResult_External const& val) {
+    RemoteStartResult_Internal result;
+    result.request_id = val.request_id;
+    result.status = to_internal_api(val.status);
+    result.status_info =
+        srcToTarOpt(val.status_info, [](const auto& status_info) { return to_internal_api(status_info); });
+    return result;
+}
+
+RemoteStartResult_External to_external_api(RemoteStartResult_Internal const& val) {
+    RemoteStartResult_External result;
+    result.request_id = val.request_id;
+    result.status = to_external_api(val.status);
+    result.status_info =
+        srcToTarOpt(val.status_info, [](const auto& status_info) { return to_external_api(status_info); });
     return result;
 }
 

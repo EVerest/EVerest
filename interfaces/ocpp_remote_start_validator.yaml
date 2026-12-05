@@ -1,0 +1,29 @@
+description: >-
+  Decides whether a remote start request from the CSMS is accepted, before the
+  Charging Station sends its response.
+cmds:
+  validate_remote_start:
+    description: >-
+      Called for RemoteStartTransaction.req (OCPP 1.6) and RequestStartTransactionRequest
+      (OCPP 2.x) after the Charging Station's own checks have passed. OCPP communication
+      is blocked until this returns, so the result must be available within
+      request.timeout_ms; otherwise the request is rejected.
+    arguments:
+      request:
+        description: The remote start request to validate
+        type: object
+        $ref: /ocpp#/RemoteStartValidationRequest
+    result:
+      description: Verdict on the remote start request
+      type: object
+      $ref: /ocpp#/RemoteStartValidationResponse
+  remote_start_result:
+    description: >-
+      Reports what the CSMS was told for a request that was passed to validate_remote_start.
+      The result can be Rejected although the validator accepted the request, for example
+      when its verdict came too late.
+    arguments:
+      result:
+        description: The response sent to the CSMS
+        type: object
+        $ref: /ocpp#/RemoteStartResult
