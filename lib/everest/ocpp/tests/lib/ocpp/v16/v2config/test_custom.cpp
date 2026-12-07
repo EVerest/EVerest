@@ -184,8 +184,8 @@ TEST_P(Configuration, Set) {
     EXPECT_EQ(get()->set("ConnectorPhaseRotationMaxLength", "3"), read_only_result);
     EXPECT_EQ(get()->set("MeterType", "Meter-1"), read_only_result);
     EXPECT_EQ(get()->set("UseSslDefaultVerifyPaths", "false"), read_only_result);
-    EXPECT_EQ(get()->set("CertificateStoreMaxLength", "10"), read_only_result);
     // derived by the stack
+    EXPECT_EQ(get()->set("CertificateStoreMaxLength", "10"), std::nullopt);
     EXPECT_EQ(get()->set("NumberOfConnectors", "5"), std::nullopt);
 
     // read-write key
@@ -421,9 +421,9 @@ TEST_F(Configuration, SetV2) {
 
 TEST_F(Configuration, SetV2RejectsStackDerivedKeys) {
     ASSERT_TRUE(device_model);
-    for (const auto* key :
-         {"CentralSystemURI", "ChargePointId", "ChargingScheduleAllowedChargingRateUnit", "HostName",
-          "LocalAuthListMaxLength", "NumberOfConnectors", "SupportedFeatureProfiles", "SupportedMeasurands"}) {
+    for (const auto* key : {"CentralSystemURI", "ChargePointId", "ChargingScheduleAllowedChargingRateUnit", "HostName",
+                            "LocalAuthListMaxLength", "CertificateStoreMaxLength", "NumberOfConnectors",
+                            "SupportedFeatureProfiles", "SupportedMeasurands"}) {
         const auto before = v2_config->get(key);
         EXPECT_EQ(v2_config->set(key, "ToThisValue"), std::nullopt) << key;
         const auto after = v2_config->get(key);
