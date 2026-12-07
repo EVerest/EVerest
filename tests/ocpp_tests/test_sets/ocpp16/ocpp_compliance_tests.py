@@ -6717,6 +6717,34 @@ async def test_chargepoint_update_security_profile_fallback(
 @pytest.mark.csms_tls
 @pytest.mark.ocpp_config_adaptions(
     GenericOCPP16ConfigAdjustment(
+        [
+            ("Security", "SecurityProfile", 0),
+            ("Internal", "VerifyCsmsCommonName", False),
+        ]
+    ),
+    secure_websocket_central_system_uri(),
+)
+async def test_security_profile_0_with_secure_websocket(
+    central_system_v16: CentralSystem,
+    charge_point_v16: ChargePoint16,
+):
+    logging.info(
+        "######### test_security_profile_0_with_secure_websocket #########")
+
+    response = await charge_point_v16.get_configuration_req(key=["SecurityProfile"])
+
+    assert response.configuration_key[0]["key"] == "SecurityProfile"
+    assert response.configuration_key[0]["value"] == "0"
+
+
+@pytest.mark.everest_core_config(
+    get_everest_config_path_str("everest-config-security-profile-2.yaml")
+)
+@pytest.mark.source_certs_dir(Path(__file__).parent / "../everest-aux/certs")
+@pytest.mark.asyncio
+@pytest.mark.csms_tls
+@pytest.mark.ocpp_config_adaptions(
+    GenericOCPP16ConfigAdjustment(
         [("Internal", "VerifyCsmsCommonName", False)])
 )
 async def test_chargepoint_update_certificate(
