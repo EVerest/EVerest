@@ -81,8 +81,8 @@ or numeric ids) and mode for the slave, for a process that creates the pty as ro
 running as another user. It is applied to every pty the client opens, a `reset()` included, before
 the ready action runs, so a consumer told about the slave from there never sees other permissions.
 If it cannot be applied the open fails and the error handler gets the errno and a description;
-`ENOENT` is a user or group that does not exist. `utilities::apply_file_access()` does the same for
-any other descriptor.
+`ENOENT` is a user or group that does not exist, `EAGAIN` a lookup the name service failed.
+`utilities::apply_file_access()` does the same for any other descriptor.
 
 ## TLS
 

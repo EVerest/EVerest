@@ -38,7 +38,8 @@ constexpr auto tcp_reconnect_delay = std::chrono::seconds(1);
 constexpr auto pty_retry_delay = std::chrono::seconds(1);
 
 // The kernel refuses to change owner, group or mode; EINVAL is an id without a mapping in the
-// caller's user namespace. Retrying in this process cannot help.
+// caller's user namespace. Retrying in this process cannot help. A name service that fails with one
+// of these is reported as EAGAIN by libio and retried.
 bool access_refused(int error) {
     return error == EPERM or error == EACCES or error == EROFS or error == EINVAL;
 }

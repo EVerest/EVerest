@@ -65,7 +65,9 @@ std::optional<file_access_error> lookup_id(std::string const& kind, std::string 
         if (error == 0 or error == ENOENT or error == ESRCH or error == EBADF or error == EPERM) {
             return file_access_error{ENOENT, "no " + kind + " '" + name + "'"};
         }
-        return file_access_error{error, "looking up " + kind + " '" + name + "': " + errno_message(error)};
+        // The name service failed, not the kernel: reported as EAGAIN, so that e.g. an EACCES of a
+        // backend that is not up yet is not taken for a refused chown.
+        return file_access_error{EAGAIN, "looking up " + kind + " '" + name + "': " + errno_message(error)};
     }
 }
 

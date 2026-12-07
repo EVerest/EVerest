@@ -39,10 +39,11 @@ struct file_access {
  */
 struct file_access_error {
     /**
-     * @brief The errno of the failing step. ENOENT for a user or group that does not exist.
+     * @brief The errno of the failing step. ENOENT for a user or group that does not exist, EAGAIN
+     * for a lookup the name service failed.
      * @details EPERM, EACCES, EROFS and EINVAL (an id without a mapping in the caller's user
-     * namespace) come from the kernel refusing the change. An unknown user or group may appear
-     * later.
+     * namespace) come only from the kernel refusing the change. An unknown user or group may appear
+     * later, and a failed lookup may work later; the errno of the name service is in \ref message.
      */
     int error{0};
     /** @brief Description naming the failing step */
