@@ -143,6 +143,58 @@ UserInput
 The ``UserInput`` algorithm is not yet implemented. Configuring it will cause the module to report an error when it
 needs to select a connector, so it should not be used.
 
+Selection triggers
+------------------
+
+The config key ``selection_triggers`` defines which session events of the EvseManager count as a plug-in for the
+algorithms above and for the plug-in timeout (``plug_in_timeout_enabled``). It is a comma separated list of:
+
+* ``EVConnected`` (default): a ``SessionStarted`` event with reason ``EVConnected``, i.e. an EV was connected
+  (CP state B).
+* ``CableInserted``: a ``CableInserted`` event, i.e. a cable was plugged into the EVSE socket, detected through the
+  proximity pilot. This lets a user plug the cable into the socket, then present a token, and only then connect the
+  EV. The plug-in ends when the cable is removed (``CableRemoved``), even if no EV was ever connected. EvseManagers
+  with a fixed cable never send ``CableInserted``.
+
+With ``CableInserted``, the timeouts (``connection_timeout``) follow the order in which cable, EV and token arrive:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Sequence
+     - Behavior
+   * - Cable, EV, token
+     - The cable insertion registers the plug-in and starts the plug-in timeout. Connecting the EV does not register
+       a second plug-in, but restarts the plug-in timeout. The token selects the EVSE.
+   * - Cable, EV, no token
+     - The plug-in timeout expires. The cable has to be removed and inserted again; reconnecting only the EV does not
+       count as a new plug-in.
+   * - Cable, token, EV
+     - The token selects the EVSE through its cable plug-in. No authorization timeout is started: the plug-in timeout
+       of the cable keeps running and, if it expires before the EV is connected, withdraws the authorization. Without
+       plug-in timeout, the authorization stays until the transaction starts. Removing the cable withdraws it.
+   * - Token, no cable, no EV
+     - The authorization timeout and expires and withdraws the authorization. 
+   * - Token, cable, EV
+     - The cable insertion stops the authorization timeout and starts the plug-in timeout, also when the token was
+       still waiting for a plug-in (``PlugEvents``, ``PlugEventsLIFO``) and the cable insertion selects the EVSE. The
+       transaction start stops it. Without plug-in timeout, the authorization timeout counted from the token keeps
+       running.
+   * - Token, cable, no EV
+     - The plug-in timeout expires and withdraws the authorization. Without plug-in timeout, the authorization
+       timeout does.
+
+The plug-in timeout only runs with ``plug_in_timeout_enabled`` and more than one EVSE.
+
+With an EVSE socket the cable is always inserted before an EV can be connected. If the ``SessionStarted`` event of
+the EV connection still arrives before ``CableInserted``, it registers the plug-in (with ``EVConnected`` set) and the
+following ``CableInserted`` is ignored. A cable inserted into an EVSE with an active transaction is ignored as well.
+
+With ``CableInserted`` alone, EVSEs with a fixed cable, and an EV connected to a cable that stayed in the socket after
+the previous session, never produce a plug-in. Use ``EVConnected,CableInserted`` unless that is intended.
+
+Unknown values are ignored with a warning; if no valid value remains, ``EVConnected`` is used.
+
 Connector State Machine
 =======================
 
