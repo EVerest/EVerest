@@ -36,6 +36,10 @@ public:
         this->secure = secure;
     }
 
+    bool get_secure() const {
+        return this->secure;
+    }
+
     std::string get_hostname() {
         return this->host;
     }
