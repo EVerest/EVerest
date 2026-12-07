@@ -5,8 +5,8 @@ the target language: which entries exist, in which order, and how they refer to 
 
   fields[]  one entry per SEQUENCE component (a SEQUENCE's components are contiguous) and one per
             list element
-  types[]   one entry per SEQUENCE type, and one per SEQUENCE OF component (its bound and element
-            layout belong to the owning struct)
+  types[]   one entry per SEQUENCE type, and one per SEQUENCE OF component (its list struct
+            belongs to the owning struct)
 
 Types are numbered depth-first from the roots. The backends render each entry; the struct offsets
 come from the target language (offsetof), so the plan only names the parent of each field.
@@ -95,13 +95,13 @@ def table_plan(types: Types, roots: list[Field]) -> TablePlan:
         return idx
 
     def seqof_type(f: Field, owner: str) -> int:
-        assert f.elem is not None and f.bound_key is not None  # set for every SEQOF field
+        assert f.elem is not None and f.path is not None  # set for every SEQOF field
         idx = len(tables)
         tables.append(None)
         efirst = len(fields)
         fields.append(None)
-        fields[efirst] = entry(f.elem, None, f"{f.bound_key} element")
-        tables[idx] = TableType(SEQOF, efirst, f.bound_key, owner=owner, list_field=f)
+        fields[efirst] = entry(f.elem, None, f"{f.path} element")
+        tables[idx] = TableType(SEQOF, efirst, f.path, owner=owner, list_field=f)
         return idx
 
     root_entries = [entry(f, None, "") for f in roots]

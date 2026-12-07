@@ -40,13 +40,4 @@ OER_STATIC_ASSERT({{ ext.exts | length }}u <= EXT202_MAX_EXTS, max_exts);
 oer_result_t {{ c.p }}_scan(const uint8_t* buf, size_t len, {{ c.p }}_msg_t* m) {
     return ext202_scan(&{{ c.p }}_extension_set, buf, len, m);
 }
-{% if "extract" in api %}
-{% for e in ext.exts %}
-
-oer_result_t {{ c.p }}_extract_{{ e.slot }}(const {{ c.p }}_msg_t* m, {{ c.decl(e.field) }}* out) {
-    memset(out, 0, sizeof(*out));
-    return ext202_extract(&{{ c.p }}_extension_set, m, {{ loop.index0 }}u, out);
-}
-{% endfor %}
-{% endif %}
 #endif

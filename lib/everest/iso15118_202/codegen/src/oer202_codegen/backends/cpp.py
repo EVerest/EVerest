@@ -2,19 +2,18 @@
 # Copyright Pionix GmbH and Contributors to EVerest
 """C++ backend: C++17 value types (std::string, std::vector, std::optional, enum class).
 
-The C++ types are real values, not views. encode()/decode() convert to and from the C structs of
-the C backend and let the runtime do the encoding, so C and C++ share one codec and produce the
-same bytes. Only the C++ files are rendered: they build on the output of a C target whose `api`
-includes extract (the generated .cpp stops with #error otherwise), so a program linking both has
-one copy of the C code. decode() extracts and encode() adds one extension at a time, so only one
-extension's C struct exists at any moment.
+The C++ types are real values, not views, with no size limits of their own. decode() validates
+with the C codec and copies the values out of the buffer through its in-place accessors; encode()
+fills the C structs (list arrays on the heap, one extension at a time) and lets the runtime encode
+them. So C and C++ share one codec and produce the same bytes. Only the C++ files are rendered:
+they build on the output of a C target, so a program linking both has one copy of the C code.
 """
 
 from __future__ import annotations
 
 import re
 
-from ..ir import ENUM, FIXED, SEQ, SEQOF, U8, U16, VIEW, Field, GenError, snake
+from ..ir import ENUM, FIXED, SEQ, SEQOF, U8, U16, VIEW, Field, GenError, SeqType, snake
 from ..options import Option, Options
 from . import Backend, Module, environment, module_context
 from .c import CNames, names
@@ -88,51 +87,71 @@ class CppNames:
             t = f"std::optional<{t}>"
         return f"{t} {self.member(f)}{{}};"
 
-    def member_note(self, f: Field) -> str:
-        if f.kind == SEQOF:
-            return f" // at most {f.max_count} ({self.c.macro(f)})"
+    @staticmethod
+    def member_note(f: Field) -> str:
+        if f.kind == SEQOF and f.max_count:
+            return f" // {f.min_count}..{f.max_count} elements"
         return ""
 
     #
-    # C struct -> value
+    # C refs -> values (decoding reads the validated buffer in place)
     #
 
-    def from_wire(self, f: Field, src: str) -> str:
-        """expression converting the C value `src` of leaf/SEQUENCE f"""
+    def leaf_from_ref(self, f: Field, ref: str) -> str:
+        """expression converting the plain oer_ref_t `ref` on a leaf f (a list element)"""
         if f.kind == ENUM:
             assert f.ref is not None  # names its type
-            return f"static_cast<{self.type(f.ref)}>({src})"
+            return f"static_cast<{self.type(f.ref)}>(oer_ref_uint(&{ref}))"
         if f.kind in (U8, U16):
-            return src
+            return f"static_cast<{self.value_type(f)}>(oer_ref_uint(&{ref}))"
         if f.kind == FIXED:
-            return f"{self.oer}::detail::to_array<{f.arg}>({src})"
-        if f.kind == VIEW:
-            return f"{self.oer}::detail::{'to_string' if f.utf8 else 'to_bytes'}({src})"
-        return f"from_wire({src})"
+            return f"{self.oer}::detail::to_array<{f.arg}>({ref}.p)"
+        return f"{self.oer}::detail::{'to_string' if f.utf8 else 'to_bytes'}(oer_ref_view(&{ref}))"
 
-    def read_lines(self, f: Field, dst: str, src: str) -> list[str]:
-        """statements filling the value `dst` from the C value `src`"""
+    def read_lines(self, f: Field, dst: str, acc: str) -> list[str]:
+        """statements filling the value `dst` from the accessor call `acc` (a C function reading f)"""
         if f.kind == SEQOF:
             assert f.elem is not None
-            return [f"{dst}.reserve({src}.count);",
-                    f"for (std::size_t i = 0; i < {src}.count; ++i) {{",
-                    f"    {dst}.push_back({self.from_wire(f.elem, src + '.items[i]')});",
+            if f.elem.kind == SEQ:
+                item, ref = "from_ref(e)", "e.r"
+            else:
+                item, ref = self.leaf_from_ref(f.elem, "e"), "e"
+            return [f"for (auto e = {acc}; {ref}.p != nullptr; {self.c.p}_next(&{ref})) {{",
+                    f"    {dst}.push_back({item});",
                     "}"]
-        return [f"{dst} = {self.from_wire(f, src)};"]
+        if f.kind == SEQ:
+            return [f"{dst} = from_ref({acc});"]
+        if f.kind == ENUM:
+            assert f.ref is not None  # names its type
+            return [f"{dst} = static_cast<{self.type(f.ref)}>({acc});"]
+        if f.kind in (U8, U16):
+            return [f"{dst} = {acc};"]
+        if f.kind == FIXED:
+            return [f"{dst} = {self.oer}::detail::to_array<{f.arg}>({acc});"]
+        return [f"{dst} = {self.oer}::detail::{'to_string' if f.utf8 else 'to_bytes'}({acc});"]
 
     #
-    # Value -> C struct (strings and byte arrays are referenced, not copied)
+    # Value -> C struct (strings refer to the value; list arrays are allocated in `store`)
     #
+
+    @staticmethod
+    def uses_store(s: SeqType) -> bool:
+        """whether to_wire of this SEQUENCE allocates list arrays (directly or for a SEQUENCE in it)"""
+        return any(f.kind in (SEQOF, SEQ) for f in s.fields)
 
     def write_lines(self, f: Field, val: str, dst: str) -> list[str]:
         """statements filling the C value `dst` from the value `val`; `return false` if not encodable"""
         fail = ["    return false;", "}"]
         if f.kind == SEQOF:
             assert f.elem is not None
-            body = ["    " + line for line in self.write_lines(f.elem, f"{val}[i]", f"{dst}.items[i]")]
-            return [f"if ({val}.size() > {self.c.macro(f)}) {{", *fail,
-                    f"{dst}.count = static_cast<std::uint8_t>({val}.size());",
-                    f"for (std::size_t i = 0; i < {val}.size(); ++i) {{", *body, "}"]
+            body = ["        " + line for line in self.write_lines(f.elem, f"{val}[i]", "items[i]")]
+            return [f"if ({val}.size() > 0xFFFFu) {{", *fail,
+                    "{",
+                    f"    auto* items = store.array<{self.c.decl(f.elem)}>({val}.size());",
+                    f"    for (std::size_t i = 0; i < {val}.size(); ++i) {{", *body, "    }",
+                    f"    {dst}.items = items;",
+                    f"    {dst}.count = static_cast<std::uint16_t>({val}.size());",
+                    "}"]
         if f.kind == ENUM:
             return [f"{dst} = static_cast<{self.c.decl(f)}>({val});"]
         if f.kind in (U8, U16):
@@ -141,12 +160,12 @@ class CppNames:
             return [f"{dst} = {val}.data();"]
         if f.kind == VIEW:
             return [f"if (!{self.oer}::detail::to_view({val}, {dst})) {{", *fail]
-        return [f"if (!to_wire({val}, {dst})) {{", *fail]
+        return [f"if (!to_wire({val}, {dst}, store)) {{", *fail]
 
 
 class CppBackend(Backend):
     name = "cpp"
-    help = "C++17 value types (std::string, std::vector, std::optional) on top of a C target with api: extract"
+    help = "C++17 value types (std::string, std::vector, std::optional) on top of a C target"
     options = (
         Option("namespace", "outer C++ namespace; the module prefix is nested inside it", "iso15118_202"),
     )

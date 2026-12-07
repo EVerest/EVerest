@@ -2,12 +2,20 @@
 // {{ mod.name }}: one value of a root type per buffer
 //
 
+// the type tables, and one field per root type; one const object, so it stays in read-only memory
+// on every target
+typedef struct {
+    oer_module_t module;
+    oer_field_t roots[{{ mod.roots | length }}];
+} {{ c.p }}_tables_t;
+
+extern const {{ c.p }}_tables_t {{ c.p }}_tables;
+
 #if OER_ENABLE_DECODE
-// Decodes buf, which must hold exactly one value, into *out (cleared first); strings stay views
-// into buf, so it must stay unchanged while *out is used. OER_ERR_BOUND: a list is longer than its
-// local bound, *out is incomplete.
+// Validates buf, which must hold exactly one value (at most 65535 octets), and points *out at it
+// (.r.p == NULL on error), to be read with the accessors below. buf must stay unchanged meanwhile.
 {% for f in mod.roots %}
-oer_result_t {{ c.root_fn(f.ref) }}_decode(const uint8_t* buf, size_t len, {{ c.ctype(f.ref) }}* out);
+oer_result_t {{ c.root_fn(f.ref) }}_decode(const uint8_t* buf, size_t len, {{ c.ref_type(f.ref) }}* out);
 {% endfor %}
 #endif
 

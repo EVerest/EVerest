@@ -125,7 +125,6 @@ struct Extensions {
     std::optional<EvseStopReason> evse_stop_reason{}; // BF166E29AA7A4392885292C3AAFF2413
     std::optional<EvDeratingReason> ev_derating_reason{}; // 63FDD87D81F74578B7333D7BF64175CE
     std::optional<EvseDeratingReason> evse_derating_reason{}; // F854EAFF57F94AE79FB4FDAB11B62DAF
-    std::vector<ExtensionId> oversized{}; // decode: received, but a list exceeds its bound (value not set), as msg.oversized in C
 };
 
 // Decodes Canonical OER. On success `out` holds copies of all values, so `data` may be reused
@@ -133,7 +132,7 @@ struct Extensions {
 oer::Result decode(const std::uint8_t* data, std::size_t len, Extensions& out);
 
 // Encodes every extension that is set, in ExtensionSet order; `out` is replaced. Values the schema
-// or the list bounds don't allow give oer::Result::value and an empty `out`.
+// doesn't allow give oer::Result::value and an empty `out`.
 oer::Result encode(const Extensions& in, std::vector<std::uint8_t>& out);
 
 } // namespace iso15118_202::enp

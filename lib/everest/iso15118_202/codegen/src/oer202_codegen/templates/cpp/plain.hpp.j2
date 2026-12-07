@@ -7,8 +7,7 @@
 // so `data` may be reused right away. On error `out` is empty.
 {{ n.oer }}::Result decode(const std::uint8_t* data, std::size_t len, {{ n.type(f.ref) }}& out);
 
-// `out` is replaced. Values the schema or the list bounds don't allow give {{ n.oer }}::Result::value and an
-// empty `out`.
+// `out` is replaced. Values the schema doesn't allow give {{ n.oer }}::Result::value and an empty `out`.
 {{ n.oer }}::Result encode(const {{ n.type(f.ref) }}& in, std::vector<std::uint8_t>& out);
 
 {% endfor %}

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -19,10 +20,8 @@ namespace iso15118_202::oer::detail {
 static_assert(static_cast<int>(Result::ok) == OER_OK, "oer::Result must mirror oer_result_t");
 static_assert(static_cast<int>(Result::truncated) == OER_ERR_TRUNCATED, "oer::Result must mirror oer_result_t");
 static_assert(static_cast<int>(Result::invalid) == OER_ERR_INVALID, "oer::Result must mirror oer_result_t");
-static_assert(static_cast<int>(Result::bound) == OER_ERR_BOUND, "oer::Result must mirror oer_result_t");
 static_assert(static_cast<int>(Result::space) == OER_ERR_SPACE, "oer::Result must mirror oer_result_t");
 static_assert(static_cast<int>(Result::value) == OER_ERR_VALUE, "oer::Result must mirror oer_result_t");
-static_assert(static_cast<int>(Result::absent) == OER_ERR_ABSENT, "oer::Result must mirror oer_result_t");
 static_assert(enum_unknown == OER_ENUM_UNKNOWN, "oer::enum_unknown must mirror OER_ENUM_UNKNOWN");
 
 //
@@ -66,6 +65,20 @@ inline bool to_view(const std::vector<std::uint8_t>& b, oer_view_t& v) {
     v.len = static_cast<std::uint16_t>(b.size());
     return true;
 }
+
+// Owns the arrays the lists of a C struct point to, until the struct is encoded.
+class Store {
+public:
+    // n value-initialized elements, valid while the Store lives
+    template <class T> T* array(std::size_t n) {
+        auto a = std::make_shared<std::vector<T>>(n);
+        arrays.push_back(a);
+        return a->data();
+    }
+
+private:
+    std::vector<std::shared_ptr<void>> arrays;
+};
 
 // Runs a C encoder with a growing output buffer; `out` gets exactly the encoding, or is cleared.
 template <class Encode> Result encode_growing(std::vector<std::uint8_t>& out, Encode encode) {

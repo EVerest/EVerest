@@ -85,13 +85,13 @@ def prepare(schema: Schema, config: ModuleConfig) -> Module:
         for tname in roots:
             if schema.kind_of(tname) != "SEQUENCE":
                 raise GenError(f"{schema.name}: root {tname} must be a SEQUENCE")
-        types = schema.select(roots, config.bounds)
+        types = schema.select(roots)
         return Module(schema, config, types, [Field(ir.SEQ, ref=t) for t in roots])
     if roots is not None:
         raise GenError(f"{schema.name}: `roots` is not used with profile {profile}")
     if profile == ext202.PROFILE:
         x = ext202.analyse(schema, config.profile_options)
-        return Module(schema, config, schema.select(x.root_types, config.bounds), x.roots, x)
+        return Module(schema, config, schema.select(x.root_types), x.roots, x)
     raise GenError(f"{schema.name}: profile {profile!r} is not supported (available: {', '.join(PROFILES)})")
 
 

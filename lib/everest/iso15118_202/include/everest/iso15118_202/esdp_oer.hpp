@@ -125,30 +125,30 @@ struct ChargingInterfaceExtension {
 
 // ElectricalChargingSystemExtension
 struct ElectricalChargingSystemExtension {
-    std::vector<ElectricalChargingSystem> electrical_charging_systems_list{}; // at most 8 (ESDP_ELECTRICAL_CHARGING_SYSTEMS_MAX_COUNT)
-    std::optional<std::vector<ControlPilotBcbToggleSupport>> control_pilot_bcb_toggle_support{}; // at most 2 (ESDP_CONTROL_PILOT_BCB_TOGGLE_SUPPORT_MAX_COUNT)
+    std::vector<ElectricalChargingSystem> electrical_charging_systems_list{};
+    std::optional<std::vector<ControlPilotBcbToggleSupport>> control_pilot_bcb_toggle_support{};
 };
 
 // IPv6SocketTuple
 struct Ipv6SocketTuple {
     std::array<std::uint8_t, 16> ipv6_address{};
     std::uint16_t tcp_port{};
-    std::vector<SecurityProfile> security_profile_list{}; // at most 4 (ESDP_SECURITY_PROFILE_MAX_COUNT)
+    std::vector<SecurityProfile> security_profile_list{};
 };
 
 // IPv6SocketExtension
 struct Ipv6SocketExtension {
-    std::vector<Ipv6SocketTuple> ipv6_socket_tuples_list{}; // at most 4 (ESDP_IPV6_SOCKET_TUPLES_MAX_COUNT)
+    std::vector<Ipv6SocketTuple> ipv6_socket_tuples_list{};
 };
 
 // TLS12InfoExtension
 struct Tls12InfoExtension {
-    std::vector<std::array<std::uint8_t, 20>> ca_root_key_identifiers_list{}; // at most 8 (ESDP_CA_ROOT_KEY_IDENTIFIERS_MAX_COUNT)
+    std::vector<std::array<std::uint8_t, 20>> ca_root_key_identifiers_list{};
 };
 
 // PricingInformation
 struct PricingInformation {
-    std::vector<PricingType> pricing_types_list{}; // at most 3 (ESDP_PRICING_TYPES_MAX_COUNT)
+    std::vector<PricingType> pricing_types_list{};
 };
 
 // EnergyTransferModeTuple
@@ -160,37 +160,37 @@ struct EnergyTransferModeTuple {
 // SecurityProfileTuple
 struct SecurityProfileTuple {
     SecurityProfile security_profile{};
-    std::vector<AuthorizationMethod> authorization_method_list{}; // at most 3 (ESDP_AUTHORIZATION_METHOD_MAX_COUNT)
-    std::vector<EnergyTransferModeTuple> energy_transfer_mode_tuple_list{}; // at most 12 (ESDP_ENERGY_TRANSFER_MODE_TUPLE_MAX_COUNT)
+    std::vector<AuthorizationMethod> authorization_method_list{};
+    std::vector<EnergyTransferModeTuple> energy_transfer_mode_tuple_list{};
 };
 
 // ChargingServiceTuple
 struct ChargingServiceTuple {
     HlcProtocol hlc_protocol{};
     std::optional<PricingInformation> pricing_information{};
-    std::vector<SecurityProfileTuple> security_profile_tuple_list{}; // at most 4 (ESDP_SECURITY_PROFILE_TUPLE_MAX_COUNT)
+    std::vector<SecurityProfileTuple> security_profile_tuple_list{};
 };
 
 // ChargingServiceExtension
 struct ChargingServiceExtension {
-    std::vector<ChargingServiceTuple> charging_service_tuples_list{}; // at most 7 (ESDP_CHARGING_SERVICE_TUPLES_MAX_COUNT)
+    std::vector<ChargingServiceTuple> charging_service_tuples_list{};
 };
 
 // EMSPIdentifiersTuple
 struct EmspIdentifiersTuple {
-    std::vector<std::string> emsp_identifiers_list{}; // at most 16 (ESDP_EMSP_IDENTIFIERS_MAX_COUNT)
-    std::vector<AuthorizationMethod> authorization_methods_list{}; // at most 3 (ESDP_AUTHORIZATION_METHODS_MAX_COUNT)
+    std::vector<std::string> emsp_identifiers_list{};
+    std::vector<AuthorizationMethod> authorization_methods_list{};
 };
 
 // EMSPInfoExtension
 struct EmspInfoExtension {
-    std::vector<EmspIdentifiersTuple> emsp_identifiers_tuples_list{}; // at most 4 (ESDP_EMSP_IDENTIFIERS_TUPLES_MAX_COUNT)
+    std::vector<EmspIdentifiersTuple> emsp_identifiers_tuples_list{};
 };
 
 // ACChargingParametersExtension
 struct AcChargingParametersExtension {
-    std::vector<std::uint16_t> nominal_voltage_list{}; // at most 4 (ESDP_NOMINAL_VOLTAGE_MAX_COUNT)
-    std::vector<std::uint8_t> grid_frequency_list{}; // at most 2 (ESDP_GRID_FREQUENCY_MAX_COUNT)
+    std::vector<std::uint16_t> nominal_voltage_list{};
+    std::vector<std::uint8_t> grid_frequency_list{};
     std::uint8_t number_of_phases{};
 };
 
@@ -246,7 +246,6 @@ struct Extensions {
     std::optional<ConductiveChargingInterfaceLimitationsExtension> conductive_charging_interface_limitations{}; // 27D71E41EA8C4FB2BA431E1E7E60E360
     std::optional<EvCharacteristicsExtension> ev_characteristics{}; // 5FD6334458DC4173B92608F63117D411
     std::optional<EvseCharacteristicsExtension> evse_characteristics{}; // F0E77C3ADC41477398C9F177F44775BB
-    std::vector<ExtensionId> oversized{}; // decode: received, but a list exceeds its bound (value not set), as msg.oversized in C
 };
 
 // Decodes Canonical OER. On success `out` holds copies of all values, so `data` may be reused
@@ -254,7 +253,7 @@ struct Extensions {
 oer::Result decode(const std::uint8_t* data, std::size_t len, Extensions& out);
 
 // Encodes every extension that is set, in ExtensionSet order; `out` is replaced. Values the schema
-// or the list bounds don't allow give oer::Result::value and an empty `out`.
+// doesn't allow give oer::Result::value and an empty `out`.
 oer::Result encode(const Extensions& in, std::vector<std::uint8_t>& out);
 
 } // namespace iso15118_202::esdp

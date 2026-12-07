@@ -6,19 +6,11 @@
         return static_cast<{{ n.oer }}::Result>(rc);
     }
 {% for e in ext.exts %}
-    if ((m.oversized & {{ c.ext_bit(e.slot) }}) != 0u) {
-        out.oversized.push_back(ExtensionId::{{ n.ident(e.slot) }}); // a list does not fit its bound
-    } else if ((m.present & {{ c.ext_bit(e.slot) }}) != 0u) {
+    if ((m.present & {{ c.ext_bit(e.slot) }}) != 0u) {
 {% if e.field.kind == "SEQ" %}
-        auto w = std::make_unique<{{ c.decl(e.field) }}>();
-        if ({{ c.p }}_extract_{{ e.slot }}(&m, w.get()) == OER_OK) {
-            out.{{ n.ident(e.slot) }} = from_wire(*w);
-        }
+        out.{{ n.ident(e.slot) }} = from_ref({{ c.p }}_msg_{{ e.slot }}(&m));
 {% else %}
-        {{ c.decl(e.field) }} w{};
-        if ({{ c.p }}_extract_{{ e.slot }}(&m, &w) == OER_OK) {
-            out.{{ n.ident(e.slot) }} = {{ n.from_wire(e.field, "w") }};
-        }
+        out.{{ n.ident(e.slot) }} = static_cast<{{ n.type(e.field.ref) }}>({{ c.p }}_msg_{{ e.slot }}(&m));
 {% endif %}
     }
 {% endfor %}
@@ -26,18 +18,19 @@
 }
 
 {{ n.oer }}::Result encode(const Extensions& in, std::vector<std::uint8_t>& out) {
-    // one extension at a time; each C struct exists only while it is added
+    // one extension at a time: its C struct and list arrays exist only while it is added
     return {{ n.oer }}::detail::encode_growing(out, [&in](std::uint8_t* buf, std::size_t cap, std::size_t* n) {
         {{ c.p }}_encoder_t enc;
         (void){{ c.p }}_encode_begin(&enc, buf, cap);
 {% for e in ext.exts %}
         if (in.{{ n.ident(e.slot) }}) {
 {% if e.field.kind == "SEQ" %}
-            auto w = std::make_unique<{{ c.decl(e.field) }}>();
-            if (!to_wire(*in.{{ n.ident(e.slot) }}, *w)) {
+            {{ n.oer }}::detail::Store store;
+            {{ c.decl(e.field) }} w{};
+            if (!to_wire(*in.{{ n.ident(e.slot) }}, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void){{ c.p }}_encode_{{ e.slot }}(&enc, w.get());
+            (void){{ c.p }}_encode_{{ e.slot }}(&enc, &w);
 {% else %}
             const {{ c.decl(e.field) }} w = static_cast<{{ c.decl(e.field) }}>(*in.{{ n.ident(e.slot) }});
             (void){{ c.p }}_encode_{{ e.slot }}(&enc, &w);
@@ -47,4 +40,3 @@
         return {{ c.p }}_encode_end(&enc, n);
     });
 }
-

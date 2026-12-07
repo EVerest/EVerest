@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
-// Test helper for reading in place: walks every value of a scanned message through the
-// generic cursor functions. With out != NULL it prints the same
-// positional JSON as the struct dumper in oer_cli.c; it always returns a checksum so the
-// fuzzer touches every byte the accessors read.
+// Test helper for reading in place: walks every value of a scanned message through the generic
+// cursor functions. With out != NULL it prints the positional JSON of oer_cli.c; it always returns
+// a checksum so the fuzzer touches every byte the accessors read.
 #pragma once
 
 #include <stdio.h>

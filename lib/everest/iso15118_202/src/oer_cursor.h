@@ -28,7 +28,6 @@ typedef struct {
     size_t pos;             // next octet
     const oer_module_t* m;  // tables for the values
     uint8_t err;            // oer_result_t
-    uint8_t over_bound;     // validation found a list longer than its local bound
 } oer_ctx_t;
 
 static inline void oer_fail(oer_ctx_t* c, oer_result_t e) {
@@ -49,11 +48,9 @@ size_t oer_read_len(oer_ctx_t* c);               // length determinant (X.696 8.
 uint32_t oer_read_quantity(oer_ctx_t* c);        // quantity field of a SEQUENCE OF (X.696 20)
 bool oer_read_ext_bit(oer_ctx_t* c);             // preamble holding only the extension bit
 void oer_read_additions(oer_ctx_t* c);           // skip extension additions (X.696 16.4-16.5)
-// The value f, which takes exactly n octets (the contents of an open type): stored at base, or only
-// validated if base is NULL. The cursor ends n octets further in any case. OER_ERR_BOUND (a list is
-// longer than its local bound) is returned but not kept as `err`: validating, the value is complete
-// and valid but can't be stored; storing, it was stored only partly.
-oer_result_t oer_read_value_exact(oer_ctx_t* c, const oer_field_t* f, uint8_t* base, size_t n);
+// Validates the value f, which takes exactly n octets (the contents of an open type). The cursor ends
+// n octets further in any case.
+oer_result_t oer_read_value_exact(oer_ctx_t* c, const oer_field_t* f, size_t n);
 #endif
 
 #if OER_ENABLE_ENCODE

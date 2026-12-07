@@ -1,0 +1,18 @@
+# Module configuration for the ISO 15118-202 OER code generator: the ASN.1 modules and how each is
+# generated (schema paths are relative to this file).
+
+modules:
+  ESDPExtensions:
+    schema: ../schemas/ESDPExtensions.asn
+    prefix: esdp
+    profile: ext202  # the ISO 15118-202 extension list API (backends/ext202.py)
+
+  ENPExtensions:
+    schema: ../schemas/ENPExtensions.asn
+    prefix: enp
+    profile: ext202
+    # The normative ENPExtensions.asn maps the stop/derating extension IDs to the bare
+    # ENUMERATED types (open type = 1 enum octet); the PDF tables name the
+    # *Extension SEQUENCE wrappers instead (open type = preamble + enum octet).
+    # false follows the normative schema file (V2G202-0322).
+    reason_as_sequence: false

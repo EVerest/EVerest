@@ -7,7 +7,7 @@
   ENUMERATED { ... }                     ENUM   (values 0..127)
 
   type written in a SEQUENCE             Field  (a component's type, a list's element type, ...)
-  SEQUENCE (SIZE (lo..)) OF T            SEQOF  (needs a local bound, see Schema.select)
+  SEQUENCE (SIZE (lo..)) OF T            SEQOF
   INTEGER (lo..hi), 0 <= lo              U8 if hi <= 255, U16 if hi <= 65535
   OCTET STRING (SIZE (n))                FIXED
   OCTET STRING (SIZE (lo..hi))           VIEW
@@ -18,27 +18,26 @@
   CLASS.&Type ({Set}{@.key})             OPEN
   name of a SEQUENCE / ENUMERATED type   SEQ / ENUM of that assignment (a named C type)
   name of any other type                 resolved as if its definition were written here, e.g.
-                                         Port ::= INTEGER (0..65535) -> U16; the bound of a named
-                                         SEQUENCE OF is the component's ("Owner.component")
+                                         Port ::= INTEGER (0..65535) -> U16
 
 Of the X.682 component references only {@.key} is supported: a sibling in the same SEQUENCE that is
 itself constrained by the same object set ({Set}), through a value field of the set's class. That
 value field is the column the selected object is looked up in. References to an outer level
 (@..key), from the outermost type (@key) and to several components are rejected.
 
-Anything else (DEFAULT, CHOICE, BOOLEAN, lists of lists, negative or unconstrained INTEGER,
-recursion, ...) raises GenError naming where the type is written.
+Anything else (DEFAULT, CHOICE, BOOLEAN, empty SEQUENCE, lists of lists, negative or unconstrained
+INTEGER, recursion, ...) raises GenError naming where the type is written.
 
 `where` is the place a type is written, as text: "Owner.component", plus "[]" for a list element
-("IPv6SocketTuple.securityProfileList[]"). It names the place in errors and, for a list, is its
-bound key. Type names contain no ".", so the owner is the part before the first one.
+("IPv6SocketTuple.securityProfileList[]"). It names the place in errors and in the descriptor
+tables. Type names contain no ".", so the owner is the part before the first one.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import replace
-from typing import TYPE_CHECKING, Mapping, Optional, Union
+from typing import TYPE_CHECKING, Optional, Union
 
 from .model import (ENUM, FIXED, OPEN, SEQ, SEQOF, U8, U16, VIEW, EnumValues, Field, GenError, ObjectClass, RawType,
                     SeqType, snake)
@@ -53,10 +52,8 @@ _CONSTRAINT_KEYS = ("size", "restricted-to", "from", "with-components")
 class Resolver:
     """Resolves the types reachable from some roots of one schema (Schema.select)."""
 
-    def __init__(self, schema: Schema, bounds: Mapping[str, int]):
+    def __init__(self, schema: Schema):
         self.s = schema
-        self.bounds = bounds  # "Owner.component" -> local bound of that list
-        self.used_bounds: set[str] = set()  # bound keys ("Owner.component") of the lists reached
         self.enums: dict[str, EnumValues] = {}
         self.seqs: dict[str, SeqType] = {}
         self._visiting: set[str] = set()  # SEQUENCEs being resolved, to detect recursion
@@ -94,6 +91,8 @@ class Resolver:
         self._visiting.add(tname)
         fields = [self.component(tname, m) for m in d["members"] if m is not None]  # None: "..."
         self._visiting.discard(tname)
+        if not fields:  # no C struct; and every list element must take at least one octet (oer.c)
+            raise GenError(f"{tname}: an empty SEQUENCE is not supported")
         self.seqs[tname] = SeqType(fields, None in d["members"])
 
     def component(self, owner: str, m: RawType) -> Field:
@@ -125,14 +124,13 @@ class Resolver:
         if "." in ty and "&" in ty:
             return self.class_field(where, t)
         if ty == "SEQUENCE OF":
-            lo, _hi = self._size(t, where)
-            if where not in self.bounds:
-                raise GenError(f"{where}: missing bound in the module configuration")
-            self.used_bounds.add(where)
+            lo, hi = self._size(t, where)
+            if lo > 255 or (hi != "MAX" and not lo <= int(hi) <= 255):
+                raise GenError(f"{where}: SIZE ({lo}..{hi}) of a list not supported (bounds up to 255 or MAX)")
             elem = self.field_of(where + "[]", t["element"])
             if elem.kind == SEQOF:
                 raise GenError(f"{where}: a list of lists is not supported")
-            return Field(SEQOF, elem=elem, min_count=lo, max_count=int(self.bounds[where]), bound_key=where)
+            return Field(SEQOF, elem=elem, min_count=lo, max_count=0 if hi == "MAX" else int(hi), path=where)
         if ty == "OCTET STRING":
             lo, hi = self._size(t, where)
             return Field(FIXED if lo == hi else VIEW, arg=lo, size=(lo, hi))

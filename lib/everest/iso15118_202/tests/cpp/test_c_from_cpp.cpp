@@ -23,15 +23,10 @@ int main() {
     if (esdp_scan(buf, n, &m) != OER_OK) {
         return 1;
     }
-    esdp_charging_interface_extension_t ci; // extract
-    if (esdp_extract_charging_interface(&m, &ci) != OER_OK) {
-        return 1;
-    }
     esdp_charging_interface_extension_ref_t ref = esdp_msg_charging_interface(&m); // in place
-    const int v = ci.charging_interface;
-    const int v_inplace = esdp_charging_interface_charging_interface(&ref);
+    const int v = esdp_charging_interface_charging_interface(&ref);
 
-    const bool ok = v == ESDP_CHARGING_INTERFACE_IEC_62196_3_FF && v_inplace == v;
-    std::printf("C API from C++ (scan, extract, inplace): %s\n", ok ? "ok" : "FAILED");
+    const bool ok = v == ESDP_CHARGING_INTERFACE_IEC_62196_3_FF;
+    std::printf("C API from C++ (encode, scan, read in place): %s\n", ok ? "ok" : "FAILED");
     return ok ? 0 : 1;
 }

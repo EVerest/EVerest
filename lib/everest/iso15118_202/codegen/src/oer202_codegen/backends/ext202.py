@@ -22,7 +22,7 @@ from ..ir import ENUM, FIXED, OPEN, SEQ, Field, GenError, RawType, Schema, snake
 
 PROFILE = "ext202"
 
-#: the bit masks (present, oversized) are 16 bits wide
+#: the bit masks (present, added) are 16 bits wide
 MAX_EXTENSIONS = 16
 
 #: <prefix>_encode_<slot> must not collide with the other encoder functions
@@ -44,7 +44,7 @@ class Ext202Options(NamedTuple):
     """keys of a module entry that only this profile knows"""
 
     # ENP: the schema file maps the stop/derating IDs to bare ENUMERATED types, the PDF tables to
-    # *Extension SEQUENCE wrappers; true uses the wrappers (see bounds.yaml)
+    # *Extension SEQUENCE wrappers; true uses the wrappers (see modules.yaml)
     reason_as_sequence: bool = False
 
 
@@ -110,7 +110,7 @@ def analyse(schema: Schema, profile_options: dict[str, Any]) -> Ext202:
     """profile_options: the keys of the module entry only this profile knows (Ext202Options)"""
     options = _options(schema, profile_options)
     elem = _find_element(schema)
-    key, value = schema.select([elem], {}).seqs[elem].fields  # {key, open type}: no lists
+    key, value = schema.select([elem]).seqs[elem].fields  # {key, open type}
     if key.kind != FIXED or key.arg != 16:
         raise GenError(f"{schema.name}: {elem}.{key.name} must be OCTET STRING (SIZE (16)) for {PROFILE}")
     if value.kind != OPEN:

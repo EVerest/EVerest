@@ -4,16 +4,14 @@
 # Paths are relative to this file. `oer202-gen --list-options` lists the options per backend.
 # The C target is internal to the library (src/); the C++ headers are its public interface.
 
-config: bounds.yaml  # the module configuration
+config: modules.yaml  # the module configuration
 
 targets:
-  c:      # the C codec: scan, then extract or read in place (the C tests use both)
+  c:      # the C codec: scan and read in place; encode from structs
     backend: c
     out: ../src
-    options:
-      api: [extract, inplace]
 
-  cpp:    # C++ value types on top of the C target above (needs its api: extract)
+  cpp:    # C++ value types on top of the C target above
     backend: cpp
     out: ../src
     include_out: ../include/everest/iso15118_202

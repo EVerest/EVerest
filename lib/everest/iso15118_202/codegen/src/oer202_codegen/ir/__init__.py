@@ -10,7 +10,7 @@ From the schema file to the descriptor tables, one module per step:
 
   schema.py    load_schema(.asn) -> Schema       every assignment as asn1tools parsed it, plus
   asn1text.py                                    classes and object sets read from the text
-  resolve.py   Schema.select(roots, bounds)      the supported ASN.1 subset turned into Fields
+  resolve.py   Schema.select(roots)              the supported ASN.1 subset turned into Fields
                  -> Types
   tables.py    table_plan(Types, roots)          order and cross-references of the runtime's
                  -> TablePlan                    descriptor tables

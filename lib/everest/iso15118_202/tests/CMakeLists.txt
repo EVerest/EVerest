@@ -1,5 +1,5 @@
 # The targets and tests are prefixed with iso15118_202_ because they share one namespace with all of
-# EVerest; the executables keep their short names (tests/test_oer.py starts oer_cli and oer_cli_inplace).
+# EVerest; the executables keep their short names (tests/test_oer.py starts oer_cli).
 set(VECTORS ${CMAKE_CURRENT_SOURCE_DIR}/vectors)
 
 #
@@ -34,22 +34,19 @@ function(iso15118_202_test_executable name source)
 endfunction()
 
 #
-# C codec: scan + extract, scan + read in place
+# C codec: scan + read in place, encode from structs
 #
 
 iso15118_202_test_executable(test_unit c/test_unit.c)
+iso15118_202_test_executable(test_accessors c/test_accessors.c)
 iso15118_202_test_executable(fuzz_decode c/fuzz_decode.c)
-iso15118_202_test_executable(test_inplace c/test_inplace.c)
-iso15118_202_test_executable(fuzz_inplace c/fuzz_inplace.c)
 
-# Line-based CLIs for the differential tests against the Python oracles (tests/test_oer.py)
+# Line-based CLI for the differential tests against the Python oracles (tests/test_oer.py)
 iso15118_202_test_executable(oer_cli c/oer_cli.c)
-iso15118_202_test_executable(oer_cli_inplace c/oer_cli_inplace.c)
 
 add_test(NAME iso15118_202_unit COMMAND iso15118_202_test_unit ${VECTORS})
+add_test(NAME iso15118_202_accessors COMMAND iso15118_202_test_accessors ${VECTORS})
 add_test(NAME iso15118_202_fuzz_smoke COMMAND iso15118_202_fuzz_decode 200000 ${VECTORS})
-add_test(NAME iso15118_202_unit_inplace COMMAND iso15118_202_test_inplace ${VECTORS})
-add_test(NAME iso15118_202_fuzz_smoke_inplace COMMAND iso15118_202_fuzz_inplace 200000 ${VECTORS})
 
 #
 # C++ backend, and the C API used from C++

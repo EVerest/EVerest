@@ -5,14 +5,14 @@
   oer202-gen                                   every target in codegen/targets.yaml
   oer202-gen --target cpp                      only the named target(s)
   oer202-gen --check                           compare with the files on disk instead of writing
-  oer202-gen --config codegen/bounds.yaml --backend c --out build/gen --option api=extract,inplace
-  oer202-gen --config codegen/bounds.yaml --backend c --out build/gen -o modules=esdp   (only ESDP)
-  oer202-gen --config codegen/bounds.yaml --backend c --out build/src --include-out build/include
+  oer202-gen --config codegen/modules.yaml --backend cpp --out build/gen --option namespace=acme::v2g
+  oer202-gen --config codegen/modules.yaml --backend c --out build/gen -o modules=esdp   (only ESDP)
+  oer202-gen --config codegen/modules.yaml --backend c --out build/src --include-out build/include
   oer202-gen --list-options                    backends and their options
 
 A target = backend + output directory + options; with `include_out` the headers go to a directory of
-their own. The module configuration (bounds.yaml) lists the
-ASN.1 modules and how each is generated (ModuleConfig). Paths in targets.yaml and bounds.yaml are
+their own. The module configuration (modules.yaml) lists the ASN.1 modules and how each is
+generated (ModuleConfig). Paths in targets.yaml and modules.yaml are
 relative to the file they are written in. Generated files a target no longer produces (e.g. of a
 module switched off with `modules`) are removed from its output directory; --check reports them.
 """
@@ -33,24 +33,20 @@ from . import __version__, ir, options
 from .backends import GENERATED_MARK, Module, backends, get, prepare
 
 #: a list's element count is a uint8_t in the C structs and in oer_type_t
-MAX_BOUND = 255
-
-
 #
-# Module configuration (bounds.yaml)
+# Module configuration (modules.yaml)
 #
 
 
 @dataclass(frozen=True)
 class ModuleConfig:
     """One entry of the module configuration, checked when it is read: `schema` and `prefix` are
-    required, `bounds`, `roots` and `profile` optional. Further keys belong to the profile, which
+    required, `roots` and `profile` optional. Further keys belong to the profile, which
     checks them itself (profile_options)."""
 
     name: str  # ASN.1 module name: the entry's key, e.g. ESDPExtensions
     schema: Path  # the .asn file (written relative to the configuration file)
     prefix: str  # C prefix, e.g. esdp
-    bounds: dict[str, int]  # "Owner.component" -> local bound of that list (1..MAX_BOUND)
     roots: Optional[list[str]]  # without profile: the types that get decode / encode
     profile: Optional[str]  # e.g. ext202: the protocol layer around the types (backends/)
     profile_options: dict[str, Any]  # all other keys, checked by the profile
@@ -67,25 +63,17 @@ def _module_config(name: str, entry: Any, base: Path) -> ModuleConfig:
     if not isinstance(prefix, str) or not re.fullmatch(r"[A-Za-z_]\w*", prefix):
         raise ir.GenError(f"{name}: `prefix` must be a C identifier, got {prefix!r}")
 
-    bounds = entry.pop("bounds", None) or {}
-    if not isinstance(bounds, dict):
-        raise ir.GenError(f"{name}: `bounds` is a mapping Owner.component -> bound")
-    for key, bound in bounds.items():
-        if not isinstance(bound, int) or isinstance(bound, bool) or not 1 <= bound <= MAX_BOUND:
-            raise ir.GenError(f"{name}: bound {key}: {bound!r} is not a number of elements 1..{MAX_BOUND}")
-
     roots = entry.pop("roots", None)
     if roots is not None and not (isinstance(roots, list) and all(isinstance(r, str) for r in roots)):
         raise ir.GenError(f"{name}: `roots` is a list of type names")
     profile = entry.pop("profile", None)
     if profile is not None and not isinstance(profile, str):
         raise ir.GenError(f"{name}: `profile` is a name, got {profile!r}")
-    return ModuleConfig(name, (base / schema).resolve(), prefix, {str(k): v for k, v in bounds.items()}, roots,
-                        profile, entry)
+    return ModuleConfig(name, (base / schema).resolve(), prefix, roots, profile, entry)
 
 
 def load_module_config(path: Union[str, Path]) -> list[ModuleConfig]:
-    """The entries of a module configuration file (bounds.yaml), in file order."""
+    """The entries of a module configuration file (modules.yaml), in file order."""
     path = Path(path)
     cfg = yaml.safe_load(path.read_text())
     if not isinstance(cfg, dict) or not isinstance(cfg.get("modules"), dict):
@@ -111,7 +99,7 @@ class Target:
     name: str
     backend: str
     out: Path
-    config: Path  # module configuration (bounds.yaml)
+    config: Path  # module configuration (modules.yaml)
     options: dict[str, Any] = field(default_factory=dict)  # as written in the targets file
     include_out: Optional[Path] = None  # where the headers go; None: next to the sources in `out`
 
@@ -218,7 +206,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     ap.add_argument("--targets", default="codegen/targets.yaml", help="targets file (default: %(default)s)")
     ap.add_argument("--target", action="append", default=[], metavar="NAME", help="render only this target")
     ap.add_argument("--backend", help="ad-hoc target: backend name (with --config and --out)")
-    ap.add_argument("--config", help="ad-hoc target: module configuration (bounds.yaml)")
+    ap.add_argument("--config", help="ad-hoc target: module configuration (modules.yaml)")
     ap.add_argument("--out", help="ad-hoc target: output directory")
     ap.add_argument("--include-out", help="ad-hoc target: output directory of the headers (default: --out)")
     ap.add_argument("-o", "--option", action="append", default=[], metavar="KEY=VALUE", help="ad-hoc target option")

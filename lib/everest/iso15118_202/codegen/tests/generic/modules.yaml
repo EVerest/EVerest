@@ -5,7 +5,3 @@ modules:
     schema: Generic.asn
     prefix: gen
     roots: [Message, Status]
-    bounds:
-      Message.items: 4
-      Item.flags: 4
-      Status.ports: 3

@@ -2,7 +2,7 @@
 # Copyright Pionix GmbH and Contributors to EVerest
 """Golden-vector and differential tests: C codec vs. pycrate vs. asn1tools.
 
-Requires the CLIs oer_cli and oer_cli_inplace of the C/C++ tests, found in $OER_BUILD/tests/: OER_BUILD is
+Requires the CLI oer_cli of the C/C++ tests, found in $OER_BUILD/tests/: OER_BUILD is
 lib/everest/iso15118_202 in the EVerest build directory. Number of random cases per module: OER_EXAMPLES
 (default 2000).
 """
@@ -28,7 +28,7 @@ import oracle  # noqa: E402
 from values import VECTORS, load_hex  # noqa: E402
 
 EXAMPLES = int(os.environ.get('OER_EXAMPLES', '2000'))
-MODULES = {m.name: m for m in load_modules(os.path.join(ROOT, 'codegen', 'bounds.yaml'))}
+MODULES = {m.name: m for m in load_modules(os.path.join(ROOT, 'codegen', 'modules.yaml'))}
 CLI_NAME = {'ESDPExtensions': 'esdp', 'ENPExtensions': 'enp'}
 LIST_KEY = {'ESDPExtensions': 'esdpExtensionsList', 'ENPExtensions': 'enpExtensionsList'}
 
@@ -40,8 +40,8 @@ class Cli:
     def run(self, module, data):
         self.p.stdin.write(f'{CLI_NAME[module]} {data.hex()}\n')
         self.p.stdin.flush()
-        rc, present, oversized, reenc, dump = self.p.stdout.readline().rstrip('\n').split(' ', 4)
-        return int(rc), int(present), int(oversized), (None if reenc == '-' else bytes.fromhex(reenc)), json.loads(dump)
+        rc, present, reenc, dump = self.p.stdout.readline().rstrip('\n').split(' ', 3)
+        return int(rc), int(present), (None if reenc == '-' else bytes.fromhex(reenc)), json.loads(dump)
 
 
 def _start_cli(name):
@@ -54,11 +54,10 @@ def _start_cli(name):
     return Cli(path)
 
 
-@pytest.fixture(scope='session', params=['oer_cli', 'oer_cli_inplace'])
-def cli(request):
-    """scan + extract (and re-encode), and scan + read in place"""
-    c = _start_cli(request.param)
-    c.inplace = request.param == 'oer_cli_inplace'
+@pytest.fixture(scope='session')
+def cli():
+    """scan + read in place, and re-encode"""
+    c = _start_cli('oer_cli')
     yield c
     c.p.stdin.close()
     c.p.wait()
@@ -116,7 +115,8 @@ def strategy(mod, f):
         opt = {sf.name: strategy(mod, sf) for sf in fields if sf.optional}
         return st.fixed_dictionaries(req, optional=opt)
     if f.kind == ir.SEQOF:
-        return st.lists(strategy(mod, f.elem), min_size=max(f.min_count, 1), max_size=f.max_count)
+        # SIZE (lo..MAX) has no upper bound; long lists are tested in the C and C++ tests
+        return st.lists(strategy(mod, f.elem), min_size=max(f.min_count, 1), max_size=f.max_count or 12)
     if f.kind == ir.ENUM:
         return st.sampled_from([name for name, _v in mod.enums[f.ref]])
     if f.kind == ir.U8:
@@ -163,11 +163,10 @@ def test_golden_vs_oracles(name):
 def test_golden_vs_c(cli, name):
     module, value = VECTORS[name]
     data = load_hex(os.path.join(HERE, 'vectors', name + '.hex'))
-    rc, _present, oversized, reenc, dump = cli.run(module, data)
-    assert (rc, oversized) == (0, 0)
+    rc, _present, reenc, dump = cli.run(module, data)
+    assert rc == 0
     assert dump == expected_dump(MODULES[module], value)
-    if not cli.inplace:
-        assert reenc.hex() == data.hex()
+    assert reenc.hex() == data.hex()
 
 
 #
@@ -178,11 +177,10 @@ def _differential(cli, module, value):
     mod = MODULES[module]
     data = oracle.pyc_encode(module, module, value)
     assert a1t_full_encode(mod, value) == data, 'oracles disagree'
-    rc, _present, oversized, reenc, dump = cli.run(module, data)
-    assert (rc, oversized) == (0, 0), data.hex()
+    rc, _present, reenc, dump = cli.run(module, data)
+    assert rc == 0, data.hex()
     assert dump == expected_dump(mod, value), data.hex()
-    if not cli.inplace:
-        assert reenc == data, data.hex()  # canonical round trip
+    assert reenc == data, data.hex()  # canonical round trip
 
 
 @pytest.mark.parametrize('module', sorted(MODULES))
@@ -211,23 +209,21 @@ def test_any_order_unknown_and_duplicate(cli, module):
                    'extensionValue': lst[0]['extensionValue']}  # any open type content
         merged = {LIST_KEY[module]: lst + [unknown] + b[LIST_KEY[module]]}
         data = oracle.pyc_encode(module, module, merged)
-        rc, _p, oversized, _reenc, dump = cli.run(module, data)
-        assert (rc, oversized) == (0, 0)
+        rc, _p, _reenc, dump = cli.run(module, data)
+        assert rc == 0
         expected = expected_dump(mod, {LIST_KEY[module]: lst + b[LIST_KEY[module]]})
         assert dump == expected
     run()
 
 
-def test_extract_vs_inplace_on_mutations():
-    """Both step-2 APIs share the scan: they agree on accept/reject for arbitrary inputs, and on every
-    value. Oversized extensions (a list longer than its local bound) can't be extracted but are read
-    completely in place."""
-    a, b = _start_cli('oer_cli'), _start_cli('oer_cli_inplace')
+def test_mutations(cli):
+    """Arbitrary inputs: a rejected message reports nothing. An accepted one re-encodes, unless it holds
+    an unknown enum value, and the re-encoding is accepted with the same values and re-encodes to itself."""
     rnd = random.Random(202)
     seeds = [(VECTORS[n][0], load_hex(os.path.join(HERE, 'vectors', n + '.hex'))) for n in sorted(VECTORS)]
     n_cases = max(EXAMPLES * 10, 2000)
     accepted = 0
-    oversized = 0
+    reencoded = 0
     for _ in range(n_cases):
         module, seed = rnd.choice(seeds)
         data = bytearray(seed)
@@ -242,19 +238,13 @@ def test_extract_vs_inplace_on_mutations():
                 del data[pos:pos + rnd.randint(1, 3)]
             else:
                 data[pos:pos] = bytes([rnd.randrange(256)])
-        rx, px, dx, _r, jx = a.run(module, bytes(data))
-        ri, pi, di, _r2, ji = b.run(module, bytes(data))
-        assert rx == ri, data.hex()  # one scan decides for both
-        if ri == 0:
-            assert dx == di and px == pi & ~di, data.hex()  # extracted = scanned minus oversized
-            assert [x for i, x in enumerate(jx) if not (di >> i) & 1] == \
-                   [x for i, x in enumerate(ji) if not (di >> i) & 1], data.hex()
-            accepted += 1
-            oversized += di != 0
-        else:
-            assert px == pi == dx == di == 0, data.hex()  # rejected: nothing reported
-    for c in (a, b):
-        c.p.stdin.close()
-        c.p.wait()
+        rc, present, reenc, dump = cli.run(module, bytes(data))
+        if rc != 0:
+            assert present == 0 and reenc is None and all(x is None for x in dump), data.hex()
+            continue
+        accepted += 1
+        if reenc is not None:
+            assert cli.run(module, reenc) == (0, present, reenc, dump), data.hex()
+            reencoded += 1
     assert accepted > n_cases // 50, 'mutations should still produce some valid messages'
-    print(f'{n_cases} mutations: {accepted} accepted by both, {oversized} of them with oversized extensions')
+    print(f'{n_cases} mutations: {accepted} accepted, {reencoded} of them re-encoded')

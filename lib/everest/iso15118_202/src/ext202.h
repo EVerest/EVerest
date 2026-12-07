@@ -12,11 +12,10 @@
 //
 // Receiving takes two steps:
 //   1. ext202_scan: validate the whole list once and note what arrived and where (ext202_msg_t).
-//   2. per extension, as needed: ext202_extract copies it into its own struct, or ext202_ref
-//      returns a cursor to read it in place (oer_ref_*).
+//   2. per extension, as needed: ext202_ref returns a cursor to read it in place (oer_ref_*).
 //
-// Sending works the same way round: ext202_encode_begin, ext202_encode_add per extension (each
-// from its own struct), ext202_encode_end.
+// Sending: ext202_encode_begin, ext202_encode_add per extension (each from its own struct, whose
+// strings and lists point to the caller's data), ext202_encode_end.
 //
 // Rules of 202 applied here: only the first occurrence of an extension is used (V2G202-0043),
 // unknown extension IDs are skipped (V2G202-0047).
@@ -33,13 +32,13 @@ extern "C" {
 #define EXT202_MAX_EXTS 10
 #endif
 #if EXT202_MAX_EXTS > 16
-#error "EXT202_MAX_EXTS: the present / oversized bit masks have 16 bits"
+#error "EXT202_MAX_EXTS: the present / added bit masks have 16 bits"
 #endif
 
 // One entry of the ExtensionSet.
 typedef struct {
     uint8_t id[16];    // extensionID (UUID)
-    oer_field_t value; // extensionValue, read from / written to the extension's own struct (off 0)
+    oer_field_t value; // extensionValue: read in place, encoded from the extension's own struct (off 0)
 } ext202_ext_t;
 
 // A module's ExtensionSet: what one extension list may contain. Entry i is bit i.
@@ -78,19 +77,13 @@ oer_result_t ext202_encode_end(ext202_encoder_t* e, size_t* out_len);
 #if OER_ENABLE_DECODE
 // What ext202_scan found. Valid while the scanned buffer stays unchanged.
 typedef struct {
-    uint16_t present;   // bit i: extension i was received (first occurrence) and is valid
-    uint16_t oversized; // bit i: present, but a list is longer than its local bound: extract gives
-                        // OER_ERR_BOUND, reading in place works for all of it
+    uint16_t present; // bit i: extension i was received (first occurrence) and is valid
     const uint8_t* buf;
     uint16_t off[EXT202_MAX_EXTS]; // where extension i's open type starts in buf
 } ext202_msg_t;
 
 // Step 1: validates the whole list. On error nothing is present.
 oer_result_t ext202_scan(const ext202_set_t* s, const uint8_t* buf, size_t len, ext202_msg_t* m);
-
-// Step 2, copy: decodes extension i into out, the extension's own struct (zeroed by the caller).
-// Strings are views into the scanned buffer. OER_ERR_ABSENT: not received; OER_ERR_BOUND: oversized.
-oer_result_t ext202_extract(const ext202_set_t* s, const ext202_msg_t* m, uint8_t i, void* out);
 
 // Step 2, in place: cursor on extension i's value; .p == NULL if it was not received.
 oer_ref_t ext202_ref(const ext202_set_t* s, const ext202_msg_t* m, uint8_t i);

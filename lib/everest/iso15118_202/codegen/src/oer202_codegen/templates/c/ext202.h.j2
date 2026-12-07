@@ -7,8 +7,7 @@
 #define {{ c.ext_bit(e.slot) }} (1u << {{ loop.index0 }}) // {{ e.uuid.hex().upper() }}
 {% endfor %}
 
-// One of every extension, for hosts and tests that build a whole message: the input of
-// {{ c.p }}_encode_present. Large (lists at their bounds); an MCU adds extensions one at a time.
+// One of every extension, for building a whole message: the input of {{ c.p }}_encode_present.
 typedef struct {
     uint16_t present; // extensions to encode
 {% for e in ext.exts %}
@@ -21,7 +20,8 @@ extern const ext202_set_t {{ c.p }}_extension_set;
 
 #if OER_ENABLE_ENCODE
 //
-// Sending, one extension at a time: only the struct of the extension being added must exist
+// Sending, one extension at a time: only the struct of the extension being added must exist, and
+// its lists can point to const tables
 //
 
 //   {{ c.p }}_encoder_t enc;
@@ -44,41 +44,17 @@ oer_result_t {{ c.p }}_encode_end({{ c.p }}_encoder_t* enc, size_t* out_len);
 
 #if OER_ENABLE_DECODE
 //
-// Receiving: {{ c.p }}_scan once, then per extension {{ "extract" if "extract" in api else "" }}{{ " or " if api | length > 1 else "" }}{{ "read in place" if "inplace" in api else "" }}
+// Receiving: {{ c.p }}_scan once, then read the extensions in place
 //
 
 typedef ext202_msg_t {{ c.p }}_msg_t;
 
-// Step 1: validates the whole message (the buffer must stay unchanged afterwards). m->present says
-// which extensions arrived, m->oversized which of those have a list longer than its local bound.
-// Unknown extensions are skipped, only the first occurrence of an extension is used.
+// Validates the whole message (the buffer must stay unchanged afterwards); m->present says which
+// extensions arrived. Unknown extensions are skipped, only the first occurrence of an extension is used.
 oer_result_t {{ c.p }}_scan(const uint8_t* buf, size_t len, {{ c.p }}_msg_t* m);
-{% if "extract" in api %}
 
-// Step 2, extract: copies one extension into its own struct; strings stay views into the buffer.
-// OER_ERR_ABSENT: not received; OER_ERR_BOUND: oversized (a list does not fit).
-#define {{ c.P }}_OER_EXTRACT 1 // generated with api: extract (the C++ backend builds on it)
-{% for e in ext.exts %}
-oer_result_t {{ c.p }}_extract_{{ e.slot }}(const {{ c.p }}_msg_t* m, {{ c.decl(e.field) }}* out);
-{% endfor %}
-{% endif %}
-{% if "inplace" in api %}
-
-// Step 2, read in place: typed accessors on the scanned buffer.
-// Absent OPTIONAL fields and extensions not received yield refs with .r.p == NULL.
-// A list accessor returns its first element (.r.left = count); advance with {{ c.p }}_next(&x.r) until .r.p == NULL.
-// Lists of ENUMERATED/INTEGER/strings return a plain oer_ref_t: read with oer_ref_uint / oer_ref_view.
-
-{% for tname in mod.seqs %}
-typedef struct {
-    oer_ref_t r;
-} {{ c.ref_type(tname) }};
-{% endfor %}
-
-static inline void {{ c.p }}_next(oer_ref_t* r) {
-    oer_ref_next(&{{ c.p }}_extension_set.module, r);
-}
-
+// Where reading an extension starts: its ref (.r.p == NULL if it was not received), read with the
+// accessors below; an extension that is a bare ENUMERATED gives its value.
 {% for e in ext.exts %}
 {% if e.field.kind == "SEQ" %}
 {% set rt = c.ref_type(e.field.ref) %}
@@ -95,38 +71,4 @@ static inline {{ c.decl(e.field) }} {{ c.p }}_msg_{{ e.slot }}(const {{ c.p }}_m
 }
 {% endif %}
 {% endfor %}
-
-{% for tname, s in mod.seqs.items() %}
-{% set rt = c.ref_type(tname) %}
-{% set ap = c.acc_prefix(tname) %}
-// {{ tname }}
-{% for f in s.fields %}
-{% set get = "oer_ref_field(&%s_extension_set.module, &v->r, %du)" % (c.p, loop.index0) %}
-{% if f.optional %}
-static inline bool {{ ap }}_has_{{ f.cname }}(const {{ rt }}* v) {
-    return {{ get }}.p != NULL;
-}
-{% endif %}
-{% if f.kind == "SEQ" or (f.kind == "SEQOF" and f.elem.kind == "SEQ") %}
-{% set ert = c.ref_type(f.ref if f.kind == "SEQ" else f.elem.ref) %}
-static inline {{ ert }} {{ ap }}_{{ f.cname }}(const {{ rt }}* v) {
-    {{ ert }} x;
-    x.r = {{ get }};
-    return x;
-}
-{% elif f.kind == "SEQOF" %}
-static inline oer_ref_t {{ ap }}_{{ f.cname }}(const {{ rt }}* v) {
-    return {{ get }};
-}
-{% else %}
-static inline {{ c.decl(f) }} {{ ap }}_{{ f.cname }}(const {{ rt }}* v) {
-    oer_ref_t r = {{ get }};
-    return {{ c.read_expr(f, "r") }};
-}
-{% endif %}
-{% endfor %}
-
-{% endfor %}
-{% endif %}
 #endif // OER_ENABLE_DECODE
-

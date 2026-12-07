@@ -68,12 +68,10 @@ static void test_golden_roundtrip() {
         if (is_enp(vector_names[i])) {
             enp::Extensions e;
             CHECK(enp::decode(in.data(), in.size(), e) == oer::Result::ok);
-            CHECK(e.oversized.empty());
             CHECK(enp::encode(e, out) == oer::Result::ok);
         } else {
             esdp::Extensions e;
             CHECK(esdp::decode(in.data(), in.size(), e) == oer::Result::ok);
-            CHECK(e.oversized.empty());
             CHECK(esdp::encode(e, out) == oer::Result::ok);
         }
         CHECK(out == in);
@@ -139,11 +137,6 @@ static void test_encode_errors() {
     CHECK(esdp::encode(e, out) == oer::Result::value && out.empty()); // nothing to encode
 
     e = secc_response();
-    e.electrical_charging_system->electrical_charging_systems_list.assign(
-        9, esdp::ElectricalChargingSystem::iec61851_1_ed2); // bound: 8
-    CHECK(esdp::encode(e, out) == oer::Result::value);      // more than the local bound
-
-    e = secc_response();
     e.electrical_charging_system->electrical_charging_systems_list.clear();
     CHECK(esdp::encode(e, out) == oer::Result::value); // SIZE (1..MAX)
 
@@ -163,17 +156,41 @@ static void test_encode_errors() {
           back.evse_characteristics->model == e.evse_characteristics->model);
 }
 
-static void test_decode_errors_and_oversized() {
+static void test_decode_errors() {
     std::vector<std::uint8_t> in = load("esdp_res_secc");
     esdp::Extensions e = secc_response();
     CHECK(esdp::decode(in.data(), in.size() - 1, e) != oer::Result::ok);
-    CHECK(!e.charging_interface && !e.evse_characteristics && e.oversized.empty()); // empty on error
+    CHECK(!e.charging_interface && !e.evse_characteristics); // empty on error
+}
 
-    // 9 charging systems > bound 8: that extension is reported as oversized, the rest decodes
-    const std::uint8_t msg[] = {OVERSIZED_ECS_MSG};
+// no size limits: long lists, nested ones included, round-trip in both directions
+static void test_long_lists() {
+    const std::uint8_t msg[] = {NINE_ECS_MSG};
+    esdp::Extensions e;
     CHECK(esdp::decode(msg, sizeof(msg), e) == oer::Result::ok);
-    CHECK(e.oversized == std::vector<esdp::ExtensionId>{esdp::ExtensionId::electrical_charging_system});
-    CHECK(!e.electrical_charging_system && e.charging_interface);
+    CHECK(e.electrical_charging_system && e.electrical_charging_system->electrical_charging_systems_list.size() == 9);
+    CHECK(e.charging_interface);
+
+    e = secc_response();
+    auto& tuples = e.charging_service->charging_service_tuples_list;
+    tuples.assign(100, tuples.front());
+    for (auto& t : tuples) {
+        auto& modes = t.security_profile_tuple_list.front().energy_transfer_mode_tuple_list;
+        modes.assign(50, modes.front());
+    }
+    e.electrical_charging_system->electrical_charging_systems_list.assign(
+        300, esdp::ElectricalChargingSystem::iec61851_1_ed2);
+    std::vector<std::uint8_t> out;
+    esdp::Extensions back;
+    CHECK(esdp::encode(e, out) == oer::Result::ok && out.size() > 10000);
+    CHECK(esdp::decode(out.data(), out.size(), back) == oer::Result::ok);
+    CHECK(back.charging_service->charging_service_tuples_list.size() == 100);
+    CHECK(back.charging_service->charging_service_tuples_list[99]
+              .security_profile_tuple_list[0]
+              .energy_transfer_mode_tuple_list.size() == 50);
+    CHECK(back.electrical_charging_system->electrical_charging_systems_list.size() == 300);
+    std::vector<std::uint8_t> again;
+    CHECK(esdp::encode(back, again) == oer::Result::ok && again == out);
 }
 
 static void test_unknown_enum_values() {
@@ -197,7 +214,8 @@ int main(int argc, char** argv) {
     test_encode_from_values();
     test_enp();
     test_encode_errors();
-    test_decode_errors_and_oversized();
+    test_decode_errors();
+    test_long_lists();
     test_unknown_enum_values();
     return check_summary("test_cpp");
 }

@@ -2,33 +2,23 @@
 # Copyright Pionix GmbH and Contributors to EVerest
 """C backend: plain C99 structs, const descriptor tables for the runtime, and the C API.
 
-Profile ext202: receiving always starts with <prefix>_scan (validate once, note what arrived). Option
-``api`` lists what can follow, any combination:
-  extract  copy one extension into its own struct (<prefix>_extract_<extension>)
-  inplace  read single values in place with typed accessors (<prefix>_msg_<extension>, ...)
-Encoding one extension at a time (<prefix>_encode_begin / _<extension> / _end) is always generated.
+Decoding validates the input once and then reads values in place through typed accessors (one ref
+type per SEQUENCE). Encoding takes the structs, whose lists are {const T* items; uint16_t count}.
 
-Without a profile, each root type gets <prefix>_<type>_decode / _encode; ``api`` has no effect.
+Profile ext202: <prefix>_scan validates an extension list, <prefix>_msg_<extension> starts reading
+one extension; encoding adds one extension at a time (<prefix>_encode_begin / _<extension> / _end).
+Without a profile, each root type gets <prefix>_<type>_decode (validate, then read) and _encode.
 """
 
 from __future__ import annotations
 
-from collections import Counter
-from typing import Optional
-
 from ..ir import ENUM, FIXED, SEQ, SEQOF, U8, U16, VIEW, Field, TableField, TableType, snake
-from ..options import Option, Options
+from ..options import Options
 from . import Backend, Module, environment, module_context
 from .ext202 import slot_name
 
 KIND_C = {SEQ: "OER_K_SEQ", SEQOF: "OER_K_SEQOF", ENUM: "OER_K_ENUM", U8: "OER_K_U8", U16: "OER_K_U16",
           FIXED: "OER_K_FIXED", VIEW: "OER_K_VIEW"}
-
-
-def _list_name(f: Field) -> str:
-    """the C member name of a list without a trailing _list: security_profile_list -> security_profile"""
-    assert f.cname is not None  # a list is a SEQUENCE component
-    return f.cname.removesuffix("_list")
 
 
 class CNames:
@@ -38,15 +28,6 @@ class CNames:
         self.mod = mod
         self.p = mod.prefix
         self.P = mod.prefix.upper()
-        # bound macro of each list: <PREFIX>_<member>_MAX_COUNT, the member name without a trailing
-        # "List" (securityProfileList -> ESDP_SECURITY_PROFILE_MAX_COUNT); the owning type is added
-        # only if two lists of the module would get the same name
-        self.max_macro: dict[int, str] = {}  # id(SEQOF field) -> bound macro
-        lists = [(owner, f, _list_name(f)) for owner, f in mod.lists()]
-        uses = Counter(name for _owner, _f, name in lists)
-        for owner, f, name in lists:
-            base = name if uses[name] == 1 else f"{snake(owner)}_{name}"
-            self.max_macro[id(f)] = f"{self.P}_{base.upper()}_MAX_COUNT"
 
     #
     # Types
@@ -66,8 +47,11 @@ class CNames:
             return self.ctype(f.ref)
         return {U8: "uint8_t", U16: "uint16_t", FIXED: "const uint8_t*", VIEW: "oer_view_t"}[f.kind]
 
-    def macro(self, f: Field) -> str:
-        return self.max_macro[id(f)]
+    def items_decl(self, elem: Field) -> str:
+        """type of the `items` member of a list of elem: a pointer to the caller's elements"""
+        if elem.kind == FIXED:
+            return "const uint8_t* const*"
+        return f"const {self.decl(elem)}*"
 
     def enum_const(self, tname: str, ident: str) -> str:
         return f"{self.P}_{snake(tname).upper()}_{snake(ident).upper()}"
@@ -95,16 +79,24 @@ class CNames:
             return f"{{OER_K_SEQ, {flags}, {len(fields)}u, {tt.first}u, 0u, 0u}}"
         assert tt.owner is not None and tt.list_field is not None  # set for every SEQOF entry
         pt, f = self.ctype(tt.owner), tt.list_field
-        items_off = f"(uint16_t)(offsetof({pt}, {f.cname}.items) - offsetof({pt}, {f.cname}))"
+        count_off = f"(uint16_t)(offsetof({pt}, {f.cname}.count) - offsetof({pt}, {f.cname}))"
         elem_size = f"(uint16_t)sizeof((({pt}*)0)->{f.cname}.items[0])"
-        return f"{{OER_K_SEQOF, {f.min_count}u, {self.macro(f)}, {tt.first}u, {items_off}, {elem_size}}}"
+        return f"{{OER_K_SEQOF, {f.min_count}u, {f.max_count}u, {tt.first}u, {count_off}, {elem_size}}}"
 
     #
-    # Inplace API (typed accessors)
+    # Reading in place (typed accessors)
     #
+
+    def module_ref(self) -> str:
+        """the module's type tables (oer_module_t), as the accessors refer to them"""
+        return f"{self.p}_tables.module"
 
     def ref_type(self, tname: str) -> str:
         return f"{self.p}_{snake(tname)}_ref_t"
+
+    def acc_prefix(self, tname: str) -> str:
+        """in-place accessors of tname: gen_item_... for Item"""
+        return f"{self.p}_{snake(tname)}"
 
     def read_expr(self, f: Field, ref: str) -> str:
         """expression reading leaf f from the oer_ref_t variable ref"""
@@ -133,6 +125,9 @@ class C202Names(CNames):
     def uuid_init(uuid: bytes) -> str:
         return ", ".join(f"0x{b:02X}" for b in uuid)
 
+    def module_ref(self) -> str:
+        return f"{self.p}_extension_set.module"
+
     def acc_prefix(self, tname: str) -> str:
         """in-place accessors of tname: esdp_ipv6_socket_... for IPv6SocketExtension"""
         return f"{self.p}_{slot_name(tname)}"
@@ -145,18 +140,13 @@ def names(mod: Module) -> CNames:
 class CBackend(Backend):
     name = "c"
     help = "C99 structs + descriptor tables for oer.c (MCU, no heap)"
-    options = (
-        Option("api", "what follows <prefix>_scan: extract = copy an extension into its struct, "
-               "inplace = read values in place", ("extract",), ("extract", "inplace"), multiple=True),
-    )
 
     def render(self, modules: list[Module], opts: Options) -> dict[str, str]:
         env = environment()
-        api = opts["api"]
         out: dict[str, str] = {}
         for mod in modules:
-            ctx = module_context(mod, f"backend c, api={','.join(api)}")
-            ctx.update(c=names(mod), plan=mod.plan(), api=api)
+            ctx = module_context(mod, "backend c")
+            ctx.update(c=names(mod), plan=mod.plan())
             base = f"{mod.prefix}_oer"
             out[base + ".h"] = env.get_template("c/module.h.j2").render(**ctx)
             out[base + ".c"] = env.get_template("c/module.c.j2").render(**ctx)

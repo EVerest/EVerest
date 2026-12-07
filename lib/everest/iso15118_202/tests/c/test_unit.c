@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
-// C unit tests: golden vectors (decode, field checks, encode from hand-built structs)
-// and negative/robustness cases. Usage: test_unit <tests/vectors dir>
+// C unit tests: golden vectors (decode, field checks, encode from const tables) and
+// negative/robustness cases. Decoded messages are rebuilt as structs from the in-place refs
+// (whole_message.h); test_accessors.c reads them through the generated accessors.
+// Usage: test_unit <tests/vectors dir>
 #include <stdio.h>
 #include <string.h>
 
@@ -20,6 +22,12 @@ static union {
     enp_extensions_t enp;
 } u;
 
+// list elements of rebuilt messages: pool_b for a second message alive at the same time
+static uint8_t pool_a_buf[1 << 16];
+static uint8_t pool_b_buf[1 << 16];
+static pool_t pool_a = {pool_a_buf, sizeof(pool_a_buf), 0, 0};
+static pool_t pool_b = {pool_b_buf, sizeof(pool_b_buf), 0, 0};
+
 //
 // Golden
 //
@@ -29,9 +37,7 @@ static void test_golden_roundtrip(void) {
     for (i = 0; i < N_VECTORS; i++) {
         size_t n = load_vector(vec_dir, vector_names[i], in, sizeof(in));
         size_t m = 0;
-        uint16_t over = 1;
-        CHECK(extract_all(vector_set(vector_names[i]), in, n, &u, &over) == OER_OK);
-        CHECK(over == 0);
+        CHECK(rebuild_all(vector_set(vector_names[i]), in, n, &u, &pool_a) == OER_OK);
         CHECK(encode_all(vector_set(vector_names[i]), &u, out, sizeof(out), &m) == OER_OK);
         CHECK(m == n && memcmp(in, out, n) == 0);
     }
@@ -42,9 +48,8 @@ static void test_golden_esdp_res_fields(void) {
     size_t n = load_vector(vec_dir, "esdp_res_secc", in, sizeof(in));
     static const uint8_t addr[16] = {ADDR_FE80_1};
     const esdp_charging_service_tuple_t* t;
-    uint16_t over = 1;
 
-    CHECK(extract_all(&esdp_extension_set, in, n, &e, &over) == OER_OK && over == 0);
+    CHECK(rebuild_all_esdp(in, n, &e, &pool_a) == OER_OK);
     CHECK(e.present == (ESDP_EXT_CHARGING_INTERFACE | ESDP_EXT_ELECTRICAL_CHARGING_SYSTEM | ESDP_EXT_IPV6_SOCKET |
                         ESDP_EXT_CHARGING_SERVICE | ESDP_EXT_EVSE_CHARACTERISTICS));
     CHECK(e.charging_interface.charging_interface == ESDP_CHARGING_INTERFACE_IEC_62196_3_FF);
@@ -74,12 +79,32 @@ static void test_golden_esdp_res_fields(void) {
     CHECK(e.evse_characteristics.evse_id.ptr > in && e.evse_characteristics.evse_id.ptr < in + n);
 }
 
-// builds the esdp_res_secc vector from scratch, the way an SECC application would
+// builds the esdp_res_secc vector from scratch, the way an SECC application would: the lists are
+// const tables, only the extension structs are filled at run time
+static const uint8_t secc_addr[16] = {ADDR_FE80_1};
+static const esdp_electrical_charging_system_t secc_systems[] = {ESDP_ELECTRICAL_CHARGING_SYSTEM_IEC61851_23_ED2};
+static const esdp_control_pilot_bcb_toggle_support_t secc_bcb[] = {
+    ESDP_CONTROL_PILOT_BCB_TOGGLE_SUPPORT_SLAC_VALIDATION};
+static const esdp_security_profile_t secc_profiles[] = {ESDP_SECURITY_PROFILE_ISO_15118_20_2022};
+static const esdp_ipv6_socket_tuple_t secc_sockets[] = {
+    {secc_addr, 15118, {secc_profiles, 1}},
+};
+static const esdp_pricing_type_t secc_pricing[] = {ESDP_PRICING_TYPE_ABSOLUTE_PRICING};
+static const esdp_authorization_method_t secc_auth[] = {ESDP_AUTHORIZATION_METHOD_EIM,
+                                                        ESDP_AUTHORIZATION_METHOD_PNC_20};
+static const esdp_energy_transfer_mode_tuple_t secc_modes[] = {
+    {ESDP_ENERGY_TRANSFER_MODE_DC, ESDP_CONTROL_MODE_EV_SPONTANEOUS},
+    {ESDP_ENERGY_TRANSFER_MODE_DC_BPT, ESDP_CONTROL_MODE_EVSE_CONTROLLED},
+};
+static const esdp_security_profile_tuple_t secc_profile_tuples[] = {
+    {ESDP_SECURITY_PROFILE_ISO_15118_20_2022, {secc_auth, 2}, {secc_modes, 2}},
+};
+static const esdp_charging_service_tuple_t secc_services[] = {
+    {true, ESDP_HLC_PROTOCOL_ISO_15118_20_2022, {{secc_pricing, 1}}, {secc_profile_tuples, 1}},
+};
+
 static void test_golden_esdp_res_encode(void) {
-    static const uint8_t addr[16] = {ADDR_FE80_1};
     esdp_extensions_t e;
-    esdp_charging_service_tuple_t* t;
-    esdp_security_profile_tuple_t* sp;
     size_t n = load_vector(vec_dir, "esdp_res_secc", in, sizeof(in));
     size_t m = 0;
 
@@ -90,36 +115,17 @@ static void test_golden_esdp_res_encode(void) {
     e.charging_interface.charging_interface = ESDP_CHARGING_INTERFACE_IEC_62196_3_FF;
     e.charging_interface.interface_type = ESDP_INTERFACE_TYPE_CONNECTOR_PLUG;
 
+    e.electrical_charging_system.electrical_charging_systems_list.items = secc_systems;
     e.electrical_charging_system.electrical_charging_systems_list.count = 1;
-    e.electrical_charging_system.electrical_charging_systems_list.items[0] = ESDP_ELECTRICAL_CHARGING_SYSTEM_IEC61851_23_ED2;
     e.electrical_charging_system.has_control_pilot_bcb_toggle_support = true;
+    e.electrical_charging_system.control_pilot_bcb_toggle_support.items = secc_bcb;
     e.electrical_charging_system.control_pilot_bcb_toggle_support.count = 1;
-    e.electrical_charging_system.control_pilot_bcb_toggle_support.items[0] =
-        ESDP_CONTROL_PILOT_BCB_TOGGLE_SUPPORT_SLAC_VALIDATION;
 
+    e.ipv6_socket.ipv6_socket_tuples_list.items = secc_sockets;
     e.ipv6_socket.ipv6_socket_tuples_list.count = 1;
-    e.ipv6_socket.ipv6_socket_tuples_list.items[0].ipv6_address = addr;
-    e.ipv6_socket.ipv6_socket_tuples_list.items[0].tcp_port = 15118;
-    e.ipv6_socket.ipv6_socket_tuples_list.items[0].security_profile_list.count = 1;
-    e.ipv6_socket.ipv6_socket_tuples_list.items[0].security_profile_list.items[0] = ESDP_SECURITY_PROFILE_ISO_15118_20_2022;
 
+    e.charging_service.charging_service_tuples_list.items = secc_services;
     e.charging_service.charging_service_tuples_list.count = 1;
-    t = &e.charging_service.charging_service_tuples_list.items[0];
-    t->hlc_protocol = ESDP_HLC_PROTOCOL_ISO_15118_20_2022;
-    t->has_pricing_information = true;
-    t->pricing_information.pricing_types_list.count = 1;
-    t->pricing_information.pricing_types_list.items[0] = ESDP_PRICING_TYPE_ABSOLUTE_PRICING;
-    t->security_profile_tuple_list.count = 1;
-    sp = &t->security_profile_tuple_list.items[0];
-    sp->security_profile = ESDP_SECURITY_PROFILE_ISO_15118_20_2022;
-    sp->authorization_method_list.count = 2;
-    sp->authorization_method_list.items[0] = ESDP_AUTHORIZATION_METHOD_EIM;
-    sp->authorization_method_list.items[1] = ESDP_AUTHORIZATION_METHOD_PNC_20;
-    sp->energy_transfer_mode_tuple_list.count = 2;
-    sp->energy_transfer_mode_tuple_list.items[0].energy_transfer_mode = ESDP_ENERGY_TRANSFER_MODE_DC;
-    sp->energy_transfer_mode_tuple_list.items[0].control_mode = ESDP_CONTROL_MODE_EV_SPONTANEOUS;
-    sp->energy_transfer_mode_tuple_list.items[1].energy_transfer_mode = ESDP_ENERGY_TRANSFER_MODE_DC_BPT;
-    sp->energy_transfer_mode_tuple_list.items[1].control_mode = ESDP_CONTROL_MODE_EVSE_CONTROLLED;
 
     e.evse_characteristics.evse_id = str_view("DE*PNX*E1234*1");
     e.evse_characteristics.has_firmware_version = true;
@@ -133,7 +139,6 @@ static void test_golden_enp(void) {
     enp_extensions_t e;
     size_t n = load_vector(vec_dir, "enp_ev_stop_reason", in, sizeof(in));
     size_t m = 0;
-    uint16_t over = 1;
 
     memset(&e, 0, sizeof(e));
     e.present = ENP_EXT_EV_STOP_REASON;
@@ -142,7 +147,7 @@ static void test_golden_enp(void) {
     CHECK(m == n && memcmp(out, in, n) == 0);
 
     n = load_vector(vec_dir, "enp_grid", in, sizeof(in));
-    CHECK(extract_all(&enp_extension_set, in, n, &e, &over) == OER_OK && over == 0);
+    CHECK(rebuild_all_enp(in, n, &e, &pool_a) == OER_OK);
     CHECK(e.present == (ENP_EXT_EVSE_GRID_INFORMATION | ENP_EXT_GRID_CODE_IMPACT_LEVEL));
     CHECK(e.evse_grid_information.grid_connection_point_status == ENP_GRID_CONNECTION_POINT_STATUS_DISCONNECTED);
     CHECK(e.evse_grid_information.local_grid_operation_mode == ENP_LOCAL_GRID_OPERATION_MODE_ABNORMAL);
@@ -166,9 +171,8 @@ static void test_piecewise_encode(void) {
     size_t n = load_vector(vec_dir, "esdp_res_secc", in, sizeof(in));
     size_t m = 0;
     size_t k = 0;
-    uint16_t over = 1;
 
-    CHECK(extract_all(&esdp_extension_set, in, n, &e, &over) == OER_OK && over == 0);
+    CHECK(rebuild_all_esdp(in, n, &e, &pool_a) == OER_OK);
 
     // in set order: the octets of the vector
     CHECK(esdp_encode_begin(&enc, out, sizeof(out)) == OER_OK);
@@ -187,7 +191,7 @@ static void test_piecewise_encode(void) {
     (void)esdp_encode_electrical_charging_system(&enc, &e.electrical_charging_system);
     (void)esdp_encode_charging_interface(&enc, &e.charging_interface);
     CHECK(esdp_encode_end(&enc, &m) == OER_OK && m == n && memcmp(out, in, n) != 0);
-    CHECK(extract_all(&esdp_extension_set, out, m, &e2, &over) == OER_OK && over == 0 && e2.present == e.present);
+    CHECK(rebuild_all_esdp(out, m, &e2, &pool_b) == OER_OK && e2.present == e.present);
     CHECK(encode_all_esdp(&e2, again, sizeof(again), &k) == OER_OK && k == n && memcmp(again, in, n) == 0);
 
     // errors are sticky: an extension added twice spoils the list
@@ -227,21 +231,18 @@ static void test_truncation(void) {
     for (i = 0; i < N_VECTORS; i++) {
         size_t n = load_vector(vec_dir, vector_names[i], in, sizeof(in));
         for (k = 0; k < n; k++) {
-            uint16_t over;
-            oer_result_t rc = extract_all(vector_set(vector_names[i]), in, k, &u, &over);
+            oer_result_t rc = rebuild_all(vector_set(vector_names[i]), in, k, &u, &pool_a);
             CHECK(rc == OER_ERR_TRUNCATED || rc == OER_ERR_INVALID);
             CHECK(u.esdp.present == 0);
         }
         in[n] = 0x00; // trailing octet
-        uint16_t over;
-        CHECK(extract_all(vector_set(vector_names[i]), in, n + 1, &u, &over) == OER_ERR_INVALID);
+        CHECK(rebuild_all(vector_set(vector_names[i]), in, n + 1, &u, &pool_a) == OER_ERR_INVALID);
     }
 }
 
 
 static oer_result_t dec(const uint8_t* buf, size_t n, esdp_extensions_t* e) {
-    uint16_t over;
-    return extract_all(&esdp_extension_set, buf, n, e, &over);
+    return rebuild_all_esdp(buf, n, e, &pool_a);
 }
 
 static void test_unknown_and_duplicate(void) {
@@ -314,38 +315,38 @@ static void test_malformed(void) {
     CHECK(dec(port0, sizeof(port0), &e) == OER_ERR_INVALID);
 }
 
-static void test_bound_exceeded(void) {
-    esdp_msg_t msg;
-    esdp_electrical_charging_system_extension_t ecs;
-    esdp_charging_interface_extension_t ci;
-    uint8_t data[] = {OVERSIZED_ECS_MSG};
-    CHECK(ESDP_ELECTRICAL_CHARGING_SYSTEMS_MAX_COUNT == 8u);
-    CHECK(esdp_scan(data, sizeof(data), &msg) == OER_OK); // valid OER: the list is only too long locally
-    CHECK(msg.present == (ESDP_EXT_ELECTRICAL_CHARGING_SYSTEM | ESDP_EXT_CHARGING_INTERFACE));
-    CHECK(msg.oversized == ESDP_EXT_ELECTRICAL_CHARGING_SYSTEM);
-    CHECK(esdp_extract_electrical_charging_system(&msg, &ecs) == OER_ERR_BOUND);
-    CHECK(esdp_extract_charging_interface(&msg, &ci) == OER_OK);
-    CHECK(ci.charging_interface == ESDP_CHARGING_INTERFACE_IEC_62196_3_FF);
+// a list of any length is read and re-encoded completely
+static void test_long_list(void) {
+    esdp_extensions_t e;
+    size_t m = 0;
+    uint8_t data[] = {NINE_ECS_MSG};
+    static const uint8_t canonical_ci[] = {0x00, CI_ID, 0x03, 0x00, 0x0D, 0x01};
+    CHECK(dec(data, sizeof(data), &e) == OER_OK);
+    CHECK(e.present == (ESDP_EXT_ELECTRICAL_CHARGING_SYSTEM | ESDP_EXT_CHARGING_INTERFACE));
+    CHECK(e.electrical_charging_system.electrical_charging_systems_list.count == 9);
+    CHECK(e.electrical_charging_system.electrical_charging_systems_list.items[8] == 31);
+    CHECK(e.charging_interface.charging_interface == ESDP_CHARGING_INTERFACE_IEC_62196_3_FF);
+    CHECK(encode_all_esdp(&e, out, sizeof(out), &m) == OER_OK); // ExtensionSet order: CI first
+    CHECK(m == sizeof(data) && memcmp(out + 3, canonical_ci, sizeof(canonical_ci)) == 0);
+    CHECK(memcmp(out + 3 + sizeof(canonical_ci), data + 3, sizeof(data) - 3 - sizeof(canonical_ci)) == 0);
 }
 
-// the generated two-step API beyond the golden fields: absent extensions and failed scans
-static void test_scan_extract(void) {
+// absent extensions and failed scans: the accessors give NULL refs
+static void test_absent(void) {
     esdp_msg_t msg;
-    esdp_evse_characteristics_extension_t evse;
-    esdp_tls12_info_extension_t tls;
     size_t n = load_vector(vec_dir, "esdp_res_secc", in, sizeof(in));
 
     CHECK(esdp_scan(in, n, &msg) == OER_OK);
-    memset(&tls, 0xAA, sizeof(tls));
-    CHECK(esdp_extract_tls12_info(&msg, &tls) == OER_ERR_ABSENT); // not received
-    CHECK(tls.ca_root_key_identifiers_list.count == 0);           // out is zeroed anyway
+    CHECK(esdp_msg_tls12_info(&msg).r.p == NULL); // not received
+    CHECK(esdp_msg_evse_characteristics(&msg).r.p != NULL);
 
-    CHECK(esdp_scan(in, n - 1, &msg) != OER_OK); // a failed scan leaves nothing to extract
-    CHECK(msg.present == 0 && esdp_extract_evse_characteristics(&msg, &evse) == OER_ERR_ABSENT);
+    CHECK(esdp_scan(in, n - 1, &msg) != OER_OK); // a failed scan leaves nothing to read
+    CHECK(msg.present == 0 && esdp_msg_evse_characteristics(&msg).r.p == NULL);
 }
 
 static void test_encode_errors(void) {
     esdp_extensions_t e;
+    esdp_ipv6_socket_tuple_t socket;
     size_t n;
     size_t cap;
     size_t m = 0;
@@ -354,9 +355,9 @@ static void test_encode_errors(void) {
     CHECK(encode_all_esdp(&e, out, sizeof(out), &m) == OER_ERR_VALUE); // nothing present
 
     e.present = ESDP_EXT_ELECTRICAL_CHARGING_SYSTEM;
-    CHECK(encode_all_esdp(&e, out, sizeof(out), &m) == OER_ERR_VALUE); // count 0
-    e.electrical_charging_system.electrical_charging_systems_list.count = ESDP_ELECTRICAL_CHARGING_SYSTEMS_MAX_COUNT + 1;
-    CHECK(encode_all_esdp(&e, out, sizeof(out), &m) == OER_ERR_VALUE); // count > bound
+    CHECK(encode_all_esdp(&e, out, sizeof(out), &m) == OER_ERR_VALUE); // count 0: SIZE (1..MAX)
+    e.electrical_charging_system.electrical_charging_systems_list.count = 1;
+    CHECK(encode_all_esdp(&e, out, sizeof(out), &m) == OER_ERR_VALUE); // items NULL
 
     e.present = ESDP_EXT_EVSE_CHARACTERISTICS;
     e.evse_characteristics.evse_id.len = 3; // NULL ptr with length
@@ -365,9 +366,12 @@ static void test_encode_errors(void) {
     CHECK(encode_all_esdp(&e, out, sizeof(out), &m) == OER_ERR_VALUE);
 
     e.present = ESDP_EXT_IPV6_SOCKET; // ipv6Address NULL
+    memset(&socket, 0, sizeof(socket));
+    socket.tcp_port = 15118;
+    socket.security_profile_list.items = secc_profiles;
+    socket.security_profile_list.count = 1;
+    e.ipv6_socket.ipv6_socket_tuples_list.items = &socket;
     e.ipv6_socket.ipv6_socket_tuples_list.count = 1;
-    e.ipv6_socket.ipv6_socket_tuples_list.items[0].tcp_port = 15118;
-    e.ipv6_socket.ipv6_socket_tuples_list.items[0].security_profile_list.count = 1;
     CHECK(encode_all_esdp(&e, out, sizeof(out), &m) == OER_ERR_VALUE);
 
     // every output capacity smaller than needed fails cleanly (ASan checks for overruns)
@@ -391,8 +395,8 @@ int main(int argc, char** argv) {
     test_extension_additions_skipped();
     test_enum_values();
     test_malformed();
-    test_bound_exceeded();
-    test_scan_extract();
+    test_long_list();
+    test_absent();
     test_encode_errors();
     return check_summary("test_unit");
 }

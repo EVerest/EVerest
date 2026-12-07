@@ -5,7 +5,7 @@
 //
 // Supported subset (all the ISO 15118-202 schemas need):
 //  - SEQUENCE with OPTIONAL components and extension marker (additions are skipped on decode)
-//  - SEQUENCE OF with size lower bound and a local upper bound
+//  - SEQUENCE OF with SIZE (lb..ub) or (lb..MAX), ub <= 255 (encoded from {const T* items; uint16_t count})
 //  - ENUMERATED (values 0..127 encodable, unknown values accepted on decode)
 //  - INTEGER (lb..255), INTEGER (lb..65535) with lb >= 0
 //  - fixed-size OCTET STRING, variable-size OCTET STRING / UTF8String (zero-copy)
@@ -30,9 +30,8 @@ static unsigned preamble_bits(const oer_ctx_t* c, const oer_type_t* t) {
 //
 #if OER_ENABLE_DECODE
 
-// The walker stores values only when it has a destination: dst == NULL means "validate only".
-// Validation checks every element of a list; a list longer than its local bound is valid OER, so it
-// only sets c->over_bound. When storing, such a list does not fit the struct: OER_ERR_BOUND.
+// Decoding validates: read_field reads past one value and checks it. Values are not stored; the
+// application reads them in place afterwards (oer_ref_*, below), which uses read_field to skip.
 
 const uint8_t* oer_read(oer_ctx_t* c, size_t n) {
     const uint8_t* p = c->in + c->pos;
@@ -108,9 +107,9 @@ static uint32_t read_preamble(oer_ctx_t* c, unsigned bits) {
     return pre;
 }
 
-static void dec_field(oer_ctx_t* c, const oer_field_t* f, uint8_t* base);
+static void read_field(oer_ctx_t* c, const oer_field_t* f);
 
-static void dec_seq(oer_ctx_t* c, const oer_type_t* t, uint8_t* dst) {
+static void read_seq(oer_ctx_t* c, const oer_type_t* t) {
     const oer_field_t* f = &c->m->fields[t->first];
     uint32_t pre = read_preamble(c, preamble_bits(c, t));
     bool ext = false;
@@ -122,57 +121,44 @@ static void dec_seq(oer_ctx_t* c, const oer_type_t* t, uint8_t* dst) {
     }
     for (i = 0; i < t->n && c->err == OER_OK; i++, f++) {
         if (f->opt != 0u) {
-            uint8_t present = (uint8_t)(pre >> 31);
+            bool present = (pre >> 31) != 0u;
             pre <<= 1;
-            if (dst != NULL) {
-                dst[f->opt - 1u] = present;
-            }
-            if (present == 0u) {
+            if (!present) {
                 continue;
             }
         }
-        dec_field(c, f, dst);
+        read_field(c, f);
     }
     if (ext) {
         oer_read_additions(c);
     }
 }
 
-static void dec_seqof(oer_ctx_t* c, const oer_type_t* t, uint8_t* dst) {
+static void read_seqof(oer_ctx_t* c, const oer_type_t* t) {
     uint32_t n = oer_read_quantity(c);
     uint32_t i;
     if (c->err != OER_OK) {
         return;
     }
-    if (n < t->flags) {
+    // every element takes at least one octet (the generator has no empty SEQUENCE), so a count
+    // beyond the remaining input can't be right; this also keeps it below 65536 (oer_ref_t.left)
+    if (n < t->flags || (t->n != 0u && n > t->n) || n > c->len - c->pos) {
         oer_fail(c, OER_ERR_INVALID);
         return;
     }
-    if (n > t->n) {
-        if (dst != NULL) {
-            oer_fail(c, OER_ERR_BOUND); // does not fit items[]
-            return;
-        }
-        c->over_bound = 1; // valid, but too long to be stored
-    }
-    if (dst != NULL) {
-        *dst = (uint8_t)n;
-    }
     for (i = 0; i < n && c->err == OER_OK; i++) {
-        dec_field(c, &c->m->fields[t->first], dst != NULL ? dst + t->items_off + i * t->elem_size : NULL);
+        read_field(c, &c->m->fields[t->first]);
     }
 }
 
-static void dec_field(oer_ctx_t* c, const oer_field_t* f, uint8_t* base) {
-    uint8_t* dst = base != NULL ? base + f->off : NULL;
-    const uint8_t* p;
+static void read_field(oer_ctx_t* c, const oer_field_t* f) {
     uint32_t v;
     switch (f->kind) {
     case OER_K_SEQ:
-        dec_seq(c, &c->m->types[f->arg], dst);
+        read_seq(c, &c->m->types[f->arg]);
         break;
     case OER_K_SEQOF:
-        dec_seqof(c, &c->m->types[f->arg], dst);
+        read_seqof(c, &c->m->types[f->arg]);
         break;
     case OER_K_ENUM:
         v = read_uint(c, 1);
@@ -181,10 +167,6 @@ static void dec_field(oer_ctx_t* c, const oer_field_t* f, uint8_t* base) {
             if ((v & 0x7Fu) == 0u) {
                 oer_fail(c, OER_ERR_INVALID);
             }
-            v = OER_ENUM_UNKNOWN;
-        }
-        if (dst != NULL) {
-            *dst = (uint8_t)v;
         }
         break;
     case OER_K_U8:
@@ -193,28 +175,16 @@ static void dec_field(oer_ctx_t* c, const oer_field_t* f, uint8_t* base) {
         if (v < f->arg) {
             oer_fail(c, OER_ERR_INVALID);
         }
-        if (dst != NULL && f->kind == OER_K_U8) {
-            *dst = (uint8_t)v;
-        } else if (dst != NULL) {
-            *(uint16_t*)(void*)dst = (uint16_t)v;
-        }
         break;
     case OER_K_FIXED:
-        p = oer_read(c, f->arg);
-        if (dst != NULL) {
-            *(const uint8_t**)(void*)dst = p;
-        }
+        (void)oer_read(c, f->arg);
         break;
     default: { // OER_K_VIEW
         size_t n = oer_read_len(c);
         if (n < f->arg || n > 0xFFFFu) {
             oer_fail(c, OER_ERR_INVALID);
         }
-        p = oer_read(c, n);
-        if (dst != NULL) {
-            ((oer_view_t*)(void*)dst)->len = (uint16_t)n;
-            ((oer_view_t*)(void*)dst)->ptr = p;
-        }
+        (void)oer_read(c, n);
         break;
     }
     }
@@ -238,10 +208,9 @@ bool oer_read_ext_bit(oer_ctx_t* c) {
     return (read_preamble(c, 1) & 0x80000000u) != 0u;
 }
 
-oer_result_t oer_read_value_exact(oer_ctx_t* c, const oer_field_t* f, uint8_t* base, size_t n) {
+oer_result_t oer_read_value_exact(oer_ctx_t* c, const oer_field_t* f, size_t n) {
     size_t len = c->len;
     size_t end = c->pos + n;
-    oer_result_t rc;
 
     if (c->err != OER_OK) {
         return (oer_result_t)c->err;
@@ -251,20 +220,13 @@ oer_result_t oer_read_value_exact(oer_ctx_t* c, const oer_field_t* f, uint8_t* b
         return OER_ERR_TRUNCATED;
     }
     c->len = end; // the value must not read past its open type
-    c->over_bound = 0;
-    dec_field(c, f, base);
+    read_field(c, f);
     if (c->err == OER_OK && c->pos != end) {
         oer_fail(c, OER_ERR_INVALID); // octets left inside the open type
     }
-    rc = (oer_result_t)c->err;
-    if (rc == OER_ERR_BOUND) {
-        c->err = OER_OK; // storing: a list did not fit; the message itself is fine
-    } else if (rc == OER_OK && c->over_bound != 0u) {
-        rc = OER_ERR_BOUND; // validating: valid, but a list is too long to be stored
-    }
     c->len = len;
     c->pos = end;
-    return rc;
+    return (oer_result_t)c->err;
 }
 
 //
@@ -306,7 +268,7 @@ oer_ref_t oer_ref_field(const oer_module_t* m, const oer_ref_t* seq, uint8_t k) 
             break;
         }
         if (present) {
-            dec_field(&c, f, NULL);
+            read_field(&c, f);
         }
     }
     if (f->kind == OER_K_SEQOF) { // position on the first element
@@ -328,7 +290,7 @@ void oer_ref_next(const oer_module_t* m, oer_ref_t* r) {
         return;
     }
     ref_ctx(&c, m, r->p);
-    dec_field(&c, r->f, NULL);
+    read_field(&c, r->f);
     r->p += c.pos;
     r->left--;
 }
@@ -455,16 +417,18 @@ static void enc_seq(oer_ctx_t* c, const oer_type_t* t, const uint8_t* src) {
     }
 }
 
+// src is the list struct {const T* items; uint16_t count}
 static void enc_seqof(oer_ctx_t* c, const oer_type_t* t, const uint8_t* src) {
-    uint32_t n = *src;
+    const uint8_t* items = *(const uint8_t* const*)(const void*)src;
+    uint32_t n = *(const uint16_t*)(const void*)(src + t->count_off);
     uint32_t i;
-    if (n < t->flags || n > t->n) {
+    if (n < t->flags || (t->n != 0u && n > t->n) || (items == NULL && n != 0u)) {
         oer_fail(c, OER_ERR_VALUE);
         return;
     }
     write_quantity(c, n);
     for (i = 0; i < n; i++) {
-        enc_field(c, &c->m->fields[t->first], src + t->items_off + i * t->elem_size);
+        enc_field(c, &c->m->fields[t->first], items + i * t->elem_size);
     }
 }
 

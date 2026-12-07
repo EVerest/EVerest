@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 // Test driver for the generic module, C++ value types (test_generic.py): same line protocol as
-// driver.c. "x" lines encode a Message with one item more than its bound (must give value).
+// driver.c. "x" lines encode a Message whose item has more flags than SIZE (1..4) allows (must give value).
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -56,7 +56,8 @@ int main() {
             round_trip<gen::Status>(in);
         } else {
             gen::Message m;
-            m.items.resize(5); // GEN_ITEMS_MAX_COUNT (modules.yaml) + 1
+            m.items.resize(1);
+            m.items[0].flags = std::vector<gen::Kind>(5, gen::Kind::red);
             std::vector<std::uint8_t> out;
             print_result(gen::encode(m, out), out);
         }

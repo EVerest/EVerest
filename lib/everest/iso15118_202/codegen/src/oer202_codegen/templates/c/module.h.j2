@@ -13,6 +13,8 @@ extern "C" {
 {% else %}
 {% include "c/plain.h.j2" %}
 {% endif %}
+{% include "c/refs.h.j2" %}
+
 #ifdef __cplusplus
 }
 #endif

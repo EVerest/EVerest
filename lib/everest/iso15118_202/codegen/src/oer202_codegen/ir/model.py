@@ -6,8 +6,8 @@ A value is described by a Field. Its Kind says how it is encoded and what the ot
 
   Kind   ASN.1                                  Field members used
   SEQ    a SEQUENCE type                         ref = type name (its SeqType is in Types.seqs)
-  SEQOF  SEQUENCE (SIZE (lo..MAX)) OF ...        elem, min_count = lo, max_count = local bound,
-                                                 bound_key = "Owner.component", its key in the bounds
+  SEQOF  SEQUENCE (SIZE (lo..hi)) OF ...         elem, min_count = lo, max_count = hi (0 for MAX),
+                                                 path = "Owner.component"
   ENUM   an ENUMERATED type                      ref = type name (its values are in Types.enums)
   U8     INTEGER (lo..hi), hi <= 255             arg = lo
   U16    INTEGER (lo..hi), hi <= 65535           arg = lo
@@ -45,7 +45,7 @@ class Kind(str, Enum):
     """How a value is encoded; mirrors OER_K_* in oer.h (OPEN has no table kind)."""
 
     SEQ = "SEQ"      # SEQUENCE
-    SEQOF = "SEQOF"  # SEQUENCE OF with a local bound
+    SEQOF = "SEQOF"  # SEQUENCE OF
     ENUM = "ENUM"    # ENUMERATED, values 0..127
     U8 = "U8"        # INTEGER (lb..255)
     U16 = "U16"      # INTEGER (lb..65535)
@@ -72,8 +72,8 @@ class Field:
     arg: int = 0  # U8/U16: lower bound; FIXED: size; VIEW: minimum length
     elem: Optional[Field] = None  # SEQOF: element
     min_count: int = 0  # SEQOF: SIZE lower bound
-    max_count: int = 0  # SEQOF: local bound (bounds given to Schema.select)
-    bound_key: Optional[str] = None  # SEQOF: "Owner.component", its key in the bounds
+    max_count: int = 0  # SEQOF: SIZE upper bound, 0 for MAX
+    path: Optional[str] = None  # SEQOF: "Owner.component", where the list is written
     # FIXED / VIEW: (lo, hi) of the SIZE constraint, hi may be "MAX" (used by tests/test_oer.py)
     size: Optional[tuple[int, Union[int, str]]] = None
     utf8: bool = False  # VIEW: UTF8String (else OCTET STRING)

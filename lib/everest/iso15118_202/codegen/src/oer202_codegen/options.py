@@ -63,7 +63,7 @@ class Option:
 
 #: options every backend accepts; apply_common() applies them to the IR before a backend sees it
 COMMON: tuple[Option, ...] = (
-    Option("modules", "modules to generate, by their prefix in bounds.yaml (e.g. esdp, enp)", None, multiple=True),
+    Option("modules", "modules to generate, by their prefix in modules.yaml (e.g. esdp, enp)", None, multiple=True),
 )
 
 
@@ -90,7 +90,7 @@ def resolve(backend_name: str, declared: tuple[Option, ...], given: dict[str, An
 
 
 def parse_assignments(items: list[str]) -> dict[str, str]:
-    """['api=extract,inplace', ...] from the command line -> {'api': 'extract,inplace'}"""
+    """['namespace=acme::v2g', ...] from the command line -> {'namespace': 'acme::v2g'}"""
     out = {}
     for item in items:
         key, sep, value = item.partition("=")

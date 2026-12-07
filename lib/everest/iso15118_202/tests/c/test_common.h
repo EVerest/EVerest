@@ -45,8 +45,7 @@ static inline int view_eq(oer_view_t v, const char* s) {
 // fe80::1
 #define ADDR_FE80_1 0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01
 
-// ESDP extension list: 9 charging systems (> ESDP_ELECTRICAL_CHARGING_SYSTEMS_MAX_COUNT, 8), so
-// oversized for extract but valid OER, followed by a valid Charging Interface (FF, connector-plug)
-#define OVERSIZED_ECS_MSG                                                                                              \
+// ESDP extension list: 9 charging systems, followed by a valid Charging Interface (FF, connector-plug)
+#define NINE_ECS_MSG                                                                                              \
     0x00, 0x01, 0x02, 0x00, ECS_ID, 0x0C, 0x00, 0x01, 0x09, 1, 2, 3, 10, 11, 12, 20, 30, 31, 0x00, CI_ID, 0x03, 0x00,  \
         0x0D, 0x01

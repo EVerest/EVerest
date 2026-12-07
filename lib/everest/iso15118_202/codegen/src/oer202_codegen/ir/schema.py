@@ -4,8 +4,8 @@
 
 A Schema keeps the type assignments as asn1tools parsed them (raw dicts, unmodified schema) plus
 the classes and object sets read from the text (asn1text.py). Nothing is resolved yet:
-Schema.select(roots, bounds) resolves what some root types reach (resolve.py). How a module is
-generated (C prefix, list bounds, profile) is not part of the schema: that is the module
+Schema.select(roots) resolves what some root types reach (resolve.py). How a module is
+generated (C prefix, profile) is not part of the schema: that is the module
 configuration, read by the command line (cli.py).
 """
 
@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Union
+from typing import Union
 
 import asn1tools
 
@@ -41,16 +41,11 @@ class Schema:
         ty: str = self.types[tname]["type"]
         return ty
 
-    def select(self, roots: list[str], bounds: Mapping[str, int]) -> Types:
-        """Resolves the types reachable from the root type names, depth-first in the given order.
-        Every list reached needs a local bound, bounds["Owner.component"]; bounds of lists not
-        reached are an error too."""
-        r = Resolver(self, bounds)
+    def select(self, roots: list[str]) -> Types:
+        """Resolves the types reachable from the root type names, depth-first in the given order."""
+        r = Resolver(self)
         for tname in roots:
             r.ref_field(tname)
-        unused = set(bounds) - r.used_bounds
-        if unused:
-            raise GenError(f"{self.name}: unused bounds {sorted(unused)}")
         return Types(r.enums, r.seqs)
 
 

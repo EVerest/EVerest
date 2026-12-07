@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 // Unit tests for scan + read in place: typed accessors on the golden vectors and on special
-// encodings (duplicates, additions, unknown enums), oversized lists (still read completely in
-// place) and empty lists. Validation is ext202_scan, tested with extract in test_unit.c.
-// Usage: test_inplace <tests/vectors dir>
+// encodings (duplicates, additions, unknown enums), long lists and empty lists. Validation is
+// ext202_scan, tested further in test_unit.c.
+// Usage: test_accessors <tests/vectors dir>
 #include <stdio.h>
 #include <string.h>
 
@@ -14,8 +14,6 @@
 
 static const char* vec_dir;
 static uint8_t in[2048];
-
-
 
 static void test_esdp_res_accessors(void) {
     static const uint8_t addr[16] = {ADDR_FE80_1};
@@ -144,12 +142,11 @@ static void test_enp_accessors(void) {
           ENP_GRID_CODE_IMPACT_LEVEL2_REASON_L2_UNINTENTIONAL_ISLAND_PROTECTION);
 }
 
-
 static void test_special_cases(void) {
     ext202_msg_t m;
     esdp_charging_interface_extension_ref_t ci;
-    // 9 charging systems: oversized for extract (bound 8), read completely in place
-    static const uint8_t many[] = {OVERSIZED_ECS_MSG};
+    // 9 charging systems: any list length is read in place
+    static const uint8_t many[] = {NINE_ECS_MSG};
     static const uint8_t dup[] = {0x00, 0x01, 0x02, 0x00, CI_ID, 0x03, 0x00, 0x0D, 0x01,
                                   0x00, CI_ID, 0x03, 0x00, 0x00, 0x00};
     static const uint8_t additions[] = {0x80, 0x01, 0x01, 0x80, CI_ID, 0x08, 0x80, 0x0D, 0x01, 0x02, 0x07, 0x80, 0x01,
@@ -160,7 +157,6 @@ static void test_special_cases(void) {
 
     CHECK(esdp_scan(many, sizeof(many), &m) == OER_OK);
     CHECK(m.present == (ESDP_EXT_ELECTRICAL_CHARGING_SYSTEM | ESDP_EXT_CHARGING_INTERFACE));
-    CHECK(m.oversized == ESDP_EXT_ELECTRICAL_CHARGING_SYSTEM);
     {
         esdp_electrical_charging_system_extension_ref_t e = esdp_msg_electrical_charging_system(&m);
         for (l = esdp_electrical_charging_system_electrical_charging_systems_list(&e); l.p != NULL; esdp_next(&l)) {
@@ -184,7 +180,8 @@ static void test_special_cases(void) {
 }
 
 // A list that may be empty (SIZE (0..)), which none of the 202 schemas has: the runtime alone, on
-// hand-written tables for S ::= SEQUENCE { list SEQUENCE (SIZE (0..4)) OF INTEGER (0..255) }.
+// hand-written tables for S ::= SEQUENCE { list SEQUENCE (SIZE (0..4)) OF INTEGER (0..255) }
+// (list struct {const uint8_t* items; uint16_t count}: count at offsetof 8 or 4, unused here).
 static void test_empty_list(void) {
     static const oer_field_t fields[] = {
         {OER_K_SEQOF, 0u, 0u, 1u}, // 0 S.list
@@ -218,5 +215,5 @@ int main(int argc, char** argv) {
     test_enp_accessors();
     test_special_cases();
     test_empty_list();
-    return check_summary("test_inplace");
+    return check_summary("test_accessors");
 }

@@ -13,7 +13,6 @@ struct Extensions {
 {% for e in ext.exts %}
     std::optional<{{ n.value_type(e.field) }}> {{ n.ident(e.slot) }}{}; // {{ e.uuid.hex().upper() }}
 {% endfor %}
-    std::vector<ExtensionId> oversized{}; // decode: received, but a list exceeds its bound (value not set), as msg.oversized in C
 };
 
 // Decodes Canonical OER. On success `out` holds copies of all values, so `data` may be reused
@@ -21,6 +20,6 @@ struct Extensions {
 {{ n.oer }}::Result decode(const std::uint8_t* data, std::size_t len, Extensions& out);
 
 // Encodes every extension that is set, in ExtensionSet order; `out` is replaced. Values the schema
-// or the list bounds don't allow give {{ n.oer }}::Result::value and an empty `out`.
+// doesn't allow give {{ n.oer }}::Result::value and an empty `out`.
 {{ n.oer }}::Result encode(const Extensions& in, std::vector<std::uint8_t>& out);
 

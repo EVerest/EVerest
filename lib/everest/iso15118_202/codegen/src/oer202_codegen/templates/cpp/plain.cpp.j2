@@ -2,24 +2,25 @@
 {% set t = n.type(f.ref) %}
 {% set fn = c.root_fn(f.ref) %}
 {{ n.oer }}::Result decode(const std::uint8_t* data, std::size_t len, {{ t }}& out) {
-    auto w = std::make_unique<{{ c.ctype(f.ref) }}>();
-    const oer_result_t rc = {{ fn }}_decode(data, len, w.get());
+    {{ c.ref_type(f.ref) }} x;
+    const oer_result_t rc = {{ fn }}_decode(data, len, &x);
     out = {{ t }}{};
     if (rc != OER_OK) {
         return static_cast<{{ n.oer }}::Result>(rc);
     }
-    out = from_wire(*w);
+    out = from_ref(x);
     return {{ n.oer }}::Result::ok;
 }
 
 {{ n.oer }}::Result encode(const {{ t }}& in, std::vector<std::uint8_t>& out) {
-    auto w = std::make_unique<{{ c.ctype(f.ref) }}>();
-    if (!to_wire(in, *w)) {
+    {{ n.oer }}::detail::Store store;
+    {{ c.ctype(f.ref) }} w{};
+    if (!to_wire(in, w, store)) {
         out.clear();
         return {{ n.oer }}::Result::value;
     }
     return {{ n.oer }}::detail::encode_growing(out, [&w](std::uint8_t* buf, std::size_t cap, std::size_t* n) {
-        return {{ fn }}_encode(w.get(), buf, cap, n);
+        return {{ fn }}_encode(&w, buf, cap, n);
     });
 }
 

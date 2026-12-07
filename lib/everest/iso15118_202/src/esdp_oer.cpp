@@ -2,404 +2,449 @@
 // (sha256 bb58a78a277efd24da17a5e3e349f27bdf1d5315ea6464d6150f419c4fb9b759). Do not edit.
 // clang-format off
 //
-// Converts between the C++ values (esdp_oer.hpp) and the C structs (esdp_oer.h); oer.c
-// encodes and decodes the C structs.
+// Converts between the C++ values (esdp_oer.hpp) and the C codec (esdp_oer.h): decoding
+// reads the validated buffer in place, encoding fills the C structs.
 #include "esdp_oer.hpp"
-
-#include <memory>
 
 #include "esdp_oer.h"
 #include "oer_detail.hpp"
-#ifndef ESDP_OER_EXTRACT
-#error "esdp_oer.cpp needs esdp_oer.h of a C target with api: extract"
-#endif
 
 namespace iso15118_202::esdp {
 namespace {
 
 //
-// C structs -> values (copies)
+// C refs -> values (copies)
 //
 
-ChargingInterfaceExtension from_wire(const esdp_charging_interface_extension_t& w) {
+ChargingInterfaceExtension from_ref(const esdp_charging_interface_extension_ref_t& x) {
     ChargingInterfaceExtension v;
-    v.charging_interface = static_cast<ChargingInterface>(w.charging_interface);
-    v.interface_type = static_cast<InterfaceType>(w.interface_type);
+    v.charging_interface = static_cast<ChargingInterface>(esdp_charging_interface_charging_interface(&x));
+    v.interface_type = static_cast<InterfaceType>(esdp_charging_interface_interface_type(&x));
     return v;
 }
 
-ElectricalChargingSystemExtension from_wire(const esdp_electrical_charging_system_extension_t& w) {
+ElectricalChargingSystemExtension from_ref(const esdp_electrical_charging_system_extension_ref_t& x) {
     ElectricalChargingSystemExtension v;
-    v.electrical_charging_systems_list.reserve(w.electrical_charging_systems_list.count);
-    for (std::size_t i = 0; i < w.electrical_charging_systems_list.count; ++i) {
-        v.electrical_charging_systems_list.push_back(static_cast<ElectricalChargingSystem>(w.electrical_charging_systems_list.items[i]));
+    for (auto e = esdp_electrical_charging_system_electrical_charging_systems_list(&x); e.p != nullptr; esdp_next(&e)) {
+        v.electrical_charging_systems_list.push_back(static_cast<ElectricalChargingSystem>(oer_ref_uint(&e)));
     }
-    if (w.has_control_pilot_bcb_toggle_support) {
+    if (esdp_electrical_charging_system_has_control_pilot_bcb_toggle_support(&x)) {
         auto& list = v.control_pilot_bcb_toggle_support.emplace();
-        list.reserve(w.control_pilot_bcb_toggle_support.count);
-        for (std::size_t i = 0; i < w.control_pilot_bcb_toggle_support.count; ++i) {
-            list.push_back(static_cast<ControlPilotBcbToggleSupport>(w.control_pilot_bcb_toggle_support.items[i]));
+        for (auto e = esdp_electrical_charging_system_control_pilot_bcb_toggle_support(&x); e.p != nullptr; esdp_next(&e)) {
+            list.push_back(static_cast<ControlPilotBcbToggleSupport>(oer_ref_uint(&e)));
         }
     }
     return v;
 }
 
-Ipv6SocketTuple from_wire(const esdp_ipv6_socket_tuple_t& w) {
+Ipv6SocketTuple from_ref(const esdp_ipv6_socket_tuple_ref_t& x) {
     Ipv6SocketTuple v;
-    v.ipv6_address = oer::detail::to_array<16>(w.ipv6_address);
-    v.tcp_port = w.tcp_port;
-    v.security_profile_list.reserve(w.security_profile_list.count);
-    for (std::size_t i = 0; i < w.security_profile_list.count; ++i) {
-        v.security_profile_list.push_back(static_cast<SecurityProfile>(w.security_profile_list.items[i]));
+    v.ipv6_address = oer::detail::to_array<16>(esdp_ipv6_socket_tuple_ipv6_address(&x));
+    v.tcp_port = esdp_ipv6_socket_tuple_tcp_port(&x);
+    for (auto e = esdp_ipv6_socket_tuple_security_profile_list(&x); e.p != nullptr; esdp_next(&e)) {
+        v.security_profile_list.push_back(static_cast<SecurityProfile>(oer_ref_uint(&e)));
     }
     return v;
 }
 
-Ipv6SocketExtension from_wire(const esdp_ipv6_socket_extension_t& w) {
+Ipv6SocketExtension from_ref(const esdp_ipv6_socket_extension_ref_t& x) {
     Ipv6SocketExtension v;
-    v.ipv6_socket_tuples_list.reserve(w.ipv6_socket_tuples_list.count);
-    for (std::size_t i = 0; i < w.ipv6_socket_tuples_list.count; ++i) {
-        v.ipv6_socket_tuples_list.push_back(from_wire(w.ipv6_socket_tuples_list.items[i]));
+    for (auto e = esdp_ipv6_socket_ipv6_socket_tuples_list(&x); e.r.p != nullptr; esdp_next(&e.r)) {
+        v.ipv6_socket_tuples_list.push_back(from_ref(e));
     }
     return v;
 }
 
-Tls12InfoExtension from_wire(const esdp_tls12_info_extension_t& w) {
+Tls12InfoExtension from_ref(const esdp_tls12_info_extension_ref_t& x) {
     Tls12InfoExtension v;
-    v.ca_root_key_identifiers_list.reserve(w.ca_root_key_identifiers_list.count);
-    for (std::size_t i = 0; i < w.ca_root_key_identifiers_list.count; ++i) {
-        v.ca_root_key_identifiers_list.push_back(oer::detail::to_array<20>(w.ca_root_key_identifiers_list.items[i]));
+    for (auto e = esdp_tls12_info_ca_root_key_identifiers_list(&x); e.p != nullptr; esdp_next(&e)) {
+        v.ca_root_key_identifiers_list.push_back(oer::detail::to_array<20>(e.p));
     }
     return v;
 }
 
-PricingInformation from_wire(const esdp_pricing_information_t& w) {
+PricingInformation from_ref(const esdp_pricing_information_ref_t& x) {
     PricingInformation v;
-    v.pricing_types_list.reserve(w.pricing_types_list.count);
-    for (std::size_t i = 0; i < w.pricing_types_list.count; ++i) {
-        v.pricing_types_list.push_back(static_cast<PricingType>(w.pricing_types_list.items[i]));
+    for (auto e = esdp_pricing_information_pricing_types_list(&x); e.p != nullptr; esdp_next(&e)) {
+        v.pricing_types_list.push_back(static_cast<PricingType>(oer_ref_uint(&e)));
     }
     return v;
 }
 
-EnergyTransferModeTuple from_wire(const esdp_energy_transfer_mode_tuple_t& w) {
+EnergyTransferModeTuple from_ref(const esdp_energy_transfer_mode_tuple_ref_t& x) {
     EnergyTransferModeTuple v;
-    v.energy_transfer_mode = static_cast<EnergyTransferMode>(w.energy_transfer_mode);
-    v.control_mode = static_cast<ControlMode>(w.control_mode);
+    v.energy_transfer_mode = static_cast<EnergyTransferMode>(esdp_energy_transfer_mode_tuple_energy_transfer_mode(&x));
+    v.control_mode = static_cast<ControlMode>(esdp_energy_transfer_mode_tuple_control_mode(&x));
     return v;
 }
 
-SecurityProfileTuple from_wire(const esdp_security_profile_tuple_t& w) {
+SecurityProfileTuple from_ref(const esdp_security_profile_tuple_ref_t& x) {
     SecurityProfileTuple v;
-    v.security_profile = static_cast<SecurityProfile>(w.security_profile);
-    v.authorization_method_list.reserve(w.authorization_method_list.count);
-    for (std::size_t i = 0; i < w.authorization_method_list.count; ++i) {
-        v.authorization_method_list.push_back(static_cast<AuthorizationMethod>(w.authorization_method_list.items[i]));
+    v.security_profile = static_cast<SecurityProfile>(esdp_security_profile_tuple_security_profile(&x));
+    for (auto e = esdp_security_profile_tuple_authorization_method_list(&x); e.p != nullptr; esdp_next(&e)) {
+        v.authorization_method_list.push_back(static_cast<AuthorizationMethod>(oer_ref_uint(&e)));
     }
-    v.energy_transfer_mode_tuple_list.reserve(w.energy_transfer_mode_tuple_list.count);
-    for (std::size_t i = 0; i < w.energy_transfer_mode_tuple_list.count; ++i) {
-        v.energy_transfer_mode_tuple_list.push_back(from_wire(w.energy_transfer_mode_tuple_list.items[i]));
+    for (auto e = esdp_security_profile_tuple_energy_transfer_mode_tuple_list(&x); e.r.p != nullptr; esdp_next(&e.r)) {
+        v.energy_transfer_mode_tuple_list.push_back(from_ref(e));
     }
     return v;
 }
 
-ChargingServiceTuple from_wire(const esdp_charging_service_tuple_t& w) {
+ChargingServiceTuple from_ref(const esdp_charging_service_tuple_ref_t& x) {
     ChargingServiceTuple v;
-    v.hlc_protocol = static_cast<HlcProtocol>(w.hlc_protocol);
-    if (w.has_pricing_information) {
-        v.pricing_information = from_wire(w.pricing_information);
+    v.hlc_protocol = static_cast<HlcProtocol>(esdp_charging_service_tuple_hlc_protocol(&x));
+    if (esdp_charging_service_tuple_has_pricing_information(&x)) {
+        v.pricing_information = from_ref(esdp_charging_service_tuple_pricing_information(&x));
     }
-    v.security_profile_tuple_list.reserve(w.security_profile_tuple_list.count);
-    for (std::size_t i = 0; i < w.security_profile_tuple_list.count; ++i) {
-        v.security_profile_tuple_list.push_back(from_wire(w.security_profile_tuple_list.items[i]));
+    for (auto e = esdp_charging_service_tuple_security_profile_tuple_list(&x); e.r.p != nullptr; esdp_next(&e.r)) {
+        v.security_profile_tuple_list.push_back(from_ref(e));
     }
     return v;
 }
 
-ChargingServiceExtension from_wire(const esdp_charging_service_extension_t& w) {
+ChargingServiceExtension from_ref(const esdp_charging_service_extension_ref_t& x) {
     ChargingServiceExtension v;
-    v.charging_service_tuples_list.reserve(w.charging_service_tuples_list.count);
-    for (std::size_t i = 0; i < w.charging_service_tuples_list.count; ++i) {
-        v.charging_service_tuples_list.push_back(from_wire(w.charging_service_tuples_list.items[i]));
+    for (auto e = esdp_charging_service_charging_service_tuples_list(&x); e.r.p != nullptr; esdp_next(&e.r)) {
+        v.charging_service_tuples_list.push_back(from_ref(e));
     }
     return v;
 }
 
-EmspIdentifiersTuple from_wire(const esdp_emsp_identifiers_tuple_t& w) {
+EmspIdentifiersTuple from_ref(const esdp_emsp_identifiers_tuple_ref_t& x) {
     EmspIdentifiersTuple v;
-    v.emsp_identifiers_list.reserve(w.emsp_identifiers_list.count);
-    for (std::size_t i = 0; i < w.emsp_identifiers_list.count; ++i) {
-        v.emsp_identifiers_list.push_back(oer::detail::to_string(w.emsp_identifiers_list.items[i]));
+    for (auto e = esdp_emsp_identifiers_tuple_emsp_identifiers_list(&x); e.p != nullptr; esdp_next(&e)) {
+        v.emsp_identifiers_list.push_back(oer::detail::to_string(oer_ref_view(&e)));
     }
-    v.authorization_methods_list.reserve(w.authorization_methods_list.count);
-    for (std::size_t i = 0; i < w.authorization_methods_list.count; ++i) {
-        v.authorization_methods_list.push_back(static_cast<AuthorizationMethod>(w.authorization_methods_list.items[i]));
+    for (auto e = esdp_emsp_identifiers_tuple_authorization_methods_list(&x); e.p != nullptr; esdp_next(&e)) {
+        v.authorization_methods_list.push_back(static_cast<AuthorizationMethod>(oer_ref_uint(&e)));
     }
     return v;
 }
 
-EmspInfoExtension from_wire(const esdp_emsp_info_extension_t& w) {
+EmspInfoExtension from_ref(const esdp_emsp_info_extension_ref_t& x) {
     EmspInfoExtension v;
-    v.emsp_identifiers_tuples_list.reserve(w.emsp_identifiers_tuples_list.count);
-    for (std::size_t i = 0; i < w.emsp_identifiers_tuples_list.count; ++i) {
-        v.emsp_identifiers_tuples_list.push_back(from_wire(w.emsp_identifiers_tuples_list.items[i]));
+    for (auto e = esdp_emsp_info_emsp_identifiers_tuples_list(&x); e.r.p != nullptr; esdp_next(&e.r)) {
+        v.emsp_identifiers_tuples_list.push_back(from_ref(e));
     }
     return v;
 }
 
-AcChargingParametersExtension from_wire(const esdp_ac_charging_parameters_extension_t& w) {
+AcChargingParametersExtension from_ref(const esdp_ac_charging_parameters_extension_ref_t& x) {
     AcChargingParametersExtension v;
-    v.nominal_voltage_list.reserve(w.nominal_voltage_list.count);
-    for (std::size_t i = 0; i < w.nominal_voltage_list.count; ++i) {
-        v.nominal_voltage_list.push_back(w.nominal_voltage_list.items[i]);
+    for (auto e = esdp_ac_charging_parameters_nominal_voltage_list(&x); e.p != nullptr; esdp_next(&e)) {
+        v.nominal_voltage_list.push_back(static_cast<std::uint16_t>(oer_ref_uint(&e)));
     }
-    v.grid_frequency_list.reserve(w.grid_frequency_list.count);
-    for (std::size_t i = 0; i < w.grid_frequency_list.count; ++i) {
-        v.grid_frequency_list.push_back(w.grid_frequency_list.items[i]);
+    for (auto e = esdp_ac_charging_parameters_grid_frequency_list(&x); e.p != nullptr; esdp_next(&e)) {
+        v.grid_frequency_list.push_back(static_cast<std::uint8_t>(oer_ref_uint(&e)));
     }
-    v.number_of_phases = w.number_of_phases;
+    v.number_of_phases = esdp_ac_charging_parameters_number_of_phases(&x);
     return v;
 }
 
-ConductiveChargingInterfaceLimitationsExtension from_wire(const esdp_conductive_charging_interface_limitations_extension_t& w) {
+ConductiveChargingInterfaceLimitationsExtension from_ref(const esdp_conductive_charging_interface_limitations_extension_ref_t& x) {
     ConductiveChargingInterfaceLimitationsExtension v;
-    v.maximum_contactor_celsius_temperature = w.maximum_contactor_celsius_temperature;
+    v.maximum_contactor_celsius_temperature = esdp_conductive_charging_interface_limitations_maximum_contactor_celsius_temperature(&x);
     return v;
 }
 
-EvCharacteristicsExtension from_wire(const esdp_ev_characteristics_extension_t& w) {
+EvCharacteristicsExtension from_ref(const esdp_ev_characteristics_extension_ref_t& x) {
     EvCharacteristicsExtension v;
-    v.world_manufacturer_identifier = oer::detail::to_string(w.world_manufacturer_identifier);
-    if (w.has_vehicle_descriptor_section) {
-        v.vehicle_descriptor_section = oer::detail::to_string(w.vehicle_descriptor_section);
+    v.world_manufacturer_identifier = oer::detail::to_string(esdp_ev_characteristics_world_manufacturer_identifier(&x));
+    if (esdp_ev_characteristics_has_vehicle_descriptor_section(&x)) {
+        v.vehicle_descriptor_section = oer::detail::to_string(esdp_ev_characteristics_vehicle_descriptor_section(&x));
     }
-    if (w.has_vehicle_indicator_section) {
-        v.vehicle_indicator_section = oer::detail::to_string(w.vehicle_indicator_section);
+    if (esdp_ev_characteristics_has_vehicle_indicator_section(&x)) {
+        v.vehicle_indicator_section = oer::detail::to_string(esdp_ev_characteristics_vehicle_indicator_section(&x));
     }
-    if (w.has_evcc_software_version) {
-        v.evcc_software_version = oer::detail::to_string(w.evcc_software_version);
+    if (esdp_ev_characteristics_has_evcc_software_version(&x)) {
+        v.evcc_software_version = oer::detail::to_string(esdp_ev_characteristics_evcc_software_version(&x));
     }
     return v;
 }
 
-EvseCharacteristicsExtension from_wire(const esdp_evse_characteristics_extension_t& w) {
+EvseCharacteristicsExtension from_ref(const esdp_evse_characteristics_extension_ref_t& x) {
     EvseCharacteristicsExtension v;
-    v.evse_id = oer::detail::to_string(w.evse_id);
-    if (w.has_charge_point_operator) {
-        v.charge_point_operator = oer::detail::to_string(w.charge_point_operator);
+    v.evse_id = oer::detail::to_string(esdp_evse_characteristics_evse_id(&x));
+    if (esdp_evse_characteristics_has_charge_point_operator(&x)) {
+        v.charge_point_operator = oer::detail::to_string(esdp_evse_characteristics_charge_point_operator(&x));
     }
-    if (w.has_manufacturer) {
-        v.manufacturer = oer::detail::to_string(w.manufacturer);
+    if (esdp_evse_characteristics_has_manufacturer(&x)) {
+        v.manufacturer = oer::detail::to_string(esdp_evse_characteristics_manufacturer(&x));
     }
-    if (w.has_model) {
-        v.model = oer::detail::to_string(w.model);
+    if (esdp_evse_characteristics_has_model(&x)) {
+        v.model = oer::detail::to_string(esdp_evse_characteristics_model(&x));
     }
-    if (w.has_serial_number) {
-        v.serial_number = oer::detail::to_string(w.serial_number);
+    if (esdp_evse_characteristics_has_serial_number(&x)) {
+        v.serial_number = oer::detail::to_string(esdp_evse_characteristics_serial_number(&x));
     }
-    if (w.has_firmware_version) {
-        v.firmware_version = oer::detail::to_string(w.firmware_version);
+    if (esdp_evse_characteristics_has_firmware_version(&x)) {
+        v.firmware_version = oer::detail::to_string(esdp_evse_characteristics_firmware_version(&x));
     }
     return v;
 }
 
 //
-// Values -> C structs (strings and byte arrays are referenced: valid while `v` lives)
+// Values -> C structs (strings refer to the value, list arrays live in `store`: both must outlive
+// the encoding)
 //
 
-bool to_wire(const ChargingInterfaceExtension& v, esdp_charging_interface_extension_t& w) {
+bool to_wire(const ChargingInterfaceExtension& v, esdp_charging_interface_extension_t& w, oer::detail::Store& store) {
+    (void)store;
     w.charging_interface = static_cast<esdp_charging_interface_t>(v.charging_interface);
     w.interface_type = static_cast<esdp_interface_type_t>(v.interface_type);
     return true;
 }
 
-bool to_wire(const ElectricalChargingSystemExtension& v, esdp_electrical_charging_system_extension_t& w) {
-    if (v.electrical_charging_systems_list.size() > ESDP_ELECTRICAL_CHARGING_SYSTEMS_MAX_COUNT) {
+bool to_wire(const ElectricalChargingSystemExtension& v, esdp_electrical_charging_system_extension_t& w, oer::detail::Store& store) {
+    if (v.electrical_charging_systems_list.size() > 0xFFFFu) {
         return false;
     }
-    w.electrical_charging_systems_list.count = static_cast<std::uint8_t>(v.electrical_charging_systems_list.size());
-    for (std::size_t i = 0; i < v.electrical_charging_systems_list.size(); ++i) {
-        w.electrical_charging_systems_list.items[i] = static_cast<esdp_electrical_charging_system_t>(v.electrical_charging_systems_list[i]);
+    {
+        auto* items = store.array<esdp_electrical_charging_system_t>(v.electrical_charging_systems_list.size());
+        for (std::size_t i = 0; i < v.electrical_charging_systems_list.size(); ++i) {
+            items[i] = static_cast<esdp_electrical_charging_system_t>(v.electrical_charging_systems_list[i]);
+        }
+        w.electrical_charging_systems_list.items = items;
+        w.electrical_charging_systems_list.count = static_cast<std::uint16_t>(v.electrical_charging_systems_list.size());
     }
     if (v.control_pilot_bcb_toggle_support) {
         w.has_control_pilot_bcb_toggle_support = true;
-        if ((*v.control_pilot_bcb_toggle_support).size() > ESDP_CONTROL_PILOT_BCB_TOGGLE_SUPPORT_MAX_COUNT) {
+        if ((*v.control_pilot_bcb_toggle_support).size() > 0xFFFFu) {
             return false;
         }
-        w.control_pilot_bcb_toggle_support.count = static_cast<std::uint8_t>((*v.control_pilot_bcb_toggle_support).size());
-        for (std::size_t i = 0; i < (*v.control_pilot_bcb_toggle_support).size(); ++i) {
-            w.control_pilot_bcb_toggle_support.items[i] = static_cast<esdp_control_pilot_bcb_toggle_support_t>((*v.control_pilot_bcb_toggle_support)[i]);
+        {
+            auto* items = store.array<esdp_control_pilot_bcb_toggle_support_t>((*v.control_pilot_bcb_toggle_support).size());
+            for (std::size_t i = 0; i < (*v.control_pilot_bcb_toggle_support).size(); ++i) {
+                items[i] = static_cast<esdp_control_pilot_bcb_toggle_support_t>((*v.control_pilot_bcb_toggle_support)[i]);
+            }
+            w.control_pilot_bcb_toggle_support.items = items;
+            w.control_pilot_bcb_toggle_support.count = static_cast<std::uint16_t>((*v.control_pilot_bcb_toggle_support).size());
         }
     }
     return true;
 }
 
-bool to_wire(const Ipv6SocketTuple& v, esdp_ipv6_socket_tuple_t& w) {
+bool to_wire(const Ipv6SocketTuple& v, esdp_ipv6_socket_tuple_t& w, oer::detail::Store& store) {
     w.ipv6_address = v.ipv6_address.data();
     w.tcp_port = v.tcp_port;
-    if (v.security_profile_list.size() > ESDP_SECURITY_PROFILE_MAX_COUNT) {
+    if (v.security_profile_list.size() > 0xFFFFu) {
         return false;
     }
-    w.security_profile_list.count = static_cast<std::uint8_t>(v.security_profile_list.size());
-    for (std::size_t i = 0; i < v.security_profile_list.size(); ++i) {
-        w.security_profile_list.items[i] = static_cast<esdp_security_profile_t>(v.security_profile_list[i]);
-    }
-    return true;
-}
-
-bool to_wire(const Ipv6SocketExtension& v, esdp_ipv6_socket_extension_t& w) {
-    if (v.ipv6_socket_tuples_list.size() > ESDP_IPV6_SOCKET_TUPLES_MAX_COUNT) {
-        return false;
-    }
-    w.ipv6_socket_tuples_list.count = static_cast<std::uint8_t>(v.ipv6_socket_tuples_list.size());
-    for (std::size_t i = 0; i < v.ipv6_socket_tuples_list.size(); ++i) {
-        if (!to_wire(v.ipv6_socket_tuples_list[i], w.ipv6_socket_tuples_list.items[i])) {
-            return false;
+    {
+        auto* items = store.array<esdp_security_profile_t>(v.security_profile_list.size());
+        for (std::size_t i = 0; i < v.security_profile_list.size(); ++i) {
+            items[i] = static_cast<esdp_security_profile_t>(v.security_profile_list[i]);
         }
+        w.security_profile_list.items = items;
+        w.security_profile_list.count = static_cast<std::uint16_t>(v.security_profile_list.size());
     }
     return true;
 }
 
-bool to_wire(const Tls12InfoExtension& v, esdp_tls12_info_extension_t& w) {
-    if (v.ca_root_key_identifiers_list.size() > ESDP_CA_ROOT_KEY_IDENTIFIERS_MAX_COUNT) {
+bool to_wire(const Ipv6SocketExtension& v, esdp_ipv6_socket_extension_t& w, oer::detail::Store& store) {
+    if (v.ipv6_socket_tuples_list.size() > 0xFFFFu) {
         return false;
     }
-    w.ca_root_key_identifiers_list.count = static_cast<std::uint8_t>(v.ca_root_key_identifiers_list.size());
-    for (std::size_t i = 0; i < v.ca_root_key_identifiers_list.size(); ++i) {
-        w.ca_root_key_identifiers_list.items[i] = v.ca_root_key_identifiers_list[i].data();
+    {
+        auto* items = store.array<esdp_ipv6_socket_tuple_t>(v.ipv6_socket_tuples_list.size());
+        for (std::size_t i = 0; i < v.ipv6_socket_tuples_list.size(); ++i) {
+            if (!to_wire(v.ipv6_socket_tuples_list[i], items[i], store)) {
+                return false;
+            }
+        }
+        w.ipv6_socket_tuples_list.items = items;
+        w.ipv6_socket_tuples_list.count = static_cast<std::uint16_t>(v.ipv6_socket_tuples_list.size());
     }
     return true;
 }
 
-bool to_wire(const PricingInformation& v, esdp_pricing_information_t& w) {
-    if (v.pricing_types_list.size() > ESDP_PRICING_TYPES_MAX_COUNT) {
+bool to_wire(const Tls12InfoExtension& v, esdp_tls12_info_extension_t& w, oer::detail::Store& store) {
+    if (v.ca_root_key_identifiers_list.size() > 0xFFFFu) {
         return false;
     }
-    w.pricing_types_list.count = static_cast<std::uint8_t>(v.pricing_types_list.size());
-    for (std::size_t i = 0; i < v.pricing_types_list.size(); ++i) {
-        w.pricing_types_list.items[i] = static_cast<esdp_pricing_type_t>(v.pricing_types_list[i]);
+    {
+        auto* items = store.array<const uint8_t*>(v.ca_root_key_identifiers_list.size());
+        for (std::size_t i = 0; i < v.ca_root_key_identifiers_list.size(); ++i) {
+            items[i] = v.ca_root_key_identifiers_list[i].data();
+        }
+        w.ca_root_key_identifiers_list.items = items;
+        w.ca_root_key_identifiers_list.count = static_cast<std::uint16_t>(v.ca_root_key_identifiers_list.size());
     }
     return true;
 }
 
-bool to_wire(const EnergyTransferModeTuple& v, esdp_energy_transfer_mode_tuple_t& w) {
+bool to_wire(const PricingInformation& v, esdp_pricing_information_t& w, oer::detail::Store& store) {
+    if (v.pricing_types_list.size() > 0xFFFFu) {
+        return false;
+    }
+    {
+        auto* items = store.array<esdp_pricing_type_t>(v.pricing_types_list.size());
+        for (std::size_t i = 0; i < v.pricing_types_list.size(); ++i) {
+            items[i] = static_cast<esdp_pricing_type_t>(v.pricing_types_list[i]);
+        }
+        w.pricing_types_list.items = items;
+        w.pricing_types_list.count = static_cast<std::uint16_t>(v.pricing_types_list.size());
+    }
+    return true;
+}
+
+bool to_wire(const EnergyTransferModeTuple& v, esdp_energy_transfer_mode_tuple_t& w, oer::detail::Store& store) {
+    (void)store;
     w.energy_transfer_mode = static_cast<esdp_energy_transfer_mode_t>(v.energy_transfer_mode);
     w.control_mode = static_cast<esdp_control_mode_t>(v.control_mode);
     return true;
 }
 
-bool to_wire(const SecurityProfileTuple& v, esdp_security_profile_tuple_t& w) {
+bool to_wire(const SecurityProfileTuple& v, esdp_security_profile_tuple_t& w, oer::detail::Store& store) {
     w.security_profile = static_cast<esdp_security_profile_t>(v.security_profile);
-    if (v.authorization_method_list.size() > ESDP_AUTHORIZATION_METHOD_MAX_COUNT) {
+    if (v.authorization_method_list.size() > 0xFFFFu) {
         return false;
     }
-    w.authorization_method_list.count = static_cast<std::uint8_t>(v.authorization_method_list.size());
-    for (std::size_t i = 0; i < v.authorization_method_list.size(); ++i) {
-        w.authorization_method_list.items[i] = static_cast<esdp_authorization_method_t>(v.authorization_method_list[i]);
-    }
-    if (v.energy_transfer_mode_tuple_list.size() > ESDP_ENERGY_TRANSFER_MODE_TUPLE_MAX_COUNT) {
-        return false;
-    }
-    w.energy_transfer_mode_tuple_list.count = static_cast<std::uint8_t>(v.energy_transfer_mode_tuple_list.size());
-    for (std::size_t i = 0; i < v.energy_transfer_mode_tuple_list.size(); ++i) {
-        if (!to_wire(v.energy_transfer_mode_tuple_list[i], w.energy_transfer_mode_tuple_list.items[i])) {
-            return false;
+    {
+        auto* items = store.array<esdp_authorization_method_t>(v.authorization_method_list.size());
+        for (std::size_t i = 0; i < v.authorization_method_list.size(); ++i) {
+            items[i] = static_cast<esdp_authorization_method_t>(v.authorization_method_list[i]);
         }
+        w.authorization_method_list.items = items;
+        w.authorization_method_list.count = static_cast<std::uint16_t>(v.authorization_method_list.size());
+    }
+    if (v.energy_transfer_mode_tuple_list.size() > 0xFFFFu) {
+        return false;
+    }
+    {
+        auto* items = store.array<esdp_energy_transfer_mode_tuple_t>(v.energy_transfer_mode_tuple_list.size());
+        for (std::size_t i = 0; i < v.energy_transfer_mode_tuple_list.size(); ++i) {
+            if (!to_wire(v.energy_transfer_mode_tuple_list[i], items[i], store)) {
+                return false;
+            }
+        }
+        w.energy_transfer_mode_tuple_list.items = items;
+        w.energy_transfer_mode_tuple_list.count = static_cast<std::uint16_t>(v.energy_transfer_mode_tuple_list.size());
     }
     return true;
 }
 
-bool to_wire(const ChargingServiceTuple& v, esdp_charging_service_tuple_t& w) {
+bool to_wire(const ChargingServiceTuple& v, esdp_charging_service_tuple_t& w, oer::detail::Store& store) {
     w.hlc_protocol = static_cast<esdp_hlc_protocol_t>(v.hlc_protocol);
     if (v.pricing_information) {
         w.has_pricing_information = true;
-        if (!to_wire((*v.pricing_information), w.pricing_information)) {
+        if (!to_wire((*v.pricing_information), w.pricing_information, store)) {
             return false;
         }
     }
-    if (v.security_profile_tuple_list.size() > ESDP_SECURITY_PROFILE_TUPLE_MAX_COUNT) {
+    if (v.security_profile_tuple_list.size() > 0xFFFFu) {
         return false;
     }
-    w.security_profile_tuple_list.count = static_cast<std::uint8_t>(v.security_profile_tuple_list.size());
-    for (std::size_t i = 0; i < v.security_profile_tuple_list.size(); ++i) {
-        if (!to_wire(v.security_profile_tuple_list[i], w.security_profile_tuple_list.items[i])) {
-            return false;
+    {
+        auto* items = store.array<esdp_security_profile_tuple_t>(v.security_profile_tuple_list.size());
+        for (std::size_t i = 0; i < v.security_profile_tuple_list.size(); ++i) {
+            if (!to_wire(v.security_profile_tuple_list[i], items[i], store)) {
+                return false;
+            }
         }
+        w.security_profile_tuple_list.items = items;
+        w.security_profile_tuple_list.count = static_cast<std::uint16_t>(v.security_profile_tuple_list.size());
     }
     return true;
 }
 
-bool to_wire(const ChargingServiceExtension& v, esdp_charging_service_extension_t& w) {
-    if (v.charging_service_tuples_list.size() > ESDP_CHARGING_SERVICE_TUPLES_MAX_COUNT) {
+bool to_wire(const ChargingServiceExtension& v, esdp_charging_service_extension_t& w, oer::detail::Store& store) {
+    if (v.charging_service_tuples_list.size() > 0xFFFFu) {
         return false;
     }
-    w.charging_service_tuples_list.count = static_cast<std::uint8_t>(v.charging_service_tuples_list.size());
-    for (std::size_t i = 0; i < v.charging_service_tuples_list.size(); ++i) {
-        if (!to_wire(v.charging_service_tuples_list[i], w.charging_service_tuples_list.items[i])) {
-            return false;
+    {
+        auto* items = store.array<esdp_charging_service_tuple_t>(v.charging_service_tuples_list.size());
+        for (std::size_t i = 0; i < v.charging_service_tuples_list.size(); ++i) {
+            if (!to_wire(v.charging_service_tuples_list[i], items[i], store)) {
+                return false;
+            }
         }
+        w.charging_service_tuples_list.items = items;
+        w.charging_service_tuples_list.count = static_cast<std::uint16_t>(v.charging_service_tuples_list.size());
     }
     return true;
 }
 
-bool to_wire(const EmspIdentifiersTuple& v, esdp_emsp_identifiers_tuple_t& w) {
-    if (v.emsp_identifiers_list.size() > ESDP_EMSP_IDENTIFIERS_MAX_COUNT) {
+bool to_wire(const EmspIdentifiersTuple& v, esdp_emsp_identifiers_tuple_t& w, oer::detail::Store& store) {
+    if (v.emsp_identifiers_list.size() > 0xFFFFu) {
         return false;
     }
-    w.emsp_identifiers_list.count = static_cast<std::uint8_t>(v.emsp_identifiers_list.size());
-    for (std::size_t i = 0; i < v.emsp_identifiers_list.size(); ++i) {
-        if (!oer::detail::to_view(v.emsp_identifiers_list[i], w.emsp_identifiers_list.items[i])) {
-            return false;
+    {
+        auto* items = store.array<oer_view_t>(v.emsp_identifiers_list.size());
+        for (std::size_t i = 0; i < v.emsp_identifiers_list.size(); ++i) {
+            if (!oer::detail::to_view(v.emsp_identifiers_list[i], items[i])) {
+                return false;
+            }
         }
+        w.emsp_identifiers_list.items = items;
+        w.emsp_identifiers_list.count = static_cast<std::uint16_t>(v.emsp_identifiers_list.size());
     }
-    if (v.authorization_methods_list.size() > ESDP_AUTHORIZATION_METHODS_MAX_COUNT) {
+    if (v.authorization_methods_list.size() > 0xFFFFu) {
         return false;
     }
-    w.authorization_methods_list.count = static_cast<std::uint8_t>(v.authorization_methods_list.size());
-    for (std::size_t i = 0; i < v.authorization_methods_list.size(); ++i) {
-        w.authorization_methods_list.items[i] = static_cast<esdp_authorization_method_t>(v.authorization_methods_list[i]);
+    {
+        auto* items = store.array<esdp_authorization_method_t>(v.authorization_methods_list.size());
+        for (std::size_t i = 0; i < v.authorization_methods_list.size(); ++i) {
+            items[i] = static_cast<esdp_authorization_method_t>(v.authorization_methods_list[i]);
+        }
+        w.authorization_methods_list.items = items;
+        w.authorization_methods_list.count = static_cast<std::uint16_t>(v.authorization_methods_list.size());
     }
     return true;
 }
 
-bool to_wire(const EmspInfoExtension& v, esdp_emsp_info_extension_t& w) {
-    if (v.emsp_identifiers_tuples_list.size() > ESDP_EMSP_IDENTIFIERS_TUPLES_MAX_COUNT) {
+bool to_wire(const EmspInfoExtension& v, esdp_emsp_info_extension_t& w, oer::detail::Store& store) {
+    if (v.emsp_identifiers_tuples_list.size() > 0xFFFFu) {
         return false;
     }
-    w.emsp_identifiers_tuples_list.count = static_cast<std::uint8_t>(v.emsp_identifiers_tuples_list.size());
-    for (std::size_t i = 0; i < v.emsp_identifiers_tuples_list.size(); ++i) {
-        if (!to_wire(v.emsp_identifiers_tuples_list[i], w.emsp_identifiers_tuples_list.items[i])) {
-            return false;
+    {
+        auto* items = store.array<esdp_emsp_identifiers_tuple_t>(v.emsp_identifiers_tuples_list.size());
+        for (std::size_t i = 0; i < v.emsp_identifiers_tuples_list.size(); ++i) {
+            if (!to_wire(v.emsp_identifiers_tuples_list[i], items[i], store)) {
+                return false;
+            }
         }
+        w.emsp_identifiers_tuples_list.items = items;
+        w.emsp_identifiers_tuples_list.count = static_cast<std::uint16_t>(v.emsp_identifiers_tuples_list.size());
     }
     return true;
 }
 
-bool to_wire(const AcChargingParametersExtension& v, esdp_ac_charging_parameters_extension_t& w) {
-    if (v.nominal_voltage_list.size() > ESDP_NOMINAL_VOLTAGE_MAX_COUNT) {
+bool to_wire(const AcChargingParametersExtension& v, esdp_ac_charging_parameters_extension_t& w, oer::detail::Store& store) {
+    if (v.nominal_voltage_list.size() > 0xFFFFu) {
         return false;
     }
-    w.nominal_voltage_list.count = static_cast<std::uint8_t>(v.nominal_voltage_list.size());
-    for (std::size_t i = 0; i < v.nominal_voltage_list.size(); ++i) {
-        w.nominal_voltage_list.items[i] = v.nominal_voltage_list[i];
+    {
+        auto* items = store.array<uint16_t>(v.nominal_voltage_list.size());
+        for (std::size_t i = 0; i < v.nominal_voltage_list.size(); ++i) {
+            items[i] = v.nominal_voltage_list[i];
+        }
+        w.nominal_voltage_list.items = items;
+        w.nominal_voltage_list.count = static_cast<std::uint16_t>(v.nominal_voltage_list.size());
     }
-    if (v.grid_frequency_list.size() > ESDP_GRID_FREQUENCY_MAX_COUNT) {
+    if (v.grid_frequency_list.size() > 0xFFFFu) {
         return false;
     }
-    w.grid_frequency_list.count = static_cast<std::uint8_t>(v.grid_frequency_list.size());
-    for (std::size_t i = 0; i < v.grid_frequency_list.size(); ++i) {
-        w.grid_frequency_list.items[i] = v.grid_frequency_list[i];
+    {
+        auto* items = store.array<uint8_t>(v.grid_frequency_list.size());
+        for (std::size_t i = 0; i < v.grid_frequency_list.size(); ++i) {
+            items[i] = v.grid_frequency_list[i];
+        }
+        w.grid_frequency_list.items = items;
+        w.grid_frequency_list.count = static_cast<std::uint16_t>(v.grid_frequency_list.size());
     }
     w.number_of_phases = v.number_of_phases;
     return true;
 }
 
-bool to_wire(const ConductiveChargingInterfaceLimitationsExtension& v, esdp_conductive_charging_interface_limitations_extension_t& w) {
+bool to_wire(const ConductiveChargingInterfaceLimitationsExtension& v, esdp_conductive_charging_interface_limitations_extension_t& w, oer::detail::Store& store) {
+    (void)store;
     w.maximum_contactor_celsius_temperature = v.maximum_contactor_celsius_temperature;
     return true;
 }
 
-bool to_wire(const EvCharacteristicsExtension& v, esdp_ev_characteristics_extension_t& w) {
+bool to_wire(const EvCharacteristicsExtension& v, esdp_ev_characteristics_extension_t& w, oer::detail::Store& store) {
+    (void)store;
     if (!oer::detail::to_view(v.world_manufacturer_identifier, w.world_manufacturer_identifier)) {
         return false;
     }
@@ -424,7 +469,8 @@ bool to_wire(const EvCharacteristicsExtension& v, esdp_ev_characteristics_extens
     return true;
 }
 
-bool to_wire(const EvseCharacteristicsExtension& v, esdp_evse_characteristics_extension_t& w) {
+bool to_wire(const EvseCharacteristicsExtension& v, esdp_evse_characteristics_extension_t& w, oer::detail::Store& store) {
+    (void)store;
     if (!oer::detail::to_view(v.evse_id, w.evse_id)) {
         return false;
     }
@@ -470,166 +516,125 @@ oer::Result decode(const std::uint8_t* data, std::size_t len, Extensions& out) {
     if (rc != OER_OK) {
         return static_cast<oer::Result>(rc);
     }
-    if ((m.oversized & ESDP_EXT_CHARGING_INTERFACE) != 0u) {
-        out.oversized.push_back(ExtensionId::charging_interface); // a list does not fit its bound
-    } else if ((m.present & ESDP_EXT_CHARGING_INTERFACE) != 0u) {
-        auto w = std::make_unique<esdp_charging_interface_extension_t>();
-        if (esdp_extract_charging_interface(&m, w.get()) == OER_OK) {
-            out.charging_interface = from_wire(*w);
-        }
+    if ((m.present & ESDP_EXT_CHARGING_INTERFACE) != 0u) {
+        out.charging_interface = from_ref(esdp_msg_charging_interface(&m));
     }
-    if ((m.oversized & ESDP_EXT_ELECTRICAL_CHARGING_SYSTEM) != 0u) {
-        out.oversized.push_back(ExtensionId::electrical_charging_system); // a list does not fit its bound
-    } else if ((m.present & ESDP_EXT_ELECTRICAL_CHARGING_SYSTEM) != 0u) {
-        auto w = std::make_unique<esdp_electrical_charging_system_extension_t>();
-        if (esdp_extract_electrical_charging_system(&m, w.get()) == OER_OK) {
-            out.electrical_charging_system = from_wire(*w);
-        }
+    if ((m.present & ESDP_EXT_ELECTRICAL_CHARGING_SYSTEM) != 0u) {
+        out.electrical_charging_system = from_ref(esdp_msg_electrical_charging_system(&m));
     }
-    if ((m.oversized & ESDP_EXT_IPV6_SOCKET) != 0u) {
-        out.oversized.push_back(ExtensionId::ipv6_socket); // a list does not fit its bound
-    } else if ((m.present & ESDP_EXT_IPV6_SOCKET) != 0u) {
-        auto w = std::make_unique<esdp_ipv6_socket_extension_t>();
-        if (esdp_extract_ipv6_socket(&m, w.get()) == OER_OK) {
-            out.ipv6_socket = from_wire(*w);
-        }
+    if ((m.present & ESDP_EXT_IPV6_SOCKET) != 0u) {
+        out.ipv6_socket = from_ref(esdp_msg_ipv6_socket(&m));
     }
-    if ((m.oversized & ESDP_EXT_TLS12_INFO) != 0u) {
-        out.oversized.push_back(ExtensionId::tls12_info); // a list does not fit its bound
-    } else if ((m.present & ESDP_EXT_TLS12_INFO) != 0u) {
-        auto w = std::make_unique<esdp_tls12_info_extension_t>();
-        if (esdp_extract_tls12_info(&m, w.get()) == OER_OK) {
-            out.tls12_info = from_wire(*w);
-        }
+    if ((m.present & ESDP_EXT_TLS12_INFO) != 0u) {
+        out.tls12_info = from_ref(esdp_msg_tls12_info(&m));
     }
-    if ((m.oversized & ESDP_EXT_CHARGING_SERVICE) != 0u) {
-        out.oversized.push_back(ExtensionId::charging_service); // a list does not fit its bound
-    } else if ((m.present & ESDP_EXT_CHARGING_SERVICE) != 0u) {
-        auto w = std::make_unique<esdp_charging_service_extension_t>();
-        if (esdp_extract_charging_service(&m, w.get()) == OER_OK) {
-            out.charging_service = from_wire(*w);
-        }
+    if ((m.present & ESDP_EXT_CHARGING_SERVICE) != 0u) {
+        out.charging_service = from_ref(esdp_msg_charging_service(&m));
     }
-    if ((m.oversized & ESDP_EXT_EMSP_INFO) != 0u) {
-        out.oversized.push_back(ExtensionId::emsp_info); // a list does not fit its bound
-    } else if ((m.present & ESDP_EXT_EMSP_INFO) != 0u) {
-        auto w = std::make_unique<esdp_emsp_info_extension_t>();
-        if (esdp_extract_emsp_info(&m, w.get()) == OER_OK) {
-            out.emsp_info = from_wire(*w);
-        }
+    if ((m.present & ESDP_EXT_EMSP_INFO) != 0u) {
+        out.emsp_info = from_ref(esdp_msg_emsp_info(&m));
     }
-    if ((m.oversized & ESDP_EXT_AC_CHARGING_PARAMETERS) != 0u) {
-        out.oversized.push_back(ExtensionId::ac_charging_parameters); // a list does not fit its bound
-    } else if ((m.present & ESDP_EXT_AC_CHARGING_PARAMETERS) != 0u) {
-        auto w = std::make_unique<esdp_ac_charging_parameters_extension_t>();
-        if (esdp_extract_ac_charging_parameters(&m, w.get()) == OER_OK) {
-            out.ac_charging_parameters = from_wire(*w);
-        }
+    if ((m.present & ESDP_EXT_AC_CHARGING_PARAMETERS) != 0u) {
+        out.ac_charging_parameters = from_ref(esdp_msg_ac_charging_parameters(&m));
     }
-    if ((m.oversized & ESDP_EXT_CONDUCTIVE_CHARGING_INTERFACE_LIMITATIONS) != 0u) {
-        out.oversized.push_back(ExtensionId::conductive_charging_interface_limitations); // a list does not fit its bound
-    } else if ((m.present & ESDP_EXT_CONDUCTIVE_CHARGING_INTERFACE_LIMITATIONS) != 0u) {
-        auto w = std::make_unique<esdp_conductive_charging_interface_limitations_extension_t>();
-        if (esdp_extract_conductive_charging_interface_limitations(&m, w.get()) == OER_OK) {
-            out.conductive_charging_interface_limitations = from_wire(*w);
-        }
+    if ((m.present & ESDP_EXT_CONDUCTIVE_CHARGING_INTERFACE_LIMITATIONS) != 0u) {
+        out.conductive_charging_interface_limitations = from_ref(esdp_msg_conductive_charging_interface_limitations(&m));
     }
-    if ((m.oversized & ESDP_EXT_EV_CHARACTERISTICS) != 0u) {
-        out.oversized.push_back(ExtensionId::ev_characteristics); // a list does not fit its bound
-    } else if ((m.present & ESDP_EXT_EV_CHARACTERISTICS) != 0u) {
-        auto w = std::make_unique<esdp_ev_characteristics_extension_t>();
-        if (esdp_extract_ev_characteristics(&m, w.get()) == OER_OK) {
-            out.ev_characteristics = from_wire(*w);
-        }
+    if ((m.present & ESDP_EXT_EV_CHARACTERISTICS) != 0u) {
+        out.ev_characteristics = from_ref(esdp_msg_ev_characteristics(&m));
     }
-    if ((m.oversized & ESDP_EXT_EVSE_CHARACTERISTICS) != 0u) {
-        out.oversized.push_back(ExtensionId::evse_characteristics); // a list does not fit its bound
-    } else if ((m.present & ESDP_EXT_EVSE_CHARACTERISTICS) != 0u) {
-        auto w = std::make_unique<esdp_evse_characteristics_extension_t>();
-        if (esdp_extract_evse_characteristics(&m, w.get()) == OER_OK) {
-            out.evse_characteristics = from_wire(*w);
-        }
+    if ((m.present & ESDP_EXT_EVSE_CHARACTERISTICS) != 0u) {
+        out.evse_characteristics = from_ref(esdp_msg_evse_characteristics(&m));
     }
     return oer::Result::ok;
 }
 
 oer::Result encode(const Extensions& in, std::vector<std::uint8_t>& out) {
-    // one extension at a time; each C struct exists only while it is added
+    // one extension at a time: its C struct and list arrays exist only while it is added
     return oer::detail::encode_growing(out, [&in](std::uint8_t* buf, std::size_t cap, std::size_t* n) {
         esdp_encoder_t enc;
         (void)esdp_encode_begin(&enc, buf, cap);
         if (in.charging_interface) {
-            auto w = std::make_unique<esdp_charging_interface_extension_t>();
-            if (!to_wire(*in.charging_interface, *w)) {
+            oer::detail::Store store;
+            esdp_charging_interface_extension_t w{};
+            if (!to_wire(*in.charging_interface, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)esdp_encode_charging_interface(&enc, w.get());
+            (void)esdp_encode_charging_interface(&enc, &w);
         }
         if (in.electrical_charging_system) {
-            auto w = std::make_unique<esdp_electrical_charging_system_extension_t>();
-            if (!to_wire(*in.electrical_charging_system, *w)) {
+            oer::detail::Store store;
+            esdp_electrical_charging_system_extension_t w{};
+            if (!to_wire(*in.electrical_charging_system, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)esdp_encode_electrical_charging_system(&enc, w.get());
+            (void)esdp_encode_electrical_charging_system(&enc, &w);
         }
         if (in.ipv6_socket) {
-            auto w = std::make_unique<esdp_ipv6_socket_extension_t>();
-            if (!to_wire(*in.ipv6_socket, *w)) {
+            oer::detail::Store store;
+            esdp_ipv6_socket_extension_t w{};
+            if (!to_wire(*in.ipv6_socket, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)esdp_encode_ipv6_socket(&enc, w.get());
+            (void)esdp_encode_ipv6_socket(&enc, &w);
         }
         if (in.tls12_info) {
-            auto w = std::make_unique<esdp_tls12_info_extension_t>();
-            if (!to_wire(*in.tls12_info, *w)) {
+            oer::detail::Store store;
+            esdp_tls12_info_extension_t w{};
+            if (!to_wire(*in.tls12_info, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)esdp_encode_tls12_info(&enc, w.get());
+            (void)esdp_encode_tls12_info(&enc, &w);
         }
         if (in.charging_service) {
-            auto w = std::make_unique<esdp_charging_service_extension_t>();
-            if (!to_wire(*in.charging_service, *w)) {
+            oer::detail::Store store;
+            esdp_charging_service_extension_t w{};
+            if (!to_wire(*in.charging_service, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)esdp_encode_charging_service(&enc, w.get());
+            (void)esdp_encode_charging_service(&enc, &w);
         }
         if (in.emsp_info) {
-            auto w = std::make_unique<esdp_emsp_info_extension_t>();
-            if (!to_wire(*in.emsp_info, *w)) {
+            oer::detail::Store store;
+            esdp_emsp_info_extension_t w{};
+            if (!to_wire(*in.emsp_info, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)esdp_encode_emsp_info(&enc, w.get());
+            (void)esdp_encode_emsp_info(&enc, &w);
         }
         if (in.ac_charging_parameters) {
-            auto w = std::make_unique<esdp_ac_charging_parameters_extension_t>();
-            if (!to_wire(*in.ac_charging_parameters, *w)) {
+            oer::detail::Store store;
+            esdp_ac_charging_parameters_extension_t w{};
+            if (!to_wire(*in.ac_charging_parameters, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)esdp_encode_ac_charging_parameters(&enc, w.get());
+            (void)esdp_encode_ac_charging_parameters(&enc, &w);
         }
         if (in.conductive_charging_interface_limitations) {
-            auto w = std::make_unique<esdp_conductive_charging_interface_limitations_extension_t>();
-            if (!to_wire(*in.conductive_charging_interface_limitations, *w)) {
+            oer::detail::Store store;
+            esdp_conductive_charging_interface_limitations_extension_t w{};
+            if (!to_wire(*in.conductive_charging_interface_limitations, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)esdp_encode_conductive_charging_interface_limitations(&enc, w.get());
+            (void)esdp_encode_conductive_charging_interface_limitations(&enc, &w);
         }
         if (in.ev_characteristics) {
-            auto w = std::make_unique<esdp_ev_characteristics_extension_t>();
-            if (!to_wire(*in.ev_characteristics, *w)) {
+            oer::detail::Store store;
+            esdp_ev_characteristics_extension_t w{};
+            if (!to_wire(*in.ev_characteristics, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)esdp_encode_ev_characteristics(&enc, w.get());
+            (void)esdp_encode_ev_characteristics(&enc, &w);
         }
         if (in.evse_characteristics) {
-            auto w = std::make_unique<esdp_evse_characteristics_extension_t>();
-            if (!to_wire(*in.evse_characteristics, *w)) {
+            oer::detail::Store store;
+            esdp_evse_characteristics_extension_t w{};
+            if (!to_wire(*in.evse_characteristics, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)esdp_encode_evse_characteristics(&enc, w.get());
+            (void)esdp_encode_evse_characteristics(&enc, &w);
         }
         return esdp_encode_end(&enc, n);
     });
 }
-
 } // namespace iso15118_202::esdp

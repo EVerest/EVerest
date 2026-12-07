@@ -4,8 +4,8 @@
 compile both with the runtime (ASan / UBSan), and compare with asn1tools in a round trip.
 
 asn1tools encodes random values; the generated code must decode each one and encode it to the same
-octets again (Canonical OER has one encoding per value). Truncated input, trailing octets and a list
-longer than its local bound must be rejected.
+octets again (Canonical OER has one encoding per value), lists of any length included. Truncated
+input, trailing octets and a list longer than its SIZE constraint must be rejected.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent / "generic"
 CONFIG = HERE / "modules.yaml"
 CASES = 300
 
-OK, TRUNCATED, BOUND, VALUE = 0, 1, 3, 5
+OK, TRUNCATED, INVALID, SPACE, VALUE = 0, 1, 2, 3, 4
 KINDS = ["red", "green", "blue"]
 CFLAGS = ["-std=c99", "-Wall", "-Wextra", "-Wconversion", "-Wpedantic", "-Werror"]
 CXXFLAGS = ["-std=c++17", "-Wall", "-Wextra", "-Wconversion", "-Wpedantic", "-Werror"]
@@ -63,7 +63,7 @@ def build(tmp_path_factory):
         pytest.skip("no C / C++ compiler")
     out = tmp_path_factory.mktemp("generic")
     modules = load_modules(CONFIG)
-    for b in (get("c"), get("cpp")):  # the C++ part builds on the C part (api: extract)
+    for b in (get("c"), get("cpp")):  # the C++ part builds on the C part
         for name, text in b.render(modules, options.resolve(b.name, b.options, {})).items():
             (out / name).write_text(text)
     inc = ["-I", str(out), "-I", str(INCLUDE), "-I", str(ROOT / "src")]
@@ -157,12 +157,19 @@ def test_truncated_and_trailing_input(driver, spec):
         assert rc != OK, f"{root} {data.hex()} with a trailing octet was accepted"
 
 
-def test_list_longer_than_its_bound(driver, spec):
-    data = spec.encode("Message", message(random.Random(1), n_items=5))
-    assert driver.run("m", data) == (BOUND, None)
+def test_long_lists(driver, spec):
+    """a list of any length round-trips"""
+    data = spec.encode("Message", message(random.Random(1), n_items=300))
+    assert driver.run("m", data) == (OK, data)
 
 
-def test_cpp_encode_rejects_a_list_over_its_bound(build):
+def test_list_longer_than_its_size_constraint(driver, spec):
+    """Status.ports is SIZE (1..3); asn1tools encodes 4 when it doesn't check constraints"""
+    data = spec.encode("Status", {"code": 0, "text": "", "port": 1, "ports": [1, 2, 3, 4]})
+    assert driver.run("s", data) == (INVALID, None)
+
+
+def test_cpp_encode_rejects_a_list_over_its_size(build):
     d = Driver(build / "driver_cpp")
     try:
         assert d.run("x") == (VALUE, None)

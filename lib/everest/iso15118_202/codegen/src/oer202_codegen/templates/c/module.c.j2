@@ -4,16 +4,8 @@
 #include "oer_cursor.h" // the root types are read and written with the cursor
 {% endif %}
 
-#include <string.h>
-
 #define OER_STATIC_ASSERT(cond, name) typedef char oer_static_assert_##name[(cond) ? 1 : -1]
 
-{% if mod.lists() %}
-{% for tname, f in mod.lists() %}
-OER_STATIC_ASSERT({{ c.macro(f) }} >= {{ [f.min_count, 1] | max }}u && {{ c.macro(f) }} <= 255u, {{ c.macro(f) | lower }});
-{% endfor %}
-
-{% endif %}
 static const oer_field_t {{ c.p }}_fields[] = {
 {% for tf in plan.fields %}
     // {{ "%3d" | format(loop.index0) }} {{ tf.comment }}

@@ -2,52 +2,50 @@
 // (sha256 06209c82de8650bbd70029dd87b13fbbd5eb9b8f136e1a972598c5ada36e80c9). Do not edit.
 // clang-format off
 //
-// Converts between the C++ values (enp_oer.hpp) and the C structs (enp_oer.h); oer.c
-// encodes and decodes the C structs.
+// Converts between the C++ values (enp_oer.hpp) and the C codec (enp_oer.h): decoding
+// reads the validated buffer in place, encoding fills the C structs.
 #include "enp_oer.hpp"
-
-#include <memory>
 
 #include "enp_oer.h"
 #include "oer_detail.hpp"
-#ifndef ENP_OER_EXTRACT
-#error "enp_oer.cpp needs enp_oer.h of a C target with api: extract"
-#endif
 
 namespace iso15118_202::enp {
 namespace {
 
 //
-// C structs -> values (copies)
+// C refs -> values (copies)
 //
 
-EvseGridInformationExtension from_wire(const enp_evse_grid_information_extension_t& w) {
+EvseGridInformationExtension from_ref(const enp_evse_grid_information_extension_ref_t& x) {
     EvseGridInformationExtension v;
-    v.grid_connection_point_status = static_cast<GridConnectionPointStatus>(w.grid_connection_point_status);
-    v.local_grid_operation_mode = static_cast<LocalGridOperationMode>(w.local_grid_operation_mode);
+    v.grid_connection_point_status = static_cast<GridConnectionPointStatus>(enp_evse_grid_information_grid_connection_point_status(&x));
+    v.local_grid_operation_mode = static_cast<LocalGridOperationMode>(enp_evse_grid_information_local_grid_operation_mode(&x));
     return v;
 }
 
-GridCodeImpactLevelExtension from_wire(const enp_grid_code_impact_level_extension_t& w) {
+GridCodeImpactLevelExtension from_ref(const enp_grid_code_impact_level_extension_ref_t& x) {
     GridCodeImpactLevelExtension v;
-    v.grid_code_impact_level = static_cast<GridCodeImpactLevel>(w.grid_code_impact_level);
-    if (w.has_grid_code_impact_level2_reason) {
-        v.grid_code_impact_level2_reason = static_cast<GridCodeImpactLevel2Reason>(w.grid_code_impact_level2_reason);
+    v.grid_code_impact_level = static_cast<GridCodeImpactLevel>(enp_grid_code_impact_level_grid_code_impact_level(&x));
+    if (enp_grid_code_impact_level_has_grid_code_impact_level2_reason(&x)) {
+        v.grid_code_impact_level2_reason = static_cast<GridCodeImpactLevel2Reason>(enp_grid_code_impact_level_grid_code_impact_level2_reason(&x));
     }
     return v;
 }
 
 //
-// Values -> C structs (strings and byte arrays are referenced: valid while `v` lives)
+// Values -> C structs (strings refer to the value, list arrays live in `store`: both must outlive
+// the encoding)
 //
 
-bool to_wire(const EvseGridInformationExtension& v, enp_evse_grid_information_extension_t& w) {
+bool to_wire(const EvseGridInformationExtension& v, enp_evse_grid_information_extension_t& w, oer::detail::Store& store) {
+    (void)store;
     w.grid_connection_point_status = static_cast<enp_grid_connection_point_status_t>(v.grid_connection_point_status);
     w.local_grid_operation_mode = static_cast<enp_local_grid_operation_mode_t>(v.local_grid_operation_mode);
     return true;
 }
 
-bool to_wire(const GridCodeImpactLevelExtension& v, enp_grid_code_impact_level_extension_t& w) {
+bool to_wire(const GridCodeImpactLevelExtension& v, enp_grid_code_impact_level_extension_t& w, oer::detail::Store& store) {
+    (void)store;
     w.grid_code_impact_level = static_cast<enp_grid_code_impact_level_t>(v.grid_code_impact_level);
     if (v.grid_code_impact_level2_reason) {
         w.has_grid_code_impact_level2_reason = true;
@@ -65,75 +63,47 @@ oer::Result decode(const std::uint8_t* data, std::size_t len, Extensions& out) {
     if (rc != OER_OK) {
         return static_cast<oer::Result>(rc);
     }
-    if ((m.oversized & ENP_EXT_EVSE_GRID_INFORMATION) != 0u) {
-        out.oversized.push_back(ExtensionId::evse_grid_information); // a list does not fit its bound
-    } else if ((m.present & ENP_EXT_EVSE_GRID_INFORMATION) != 0u) {
-        auto w = std::make_unique<enp_evse_grid_information_extension_t>();
-        if (enp_extract_evse_grid_information(&m, w.get()) == OER_OK) {
-            out.evse_grid_information = from_wire(*w);
-        }
+    if ((m.present & ENP_EXT_EVSE_GRID_INFORMATION) != 0u) {
+        out.evse_grid_information = from_ref(enp_msg_evse_grid_information(&m));
     }
-    if ((m.oversized & ENP_EXT_GRID_CODE_IMPACT_LEVEL) != 0u) {
-        out.oversized.push_back(ExtensionId::grid_code_impact_level); // a list does not fit its bound
-    } else if ((m.present & ENP_EXT_GRID_CODE_IMPACT_LEVEL) != 0u) {
-        auto w = std::make_unique<enp_grid_code_impact_level_extension_t>();
-        if (enp_extract_grid_code_impact_level(&m, w.get()) == OER_OK) {
-            out.grid_code_impact_level = from_wire(*w);
-        }
+    if ((m.present & ENP_EXT_GRID_CODE_IMPACT_LEVEL) != 0u) {
+        out.grid_code_impact_level = from_ref(enp_msg_grid_code_impact_level(&m));
     }
-    if ((m.oversized & ENP_EXT_EV_STOP_REASON) != 0u) {
-        out.oversized.push_back(ExtensionId::ev_stop_reason); // a list does not fit its bound
-    } else if ((m.present & ENP_EXT_EV_STOP_REASON) != 0u) {
-        enp_ev_stop_reason_t w{};
-        if (enp_extract_ev_stop_reason(&m, &w) == OER_OK) {
-            out.ev_stop_reason = static_cast<EvStopReason>(w);
-        }
+    if ((m.present & ENP_EXT_EV_STOP_REASON) != 0u) {
+        out.ev_stop_reason = static_cast<EvStopReason>(enp_msg_ev_stop_reason(&m));
     }
-    if ((m.oversized & ENP_EXT_EVSE_STOP_REASON) != 0u) {
-        out.oversized.push_back(ExtensionId::evse_stop_reason); // a list does not fit its bound
-    } else if ((m.present & ENP_EXT_EVSE_STOP_REASON) != 0u) {
-        enp_evse_stop_reason_t w{};
-        if (enp_extract_evse_stop_reason(&m, &w) == OER_OK) {
-            out.evse_stop_reason = static_cast<EvseStopReason>(w);
-        }
+    if ((m.present & ENP_EXT_EVSE_STOP_REASON) != 0u) {
+        out.evse_stop_reason = static_cast<EvseStopReason>(enp_msg_evse_stop_reason(&m));
     }
-    if ((m.oversized & ENP_EXT_EV_DERATING_REASON) != 0u) {
-        out.oversized.push_back(ExtensionId::ev_derating_reason); // a list does not fit its bound
-    } else if ((m.present & ENP_EXT_EV_DERATING_REASON) != 0u) {
-        enp_ev_derating_reason_t w{};
-        if (enp_extract_ev_derating_reason(&m, &w) == OER_OK) {
-            out.ev_derating_reason = static_cast<EvDeratingReason>(w);
-        }
+    if ((m.present & ENP_EXT_EV_DERATING_REASON) != 0u) {
+        out.ev_derating_reason = static_cast<EvDeratingReason>(enp_msg_ev_derating_reason(&m));
     }
-    if ((m.oversized & ENP_EXT_EVSE_DERATING_REASON) != 0u) {
-        out.oversized.push_back(ExtensionId::evse_derating_reason); // a list does not fit its bound
-    } else if ((m.present & ENP_EXT_EVSE_DERATING_REASON) != 0u) {
-        enp_evse_derating_reason_t w{};
-        if (enp_extract_evse_derating_reason(&m, &w) == OER_OK) {
-            out.evse_derating_reason = static_cast<EvseDeratingReason>(w);
-        }
+    if ((m.present & ENP_EXT_EVSE_DERATING_REASON) != 0u) {
+        out.evse_derating_reason = static_cast<EvseDeratingReason>(enp_msg_evse_derating_reason(&m));
     }
     return oer::Result::ok;
 }
 
 oer::Result encode(const Extensions& in, std::vector<std::uint8_t>& out) {
-    // one extension at a time; each C struct exists only while it is added
+    // one extension at a time: its C struct and list arrays exist only while it is added
     return oer::detail::encode_growing(out, [&in](std::uint8_t* buf, std::size_t cap, std::size_t* n) {
         enp_encoder_t enc;
         (void)enp_encode_begin(&enc, buf, cap);
         if (in.evse_grid_information) {
-            auto w = std::make_unique<enp_evse_grid_information_extension_t>();
-            if (!to_wire(*in.evse_grid_information, *w)) {
+            oer::detail::Store store;
+            enp_evse_grid_information_extension_t w{};
+            if (!to_wire(*in.evse_grid_information, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)enp_encode_evse_grid_information(&enc, w.get());
+            (void)enp_encode_evse_grid_information(&enc, &w);
         }
         if (in.grid_code_impact_level) {
-            auto w = std::make_unique<enp_grid_code_impact_level_extension_t>();
-            if (!to_wire(*in.grid_code_impact_level, *w)) {
+            oer::detail::Store store;
+            enp_grid_code_impact_level_extension_t w{};
+            if (!to_wire(*in.grid_code_impact_level, w, store)) {
                 return OER_ERR_VALUE;
             }
-            (void)enp_encode_grid_code_impact_level(&enc, w.get());
+            (void)enp_encode_grid_code_impact_level(&enc, &w);
         }
         if (in.ev_stop_reason) {
             const enp_ev_stop_reason_t w = static_cast<enp_ev_stop_reason_t>(*in.ev_stop_reason);
@@ -154,5 +124,4 @@ oer::Result encode(const Extensions& in, std::vector<std::uint8_t>& out) {
         return enp_encode_end(&enc, n);
     });
 }
-
 } // namespace iso15118_202::enp
