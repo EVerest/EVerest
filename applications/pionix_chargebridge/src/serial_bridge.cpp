@@ -33,14 +33,20 @@ const std::size_t serial_tcp_payload_max = 512;
 // immediate reconnect would be reset again at once, in a loop.
 constexpr auto tcp_reconnect_delay = std::chrono::seconds(1);
 
-// A pty that cannot be opened, e.g. because the group for its slave does not exist yet, is not
-// retried on every loop iteration.
-constexpr auto pty_reopen_delay = std::chrono::seconds(1);
+// A pty that cannot be opened, e.g. because the group for its slave does not exist yet, or cannot
+// be linked is not retried on every loop iteration.
+constexpr auto pty_retry_delay = std::chrono::seconds(1);
 
 // The kernel refuses to change owner, group or mode; EINVAL is an id without a mapping in the
 // caller's user namespace. Retrying in this process cannot help.
 bool access_refused(int error) {
     return error == EPERM or error == EACCES or error == EROFS or error == EINVAL;
+}
+
+// The open of the current pty failed because the kernel refused the access of its slave.
+bool slave_access_refused(everest::lib::io::serial::event_pty& pty) {
+    auto const& handler = pty.get_raw_handler();
+    return handler and not handler->get_error_string().empty() and access_refused(handler->get_error());
 }
 } // namespace
 
@@ -61,7 +67,7 @@ serial_bridge::serial_bridge(serial_bridge_config const& config, everest::lib::i
         auto const message =
             "Failed to open the pty for " + m_serial_device + ": " +
             (access_error.empty() ? std::error_code(error, std::generic_category()).message() : access_error);
-        if (not access_error.empty() and access_refused(error)) {
+        if (slave_access_refused(m_pty)) {
             throw permanent_bridge_failure(message);
         }
         throw std::runtime_error(message);
@@ -74,7 +80,7 @@ serial_bridge::serial_bridge(serial_bridge_config const& config, everest::lib::i
 
     m_ready.setCallback([this](auto&, auto&) { m_ready_notify.notify(); });
     m_reconnect_timer.set_single_shot(true);
-    m_pty_reopen_timer.set_single_shot(true);
+    m_pty_retry_timer.set_single_shot(true);
 
     // The MCU accepts a UART TCP connection only while its management link is up, i.e. while it
     // receives heartbeats; otherwise it closes the connection right after the accept. Connecting is
@@ -95,15 +101,24 @@ serial_bridge::serial_bridge(serial_bridge_config const& config, everest::lib::i
     });
 
     m_pty.set_error_handler([this](auto id, auto const& msg) {
-        utilities::print_error(m_identifier, "SERIAL/PTY", id) << msg << std::endl;
+        auto const open_failed = id != 0 and m_pty.get_slave_path().empty();
+        // Not retried, as a permanent_bridge_failure at startup is not.
+        auto const disabled = open_failed and slave_access_refused(m_pty);
+        if (disabled or m_pty_last_error_id not_eq id) {
+            utilities::print_error(m_identifier, "SERIAL/PTY", id)
+                << msg << (disabled ? ", serial bridge permanently disabled" : "") << std::endl;
+            m_pty_last_error_id = id;
+        }
         m_pty_ready = id == 0;
         if (not m_pty_ready) {
             // The reset opens another pty. Nobody may reach the retired one, or whatever reuses its
             // number, through the link.
             m_symlink.del_link();
             m_pty_linked = false;
-            if (m_pty.get_slave_path().empty()) {
-                m_pty_reopen_timer.set_timeout(pty_reopen_delay);
+            if (disabled) {
+                m_pty_retry_timer.disarm();
+            } else if (open_failed) {
+                m_pty_retry_timer.set_timeout(pty_retry_delay);
             } else {
                 m_pty.reset();
             }
@@ -112,10 +127,7 @@ serial_bridge::serial_bridge(serial_bridge_config const& config, everest::lib::i
     });
 
     m_pty.set_on_ready_action([this]() {
-        if (not m_pty_linked and not link_pty()) {
-            utilities::print_error(m_identifier, "SERIAL/PTY", -1)
-                << "Failed to setup symbolic links for serial ports" << std::endl;
-        }
+        link_current_pty();
         handle_ready();
     });
 
@@ -215,6 +227,36 @@ bool serial_bridge::link_pty() {
     return m_pty_linked;
 }
 
+void serial_bridge::link_current_pty() {
+    if (m_pty_linked) {
+        return;
+    }
+    if (link_pty()) {
+        m_pty_link_failure_reported = false;
+        return;
+    }
+    auto const error = errno;
+    if (not m_pty_link_failure_reported) {
+        utilities::print_error(m_identifier, "SERIAL/PTY", error)
+            << "Failed to link " << m_serial_device
+            << " to the pty: " << std::error_code(error, std::generic_category()).message() << std::endl;
+        m_pty_link_failure_reported = true;
+    }
+    m_pty_retry_timer.set_timeout(pty_retry_delay);
+}
+
+void serial_bridge::handle_pty_retry_timer() {
+    if (m_pty.get_slave_path().empty()) {
+        m_pty.reset();
+        return;
+    }
+    // A pty that reported an error is retired; its replacement is linked from the ready action.
+    if (m_pty_ready) {
+        link_current_pty();
+        handle_ready();
+    }
+}
+
 void serial_bridge::resume_pty() {
     if (m_pty_paused) {
         m_pty.resume_rx();
@@ -248,7 +290,7 @@ bool serial_bridge::register_events(everest::lib::io::event::fd_event_handler& h
     m_handler = &handler;
     auto result = handler.register_event_handler(&m_pty);
     result = handler.register_event_handler(&m_reconnect_timer, [this](auto&) { handle_reconnect_timer(); }) && result;
-    result = handler.register_event_handler(&m_pty_reopen_timer, [this](auto&) { m_pty.reset(); }) && result;
+    result = handler.register_event_handler(&m_pty_retry_timer, [this](auto&) { handle_pty_retry_timer(); }) && result;
     if (m_tcp) {
         result = handler.register_event_handler(m_tcp.get()) && result;
     }
@@ -258,7 +300,7 @@ bool serial_bridge::register_events(everest::lib::io::event::fd_event_handler& h
 bool serial_bridge::unregister_events(everest::lib::io::event::fd_event_handler& handler) {
     auto result = handler.unregister_event_handler(&m_pty);
     result = handler.unregister_event_handler(&m_reconnect_timer) && result;
-    result = handler.unregister_event_handler(&m_pty_reopen_timer) && result;
+    result = handler.unregister_event_handler(&m_pty_retry_timer) && result;
     if (m_tcp) {
         result = handler.unregister_event_handler(m_tcp.get()) && result;
     }

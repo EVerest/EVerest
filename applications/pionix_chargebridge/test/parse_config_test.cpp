@@ -405,7 +405,10 @@ INSTANTIATE_TEST_SUITE_P(Cases, ParseConfig, testing::ValuesIn(cases),
 // The shipped config with `from` replaced by `to`.
 std::vector<charge_bridge::charge_bridge_config> load_with_serial_1(std::string const& from, std::string const& to) {
     auto config = shipped_config();
-    EXPECT_EQ(count(config, from), 1u) << from;
+    if (count(config, from) != 1u) {
+        ADD_FAILURE() << "must occur once in the shipped config: " << from;
+        return {};
+    }
     config.replace(config.find(from), from.size(), to);
 
     auto dir = (std::filesystem::path(testing::TempDir()) / "parse_config_XXXXXX").string();

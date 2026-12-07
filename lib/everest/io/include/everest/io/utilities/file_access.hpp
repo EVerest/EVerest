@@ -59,7 +59,9 @@ std::optional<mode_t> parse_file_mode(std::string const& text);
 /**
  * @brief Set owner, group and mode of an open file
  * @details Works on the descriptor, so all changes land on the same file and never on the target of
- * a symlink. The names are resolved first; nothing is changed if one of them is unknown.
+ * a symlink. The names are resolved first; nothing is changed if one of them is unknown. A name
+ * is looked up until it resolves and keeps that id for the lifetime of the process, so later calls
+ * do not block on the name service.
  * @param[in] fd Descriptor of the file
  * @param[in] access The attributes to set
  * @return The error, \p std::nullopt on success

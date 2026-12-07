@@ -5,8 +5,10 @@
 #include <cerrno>
 #include <charconv>
 #include <cstdint>
+#include <everest/util/async/monitor.hpp>
 #include <grp.h>
 #include <iomanip>
+#include <map>
 #include <pwd.h>
 #include <sstream>
 #include <sys/stat.h>
@@ -38,9 +40,9 @@ std::optional<id_t> parse_id(std::string const& text) {
 // getpwnam_r or getgrnam_r for name, growing the buffer while it is too small. As for chown(1), digits
 // are an id only when no user or group has them as its name.
 template <class EntryT, class IdT>
-std::optional<file_access_error> resolve(std::string const& kind, std::string const& name, int buffer_size_name,
-                                         int (*lookup)(char const*, EntryT*, char*, std::size_t, EntryT**),
-                                         IdT EntryT::*id_member, IdT& id) {
+std::optional<file_access_error> lookup_id(std::string const& kind, std::string const& name, int buffer_size_name,
+                                           int (*lookup)(char const*, EntryT*, char*, std::size_t, EntryT**),
+                                           IdT EntryT::*id_member, IdT& id) {
     auto const suggested = sysconf(buffer_size_name);
     std::vector<char> buffer(suggested > 0 ? static_cast<std::size_t>(suggested) : 16384);
     for (;;) {
@@ -65,6 +67,27 @@ std::optional<file_access_error> resolve(std::string const& kind, std::string co
         }
         return file_access_error{error, "looking up " + kind + " '" + name + "': " + errno_message(error)};
     }
+}
+
+// lookup_id() once per name: the lookup may block on a network name service, and callers reopen
+// devices from their event loop. Names that failed are looked up again.
+template <class EntryT, class IdT>
+std::optional<file_access_error> resolve(std::string const& kind, std::string const& name, int buffer_size_name,
+                                         int (*lookup)(char const*, EntryT*, char*, std::size_t, EntryT**),
+                                         IdT EntryT::*id_member, IdT& id) {
+    static everest::lib::util::monitor<std::map<std::string, IdT>> resolved;
+    {
+        auto known = resolved.handle();
+        if (auto const it = known->find(name); it != known->end()) {
+            id = it->second;
+            return std::nullopt;
+        }
+    }
+    if (auto error = lookup_id(kind, name, buffer_size_name, lookup, id_member, id)) {
+        return error;
+    }
+    resolved.handle()->emplace(name, id);
+    return std::nullopt;
 }
 
 file_access_error syscall_error(char const* call) {
