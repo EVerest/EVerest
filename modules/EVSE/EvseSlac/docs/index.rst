@@ -146,6 +146,15 @@ the PLC link comes up after pairing — it asks the modem:
 * Short link dropouts, as they can occur under full DC load, can be ridden
   out with ``link_status_debounce_count``: only that many *consecutive*
   negative answers tear the session down.
+* By default the modem's vendor link flag (Qualcomm LINK_STATUS, Lumissil
+  D_LINK_STATUS) decides. Some modems keep that flag set while they run
+  their logical network alone, so an EV that never joins after
+  CM_SLAC_MATCH.CNF or leaves the network later goes unnoticed.
+  ``link_status_require_peer`` asks the modem for the stations in its
+  network instead (HomePlug AV CM_NW_STATS): the link is up while at least
+  one other station is listed. ``link_status_timeout_ms`` then works as
+  TT_match_join (at most 12 s) and the session is torn down once the EV's
+  station has left.
 
 EV validation (BCB toggle)
 --------------------------

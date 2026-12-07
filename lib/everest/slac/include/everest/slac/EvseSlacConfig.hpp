@@ -72,6 +72,10 @@ struct EvseSlacConfig {
         std::chrono::milliseconds poll_in_matched_state{200};
         std::chrono::milliseconds timeout{5000};
         int debounce_count = 1;
+        // Count the link as up only while another station is in the modem's AVLN (CM_NW_STATS)
+        // instead of trusting the vendor link flag, which some modems keep set while they are alone
+        // in their network.
+        bool require_peer = false;
         bool debug_simulate_failed_matching = false;
     } link_status;
 

@@ -41,6 +41,9 @@ template <> struct MMTYPE<messages::cm_slac_match_cnf> {
 template <> struct MMTYPE<messages::cm_amp_map_cnf> {
     static const uint16_t value = defs::MMTYPE_CM_AMP_MAP | defs::MMTYPE_MODE_CNF;
 };
+template <> struct MMTYPE<messages::cm_nw_stats_req> {
+    static const uint16_t value = defs::MMTYPE_CM_NW_STATS | defs::MMTYPE_MODE_REQ;
+};
 
 template <> struct MMTYPE<messages::qualcomm::cm_reset_device_req> {
     static const uint16_t value = defs::qualcomm::MMTYPE_CM_RESET_DEVICE | defs::MMTYPE_MODE_REQ;

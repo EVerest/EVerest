@@ -28,6 +28,7 @@
 #include <boost/msm/front/states.hpp>
 
 #include <chrono>
+#include <optional>
 
 namespace everest::lib::slac::msm {
 
@@ -85,6 +86,43 @@ struct CheckLink : public timeout_state {
         duration = fsm.link_check_to;
         timeout_state::on_entry(e, fsm);
     }
+
+protected:
+    // With link_status.require_peer the link counts as up only while the local station lists another
+    // station in its AVLN. A modem that runs its own network alone keeps its vendor link flag set, so
+    // the flag alone neither ends WaitForLink with TT_match_join ([V2G3-A09-104]) nor reports a loss
+    // in Matched ([V2G3-M07-03]).
+    template <class Fsm> static bool require_peer(Fsm& fsm) {
+        return fsm.ctx->slac_config.link_status.require_peer;
+    }
+
+    // nullopt: not a CM_NW_STATS.CNF; otherwise whether another station is in the AVLN.
+    template <class Fsm, class Evt> static std::optional<bool> peer_present(Evt const& e, Fsm&) {
+        if (e.payload.get_mmtype() != (defs::MMTYPE_CM_NW_STATS | defs::MMTYPE_MODE_CNF)) {
+            return std::nullopt;
+        }
+        auto const cnf = e.payload.template payload_as<messages::cm_nw_stats_cnf>();
+        if (not cnf.has_value()) {
+            return std::nullopt;
+        }
+        return cnf->num_stas > 0;
+    }
+
+    template <class Fsm> static void nw_stats_req(Fsm& fsm) {
+        messages::cm_nw_stats_req req{};
+        if (not fsm.ctx->send_slac_message(fsm.ctx->slac_config.plc_peer_mac, req)) {
+            fsm.ctx->log_warn("Failed to send CM_NW_STATS.REQ to SLAC peer");
+        }
+    }
+
+    template <class Fsm, class Evt> static bool peer_link_up(Evt const& e, Fsm& fsm) {
+        return peer_present(e, fsm).value_or(false);
+    }
+
+    template <class Fsm, class Evt> static bool peer_link_down(Evt const& e, Fsm& fsm) {
+        auto const present = peer_present(e, fsm);
+        return present.has_value() and not present.value();
+    }
 };
 struct Lumissil : public CheckLink {
     template <class Fsm, class Evt> bool is_link_status_message(Evt const& e, Fsm&) {
@@ -93,6 +131,9 @@ struct Lumissil : public CheckLink {
     }
 
     template <class Fsm, class Evt> bool link_status_cnf(Evt const& e, Fsm& fsm) {
+        if (require_peer(fsm)) {
+            return peer_link_up(e, fsm);
+        }
         if (not is_link_status_message(e, fsm)) {
             return false;
         }
@@ -101,6 +142,9 @@ struct Lumissil : public CheckLink {
     }
 
     template <class Fsm, class Evt> bool is_link_status_neg(Evt const& e, Fsm& fsm) {
+        if (require_peer(fsm)) {
+            return peer_link_down(e, fsm);
+        }
         if (not is_link_status_message(e, fsm)) {
             return false;
         }
@@ -109,6 +153,10 @@ struct Lumissil : public CheckLink {
     }
 
     template <class Fsm> void link_status_req(Fsm& fsm) {
+        if (require_peer(fsm)) {
+            nw_stats_req(fsm);
+            return;
+        }
         messages::lumissil::nscm_get_d_link_status_req link_status_req{};
         if (not fsm.ctx->send_slac_message(fsm.ctx->slac_config.plc_peer_mac, link_status_req)) {
             fsm.ctx->log_warn("Failed to send CM_GET_D_LINK_STATUS.REQ to SLAC peer");
@@ -125,6 +173,9 @@ struct Qualcomm : public CheckLink {
     }
 
     template <class Fsm, class Evt> bool link_status_cnf(Evt const& e, Fsm& fsm) {
+        if (require_peer(fsm)) {
+            return peer_link_up(e, fsm);
+        }
         if (not is_link_status_message(e, fsm)) {
             return false;
         }
@@ -133,6 +184,9 @@ struct Qualcomm : public CheckLink {
     }
 
     template <class Fsm, class Evt> bool is_link_status_neg(Evt const& e, Fsm& fsm) {
+        if (require_peer(fsm)) {
+            return peer_link_down(e, fsm);
+        }
         if (not is_link_status_message(e, fsm)) {
             return false;
         }
@@ -141,6 +195,10 @@ struct Qualcomm : public CheckLink {
     }
 
     template <class Fsm> void link_status_req(Fsm& fsm) {
+        if (require_peer(fsm)) {
+            nw_stats_req(fsm);
+            return;
+        }
         messages::qualcomm::link_status_req link_status_req{};
         if (not fsm.ctx->send_slac_message(fsm.ctx->slac_config.plc_peer_mac, link_status_req)) {
             fsm.ctx->log_warn("Failed to send LINK_STATUS.REQ to SLAC peer");

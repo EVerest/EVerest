@@ -147,6 +147,7 @@ SlacRuntimeConfig slacImpl::make_runtime_config() const {
     s.link_status.timeout = milliseconds{config.link_status_timeout_ms};
     s.link_status.poll_in_matched_state = milliseconds{config.link_status_poll_in_matched_state_ms};
     s.link_status.debounce_count = config.link_status_debounce_count;
+    s.link_status.require_peer = config.link_status_require_peer;
     s.link_status.debug_simulate_failed_matching = config.debug_simulate_failed_matching;
     s.reset_instead_of_fail = config.reset_instead_of_fail;
     s.print_state_transitions = config.print_state_transitions;
