@@ -574,6 +574,22 @@ TEST_F(DeviceModelConnectivityTest, IntegrityFailsWithoutSlotAndGlobalIdentity) 
     EXPECT_THROW(config->check_integrity(config->getNumberOfConnectors()), std::runtime_error);
 }
 
+// A stale ActiveNetworkProfile pointing at an emptied slot must not fail the check while another slot is usable.
+TEST_F(DeviceModelConnectivityTest, IntegrityPassesWhenActiveSlotIsEmptiedButAnotherSlotIsUsable) {
+    write_slot_profile(1, make_slot_profile("ws://slot1.example.com/ocpp", 1, OCPPInterfaceEnum::Any));
+    config->set_active_network_profile_slot(2, "test");
+
+    EXPECT_NO_THROW(config->check_integrity(config->getNumberOfConnectors()));
+}
+
+TEST_F(DeviceModelConnectivityTest, IntegrityFailsWhenNoSlotIsUsable) {
+    write_slot_profile(1, make_slot_profile("ws://slot1.example.com/ocpp", 1, OCPPInterfaceEnum::Any));
+    clear_actual_value(NC::get_component_variable(1, NC::OcppCsmsUrl));
+    config->set_active_network_profile_slot(2, "test");
+
+    EXPECT_THROW(config->check_integrity(config->getNumberOfConnectors()), std::runtime_error);
+}
+
 // ---------------------------------------------------------------------------
 // set_active_network_profile_slot(slot)
 // ---------------------------------------------------------------------------
