@@ -205,8 +205,13 @@ public:
     void run();
 
     void request_error_sequence();
+
+    enum class ErrorSequenceCause {
+        SlacErrorRoutine,  // requested by the SLAC module: matching failed or the link was lost
+        NoLinkAfterWakeup, // [V2G3-M07-27]: no PLC link within T_conn_max_comm after a wake-up
+    };
     // request_error_sequence() without taking the state machine mutex: for the main loop itself.
-    void request_error_sequence_internal();
+    void request_error_sequence_internal(ErrorSequenceCause cause = ErrorSequenceCause::SlacErrorRoutine);
 
     void set_matching_started(bool m);
     void set_slac_matched(bool matched);

@@ -825,7 +825,7 @@ void Charger::run_state_machine() {
                     internal_context.wakeup_link_deadline.reset();
                     session_log.evse(false, "No PLC link within T_conn_max_comm after the wake-up: E/F for "
                                             "T_step_EF, then a new matching process [V2G3-M07-27]");
-                    request_error_sequence_internal();
+                    request_error_sequence_internal(ErrorSequenceCause::NoLinkAfterWakeup);
                     break;
                 }
             }
@@ -2507,14 +2507,16 @@ void Charger::request_error_sequence() {
     request_error_sequence_internal();
 }
 
-void Charger::request_error_sequence_internal() {
+void Charger::request_error_sequence_internal(ErrorSequenceCause cause) {
     if (shared_context.current_state == EvseState::WaitingForAuthentication or
         shared_context.current_state == EvseState::PrepareCharging) {
         const bool limit_retries =
             config_context.ac_limit_slac_init_retries and config_context.charge_mode == ChargeMode::AC;
-        if (limit_retries and not hlc_use_5percent_current_session and not shared_context.dlink_established) {
+        if (cause == ErrorSequenceCause::SlacErrorRoutine and limit_retries and not hlc_use_5percent_current_session and
+            not shared_context.dlink_established) {
             // [V2G3-A09-13]: without 5 percent (nominal PWM or X1), no SLAC will be performed. Keep the PWM as it is.
-            // This also holds after the last 5 percent retry ended in X1.
+            // This also holds after the last 5 percent retry ended in X1. A wake-up without a PLC link still gets
+            // its E/F step whatever the duty cycle ([V2G3-M07-27]).
             session_log.evse(false, "No SLAC retry without 5 percent PWM");
             shared_context.dlink_established = false;
             return;

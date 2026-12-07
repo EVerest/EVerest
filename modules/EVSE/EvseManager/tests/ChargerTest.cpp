@@ -1056,6 +1056,23 @@ TEST_F(ChargerWakeupLinkTest, NoLinkAfterWakeupRunsErrorSequenceWhenTConnMaxComm
     EXPECT_GT(charger->get_internal_context().t_step_EF_return_pwm, 0.f) << "5 percent again after the E/F step";
 }
 
+// [V2G3-M07-27] holds for every duty cycle: an X1 / nominal PWM session (no 5 percent, e.g. a dc100 AC charger)
+// gets the E/F step as well, although [V2G3-A09-13] rules out a SLAC retry after a failed matching there.
+TEST_F(ChargerWakeupLinkTest, NoLinkAfterWakeupAtNominalPwmStillRunsTheEfStep) {
+    setup_ev_pause(/*link_established=*/false);
+    charger->get_hlc_use_5percent_current_session() = false;
+    int slac_resets{0};
+    charger->signal_slac_reset.connect([&slac_resets] { ++slac_resets; });
+    wake_up();
+
+    expire_watchdog();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+    EXPECT_EQ(charger->get_internal_context().t_step_EF_return_state, Charger::EvseState::PrepareCharging);
+    EXPECT_EQ(charger->get_internal_context().t_step_EF_return_pwm, 0.f) << "nominal PWM after the E/F step";
+    EXPECT_EQ(slac_resets, 1) << "the E/F step lets a new matching process start";
+}
+
 TEST_F(ChargerWakeupLinkTest, LinkAfterWakeupDisarmsTheWatchdog) {
     setup_ev_pause(/*link_established=*/true);
     wake_up();
