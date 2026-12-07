@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 #include "everest/io/serial/event_pty.hpp"
+#include <cerrno>
+#include <charge_bridge/bridge_failure.hpp>
 #include <charge_bridge/serial_bridge.hpp>
 #include <charge_bridge/utilities/logging.hpp>
 #include <cstring>
 #include <everest/io/event/fd_event_handler.hpp>
 #include <everest/io/socket/socket.hpp>
 #include <protocol/cb_can_message.h>
+#include <system_error>
 
 namespace {
 const int default_udp_timeout_ms = 1000;
@@ -29,16 +32,41 @@ const std::size_t serial_tcp_payload_max = 512;
 // the host declares the connection lost only after heartbeat.connection_to_s. In between, an
 // immediate reconnect would be reset again at once, in a loop.
 constexpr auto tcp_reconnect_delay = std::chrono::seconds(1);
+
+// A pty that cannot be opened, e.g. because the group for its slave does not exist yet, is not
+// retried on every loop iteration.
+constexpr auto pty_reopen_delay = std::chrono::seconds(1);
+
+// The kernel refuses to change owner, group or mode; EINVAL is an id without a mapping in the
+// caller's user namespace. Retrying in this process cannot help.
+bool access_refused(int error) {
+    return error == EPERM or error == EACCES or error == EROFS or error == EINVAL;
+}
 } // namespace
 
 namespace charge_bridge {
 
 serial_bridge::serial_bridge(serial_bridge_config const& config, everest::lib::io::event::event_fd& ready_notify) :
-    m_pty(), m_tcp_port(config.cb_port), m_tcp_remote(config.cb_remote), m_ready_notify(ready_notify) {
+    m_pty(config.pty_access),
+    m_serial_device(config.serial_device),
+    m_tcp_port(config.cb_port),
+    m_tcp_remote(config.cb_remote),
+    m_ready_notify(ready_notify) {
     using namespace std::chrono_literals;
 
-    auto link_ok = m_symlink.set_link(m_pty.get_slave_path(), config.serial_device);
-    if (not link_ok) {
+    if (m_pty.get_slave_path().empty()) {
+        auto const& pty = m_pty.get_raw_handler();
+        auto const error = pty ? pty->get_error() : EIO;
+        auto const access_error = pty ? pty->get_error_string() : std::string{};
+        auto const message =
+            "Failed to open the pty for " + m_serial_device + ": " +
+            (access_error.empty() ? std::error_code(error, std::generic_category()).message() : access_error);
+        if (not access_error.empty() and access_refused(error)) {
+            throw permanent_bridge_failure(message);
+        }
+        throw std::runtime_error(message);
+    }
+    if (not link_pty()) {
         throw std::runtime_error("Failed to setup symbolic links for serial ports");
     }
 
@@ -46,6 +74,7 @@ serial_bridge::serial_bridge(serial_bridge_config const& config, everest::lib::i
 
     m_ready.setCallback([this](auto&, auto&) { m_ready_notify.notify(); });
     m_reconnect_timer.set_single_shot(true);
+    m_pty_reopen_timer.set_single_shot(true);
 
     // The MCU accepts a UART TCP connection only while its management link is up, i.e. while it
     // receives heartbeats; otherwise it closes the connection right after the accept. Connecting is
@@ -69,7 +98,23 @@ serial_bridge::serial_bridge(serial_bridge_config const& config, everest::lib::i
         utilities::print_error(m_identifier, "SERIAL/PTY", id) << msg << std::endl;
         m_pty_ready = id == 0;
         if (not m_pty_ready) {
-            m_pty.reset();
+            // The reset opens another pty. Nobody may reach the retired one, or whatever reuses its
+            // number, through the link.
+            m_symlink.del_link();
+            m_pty_linked = false;
+            if (m_pty.get_slave_path().empty()) {
+                m_pty_reopen_timer.set_timeout(pty_reopen_delay);
+            } else {
+                m_pty.reset();
+            }
+        }
+        handle_ready();
+    });
+
+    m_pty.set_on_ready_action([this]() {
+        if (not m_pty_linked and not link_pty()) {
+            utilities::print_error(m_identifier, "SERIAL/PTY", -1)
+                << "Failed to setup symbolic links for serial ports" << std::endl;
         }
         handle_ready();
     });
@@ -163,6 +208,13 @@ void serial_bridge::drop_tcp_client() {
     resume_pty();
 }
 
+bool serial_bridge::link_pty() {
+    // The pty already has its configured owner, group and mode, so whoever waits for the link opens
+    // it with its final permissions.
+    m_pty_linked = m_symlink.set_link(m_pty.get_slave_path(), m_serial_device);
+    return m_pty_linked;
+}
+
 void serial_bridge::resume_pty() {
     if (m_pty_paused) {
         m_pty.resume_rx();
@@ -196,6 +248,7 @@ bool serial_bridge::register_events(everest::lib::io::event::fd_event_handler& h
     m_handler = &handler;
     auto result = handler.register_event_handler(&m_pty);
     result = handler.register_event_handler(&m_reconnect_timer, [this](auto&) { handle_reconnect_timer(); }) && result;
+    result = handler.register_event_handler(&m_pty_reopen_timer, [this](auto&) { m_pty.reset(); }) && result;
     if (m_tcp) {
         result = handler.register_event_handler(m_tcp.get()) && result;
     }
@@ -205,6 +258,7 @@ bool serial_bridge::register_events(everest::lib::io::event::fd_event_handler& h
 bool serial_bridge::unregister_events(everest::lib::io::event::fd_event_handler& handler) {
     auto result = handler.unregister_event_handler(&m_pty);
     result = handler.unregister_event_handler(&m_reconnect_timer) && result;
+    result = handler.unregister_event_handler(&m_pty_reopen_timer) && result;
     if (m_tcp) {
         result = handler.unregister_event_handler(m_tcp.get()) && result;
     }
@@ -213,7 +267,7 @@ bool serial_bridge::unregister_events(everest::lib::io::event::fd_event_handler&
 }
 
 void serial_bridge::handle_ready() {
-    m_ready.set(m_tcp_ready and m_pty_ready and m_cb_is_connected);
+    m_ready.set(m_tcp_ready and m_pty_ready and m_pty_linked and m_cb_is_connected);
 }
 
 bool serial_bridge::available() const {

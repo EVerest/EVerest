@@ -144,6 +144,7 @@ TEST_P(ParseConfig, LoadsOrNamesTheProblem) {
 
 const std::string telemetry_port = "mqtt_port: 1883\n  telemetry_topic";
 const std::string plc_enable = "plc:\n  enable: true";
+const std::string serial_1_local = "local: \"/dev/cb_ev_uart\"";
 
 ConfigCase port(std::string name, std::string value, std::optional<std::uint16_t> reads,
                 std::vector<std::string> messages = {}) {
@@ -353,10 +354,91 @@ const ConfigCase cases[] = {
      {"- \"\""},
      {},
      {}},
+
+    {"pty_mode_not_octal",
+     {{serial_1_local, serial_1_local + "\n  mode: \"0668\""}},
+     false,
+     {"serial_1::mode must be an octal mode", "got '0668'"},
+     {"mode: \"0668\""},
+     {},
+     {}},
+    {"pty_mode_with_setuid",
+     {{serial_1_local, serial_1_local + "\n  mode: \"4660\""}},
+     false,
+     {"serial_1::mode must be an octal mode"},
+     {"mode: \"4660\""},
+     {},
+     {}},
+    {"pty_mode_empty",
+     {{serial_1_local, serial_1_local + "\n  mode: \"\""}},
+     false,
+     {"serial_1::mode must be an octal mode"},
+     {"mode: \"\""},
+     {},
+     {}},
+    {"pty_mode_without_value",
+     {{serial_1_local, serial_1_local + "\n  mode:"}},
+     false,
+     {"serial_1::mode must be an octal mode"},
+     {"mode:\n"},
+     {},
+     {}},
+    {"pty_owner_empty",
+     {{serial_1_local, serial_1_local + "\n  owner: \"\""}},
+     false,
+     {"serial_1::owner must be a name or a numeric id"},
+     {"owner: \"\""},
+     {},
+     {}},
+    {"pty_group_empty",
+     {{serial_1_local, serial_1_local + "\n  group: \"\""}},
+     false,
+     {"serial_1::group must be a name or a numeric id"},
+     {"group: \"\""},
+     {},
+     {}},
 };
 
 INSTANTIATE_TEST_SUITE_P(Cases, ParseConfig, testing::ValuesIn(cases),
                          [](auto const& info) { return info.param.name; });
+
+// The shipped config with `from` replaced by `to`.
+std::vector<charge_bridge::charge_bridge_config> load_with_serial_1(std::string const& from, std::string const& to) {
+    auto config = shipped_config();
+    EXPECT_EQ(count(config, from), 1u) << from;
+    config.replace(config.find(from), from.size(), to);
+
+    auto dir = (std::filesystem::path(testing::TempDir()) / "parse_config_XXXXXX").string();
+    EXPECT_NE(mkdtemp(dir.data()), nullptr);
+    auto path = std::filesystem::path(dir) / "config.yaml";
+    std::ofstream(path) << config;
+    auto configs = charge_bridge::utilities::parse_config_multi(path.string());
+    std::filesystem::remove_all(dir);
+    return configs;
+}
+
+TEST(ParseConfigPtyAccess, AbsentLeavesThePtyAsCreated) {
+    auto configs = load_with_serial_1(serial_1_local, serial_1_local);
+    ASSERT_EQ(configs.size(), 1u);
+    ASSERT_TRUE(configs.front().serial1.has_value());
+    EXPECT_TRUE(configs.front().serial1->pty_access.empty());
+}
+
+TEST(ParseConfigPtyAccess, OwnerGroupAndModeArePassedOn) {
+    for (auto const& mode : {std::string("\"0660\""), std::string("0660"), std::string("\"660\"")}) {
+        auto configs = load_with_serial_1(
+            serial_1_local, serial_1_local + "\n  owner: \"everest\"\n  group: \"1500\"\n  mode: " + mode);
+        ASSERT_EQ(configs.size(), 1u) << mode;
+        ASSERT_TRUE(configs.front().serial1.has_value());
+        auto const& access = configs.front().serial1->pty_access;
+        EXPECT_EQ(access.owner, "everest");
+        EXPECT_EQ(access.group, "1500");
+        ASSERT_TRUE(access.mode.has_value()) << mode;
+        EXPECT_EQ(*access.mode, 0660) << mode;
+        ASSERT_TRUE(configs.front().serial2.has_value());
+        EXPECT_TRUE(configs.front().serial2->pty_access.empty());
+    }
+}
 
 // The shipped config with "emergency_input_non_latching: 0" replaced by `line` ("" drops the key).
 std::vector<charge_bridge::charge_bridge_config> load_with_emergency_input(std::string const& line) {

@@ -7,6 +7,7 @@
 #include <everest/io/event/timer_fd.hpp>
 #include <everest/io/serial/event_pty.hpp>
 #include <everest/io/tcp/tcp_client.hpp>
+#include <everest/io/utilities/file_access.hpp>
 #include <everest/util/misc/observable.hpp>
 #include <memory>
 
@@ -18,6 +19,7 @@ struct serial_bridge_config {
     std::uint16_t cb_port;
     std::string cb_remote;
     std::string serial_device;
+    everest::lib::io::utilities::file_access pty_access;
 };
 
 class serial_bridge : public everest::lib::io::event::fd_event_register_interface {
@@ -42,10 +44,15 @@ private:
     void handle_reconnect_timer();
     void handle_ready();
     void resume_pty();
+    // Points the link at the current pty.
+    bool link_pty();
 
     everest::lib::io::serial::event_pty m_pty;
     std::unique_ptr<everest::lib::io::tcp::tcp_client> m_tcp;
     utilities::symlink m_symlink;
+    std::string m_serial_device;
+    // The link points at the current pty. False from a pty error until its replacement is linked.
+    bool m_pty_linked{false};
     std::string m_identifier;
     int m_tcp_last_error_id = -1;
     bool m_tcp_tx_rejected{false};
@@ -59,6 +66,7 @@ private:
     bool m_endpoint_requested{false};
     everest::lib::util::observable<bool> m_cb_is_connected{false};
     everest::lib::io::event::timer_fd m_reconnect_timer;
+    everest::lib::io::event::timer_fd m_pty_reopen_timer;
     everest::lib::util::observable<bool> m_ready{false};
     everest::lib::io::event::event_fd& m_ready_notify;
     // Set while registered; a client created later registers itself here.

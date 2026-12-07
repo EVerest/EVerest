@@ -4,6 +4,7 @@
 #include <charge_bridge/utilities/parse_config.hpp>
 #include <charge_bridge/utilities/string.hpp>
 #include <charge_bridge/utilities/type_converters.hpp>
+#include <everest/io/utilities/file_access.hpp>
 #include <everest_api_types/evse_board_support/API.hpp>
 #include <everest_api_types/evse_board_support/codec.hpp>
 #include <iostream>
@@ -265,6 +266,30 @@ void parse_config_impl(c4::yml::NodeRef& config, charge_bridge_config& c, std::f
         throw std::runtime_error("");
     };
 
+    // Optional owner, group and mode of the pty a serial bridge creates for its local device.
+    auto get_pty_access = [&get_node, &has_node, &reject_value](everest::lib::io::utilities::file_access& access,
+                                                                std::string const& main) {
+        auto get_name = [&](std::string& name, std::string const& sub) {
+            if (not has_node(main, sub)) {
+                return;
+            }
+            get_node(name, main, sub);
+            if (name.empty()) {
+                reject_value(main, sub, "a name or a numeric id", name);
+            }
+        };
+        get_name(access.owner, "owner");
+        get_name(access.group, "group");
+        if (has_node(main, "mode")) {
+            std::string mode;
+            get_node(mode, main, "mode");
+            access.mode = everest::lib::io::utilities::parse_file_mode(mode);
+            if (not access.mode) {
+                reject_value(main, "mode", "an octal mode from \"0000\" to \"0777\", e.g. \"0660\"", mode);
+            }
+        }
+    };
+
     get_node(c.cb_name, "charge_bridge", "name");
     get_node(c.cb_remote, "charge_bridge", "ip");
 
@@ -323,12 +348,14 @@ void parse_config_impl(c4::yml::NodeRef& config, charge_bridge_config& c, std::f
 
     get_block("serial_1", c.serial1, [&](auto& cfg, auto const& main) {
         get_node(cfg.serial_device, main, "local");
+        get_pty_access(cfg.pty_access, main);
         cfg.cb_port = g_cb_port_serial_1;
         cfg.cb_remote = c.cb_remote;
     });
 
     get_block("serial_2", c.serial2, [&](auto& cfg, auto const& main) {
         get_node(cfg.serial_device, main, "local");
+        get_pty_access(cfg.pty_access, main);
         cfg.cb_port = g_cb_port_serial_2;
         cfg.cb_remote = c.cb_remote;
     });
