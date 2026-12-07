@@ -595,7 +595,7 @@ DeleteResult EvseSecurity::delete_certificate(const CertificateHashData& certifi
 
             return true;
         }); // End for each chain
-    }       // End for each leaf directory
+    } // End for each leaf directory
 
     if (!found_certificate) {
         response.result = DeleteCertificateResult::NotFound;
@@ -725,12 +725,26 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
                     }
                     return true;
                 });
+
                 for (const auto& f : files_to_delete) {
                     EVLOG_info << "Removing superseded leaf file: " << f;
                     filesystem_utils::delete_file(f);
                 }
             } catch (const CertificateLoadException& e) {
                 EVLOG_warning << "Could not clean up old leaf certificates: " << e.what();
+            }
+
+            files_to_delete.clear();
+            for (const auto& entry : fs::recursive_directory_iterator(key_path)) {
+                if (false == fs::is_regular_file(entry)) {
+                    continue;
+                }
+
+                auto key_file_path = entry.path();
+                if (is_keyfile(key_file_path) && key_file_path != private_key_path) {
+                    EVLOG_info << "Removing not required key file: " << key_file_path;
+                    filesystem_utils::delete_file(key_file_path);
+                }
             }
 
             return InstallCertificateResult::Accepted;
@@ -1369,9 +1383,8 @@ GetCertificateFullInfoResult EvseSecurity::get_all_valid_certificates_info(LeafC
                                                                            EncodingFormat encoding, bool include_ocsp) {
     const std::lock_guard<std::mutex> guard(EvseSecurity::security_mutex);
 
-    GetCertificateFullInfoResult result =
-        get_full_leaf_certificate_info_internal(
-            {certificate_type, encoding, include_ocsp, true, true, .near_future_tolerance_seconds = 5});
+    GetCertificateFullInfoResult result = get_full_leaf_certificate_info_internal(
+        {certificate_type, encoding, include_ocsp, true, true, .near_future_tolerance_seconds = 5});
 
     // If we failed, simply return the result
     if (result.status != GetCertificateInfoStatus::Accepted) {
@@ -1416,9 +1429,8 @@ GetCertificateInfoResult EvseSecurity::get_leaf_certificate_info(LeafCertificate
 
 GetCertificateInfoResult EvseSecurity::get_leaf_certificate_info_internal(LeafCertificateType certificate_type,
                                                                           EncodingFormat encoding, bool include_ocsp) {
-    GetCertificateFullInfoResult result =
-        get_full_leaf_certificate_info_internal({certificate_type, encoding, include_ocsp, 
-            false, false, false, .near_future_tolerance_seconds = 5});
+    GetCertificateFullInfoResult result = get_full_leaf_certificate_info_internal(
+        {certificate_type, encoding, include_ocsp, false, false, false, .near_future_tolerance_seconds = 5});
     GetCertificateInfoResult internal_result;
 
     internal_result.status = result.status;
@@ -1501,19 +1513,19 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
                         const bool tolerance_hit =
                             (valid_in > 0 && valid_in <= params.near_future_tolerance_seconds && valid_to > 0);
                         if (tolerance_hit) {
-                            EVLOG_info << "Certificate accepted via near-future tolerance ("
-                                        << valid_in << "s <= " << params.near_future_tolerance_seconds << "s window)";
+                            EVLOG_info << "Certificate accepted via near-future tolerance (" << valid_in
+                                       << "s <= " << params.near_future_tolerance_seconds << "s window)";
                         }
                         is_valid |= tolerance_hit;
                     }
 
                 } else {
                     EVLOG_warning << "Certificate chain file has no certificates: " << file;
-                }  
+                }
 
                 if (not is_valid) {
                     EVLOG_info << "Skipping invalid/expired certificate: "
-                                << (chain.empty() ? "empty chain" : chain.at(0).get_common_name());
+                               << (chain.empty() ? "empty chain" : chain.at(0).get_common_name());
                 }
 
                 if (is_valid) {
