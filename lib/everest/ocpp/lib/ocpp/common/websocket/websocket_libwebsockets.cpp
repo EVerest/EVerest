@@ -349,6 +349,11 @@ bool verify_csms_cn(const std::string& hostname, bool preverified, const X509_ST
 
     return preverified;
 }
+
+bool is_secure_websocket_configured(const WebsocketConnectionOptions& connection_options) {
+    return (connection_options.security_profile == 0 && connection_options.csms_uri.get_secure()) ||
+           connection_options.security_profile == 2 || connection_options.security_profile == 3;
+}
 } // namespace
 
 WebsocketLibwebsockets::WebsocketLibwebsockets(const WebsocketConnectionOptions& connection_options,
@@ -648,7 +653,7 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
     // ConnectionData only on the success path below.
     std::unique_ptr<SSL_CTX> ssl_ctx;
 
-    if (this->connection_options.security_profile == 2 || this->connection_options.security_profile == 3) {
+    if (is_secure_websocket_configured(this->connection_options)) {
         // Setup context - need to know the key type first
         std::string path_key;
         std::string path_chain;
@@ -737,7 +742,7 @@ void WebsocketLibwebsockets::thread_websocket_client_loop(std::shared_ptr<Connec
             // No SSL
             int ssl_connection = 0;
 
-            if (this->connection_options.security_profile == 2 || this->connection_options.security_profile == 3) {
+            if (is_secure_websocket_configured(this->connection_options)) {
                 ssl_connection = LCCSCF_USE_SSL;
 
                 // Skip server hostname check
