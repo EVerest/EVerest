@@ -72,7 +72,8 @@ serial_1:
   # Optional owner, group (names or numeric ids) and mode of the pty behind local, set before the
   # link is created. Without them the pty stays as the kernel creates it: owned by the user running
   # this tool, group tty, mode 0620 or 0600, which an EVerest running as another user cannot open.
-  # Digits that are also a user or group name mean the name. Also for serial_2.
+  # Digits that are also a user or group name mean the name. A group needs a mode with it, the
+  # default one does not let the group read. Also for serial_2.
   # owner: "everest"
   # group: "everest"
   # mode: "0660"

@@ -267,19 +267,25 @@ void parse_config_impl(c4::yml::NodeRef& config, charge_bridge_config& c, std::f
     };
 
     // Optional owner, group and mode of the pty a serial bridge creates for its local device.
-    auto get_pty_access = [&get_node, &has_node, &reject_value](everest::lib::io::utilities::file_access& access,
-                                                                std::string const& main) {
+    auto get_pty_access = [&config, &parser, &get_node, &has_node, &reject_value, &print_location_of](
+                              everest::lib::io::utilities::file_access& access, std::string const& main) {
         auto get_name = [&](std::string& name, std::string const& sub) {
             if (not has_node(main, sub)) {
                 return;
             }
             get_node(name, main, sub);
-            if (name.empty()) {
+            // "~" and "null" would be looked up as names.
+            if (name.empty() or find_node(config, main, sub, parser).second.val_is_null()) {
                 reject_value(main, sub, "a name or a numeric id", name);
             }
         };
         get_name(access.owner, "owner");
         get_name(access.group, "group");
+        if (not access.group.empty() and not has_node(main, "mode")) {
+            std::cerr << "Configuration warning: " << main << "::group is set without mode. The pty keeps the mode "
+                      << "it is created with, usually 0620, which lets the group write but not read" << std::flush;
+            print_location_of(main, "group");
+        }
         if (has_node(main, "mode")) {
             std::string mode;
             get_node(mode, main, "mode");

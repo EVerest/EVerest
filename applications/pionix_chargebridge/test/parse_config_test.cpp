@@ -390,6 +390,20 @@ const ConfigCase cases[] = {
      {"owner: \"\""},
      {},
      {}},
+    {"pty_owner_null",
+     {{serial_1_local, serial_1_local + "\n  owner: ~"}},
+     false,
+     {"serial_1::owner must be a name or a numeric id", "got '~'"},
+     {"owner: ~"},
+     {},
+     {}},
+    {"pty_group_null",
+     {{serial_1_local, serial_1_local + "\n  group: null"}},
+     false,
+     {"serial_1::group must be a name or a numeric id", "got 'null'"},
+     {"group: null"},
+     {},
+     {}},
     {"pty_group_empty",
      {{serial_1_local, serial_1_local + "\n  group: \"\""}},
      false,
@@ -443,11 +457,37 @@ TEST(ParseConfigPtyAccess, OwnerGroupAndModeArePassedOn) {
     }
 }
 
+TEST(ParseConfigPtyAccess, GroupWithoutModeWarns) {
+    auto const warning = std::string("serial_1::group is set without mode");
+
+    testing::internal::CaptureStderr();
+    auto configs = load_with_serial_1(serial_1_local, serial_1_local + "\n  group: \"everest\"");
+    auto errors = testing::internal::GetCapturedStderr();
+    ASSERT_EQ(configs.size(), 1u) << errors;
+    EXPECT_EQ(configs.front().serial1->pty_access.group, "everest");
+    EXPECT_NE(errors.find(warning), std::string::npos) << errors;
+
+    testing::internal::CaptureStderr();
+    configs = load_with_serial_1(serial_1_local, serial_1_local + "\n  group: \"everest\"\n  mode: \"0660\"");
+    errors = testing::internal::GetCapturedStderr();
+    ASSERT_EQ(configs.size(), 1u) << errors;
+    EXPECT_EQ(errors.find(warning), std::string::npos) << errors;
+
+    testing::internal::CaptureStderr();
+    configs = load_with_serial_1(serial_1_local, serial_1_local + "\n  owner: \"everest\"");
+    errors = testing::internal::GetCapturedStderr();
+    ASSERT_EQ(configs.size(), 1u) << errors;
+    EXPECT_EQ(errors.find(warning), std::string::npos) << errors;
+}
+
 // The shipped config with "emergency_input_non_latching: 0" replaced by `line` ("" drops the key).
 std::vector<charge_bridge::charge_bridge_config> load_with_emergency_input(std::string const& line) {
     auto config = shipped_config();
     std::string const key = "  emergency_input_non_latching: 0\n";
-    EXPECT_EQ(count(config, key), 1u);
+    if (count(config, key) != 1u) {
+        ADD_FAILURE() << "must occur once in the shipped config: " << key;
+        return {};
+    }
     config.replace(config.find(key), key.size(), line);
 
     auto dir = (std::filesystem::path(testing::TempDir()) / "parse_config_XXXXXX").string();
