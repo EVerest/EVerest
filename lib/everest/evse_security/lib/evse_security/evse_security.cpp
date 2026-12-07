@@ -734,7 +734,7 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
                 EVLOG_warning << "Could not clean up old leaf certificates: " << e.what();
             }
 
-            files_to_delete.clear();
+            std::set<fs::path> files_to_delete;
             for (const auto& entry : fs::recursive_directory_iterator(key_path)) {
                 if (false == fs::is_regular_file(entry)) {
                     continue;
