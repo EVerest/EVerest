@@ -186,6 +186,21 @@ python3 -m venv /tmp/himalayas && /tmp/himalayas/bin/pip install ./applications/
 /tmp/himalayas/bin/python -I -m unittest discover -s applications/himalayas_record/tests -v
 ```
 
+Public API compatibility (`tests/compat/`, see its README): the contract diff needs no build
+and runs on every PR against the merge base, and on scheduled runs against the latest release
+tag. On a `stable/*` branch nothing but experimental components may change.
+
+```bash
+python3 tests/compat/contract/compat_contract.py check --base 2026.10.0 --tree .
+python3 -m pytest tests/compat/contract           # rule unit tests
+```
+
+What no release ships yet may change freely. A breaking change in the released public API
+is accepted only for a component that the latest release lists in `deprecations.yaml` or
+`experimental.yaml`, with the contract paths under `covers`. A deprecated component is
+removed only once the CMake project version has reached the `earliest_removal` of its
+entry.
+
 ## Architecture
 
 Each module is an independent process. It declares the interfaces it provides and
