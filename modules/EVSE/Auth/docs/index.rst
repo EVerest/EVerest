@@ -154,7 +154,7 @@ algorithms above and for the plug-in timeout (``plug_in_timeout_enabled``). It i
 * ``CableInserted``: a ``CableInserted`` event, i.e. a cable was plugged into the EVSE socket, detected through the
   proximity pilot. This lets a user plug the cable into the socket, then present a token, and only then connect the
   EV. The plug-in ends when the cable is removed (``CableRemoved``), even if no EV was ever connected. EvseManagers
-  with a fixed cable never send ``CableInserted``.
+  with a fixed cable or in captive cable mode (``keep_cable_locked``) never send ``CableInserted``.
 
 With ``CableInserted``, the timeouts (``connection_timeout``) follow the order in which cable, EV and token arrive:
 
@@ -190,8 +190,9 @@ With an EVSE socket the cable is always inserted before an EV can be connected. 
 the EV connection still arrives before ``CableInserted``, it registers the plug-in (with ``EVConnected`` set) and the
 following ``CableInserted`` is ignored. A cable inserted into an EVSE with an active transaction is ignored as well.
 
-With ``CableInserted`` alone, EVSEs with a fixed cable, and an EV connected to a cable that stayed in the socket after
-the previous session, never produce a plug-in. Use ``EVConnected,CableInserted`` unless that is intended.
+With ``CableInserted`` alone, EVSEs with a fixed cable or in captive cable mode, and an EV connected to a cable that
+stayed in the socket after the previous session, never produce a plug-in. Use ``EVConnected,CableInserted`` unless
+that is intended.
 
 Unknown values are ignored with a warning; if no valid value remains, ``EVConnected`` is used.
 

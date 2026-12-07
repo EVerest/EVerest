@@ -385,10 +385,10 @@ states and transitions.
      - When EV unplugs and ``stop_session()`` is called
    * - any state
      - ``CableInserted``
-     - When a cable is plugged into the EVSE socket, detected through the proximity pilot (``ac_pp_ampacity``). Not emitted with a fixed cable. Unrelated to the connection to the EV (CP state)
+     - When a cable is plugged into the EVSE socket, detected through the proximity pilot (``ac_pp_ampacity``). Not emitted with a fixed cable or in captive cable mode. Unrelated to the connection to the EV (CP state)
    * - any state
      - ``CableRemoved``
-     - When the cable is removed from the EVSE socket. Not emitted with a fixed cable
+     - When the cable is removed from the EVSE socket. Not emitted with a fixed cable or in captive cable mode
 
 Authentication
 ==============

@@ -538,8 +538,9 @@ void IECStateMachine::set_pp_ampacity(types::board_support_common::ProximityPilo
             pp_ampacity = 0.;
         }
 
-        cable_inserted = not plug_was_present and pp_ampacity > 0.;
-        cable_removed = plug_was_present and pp_ampacity == 0.;
+        // A captive cable stays in the socket, so PP edges do not reflect a user plugging or unplugging it.
+        cable_inserted = not keep_cable_locked and not plug_was_present and pp_ampacity > 0.;
+        cable_removed = not keep_cable_locked and plug_was_present and pp_ampacity == 0.;
 
         if (keep_cable_locked) {
             if (pp_ampacity == 0.) {

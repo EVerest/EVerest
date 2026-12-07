@@ -950,12 +950,12 @@ TEST_F(CablePresenceTest, cp_state_changes_do_not_signal) {
     EXPECT_TRUE(signals.empty());
 }
 
-TEST_F(CablePresenceTest, signals_also_in_captive_mode) {
+TEST_F(CablePresenceTest, no_signals_in_captive_mode) {
     sm.set_keep_cable_locked(true);
     set_pp(Ampacity::A_32);
     set_pp(Ampacity::None);
 
-    EXPECT_EQ(signals, (std::vector<std::string>{"inserted", "removed"}));
+    EXPECT_TRUE(signals.empty());
 }
 
 // ---------------------------------------------------------------------------
