@@ -222,7 +222,9 @@ and it might also include to change the parameters ``AuthorizationKey`` and
   transport layer connection between ChargePoint and CSMS
 
   - Can have the value 0, 1, 2 or 3
-  - SecurityProfile 0: Unsecure transport without Basic Authentication (ws://)
+  - SecurityProfile 0: Transport without Basic Authentication. CentralSystemURI schema determines connection type:
+    - ws:// for unsecured
+    - wss:// for TLS
   - SecurityProfile 1: Unsecure transport with Basic Authentication (ws://)
   - SecurityProfile 2: TLS with Basic authentication (wss://)
   - SecurityProfile 3: TLS with client side certificates (wss://)
