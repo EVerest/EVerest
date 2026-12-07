@@ -1480,6 +1480,31 @@ TEST_F(ChargerDlinkErrorTest, ErrorRoutineWithoutDataLinkGoesToStepEF) {
     EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
 }
 
+// [V2G3-M07-08]: state F lasts at least T_step_EF (4 s) on the CP line. The BSP shows F later than it returns to
+// X1, so T_step_EF holds F for T_step_EF plus a margin (200 ms) before the X1 pause.
+TEST_F(ChargerDlinkErrorTest, StepEfHoldsStateFBeyondTStepEf) {
+    constexpr int t_step_ef_ms = 4000;
+    constexpr int margin_ms = 200;
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_ev_plugged_in = true;
+    charger->get_internal_context().t_step_EF_return_state = Charger::EvseState::WaitingForAuthentication;
+    charger->current_state(Charger::EvseState::T_step_EF);
+    charger->run_state_machine();
+    ASSERT_EQ(observed_cp_state_commands, std::vector<std::string>{"F"});
+
+    const auto in_state_for = [this](int ms) {
+        charger->get_internal_context().current_state_started =
+            std::chrono::system_clock::now() - std::chrono::milliseconds(ms);
+        charger->run_state_machine();
+    };
+    in_state_for(t_step_ef_ms + margin_ms / 2);
+    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"F"}) << "F still held after exactly T_step_EF";
+
+    in_state_for(t_step_ef_ms + margin_ms);
+    EXPECT_EQ(observed_cp_state_commands, (std::vector<std::string>{"F", "X1"})) << "X1 pause after the margin";
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
 TEST_F(ChargerDlinkErrorTest, ErrorRoutineAfterLostDataLinkGoesThroughX1) {
     auto& ctx = charger->get_shared_context();
     ctx.current_state = Charger::EvseState::WaitingForAuthentication;

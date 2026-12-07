@@ -670,6 +670,10 @@ private:
     static constexpr int TP_MATCH_LEAVE_MS = 1000;
     // 4 seconds according to table 3 of ISO15118-3
     static constexpr int T_STEP_EF = 4000;
+    // Held on top of T_step_EF in state T_step_EF: the CP line shows state F only once the BSP has applied it, and
+    // that takes longer than the switch back to X1, so F held for exactly T_step_EF is shorter than T_step_EF at the
+    // EV ([V2G3-M07-08]: at least T_step_EF).
+    static constexpr int T_STEP_EF_MARGIN_MS = 200;
     // T_conn_max_comm, 8 s according to table 3 of ISO15118-3: after a wake-up the PLC link has to be detected
     // within it, else [V2G3-M07-27] requires state E for at least T_step_EF and a new matching process.
     static constexpr auto T_CONN_MAX_COMM = std::chrono::milliseconds(8000);

@@ -673,7 +673,7 @@ void Charger::run_state_machine() {
                     break;
                 }
             }
-            if (time_in_current_state >= T_STEP_EF + STAY_IN_X1_AFTER_TSTEP_EF_MS) {
+            if (time_in_current_state >= T_STEP_EF + T_STEP_EF_MARGIN_MS + STAY_IN_X1_AFTER_TSTEP_EF_MS) {
                 session_log.evse(false, "Exit T_step_EF");
                 if (internal_context.t_step_EF_return_pwm == 0.) {
                     cp_state_X1();
@@ -685,7 +685,8 @@ void Charger::run_state_machine() {
                     internal_context.pwm_set_last_ampere = internal_context.t_step_EF_return_ampere;
                 }
                 shared_context.current_state = internal_context.t_step_EF_return_state;
-            } else if (time_in_current_state >= T_STEP_EF and not internal_context.t_step_ef_x1_pause) {
+            } else if (time_in_current_state >= T_STEP_EF + T_STEP_EF_MARGIN_MS and
+                       not internal_context.t_step_ef_x1_pause) {
                 internal_context.t_step_ef_x1_pause = true;
                 // stay in X1 for a little while as required by EV READY regulations
                 session_log.evse(false, "Pause in X1 for EV READY regulations");
