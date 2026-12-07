@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 #include "everest/io/serial/event_pty.hpp"
+#include <algorithm>
 #include <cerrno>
 #include <charge_bridge/bridge_failure.hpp>
 #include <charge_bridge/serial_bridge.hpp>
 #include <charge_bridge/utilities/logging.hpp>
+#include <chrono>
 #include <cstring>
 #include <everest/io/event/fd_event_handler.hpp>
 #include <everest/io/socket/socket.hpp>
@@ -36,6 +38,9 @@ constexpr auto tcp_reconnect_delay = std::chrono::seconds(1);
 // A pty that cannot be opened, e.g. because the group for its slave does not exist yet, or cannot
 // be linked is not retried on every loop iteration.
 constexpr auto pty_retry_delay = std::chrono::seconds(1);
+// Opening a pty looks up the owner and group of its slave, which blocks the event loop for as long
+// as the name service takes to fail. The delay between failed opens doubles up to this.
+constexpr auto pty_reopen_delay_max = std::chrono::seconds(60);
 
 // The kernel refuses to change owner, group or mode; EINVAL is an id without a mapping in the
 // caller's user namespace. Retrying in this process cannot help. A name service that fails with one
@@ -111,7 +116,9 @@ serial_bridge::serial_bridge(serial_bridge_config const& config, everest::lib::i
             m_pty_last_error_id = id;
         }
         m_pty_ready = id == 0;
-        if (not m_pty_ready) {
+        if (m_pty_ready) {
+            m_pty_reopen_delay = pty_retry_delay;
+        } else {
             // The reset opens another pty. Nobody may reach the retired one, or whatever reuses its
             // number, through the link.
             m_symlink.del_link();
@@ -119,7 +126,8 @@ serial_bridge::serial_bridge(serial_bridge_config const& config, everest::lib::i
             if (disabled) {
                 m_pty_retry_timer.disarm();
             } else if (open_failed) {
-                m_pty_retry_timer.set_timeout(pty_retry_delay);
+                m_pty_retry_timer.set_timeout(m_pty_reopen_delay);
+                m_pty_reopen_delay = std::min(m_pty_reopen_delay * 2, pty_reopen_delay_max);
             } else {
                 m_pty.reset();
             }

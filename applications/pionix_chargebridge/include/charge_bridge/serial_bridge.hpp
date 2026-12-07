@@ -3,6 +3,7 @@
 #pragma once
 
 #include <charge_bridge/utilities/symlink.hpp>
+#include <chrono>
 #include <everest/io/event/fd_event_register_interface.hpp>
 #include <everest/io/event/timer_fd.hpp>
 #include <everest/io/serial/event_pty.hpp>
@@ -73,6 +74,8 @@ private:
     everest::lib::io::event::timer_fd m_reconnect_timer;
     // Reopens a pty that could not be opened, links one that could not be linked.
     everest::lib::io::event::timer_fd m_pty_retry_timer;
+    // Delay before the next reopen, doubled by every failed one.
+    std::chrono::seconds m_pty_reopen_delay{1};
     everest::lib::util::observable<bool> m_ready{false};
     everest::lib::io::event::event_fd& m_ready_notify;
     // Set while registered; a client created later registers itself here.
