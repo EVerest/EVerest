@@ -255,15 +255,26 @@ TEST_F(ChargePointV2Test, remoteStartForwardsGroupIdToken) {
     GenericChargePointCallbacks::IdToken provided;
     EXPECT_CALL(m_callbacks, cb_provide_token(_)).WillOnce(SaveArg<0>(&provided));
 
-    const auto status = callbacks.remote_start_transaction_callback(request, true);
+    ocpp::v2::RequestStartTransactionResponse response;
+    response.status = ocpp::v2::RequestStartStopStatusEnum::Accepted;
+    callbacks.remote_start_transaction_callback(request, true, response);
 
-    EXPECT_EQ(status, ocpp::v2::RequestStartStopStatusEnum::Accepted);
     EXPECT_EQ(provided.token.idToken.get(), "TOKEN123");
     EXPECT_FALSE(provided.prevalidated);
     ASSERT_TRUE(provided.group_id_token.has_value());
     EXPECT_EQ(provided.group_id_token->idToken.get(), "PARENT456");
     EXPECT_EQ(provided.evse_id, EVSE_ID);
     EXPECT_EQ(provided.request_id, 42);
+}
+
+TEST_F(ChargePointV2Test, rejectedRemoteStartProvidesNoToken) {
+    auto callbacks = m_chargepoint.configure_callbacks();
+
+    ocpp::v2::RequestStartTransactionResponse response;
+    response.status = ocpp::v2::RequestStartStopStatusEnum::Rejected;
+    EXPECT_CALL(m_callbacks, cb_provide_token(_)).Times(0);
+
+    callbacks.remote_start_transaction_callback(ocpp::v2::RequestStartTransactionRequest{}, true, response);
 }
 
 // The configure_network callback forwards slot and profile to the module callback sink and returns its future

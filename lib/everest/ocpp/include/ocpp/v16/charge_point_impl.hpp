@@ -198,6 +198,7 @@ private:
     std::function<bool(std::int32_t connector)> resume_charging_callback;
     std::function<void(const std::string& id_token, std::vector<std::int32_t> referenced_connectors, bool prevalidated)>
         provide_token_callback;
+    std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)> validate_remote_start_callback;
     std::function<bool(std::int32_t connector, Reason reason)> stop_transaction_callback;
     std::function<UnlockStatus(std::int32_t connector)> unlock_connector_callback;
     std::function<bool(std::int32_t connector, std::int32_t max_current)> set_max_current_callback;
@@ -857,6 +858,14 @@ public:
     /// \brief registers a \p callback function that can be used to resume charging
     /// \param callback
     void register_resume_charging_callback(const std::function<bool(std::int32_t connector)>& callback);
+
+    /// \brief registers a \p callback function that decides whether a RemoteStartTransaction.req is accepted. It is
+    /// called after the checks of the charge point have passed and before RemoteStartTransaction.conf is sent, so it
+    /// blocks the handling of further messages until it returns. On Rejected no charging profile is installed and
+    /// the provide_token_callback is not called. Without this callback such requests are accepted.
+    /// \param callback
+    void register_validate_remote_start_callback(
+        const std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)>& callback);
 
     /// \brief registers a \p callback function that can be used to provide an \p id_token for the given \p
     /// referenced_connectors to an authorization handler. \p prevalidated signals to the authorization handler that no
