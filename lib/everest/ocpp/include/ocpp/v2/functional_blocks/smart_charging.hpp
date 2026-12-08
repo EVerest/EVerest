@@ -171,6 +171,22 @@ public:
         ChargingProfile& profile, std::int32_t evse_id,
         AddChargingProfileSource source_of_request = AddChargingProfileSource::SetChargingProfile) = 0;
 
+    ///
+    /// \brief runs every check a \p profile has to pass before it is stored: conform_and_validate_profile and the
+    /// checks that follow it in conform_validate_and_add_profile. Does not store the profile.
+    ///
+    virtual ProfileValidationResultEnum conform_and_validate_profile_for_add(
+        ChargingProfile& profile, std::int32_t evse_id,
+        AddChargingProfileSource source_of_request = AddChargingProfileSource::SetChargingProfile) = 0;
+
+    ///
+    /// \brief stores the given \p profile for \p evse_id without validating it. The profile must have passed
+    /// conform_and_validate_profile_for_add.
+    ///
+    virtual SetChargingProfileResponse
+    add_profile(ChargingProfile& profile, std::int32_t evse_id,
+                CiString<20> charging_limit_source = ChargingLimitSourceEnumStringType::CSO) = 0;
+
     /// \brief Gets a composite schedule based on the given \p request
     /// \param request specifies different options for the request
     /// \return EnhancedCompositeScheduleResponse containing the status of the operation and the composite schedule if
@@ -257,6 +273,12 @@ public:
     ProfileValidationResultEnum conform_and_validate_profile(
         ChargingProfile& profile, std::int32_t evse_id,
         AddChargingProfileSource source_of_request = AddChargingProfileSource::SetChargingProfile) override;
+    ProfileValidationResultEnum conform_and_validate_profile_for_add(
+        ChargingProfile& profile, std::int32_t evse_id,
+        AddChargingProfileSource source_of_request = AddChargingProfileSource::SetChargingProfile) override;
+    SetChargingProfileResponse
+    add_profile(ChargingProfile& profile, std::int32_t evse_id,
+                CiString<20> charging_limit_source = ChargingLimitSourceEnumStringType::CSO) override;
     void notify_ev_charging_needs_req(const NotifyEVChargingNeedsRequest& req) override;
 
 protected:
@@ -342,12 +364,6 @@ protected:
     /// of type ChargingStationExternalConstraints
     ///
     ProfileValidationResultEnum verify_no_conflicting_external_constraints_id(const ChargingProfile& profile) const;
-
-    ///
-    /// \brief Adds a given \p profile and associated \p evse_id to our stored list of profiles
-    ///
-    SetChargingProfileResponse add_profile(ChargingProfile& profile, std::int32_t evse_id,
-                                           CiString<20> charging_limit_source = ChargingLimitSourceEnumStringType::CSO);
 
     /// \brief Clears profiles using \p request and reports the ids actually deleted in
     /// \p cleared_ids (exactly the rows the DB removed; no mirrored filter).

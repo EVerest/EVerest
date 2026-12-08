@@ -291,9 +291,12 @@ bool ChargePointV2::cb_is_reset_allowed(const std::optional<const std::int32_t>&
     return m_callbacks_ptr->cb_is_reset_allowed(evse_id, convert(type));
 }
 
-ocpp::v2::RequestStartStopStatusEnum
-ChargePointV2::cb_remote_start_transaction(const ocpp::v2::RequestStartTransactionRequest& request,
-                                           bool authorize_remote_start) {
+void ChargePointV2::cb_remote_start_transaction(const ocpp::v2::RequestStartTransactionRequest& request,
+                                                bool authorize_remote_start,
+                                                const ocpp::v2::RequestStartTransactionResponse& response) {
+    if (response.status != ocpp::v2::RequestStartStopStatusEnum::Accepted) {
+        return;
+    }
     ocpp_multi::GenericChargePointCallbacks::IdToken token;
     token.token = request.idToken;
     token.prevalidated = !authorize_remote_start;
@@ -301,7 +304,6 @@ ChargePointV2::cb_remote_start_transaction(const ocpp::v2::RequestStartTransacti
     token.evse_id = request.evseId;
     token.request_id = request.remoteStartId;
     m_callbacks_ptr->cb_provide_token(token);
-    return ocpp::v2::RequestStartStopStatusEnum::Accepted;
 }
 
 void ChargePointV2::cb_reset(const std::optional<const std::int32_t>& evse_id, const ocpp::v2::ResetEnum& type) {
@@ -402,9 +404,7 @@ ocpp::v2::Callbacks ChargePointV2::configure_callbacks() {
     callbacks.default_price_callback = [this](auto&&... args) { cb_default_price(args...); };
     callbacks.get_log_request_callback = [this](auto&&... args) { return cb_get_log_request(args...); };
     callbacks.is_reset_allowed_callback = [this](auto&&... args) { return cb_is_reset_allowed(args...); };
-    callbacks.remote_start_transaction_callback = [this](auto&&... args) {
-        return cb_remote_start_transaction(args...);
-    };
+    callbacks.remote_start_transaction_callback = [this](auto&&... args) { cb_remote_start_transaction(args...); };
     callbacks.reset_callback = [this](auto&&... args) { cb_reset(args...); };
     callbacks.stop_transaction_callback = [this](auto&&... args) { return cb_stop_transaction(args...); };
     callbacks.tariff_message_callback = [this](auto&&... args) { cb_tariff_message(args...); };

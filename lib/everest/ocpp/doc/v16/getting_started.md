@@ -172,6 +172,10 @@ Some general notes: the "connector" parameter of some of the callbacks refers to
 
   this callback is used in a remote start transaction to provide a token (prevalidated or not) to the authorization system
 
+- register_validate_remote_start_callback
+
+  optional. Decides whether a RemoteStartTransaction.req is accepted, after the checks of libocpp have passed and before the response is sent. The callback blocks the message handling until it returns. On Rejected no charging profile is installed and the provide token callback is not called
+
 - register_set_connection_timeout_callback
 
   used by libocpp to set the authorization or plug in connection timeout in the authorization system based on the "ConnectionTimeout" configuration key
