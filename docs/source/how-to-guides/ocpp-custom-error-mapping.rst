@@ -161,10 +161,10 @@ controls how the causing error is described to the CSMS.
 Over OCPP 1.6 the **StatusNotification.req** that reports the **Faulted** status describes
 **evse_manager/Inoperative** by default, so the entry of the causing error only applies to the separate message that
 reports that error. To have the **Faulted** message carry the fields of the entry, set
-``ErrorReportHoldTimeMs`` in the OCPPmulti configuration, for example to ``500``. The causing error is then reported
+``ReportInoperativeError`` to ``false`` in the OCPPmulti configuration. The causing error is then reported
 once, with status **Faulted** and the ``errorCode``, ``vendorId``, ``vendorErrorCode`` and ``info`` of its entry.
 Without an ``info`` in the entry, ``info`` is ``caused_by:`` followed by the type of the error. See
-:ref:`the error reporting section <handwritten_ocppmulti_error-reporting>` for what the hold time involves.
+:ref:`the error reporting section <handwritten_ocppmulti_error-reporting>` for what this involves, including the hold time ``ErrorReportHoldTimeMs``.
 
 Configure the module
 ====================

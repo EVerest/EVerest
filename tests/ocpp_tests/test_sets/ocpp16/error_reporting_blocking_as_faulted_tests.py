@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright Pionix GmbH and Contributors to EVerest
 
-"""Error reporting over OCPP 1.6 with ErrorReportHoldTimeMs: the error that makes the EVSE inoperative is reported
-with status Faulted and its own fields, in place of evse_manager/Inoperative. Without it, evse_manager/Inoperative
-is reported with status Faulted for as long as any error makes the EVSE inoperative."""
+"""Error reporting over OCPP 1.6 with ReportInoperativeError false: the error that makes the EVSE inoperative is
+reported with status Faulted and its own fields, in place of evse_manager/Inoperative. By default,
+evse_manager/Inoperative is reported with status Faulted for as long as any error makes the EVSE inoperative."""
 
 import asyncio
 import json
@@ -57,10 +57,12 @@ HOLD_TIME_MS = 2000
 INITIAL_STATUS_NOTIFICATION_TIMEOUT_S = 60
 
 
-class ErrorReportHoldTimeConfigAdjustment(EverestConfigAdjustmentStrategy):
+class ReportCausesOfInoperativeConfigAdjustment(EverestConfigAdjustmentStrategy):
     def adjust_everest_configuration(self, everest_config: Dict) -> Dict:
         adjusted_config = deepcopy(everest_config)
-        adjusted_config["active_modules"]["ocpp"]["config_module"]["ErrorReportHoldTimeMs"] = HOLD_TIME_MS
+        config_module = adjusted_config["active_modules"]["ocpp"]["config_module"]
+        config_module["ReportInoperativeError"] = False
+        config_module["ErrorReportHoldTimeMs"] = HOLD_TIME_MS
         return adjusted_config
 
 
@@ -139,7 +141,7 @@ async def _raise_ground_failure_and_wait_for_faulted(
 @pytest.mark.everest_core_config(
     get_everest_config_path_str("everest-config-sil-ocpp.yaml")
 )
-@pytest.mark.everest_config_adaptions(EvseBoardSupportApiConfigAdjustment(), ErrorReportHoldTimeConfigAdjustment())
+@pytest.mark.everest_config_adaptions(EvseBoardSupportApiConfigAdjustment(), ReportCausesOfInoperativeConfigAdjustment())
 async def test_held_blocking_error_is_reported_once_as_faulted(
     charge_point_v16: ChargePoint16,
     test_utility: TestUtility,
@@ -169,7 +171,7 @@ async def test_held_blocking_error_is_reported_once_as_faulted(
 @pytest.mark.everest_core_config(
     get_everest_config_path_str("everest-config-sil-ocpp.yaml")
 )
-@pytest.mark.everest_config_adaptions(EvseBoardSupportApiConfigAdjustment(), ErrorReportHoldTimeConfigAdjustment())
+@pytest.mark.everest_config_adaptions(EvseBoardSupportApiConfigAdjustment(), ReportCausesOfInoperativeConfigAdjustment())
 @pytest.mark.ocpp_config_adaptions(
     GenericOCPP16ConfigAdjustment([("Internal", "ReportClearedErrors", True)])
 )
@@ -202,7 +204,7 @@ async def test_held_blocking_error_is_reported_as_cleared_once(
 @pytest.mark.everest_core_config(
     get_everest_config_path_str("everest-config-sil-ocpp.yaml")
 )
-@pytest.mark.everest_config_adaptions(EvseBoardSupportApiConfigAdjustment(), ErrorReportHoldTimeConfigAdjustment())
+@pytest.mark.everest_config_adaptions(EvseBoardSupportApiConfigAdjustment(), ReportCausesOfInoperativeConfigAdjustment())
 async def test_each_of_two_blocking_errors_is_reported_as_faulted(
     charge_point_v16: ChargePoint16,
     test_utility: TestUtility,
@@ -251,7 +253,7 @@ async def test_each_of_two_blocking_errors_is_reported_as_faulted(
 @pytest.mark.everest_core_config(
     get_everest_config_path_str("everest-config-sil-ocpp.yaml")
 )
-@pytest.mark.everest_config_adaptions(EvseBoardSupportApiConfigAdjustment(), ErrorReportHoldTimeConfigAdjustment())
+@pytest.mark.everest_config_adaptions(EvseBoardSupportApiConfigAdjustment(), ReportCausesOfInoperativeConfigAdjustment())
 async def test_errors_that_do_not_block_charging_are_reported_next_to_a_blocking_error(
     charge_point_v16: ChargePoint16,
     test_utility: TestUtility,
@@ -324,12 +326,12 @@ async def test_errors_that_do_not_block_charging_are_reported_next_to_a_blocking
     get_everest_config_path_str("everest-config-sil-ocpp.yaml")
 )
 @pytest.mark.everest_config_adaptions(EvseBoardSupportApiConfigAdjustment())
-async def test_without_hold_time_the_connector_stays_faulted_while_the_blocking_errors_change(
+async def test_by_default_the_connector_stays_faulted_while_the_blocking_errors_change(
     charge_point_v16: ChargePoint16,
     test_utility: TestUtility,
     test_controller: TestController,
 ):
-    logging.info("######### test_without_hold_time_the_connector_stays_faulted_while_the_blocking_errors_change #########")
+    logging.info("######### test_by_default_the_connector_stays_faulted_while_the_blocking_errors_change #########")
     await _wait_for_connector_available(test_utility, charge_point_v16)
 
     async def wait_for_inoperative(vendor_error_code: str, info: str):
@@ -382,12 +384,12 @@ async def test_without_hold_time_the_connector_stays_faulted_while_the_blocking_
 @pytest.mark.ocpp_config_adaptions(
     GenericOCPP16ConfigAdjustment([("Internal", "ReportClearedErrors", True)])
 )
-async def test_without_hold_time_inoperative_is_only_reported_as_cleared_when_it_is(
+async def test_by_default_inoperative_is_only_reported_as_cleared_when_it_is(
     charge_point_v16: ChargePoint16,
     test_utility: TestUtility,
     test_controller: TestController,
 ):
-    logging.info("######### test_without_hold_time_inoperative_is_only_reported_as_cleared_when_it_is #########")
+    logging.info("######### test_by_default_inoperative_is_only_reported_as_cleared_when_it_is #########")
     await _wait_for_connector_available(test_utility, charge_point_v16)
 
     def inoperative_reported_as_cleared() -> list:

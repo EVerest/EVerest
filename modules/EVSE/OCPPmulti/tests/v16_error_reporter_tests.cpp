@@ -611,6 +611,7 @@ protected:
     }
 
     void hold_errors() {
+        ON_CALL(m_callbacks, report_causes_of_inoperative()).WillByDefault(Return(true));
         ON_CALL(m_callbacks, error_report_hold_time()).WillByDefault(Return(HOLD));
     }
 
@@ -652,9 +653,10 @@ TEST_F(V16ErrorReporterChargePointTest, FaultTakesTheInfoOfTheCustomMappingEntry
     EXPECT_EQ(opt_str(m_reported.front().info), "Surge protection: msg of spd");
 }
 
-TEST_F(V16ErrorReporterChargePointTest, WithoutHoldTimeTheFaultIsInoperativeAndTheMappingOnlyAppliesToTheError) {
+TEST_F(V16ErrorReporterChargePointTest, WhileInoperativeIsReportedItIsTheFaultAndNoErrorIsHeld) {
     use_mapping(R"({"generic/VendorError#Spd": {"v16": {"vendor_error_code": "E-0042"}}})");
-    ON_CALL(m_callbacks, error_report_hold_time()).WillByDefault(Return(NO_HOLD));
+    ON_CALL(m_callbacks, report_causes_of_inoperative()).WillByDefault(Return(false));
+    ON_CALL(m_callbacks, error_report_hold_time()).WillByDefault(Return(HOLD));
 
     dispatch(error_of("spd", "generic/VendorError", "Spd"));
     dispatch(inoperative_of("inop", {"spd"}, "generic/VendorError"));

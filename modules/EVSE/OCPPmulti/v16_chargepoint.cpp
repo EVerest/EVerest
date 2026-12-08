@@ -853,8 +853,10 @@ void ChargePointV16::replay_errors() {
 }
 
 V16ErrorReporter::Mode ChargePointV16::error_report_mode() const {
-    const auto hold_time = m_callbacks_ptr->error_report_hold_time();
-    return {hold_time > std::chrono::milliseconds::zero(), hold_time};
+    if (!m_callbacks_ptr->report_causes_of_inoperative()) {
+        return {};
+    }
+    return {true, m_callbacks_ptr->error_report_hold_time()};
 }
 
 void ChargePointV16::on_event_authorised(std::int32_t evse_id, std::int32_t connector_id,

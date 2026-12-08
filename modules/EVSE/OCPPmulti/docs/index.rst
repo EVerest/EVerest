@@ -650,13 +650,14 @@ The ``v16`` section of the error's custom error mapping entry then replaces each
 ``vendorErrorCode`` and ``info`` that it sets.
 
 A connector is reported as **Faulted** exactly while **evse_manager/Inoperative** is active for its EVSE. An error
-that makes the EVSE inoperative is called a blocking error below. The module config ``ErrorReportHoldTimeMs`` selects
-how a blocking error and the **Faulted** status reach the CSMS:
+that makes the EVSE inoperative is called a blocking error below. The module config ``ReportInoperativeError``
+selects how a blocking error and the **Faulted** status reach the CSMS:
 
-* ``0`` (default): in two **StatusNotification.req**. One reports the blocking error with the status the connector
+* ``true`` (default): in two **StatusNotification.req**. One reports the blocking error with the status the connector
   had, the other reports **Faulted** with the fields of **evse_manager/Inoperative**.
-* Above ``0``, for example ``500``: in a single **StatusNotification.req**, which reports **Faulted** with the fields
-  of the blocking error, including those of its custom error mapping entry.
+* ``false``: in a single **StatusNotification.req**, which reports **Faulted** with the fields of the blocking error,
+  including those of its custom error mapping entry. **evse_manager/Inoperative** is not reported. Errors are then
+  held back for up to ``ErrorReportHoldTimeMs`` (default ``500``), see below.
 
 In both cases every other error is reported in a **StatusNotification.req** of its own, with the status the connector
 has at that moment.
@@ -664,7 +665,7 @@ has at that moment.
 The examples show the **StatusNotification.req** of a connector that is **Available** when its board support module
 raises a ground fault and then an over-current, which are cleared in the same order. Both are blocking errors.
 
-**ErrorReportHoldTimeMs: 0 (default)**
+**ReportInoperativeError: true (default)**
 
 .. list-table::
    :header-rows: 1
@@ -711,7 +712,7 @@ vendor id, ``vendorErrorCode`` its description, which lists the blocking errors,
 followed by the type of the earliest blocking error. When the blocking errors change, it is reported again with
 status **Faulted** if that changes these fields. The two messages of one event can arrive in either order.
 
-**ErrorReportHoldTimeMs above 0**
+**ReportInoperativeError: false**
 
 .. list-table::
    :header-rows: 1
@@ -748,7 +749,8 @@ are converted as described above, including the custom error mapping entry of th
 that entry if it sets one, and otherwise ``caused_by:`` followed by the type of the error, cut to the 50 characters of
 the field. **evse_manager/Inoperative** is not reported.
 
-What to know when setting a hold time:
+What to know about the hold time ``ErrorReportHoldTimeMs``, which only applies while ``ReportInoperativeError`` is
+``false``:
 
 * The module learns which errors are blocking from the ``caused_by`` attribute of **evse_manager/Inoperative**, see
   :ref:`the EvseManager error handling <everest_modules_handwritten_EvseManager>`, which arrives after the error.
@@ -757,12 +759,12 @@ What to know when setting a hold time:
   later by the hold time.
 * The hold time has to cover the delay between an error and the **evse_manager/Inoperative** it causes, which is one
   pass through the EvseManager. That takes a few milliseconds on a desktop and more on a loaded embedded target, so
-  ``500`` leaves a wide margin; the largest value is ``5000``. A larger value only delays the errors that are not
-  blocking. A blocking error that is named only after its hold time has passed is reported twice: first like any
-  other error, then with status **Faulted**.
+  the default of ``500`` leaves a wide margin; the value can be set from ``1`` to ``5000``. A larger value only
+  delays the errors that are not blocking. A blocking error that is named only after its hold time has passed is
+  reported twice: first like any other error, then with status **Faulted**.
 * An error that is raised and cleared within the hold time is still reported: with status **Faulted** if
   **evse_manager/Inoperative** names it, otherwise it is reported and cleared when the hold time has passed.
-* **evse_manager/Inoperative** itself is only reported, as without a hold time, if the module knows none of the errors
+* **evse_manager/Inoperative** itself is only reported, as it is by default, if the module knows none of the errors
   it names when the hold time has passed, for example because they were raised before the module started. An error it
   names that becomes known later takes its place.
 * ``MinimumStatusDuration`` delays every **StatusNotification.req** further and replaces a pending one by the next,

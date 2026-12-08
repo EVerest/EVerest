@@ -229,6 +229,7 @@ struct GenericChargePointCallbacksMock : public ocpp_multi::GenericChargePointCa
 
     MOCK_METHOD(std::shared_ptr<const ocpp_module_common::custom_error_mapping::CustomFileErrorMapping>,
                 custom_error_mapping, (), (const, override));
+    MOCK_METHOD(bool, report_causes_of_inoperative, (), (const, override));
     MOCK_METHOD(std::chrono::milliseconds, error_report_hold_time, (), (const, override));
     MOCK_METHOD(void, transaction_add,
                 (std::int32_t evse_id, const std::shared_ptr<module::TransactionData>& transaction_data), (override));

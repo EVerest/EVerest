@@ -130,6 +130,7 @@ struct ConfigInterface {
     [[nodiscard]] virtual std::string getDatabasePath() const = 0;
     [[nodiscard]] virtual int getDelayOcppStart() const = 0;
     [[nodiscard]] virtual int getErrorReportHoldTimeMs() const = 0;
+    [[nodiscard]] virtual bool getReportInoperativeError() const = 0;
     [[nodiscard]] virtual bool getDelegateNetworkConfigurationToSystem() const = 0;
     [[nodiscard]] virtual std::string getOcpp16KeyMappingsPath() const = 0;
     [[nodiscard]] virtual std::string getDeviceModelConfigPath() const = 0;
@@ -476,6 +477,7 @@ protected:
     void cb_variable_set(const ocpp::v2::SetVariableData& set_variable_data) override;
     void cb_waiting_for_external_ready(std::int32_t evse_id, bool ready) override;
     std::shared_ptr<const module::custom_error_mapping::CustomFileErrorMapping> custom_error_mapping() const override;
+    bool report_causes_of_inoperative() const override;
     std::chrono::milliseconds error_report_hold_time() const override;
     void transaction_add(std::int32_t evse_id,
                          const std::shared_ptr<module::TransactionData>& transaction_data) override;

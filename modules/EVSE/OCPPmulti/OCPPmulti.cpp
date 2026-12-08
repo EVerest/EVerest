@@ -30,6 +30,9 @@ int ConfigAccess::getDelayOcppStart() const {
 int ConfigAccess::getErrorReportHoldTimeMs() const {
     return m_config.ErrorReportHoldTimeMs;
 }
+bool ConfigAccess::getReportInoperativeError() const {
+    return m_config.ReportInoperativeError;
+}
 bool ConfigAccess::getDelegateNetworkConfigurationToSystem() const {
     return m_config.DelegateNetworkConfigurationToSystem;
 }

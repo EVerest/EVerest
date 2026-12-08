@@ -2171,6 +2171,10 @@ std::shared_ptr<const module::custom_error_mapping::CustomFileErrorMapping> Gene
     return mv_custom_error_mapping;
 }
 
+bool GenericOcpp::report_causes_of_inoperative() const {
+    return !mv_config.getReportInoperativeError();
+}
+
 std::chrono::milliseconds GenericOcpp::error_report_hold_time() const {
     return std::chrono::milliseconds(mv_config.getErrorReportHoldTimeMs());
 }
