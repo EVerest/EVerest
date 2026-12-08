@@ -102,6 +102,7 @@ class ProvisioningMock : public ProvisioningInterface {
 public:
     MOCK_METHOD(void, handle_message, (const ocpp::EnhancedMessage<MessageType>&), (override));
     MOCK_METHOD(void, boot_notification_req, (const BootReasonEnum&, bool), (override));
+    MOCK_METHOD(void, retry_boot_notification_req, (), (override));
     MOCK_METHOD(void, stop_bootnotification_timer, (), (override));
     MOCK_METHOD(void, on_variable_changed, (const SetVariableData&), (override));
     MOCK_METHOD(std::vector<GetVariableResult>, get_variables, (const std::vector<GetVariableData>&), (override));
@@ -367,6 +368,53 @@ TEST_F(RemoteTransactionControlTest, RemoteStartWithEvseIdAcceptedForSpecificEvs
     expect_response_status(RequestStartStopStatusEnum::Accepted);
 
     remote_transaction_control->handle_message(create_remote_start_request(2));
+}
+
+TEST_F(RemoteTransactionControlTest, RemoteStartWithValidProfileAddsProfileAndAccepts) {
+    set_smart_charging_enabled(true);
+
+    SetChargingProfileResponse add_profile_response;
+    add_profile_response.status = ChargingProfileStatusEnum::Accepted;
+    EXPECT_CALL(smart_charging,
+                conform_validate_and_add_profile(_, 1, _, AddChargingProfileSource::RequestStartTransactionRequest))
+        .WillOnce(Return(add_profile_response));
+    EXPECT_CALL(transaction, set_remote_start_id_for_evse(1, _, 123));
+    EXPECT_CALL(remote_start_transaction_callback, Call(_, _)).WillOnce(Return(RequestStartStopStatusEnum::Accepted));
+    expect_response_status(RequestStartStopStatusEnum::Accepted);
+
+    remote_transaction_control->handle_message(create_remote_start_request(1, create_tx_profile()));
+}
+
+TEST_F(RemoteTransactionControlTest, RemoteStartWithInvalidProfileRejected) {
+    // F01.FR.26
+    set_smart_charging_enabled(true);
+
+    SetChargingProfileResponse add_profile_response;
+    add_profile_response.status = ChargingProfileStatusEnum::Rejected;
+    add_profile_response.statusInfo = make_rejection("InvalidProfile");
+    EXPECT_CALL(smart_charging, conform_validate_and_add_profile(_, 1, _, _)).WillOnce(Return(add_profile_response));
+    EXPECT_CALL(transaction, set_remote_start_id_for_evse(_, _, _)).Times(0);
+    EXPECT_CALL(remote_start_transaction_callback, Call(_, _)).Times(0);
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+        const auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<RequestStartTransactionResponse>();
+        EXPECT_EQ(response.status, RequestStartStopStatusEnum::Rejected);
+        ASSERT_TRUE(response.statusInfo.has_value());
+        EXPECT_EQ(response.statusInfo.value().reasonCode.get(), "InvalidProfile");
+    }));
+
+    remote_transaction_control->handle_message(create_remote_start_request(1, create_tx_profile()));
+}
+
+TEST_F(RemoteTransactionControlTest, RemoteStartForOccupiedEvseDoesNotAddProfile) {
+    set_smart_charging_enabled(true);
+    set_evse_occupied(1);
+
+    EXPECT_CALL(smart_charging, conform_validate_and_add_profile(_, _, _, _)).Times(0);
+    EXPECT_CALL(transaction, set_remote_start_id_for_evse(_, _, _)).Times(0);
+    EXPECT_CALL(remote_start_transaction_callback, Call(_, _)).Times(0);
+    expect_response_status(RequestStartStopStatusEnum::Rejected);
+
+    remote_transaction_control->handle_message(create_remote_start_request(1, create_tx_profile()));
 }
 
 TEST_F(RemoteTransactionControlTest, TriggerSignChargingStationCertificateRejectedWhenCannotSend) {

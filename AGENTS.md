@@ -24,12 +24,18 @@ Docs are rendered at <https://everest.github.io>, starting with the
 Sphinx sources are under `docs/source/`: `explanation/` for concepts, `how-to-guides/`
 for recipes. Per-module docs are at `modules/<Category>/<Module>/docs/index.rst`.
 
+Deprecated and experimental public API components are recorded in
+`docs/source/project/releases/deprecations.yaml` and `experimental.yaml`; the index pages
+render these files, so a deprecation or an experimental component is an entry there.
+
 Docs are updated in the same change as the code they describe. After changing a
 module's public behavior (interface or type YAML, config keys, state machines, error
 semantics), check the module's `docs/index.rst` and any `docs/source/` page describing
 that behavior, and fix what went stale. Libraries document themselves in
 `lib/everest/<lib>/README.md` and their own doc trees (`docs/` usually, `doc/` in
-libocpp); internal library changes count too when they touch documented behavior. When
+libocpp); internal library changes count too when they touch documented behavior. A
+libocpp change that implements or fixes a numbered OCPP 2.x functional requirement also
+updates its row in `lib/everest/ocpp/doc/v2/ocpp_2x_status.md`. When
 a change to build, run, test or codegen mechanics makes this file wrong, fix it here.
 Put new detail in the docs that own it, and add a pointer here only when agents would
 otherwise miss it.
@@ -66,7 +72,7 @@ builds do not ship its keys; a failed generation fails configure. Conditions and
 outputs are in `cmake/assets/iso15118-pki/README.md`.
 
 To iterate faster, build one module (`cmake --build build --target OCPPmulti`) or skip
-heavy ones with `-DEVEREST_EXCLUDE_MODULES="EvseSlac;EvseV2G;IsoMux"`, quoting the
+heavy ones with `-DEVEREST_EXCLUDE_MODULES="EvseSlac;Evse15118D20"`, quoting the
 list. `cmake -LH build` lists all options; the two easiest to miss are
 `EVEREST_ENABLE_COVERAGE` and `CMAKE_RUN_CLANG_TIDY`, both OFF.
 
@@ -170,7 +176,30 @@ keep `EVEREST_BUILD_APPLICATIONS=ON` (the default) when building their prefix.
 
 ISO 15118 has no dedicated suite. It is covered by `tests/core_tests/smoke_tests.py`
 (AC and DC end to end), CSMS-side helpers in
-`tests/ocpp_tests/test_sets/validations.py`, and `modules/EVSE/EvseV2G/tests/`.
+`tests/ocpp_tests/test_sets/validations.py`, and the unit tests of `lib/everest/iso15118`.
+
+The stdlib-only Python package `applications/himalayas_record` has unittest suites in its
+`tests/`, which run against the installed package. The Lint workflow runs them as:
+
+```bash
+python3 -m venv /tmp/himalayas && /tmp/himalayas/bin/pip install ./applications/himalayas_record
+/tmp/himalayas/bin/python -I -m unittest discover -s applications/himalayas_record/tests -v
+```
+
+Public API compatibility (`tests/compat/`, see its README): the contract diff needs no build
+and runs on every PR against the merge base, and on scheduled runs against the latest release
+tag. On a `stable/*` branch nothing but experimental components may change.
+
+```bash
+python3 tests/compat/contract/compat_contract.py check --base 2026.10.0 --tree .
+python3 -m pytest tests/compat/contract           # rule unit tests
+```
+
+What no release ships yet may change freely. A breaking change in the released public API
+is accepted only for a component that the latest release lists in `deprecations.yaml` or
+`experimental.yaml`, with the contract paths under `covers`. A deprecated component is
+removed only once the CMake project version has reached the `earliest_removal` of its
+entry.
 
 ## Architecture
 
@@ -285,7 +314,6 @@ Full C++ conventions: `docs/source/how-to-guides/c++-coding-guidelines.rst`.
 | Thing | Path | Note |
 |---|---|---|
 | OCPP 1.6, 2.0.1 and 2.1 | `modules/EVSE/OCPPmulti/` | one module serves all versions, selected by `Mode` |
-| API module | `modules/API/API/` | directory name is doubled |
 | libocpp | `lib/everest/ocpp/` | in-tree |
 | threading helpers | `lib/everest/util/` | `monitor` for shared state; prefer over raw `std::mutex` |
 | transport and IO | `lib/everest/io/` | use its clients; prefer over raw `poll`/`epoll` |

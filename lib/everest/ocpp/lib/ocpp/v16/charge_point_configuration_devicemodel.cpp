@@ -567,6 +567,17 @@ ChargePointConfigurationDeviceModel::setInternalRejectRemoteStartTransactionWith
 }
 
 ChargePointConfigurationDeviceModel::SetResult
+ChargePointConfigurationDeviceModel::setInternalBootNotificationAfterNetworkProfileSwitch(const std::string& value) {
+    if (not getBootNotificationAfterNetworkProfileSwitch().has_value()) {
+        return SetResult::UnknownVariable;
+    }
+    if (not isBool(value)) {
+        return SetResult::Rejected;
+    }
+    return set_value_check(*storage, resolver, keys::valid_keys::BootNotificationAfterNetworkProfileSwitch, value);
+}
+
+ChargePointConfigurationDeviceModel::SetResult
 ChargePointConfigurationDeviceModel::setInternalRemoteStartTransactionWithoutConnectorIdFindFirst(
     const std::string& value) {
     if (not getRemoteStartTransactionWithoutConnectorIdFindFirst().has_value()) {
@@ -1310,24 +1321,65 @@ void ChargePointConfigurationDeviceModel::check_integrity(int32_t expected_numbe
         }
     };
 
-    // Helper: check a NetworkConfiguration slot-backed key is non-empty
-    const auto slot = get_active_network_slot(*storage);
+    // Helper: check at least one of the keys is present in storage
+    const auto require_one_of = [&](keys::valid_keys key, keys::valid_keys alternative) {
+        if (!get_optional<std::string>(*storage, resolver, key).has_value() &&
+            !get_optional<std::string>(*storage, resolver, alternative).has_value()) {
+            errors.emplace_back(std::string(keys::convert(key)) + " or " + std::string(keys::convert(alternative)));
+        }
+    };
+
     const auto has_non_empty = [&](const v2::ComponentVariable& cv) {
         const auto val = get_optional<std::string>(*storage, cv, v2::AttributeEnum::Actual);
         return val.has_value() && !val->empty();
     };
-    const auto require_nc = [&](std::string_view name, const v2::Variable& nc_var) {
-        if (!has_non_empty(NC::get_component_variable(slot, nc_var))) {
-            errors.emplace_back(std::string(name));
+    // Names of the NetworkConfiguration slot-backed keys that are missing for the given slot.
+    // B09.FR.16: an empty per-slot Identity falls back to the SecurityCtrlr global.
+    const auto missing_slot_keys = [&](int32_t slot) {
+        std::vector<std::string> missing;
+        if (!has_non_empty(NC::get_component_variable(slot, NC::OcppCsmsUrl))) {
+            missing.emplace_back("CentralSystemURI");
         }
-    };
-    // B09.FR.16: an empty per-slot value falls back to the SecurityCtrlr global
-    const auto require_nc_with_fallback = [&](std::string_view name, const v2::Variable& nc_var,
-                                              const v2::ComponentVariable& fallback_cv) {
-        if (!has_non_empty(NC::get_component_variable(slot, nc_var)) && !has_non_empty(fallback_cv)) {
-            errors.emplace_back(std::string(name));
+        if (!has_non_empty(NC::get_component_variable(slot, NC::Identity)) &&
+            !has_non_empty(CC::SecurityCtrlrIdentity)) {
+            missing.emplace_back("ChargePointId");
         }
+        if (!has_non_empty(NC::get_component_variable(slot, NC::SecurityProfile))) {
+            missing.emplace_back("SecurityProfile");
+        }
+        return missing;
     };
+    // The connection needs only one usable slot: try the active network slot first, fallback to configured slots if
+    // that fails.
+    std::vector<std::string> slot_errors = missing_slot_keys(get_active_network_slot(*storage));
+    if (!slot_errors.empty()) {
+        std::optional<std::vector<std::string>> first_priority_errors;
+        bool usable = false;
+
+        for (const auto& token : utils::split_string(',', get_network_configuration_priority())) {
+            int32_t slot = 0;
+            try {
+                slot = std::stoi(token);
+            } catch (const std::exception&) {
+                continue;
+            }
+
+            auto missing = missing_slot_keys(slot);
+            if (missing.empty()) {
+                usable = true;
+                break;
+            }
+            if (!first_priority_errors.has_value()) {
+                first_priority_errors = std::move(missing);
+            }
+        }
+        if (usable) {
+            slot_errors.clear();
+        } else if (first_priority_errors.has_value()) {
+            slot_errors = std::move(first_priority_errors.value());
+        }
+    }
+    errors.insert(errors.end(), slot_errors.begin(), slot_errors.end());
 
     // NumberOfConnectors: must be present and match the actual number of connected EVSEs
     const auto num_opt = get_optional<int32_t>(*storage, resolver, keys::valid_keys::NumberOfConnectors);
@@ -1359,16 +1411,11 @@ void ChargePointConfigurationDeviceModel::check_integrity(int32_t expected_numbe
     require(keys::valid_keys::TransactionMessageRetryInterval);
     require(keys::valid_keys::UnlockConnectorOnEVSideDisconnect);
 
-    // Internal profile required keys: identity/connectivity are NC slot-backed
-    require_nc("CentralSystemURI", NC::OcppCsmsUrl);
-    require_nc_with_fallback("ChargePointId", NC::Identity, CC::SecurityCtrlrIdentity);
-    require(keys::valid_keys::ChargeBoxSerialNumber);
+    // ChargeBoxSerialNumber is deprecated; ChargePointSerialNumber is accepted instead if available
+    require_one_of(keys::valid_keys::ChargeBoxSerialNumber, keys::valid_keys::ChargePointSerialNumber);
     require(keys::valid_keys::ChargePointModel);
     require(keys::valid_keys::ChargePointVendor);
     require(keys::valid_keys::FirmwareVersion);
-
-    // Security profile required key (NC slot-backed)
-    require_nc("SecurityProfile", NC::SecurityProfile);
 
     // Profile-conditional required keys: warn and strip the profile rather than failing, to preserve
     // backwards compatibility with migrated OCPP 1.6 configs that listed a profile without its full key set.
@@ -1611,8 +1658,19 @@ std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::setCusto
 // ----------------------------------------------------------------------------
 // UserConfig and Internal
 
-std::string ChargePointConfigurationDeviceModel::getChargeBoxSerialNumber() {
-    return get_value<std::string>(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
+std::string ChargePointConfigurationDeviceModel::getSerialNumber() {
+    // ChargeBoxSerialNumber is deprecated; ChargePointSerialNumber is the fallback
+    if (const auto serial = get_optional<std::string>(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber)) {
+        return serial.value();
+    }
+    if (const auto serial = get_optional<std::string>(*storage, resolver, keys::valid_keys::ChargePointSerialNumber)) {
+        return serial.value();
+    }
+    EVLOG_AND_THROW(std::runtime_error("Neither ChargeBoxSerialNumber nor ChargePointSerialNumber is configured"));
+}
+
+std::optional<CiString<25>> ChargePointConfigurationDeviceModel::getChargeBoxSerialNumber() {
+    return get_optional<std::string>(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
 }
 
 std::optional<CiString<25>> ChargePointConfigurationDeviceModel::getChargePointSerialNumber() {
@@ -1639,8 +1697,8 @@ std::optional<CiString<25>> ChargePointConfigurationDeviceModel::getMeterType() 
     return get_optional<std::string>(*storage, resolver, keys::valid_keys::MeterType);
 }
 
-KeyValue ChargePointConfigurationDeviceModel::getChargeBoxSerialNumberKeyValue() {
-    return get_key_value(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
+std::optional<KeyValue> ChargePointConfigurationDeviceModel::getChargeBoxSerialNumberKeyValue() {
+    return get_key_value_optional(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
 }
 
 KeyValue ChargePointConfigurationDeviceModel::getFirmwareVersionKeyValue() {
@@ -2121,6 +2179,10 @@ std::optional<bool> ChargePointConfigurationDeviceModel::getRejectRemoteStartTra
     return get_optional<bool>(*storage, resolver, keys::valid_keys::RejectRemoteStartTransactionWithoutConnectorId);
 }
 
+std::optional<bool> ChargePointConfigurationDeviceModel::getBootNotificationAfterNetworkProfileSwitch() {
+    return get_optional<bool>(*storage, resolver, keys::valid_keys::BootNotificationAfterNetworkProfileSwitch);
+}
+
 std::optional<bool> ChargePointConfigurationDeviceModel::getRemoteStartTransactionWithoutConnectorIdFindFirst() {
     return get_optional<bool>(*storage, resolver, keys::valid_keys::RemoteStartTransactionWithoutConnectorIdFindFirst);
 }
@@ -2351,6 +2413,10 @@ ChargePointConfigurationDeviceModel::getRejectRemoteStartTransactionWithoutConne
     return get_key_value_optional(*storage, resolver, keys::valid_keys::RejectRemoteStartTransactionWithoutConnectorId);
 }
 
+std::optional<KeyValue> ChargePointConfigurationDeviceModel::getBootNotificationAfterNetworkProfileSwitchKeyValue() {
+    return get_key_value_optional(*storage, resolver, keys::valid_keys::BootNotificationAfterNetworkProfileSwitch);
+}
+
 std::optional<KeyValue>
 ChargePointConfigurationDeviceModel::getRemoteStartTransactionWithoutConnectorIdFindFirstKeyValue() {
     return get_key_value_optional(*storage, resolver,
@@ -2470,6 +2536,10 @@ void ChargePointConfigurationDeviceModel::setAllowChargingProfileWithoutStartSch
 
 void ChargePointConfigurationDeviceModel::setRejectRemoteStartTransactionWithoutConnectorId(bool reject) {
     setInternalRejectRemoteStartTransactionWithoutConnectorId(to_string(reject));
+}
+
+void ChargePointConfigurationDeviceModel::setBootNotificationAfterNetworkProfileSwitch(bool enabled) {
+    setInternalBootNotificationAfterNetworkProfileSwitch(to_string(enabled));
 }
 
 void ChargePointConfigurationDeviceModel::setRemoteStartTransactionWithoutConnectorIdFindFirst(bool find_first) {
@@ -3718,6 +3788,9 @@ std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::set(cons
         case keys::valid_keys::RejectRemoteStartTransactionWithoutConnectorId:
             result = convert(setInternalRejectRemoteStartTransactionWithoutConnectorId(value_str));
             break;
+        case keys::valid_keys::BootNotificationAfterNetworkProfileSwitch:
+            result = convert(setInternalBootNotificationAfterNetworkProfileSwitch(value_str));
+            break;
         case keys::valid_keys::RemoteStartTransactionWithoutConnectorIdFindFirst:
             result = convert(setInternalRemoteStartTransactionWithoutConnectorIdFindFirst(value_str));
             break;
@@ -3940,7 +4013,6 @@ std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::set(cons
         case keys::valid_keys::ReserveConnectorZeroSupported:
         case keys::valid_keys::AdditionalRootCertificateCheck:
         case keys::valid_keys::CertificateSignedMaxChainSize:
-        case keys::valid_keys::CertificateStoreMaxLength:
         case keys::valid_keys::ChargeProfileMaxStackLevel:
         case keys::valid_keys::ChargingScheduleMaxPeriods:
         case keys::valid_keys::ConnectorSwitch3to1PhaseSupported:
@@ -3961,6 +4033,7 @@ std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::set(cons
         case keys::valid_keys::StopTxnSampledDataMaxLength:
         case keys::valid_keys::LocalAuthListMaxLength:
         case keys::valid_keys::MaxChargingProfilesInstalled:
+        case keys::valid_keys::CertificateStoreMaxLength:
         default:
             // derived by the stack, e.g. CentralSystemURI from the active network slot, or reported from limits
             break;

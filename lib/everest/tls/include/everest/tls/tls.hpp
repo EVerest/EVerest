@@ -308,18 +308,8 @@ public:
      * \brief obtain the underlying SSL context
      * \returns the underlying SSL context pointer
      */
-    [[nodiscard]] [[deprecated(
-        "Temporarily used with IsoMux module. Will be removed together with IsoMux module in the future.")]] SSL*
+    [[nodiscard]] [[deprecated("Only used by the libtls and libiso15118 tests. Not for use outside the library.")]] SSL*
     ssl_context() const;
-
-    /**
-     * \brief set the read timeout in ms
-     */
-    [[deprecated(
-        "Temporarily used with IsoMux module. Will be removed together with IsoMux module in the future.")]] void
-    set_read_timeout(int ms) {
-        m_timeout_ms = ms;
-    }
 };
 
 /**

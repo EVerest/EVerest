@@ -299,6 +299,53 @@ TEST_F(ProvisioningGetVariablesTest, AttributeWithoutValueIsAcceptedWithEmptyVal
     EXPECT_EQ(results[0].attributeType, AttributeEnum::Actual);
 }
 
+class ProvisioningBootNotificationTest : public ProvisioningResetTest {
+protected:
+    void set_serial_numbers(const std::optional<std::string>& charge_box_serial_number,
+                            const std::optional<std::string>& charge_point_serial_number) {
+        const auto& box = ControllerComponentVariables::ChargeBoxSerialNumber;
+        const auto& point = ControllerComponentVariables::ChargePointSerialNumber;
+        for (const auto* serial_number : {&box, &point}) {
+            ASSERT_TRUE(dm_helper.set_variable_attribute_value_null("InternalCtrlr", std::nullopt, std::nullopt,
+                                                                    std::nullopt, serial_number->variable->name.get(),
+                                                                    std::nullopt, AttributeEnum::Actual));
+        }
+        create_functional_blocks();
+        if (charge_box_serial_number.has_value()) {
+            ASSERT_EQ(dm->set_value(box.component, box.variable.value(), AttributeEnum::Actual,
+                                    charge_box_serial_number.value(), "test", true),
+                      SetVariableStatusEnum::Accepted);
+        }
+        if (charge_point_serial_number.has_value()) {
+            ASSERT_EQ(dm->set_value(point.component, point.variable.value(), AttributeEnum::Actual,
+                                    charge_point_serial_number.value(), "test", true),
+                      SetVariableStatusEnum::Accepted);
+        }
+    }
+
+    json send_boot_notification() {
+        json call;
+        EXPECT_CALL(mock_dispatcher, dispatch_call(::testing::_, ::testing::_)).WillOnce(::testing::SaveArg<0>(&call));
+        provisioning->boot_notification_req(BootReasonEnum::PowerUp);
+        return call.at(ocpp::CALL_PAYLOAD).at("chargingStation");
+    }
+};
+
+TEST_F(ProvisioningBootNotificationTest, SerialNumberIsChargeBoxSerialNumberWhenOnlyItIsSet) {
+    set_serial_numbers("box", std::nullopt);
+    EXPECT_EQ(send_boot_notification().at("serialNumber"), "box");
+}
+
+TEST_F(ProvisioningBootNotificationTest, SerialNumberFallsBackToChargePointSerialNumber) {
+    set_serial_numbers(std::nullopt, "point");
+    EXPECT_EQ(send_boot_notification().at("serialNumber"), "point");
+}
+
+TEST_F(ProvisioningBootNotificationTest, SerialNumberPrefersChargeBoxSerialNumberOverChargePointSerialNumber) {
+    set_serial_numbers("box", "point");
+    EXPECT_EQ(send_boot_notification().at("serialNumber"), "box");
+}
+
 // Hot reconfiguration of the per-slot MessageTimeout: a write to the active NetworkConfiguration
 // slot must be applied to the live connection immediately (no reconnect), a write to any other
 // slot is only picked up on the next connect.

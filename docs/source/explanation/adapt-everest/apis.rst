@@ -12,11 +12,7 @@ This page describes the stable EVerest API which consists of a number of API mod
 
 Other APIs that are available, but not described here:
 
-- :ref:`API module <everest_modules_API>` (deprecated, see the
-  :ref:`deprecation index <project-deprecation-index>`)
 - :ref:`RpcApi module <everest_modules_RpcApi>`
-- :ref:`EvAPI <everest_modules_EvAPI>` (deprecated, see the
-  :ref:`deprecation index <project-deprecation-index>`)
 
 Part of the EVerest APIs described here are the management APIs, which are a special case
 and are described on a separate page:
@@ -299,10 +295,10 @@ The operations are then augmented with a reply property holding the
 reply channel and a dynamic reply address.
 
 If the client receives a request, it has to reply to the topic provided
-in the header's *replyTo* property within *cfg_communication_check_to_s*
+in the header's *replyTo* property within *cfg_request_reply_to_s*
 seconds. If it does not, a default response is given by the API to
-EVerest and an error is raised. Requests sent by EVerest always carry
-*replyTo*.
+EVerest and the missed reply is logged; no error is raised. Requests
+sent by EVerest always carry *replyTo*.
 
 If the client sends a request, it specifies the reply topic, where it
 expects the answer, in the *replyTo* property of the headers object. It
@@ -329,8 +325,8 @@ EVerest rejects a request without executing it if
     below an ``e2m`` level, or that has an ``m2e`` level. This covers the
     ``m2e`` and ``e2m/<name>`` channels of the API modules,
     ``everest_api/discover``, ``everest_api/query-modules/...`` and the
-    ``everest_api/<module>/cmd/...`` topics of the ``API``, ``Setup`` and
-    OCPP modules and the simulators.
+    ``everest_api/<module>/cmd/...`` topics of the ``Setup`` and OCPP
+    modules and the simulators.
 
   A reply topic in ``everest_api`` therefore looks like
   ``everest_api/1/<api_type>/<module_id>/e2m/<operation>/<unique id>``. The

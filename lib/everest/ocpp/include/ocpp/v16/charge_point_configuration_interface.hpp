@@ -24,7 +24,8 @@ class ChargePointConfigurationInterface : public ocpp::ConnectivityManagerConfig
 public:
     virtual ~ChargePointConfigurationInterface() = default;
     // UserConfig and Internal
-    virtual std::string getChargeBoxSerialNumber() = 0;
+    virtual std::string getSerialNumber() = 0;
+    virtual std::optional<CiString<25>> getChargeBoxSerialNumber() = 0;
     virtual std::optional<CiString<25>> getChargePointSerialNumber() = 0;
     virtual CiString<50> getFirmwareVersion() = 0;
     virtual std::optional<CiString<20>> getICCID() = 0;
@@ -32,7 +33,7 @@ public:
     virtual std::optional<CiString<25>> getMeterSerialNumber() = 0;
     virtual std::optional<CiString<25>> getMeterType() = 0;
 
-    virtual KeyValue getChargeBoxSerialNumberKeyValue() = 0;
+    virtual std::optional<KeyValue> getChargeBoxSerialNumberKeyValue() = 0;
     virtual KeyValue getFirmwareVersionKeyValue() = 0;
 
     virtual std::optional<KeyValue> getChargePointSerialNumberKeyValue() = 0;
@@ -104,6 +105,7 @@ public:
     virtual std::optional<bool> getAllowChargingProfileWithoutStartSchedule() = 0;
     virtual std::optional<bool> getQueueAllMessages() = 0;
     virtual std::optional<bool> getRejectRemoteStartTransactionWithoutConnectorId() = 0;
+    virtual std::optional<bool> getBootNotificationAfterNetworkProfileSwitch() = 0;
     virtual std::optional<bool> getRemoteStartTransactionWithoutConnectorIdFindFirst() = 0;
     virtual std::optional<bool> getReportClearedErrors() = 0;
     virtual std::optional<int> getMessageQueueSizeThreshold() = 0;
@@ -166,6 +168,7 @@ public:
     virtual std::optional<KeyValue> getPublicKeyKeyValue(std::uint32_t connector_id) = 0;
     virtual std::optional<KeyValue> getQueueAllMessagesKeyValue() = 0;
     virtual std::optional<KeyValue> getRejectRemoteStartTransactionWithoutConnectorIdKeyValue() = 0;
+    virtual std::optional<KeyValue> getBootNotificationAfterNetworkProfileSwitchKeyValue() = 0;
     virtual std::optional<KeyValue> getRemoteStartTransactionWithoutConnectorIdFindFirstKeyValue() = 0;
     virtual std::optional<KeyValue> getReportClearedErrorsKeyValue() = 0;
     virtual std::optional<KeyValue> getSeccLeafSubjectCommonNameKeyValue() = 0;
@@ -184,6 +187,7 @@ public:
     virtual bool setMeterPublicKey(std::int32_t connector_id, const std::string& public_key_pem) = 0;
     virtual void setOcspRequestInterval(std::int32_t ocsp_request_interval) = 0;
     virtual void setRejectRemoteStartTransactionWithoutConnectorId(bool reject) = 0;
+    virtual void setBootNotificationAfterNetworkProfileSwitch(bool enabled) = 0;
     virtual void setRemoteStartTransactionWithoutConnectorIdFindFirst(bool find_first) = 0;
     virtual void setReportSuspendedEVSEReasonChange(bool report_suspended_evse_reason_change) = 0;
     virtual void setRetryBackoffRandomRange(std::int32_t retry_backoff_random_range) = 0;

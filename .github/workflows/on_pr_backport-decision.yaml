@@ -1,0 +1,77 @@
+# Fails a bug fix, test or CI pull request against main until it carries a
+# backport decision: a "backport <branch>" label, which on_label.yaml acts on
+# after the merge, or "no-backport". The kind of pull request is read from the
+# Conventional Commit type of its title, as in on_pr_auto-label.yaml. Runs on
+# pull_request_target so the check cannot be edited away by the pull request
+# itself; nothing from the PR is checked out or executed. Title and labels are
+# read from the API, not from the event, so runs that start out of order and
+# re-runs see the current state.
+
+name: Backport decision
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] PR code is never checked out or run
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+      - labeled
+      - unlabeled
+  # A required check has to report in the merge queue as well; the decision was
+  # checked on the pull request, so the job passes there.
+  merge_group: {}
+
+concurrency:
+  group: backport-decision-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backport-decision:
+    name: backport decision
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Check backport decision
+        uses: actions/github-script@v8
+        with:
+          script: |
+            if (!context.payload.pull_request) {
+              core.info('Not a pull request event, nothing to check');
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: context.payload.pull_request.number,
+            });
+            const decisionTypes = ['fix', 'bugfix', 'hotfix', 'test', 'tests', 'ci'];
+            // Optional "[Backport stable/2026.02] " prefix, then type(scope)!: subject
+            const match = pr.title.match(/^(?:\[[^\]]*\]\s*)?([A-Za-z]+)(?:\(([^)]*)\))?!?:/);
+            if (!match || !decisionTypes.includes(match[1].toLowerCase())) {
+              core.info('Not a bug fix, test or CI change by its title, no backport decision needed');
+              return;
+            }
+
+            const labels = pr.labels.map((l) => l.name);
+            const targets = labels.filter((name) => name.startsWith('backport '));
+            const declined = labels.includes('no-backport');
+            const docs = 'https://everest.github.io/nightly/project/contributing.html#labels';
+
+            if (targets.length > 0 && declined) {
+              core.setFailed(
+                `"no-backport" contradicts "${targets.join('", "')}". Remove one of them. See ${docs}`
+              );
+              return;
+            }
+            if (targets.length === 0 && !declined) {
+              core.setFailed(
+                'This pull request has no backport decision. A maintainer adds either a ' +
+                  '"backport <branch>" label (for example "backport stable/2026.10") or ' +
+                  `"no-backport". See ${docs}`
+              );
+              return;
+            }
+            core.info(declined ? 'Not backported' : `Backported by: ${targets.join(', ')}`);

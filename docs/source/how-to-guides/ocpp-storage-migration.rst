@@ -468,6 +468,14 @@ What to keep in mind
   ``GetConfiguration`` reports as one ``MeterPublicKey<N>`` key per connector, and
   ``ChargingScheduleAllowedChargingRateUnit`` values ``Current``/``Power`` are
   converted to ``A``/``W``.
+* ``CertificateStoreMaxLength`` is stored in the ``maxLimit`` of
+  ``SecurityCtrlr`` ``CertificateEntries``. The shipped component configuration
+  sets no such ``maxLimit``, so the key is reported only if the migrated JSON
+  configuration contained it or ``characteristics.maxLimit`` of
+  ``CertificateEntries`` is set in the ``SecurityCtrlr`` component
+  configuration. The key cannot be written at runtime, neither by the CSMS nor
+  locally. In 2026.10 the key reported the ``Actual`` value of the variable
+  instead, ``100`` by default.
 * The ``OCPP16LegacyCtrlr`` component configuration is always required, for
   OCPP 1.6 as well as OCPP 2.x operation: the device model is shared between
   all supported OCPP versions so that a station can switch between them

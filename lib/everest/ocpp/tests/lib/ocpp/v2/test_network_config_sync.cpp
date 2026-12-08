@@ -771,6 +771,109 @@ TEST_F(NetworkConfigSyncTest, ClearNonExistentSlotDoesNotCrash) {
 }
 
 // ---------------------------------------------------------------------------
+// NetworkConfigurationPriority helpers shared by the OCPP 1.6 and 2.x validation
+// ---------------------------------------------------------------------------
+
+namespace NC = NetworkConfigurationComponentVariables;
+
+class NetworkConfigurationPriorityTest : public NetworkConfigSyncTest {
+protected:
+    void write_slot(int slot, const std::string& url, int security_profile) {
+        ASSERT_TRUE(NC::write_profile_to_device_model(*dm, slot, make_basic_profile(security_profile, url), "test"));
+    }
+
+    void set_priority(const std::string& value) {
+        ASSERT_EQ(dm->set_value(ControllerComponentVariables::NetworkConfigurationPriority.component,
+                                ControllerComponentVariables::NetworkConfigurationPriority.variable.value(),
+                                AttributeEnum::Actual, value, "test"),
+                  SetVariableStatusEnum::Accepted);
+    }
+};
+
+TEST(NetworkConfigurationPriority, ParseKeepsOrderAndDuplicates) {
+    EXPECT_EQ(NC::parse_priority("2,1,2", false), (std::vector<int>{2, 1, 2}));
+    EXPECT_EQ(NC::parse_priority("", false), std::vector<int>{});
+}
+
+TEST(NetworkConfigurationPriority, ParseFailsOnInvalidTokenUnlessSkipped) {
+    EXPECT_FALSE(NC::parse_priority("1,x", false).has_value());
+    EXPECT_EQ(NC::parse_priority("1,x,2", true), (std::vector<int>{1, 2}));
+}
+
+TEST(NetworkConfigurationPriority, OnlyRemovesSlotsKeepsOrderOfTheRest) {
+    EXPECT_TRUE(NC::priority_only_removes_slots({1, 3}, {1, 2, 3}));
+    EXPECT_TRUE(NC::priority_only_removes_slots({}, {1}));
+    EXPECT_FALSE(NC::priority_only_removes_slots({3, 1}, {1, 2, 3})); // reordered
+    EXPECT_FALSE(NC::priority_only_removes_slots({1, 4}, {1, 2, 3})); // adds a slot
+    EXPECT_FALSE(NC::priority_only_removes_slots({1, 2}, {1, 2}));    // removes nothing
+}
+
+TEST(NetworkConfigurationPriority, ProfileContentMatchesUrlSchemeAndSecurityProfile) {
+    EXPECT_FALSE(NC::validate_profile_content(1, make_basic_profile(1, "ws://csms.example.com")).has_value());
+    EXPECT_FALSE(NC::validate_profile_content(1, make_basic_profile(2, "wss://csms.example.com")).has_value());
+    EXPECT_EQ(NC::validate_profile_content(1, make_basic_profile(2, "ws://csms.example.com")), "InvalidNetworkConf");
+    EXPECT_EQ(NC::validate_profile_content(1, make_basic_profile(1, "wss://csms.example.com")), "InvalidNetworkConf");
+}
+
+TEST_F(NetworkConfigurationPriorityTest, RejectsInvalidToken) {
+    write_slot(1, "wss://one.example.com", 2);
+    set_priority("1");
+    EXPECT_EQ(NC::validate_priority_write(*dm, "1,x", false), "InvalidNetworkConf");
+}
+
+TEST_F(NetworkConfigurationPriorityTest, ChecksContentOnlyOfAddedSlots) {
+    write_slot(1, "ws://retained.example.com", 2); // inconsistent but already listed
+    write_slot(2, "wss://added.example.com", 2);
+    set_priority("1");
+    EXPECT_FALSE(NC::validate_priority_write(*dm, "2,1", false).has_value());
+
+    write_slot(2, "ws://added.example.com", 2);
+    EXPECT_EQ(NC::validate_priority_write(*dm, "2,1", false), "InvalidNetworkConf");
+}
+
+TEST_F(NetworkConfigurationPriorityTest, RejectsUnreadableAddedSlotAndSkipsUnreadableRetainedSlot) {
+    write_slot(1, "wss://one.example.com", 2);
+    NC::clear_slot_in_device_model(*dm, 2);
+    set_priority("1");
+    EXPECT_EQ(NC::validate_priority_write(*dm, "1,2", false), "InvalidNetworkConf");
+
+    set_priority("2,1");
+    EXPECT_FALSE(NC::validate_priority_write(*dm, "1,2", false).has_value());
+}
+
+TEST_F(NetworkConfigurationPriorityTest, AcceptsRemovalOnlyWithoutRunningSlotChecks) {
+    write_slot(1, "wss://one.example.com", 2);
+    write_slot(2, "wss://two.example.com", 2);
+    set_priority("1,2");
+    int checked_slots = 0;
+    const NC::PrioritySlotCheck reject_all = [&checked_slots](int32_t, const NetworkConnectionProfile&) {
+        ++checked_slots;
+        return std::optional<std::string>("InvalidNetworkConf");
+    };
+
+    EXPECT_FALSE(NC::validate_priority_write(*dm, "2", true, reject_all).has_value());
+    EXPECT_EQ(checked_slots, 0);
+
+    // without accept_removal_only, the slot check runs for every readable slot
+    EXPECT_EQ(NC::validate_priority_write(*dm, "2", false, reject_all), "InvalidNetworkConf");
+    EXPECT_EQ(checked_slots, 1);
+}
+
+TEST_F(NetworkConfigurationPriorityTest, RunsSlotCheckForRetainedAndAddedReadableSlots) {
+    write_slot(1, "wss://one.example.com", 2);
+    write_slot(2, "wss://two.example.com", 2);
+    set_priority("1");
+    std::vector<int32_t> checked_slots;
+    const NC::PrioritySlotCheck record = [&checked_slots](int32_t slot, const NetworkConnectionProfile&) {
+        checked_slots.push_back(slot);
+        return std::optional<std::string>();
+    };
+
+    EXPECT_FALSE(NC::validate_priority_write(*dm, "2,1", true, record).has_value());
+    EXPECT_EQ(checked_slots, (std::vector<int32_t>{2, 1}));
+}
+
+// ---------------------------------------------------------------------------
 // ConnectivityManager cache rebuild callback tests
 // Verifies that reload_network_profiles() / set_network_profile() keep the
 // ConnectivityManager's in-memory cache in sync with the device model.
@@ -1021,6 +1124,22 @@ TEST_F(ConnectivityManagerCacheTest, ConfirmSuccessfulConnectionPersistsActiveSl
     const auto persisted = dm->get_optional_value<int>(ControllerComponentVariables::ActiveNetworkProfile);
     ASSERT_TRUE(persisted.has_value()) << "ActiveNetworkProfile must be persisted after a confirmed connection";
     EXPECT_EQ(persisted.value(), 1) << "confirm_successful_connection() must persist the active slot";
+}
+
+// record_successful_connection() only updates the in-memory fallback target: unlike
+// confirm_successful_connection() it neither persists ActiveNetworkProfile nor changes the security profile or the
+// cached profiles, so OCPP 1.6 can call it on every accepted BootNotification and reconnect.
+TEST_F(ConnectivityManagerCacheTest, RecordSuccessfulConnectionHasNoSideEffects) {
+    ASSERT_EQ(cm->get_network_connection_slots().at(0), 1);
+    dm->set_active_network_profile_slot(999, "test");
+    const auto security_profile = dm->get_value<int>(ControllerComponentVariables::SecurityProfile);
+    const auto slots = cm->get_network_connection_slots();
+
+    cm->record_successful_connection();
+
+    EXPECT_EQ(dm->get_optional_value<int>(ControllerComponentVariables::ActiveNetworkProfile).value(), 999);
+    EXPECT_EQ(dm->get_value<int>(ControllerComponentVariables::SecurityProfile), security_profile);
+    EXPECT_EQ(cm->get_network_connection_slots(), slots);
 }
 
 static void set_stored_message_timeout(DeviceModel& dm, const std::string& value) {
@@ -1657,6 +1776,43 @@ TEST_F(ProvisioningActiveSlotTest, GlobalBasicAuthPasswordChangeClearsActiveSlot
     ASSERT_TRUE(after.has_value());
     EXPECT_FALSE(after->basicAuthPassword.has_value())
         << "Global SecurityCtrlr.BasicAuthPassword change must not mirror onto per-slot (B09.FR.27)";
+}
+
+// ActiveNetworkProfile is persisted only once the CSMS accepted the charging station. While it is registering
+// through another slot (B10.FR.10), the active slot is the connected one, not the persisted one.
+TEST_F(ProvisioningActiveSlotTest, GlobalBasicAuthPasswordChangeClearsConnectedSlotBeforeItIsPersisted) {
+    auto profile = make_basic_profile();
+    profile.basicAuthPassword = CiString<64>("OldPerSlotPassword12");
+    ASSERT_TRUE(NetworkConfigurationComponentVariables::write_profile_to_device_model(*dm, 1, profile, "test"));
+    ASSERT_TRUE(NetworkConfigurationComponentVariables::write_profile_to_device_model(*dm, 2, profile, "test"));
+    set_active_slot(1);
+    this->registration_status = RegistrationStatusEnum::Rejected;
+    ON_CALL(connectivity_manager, is_websocket_connected()).WillByDefault(::testing::Return(true));
+    ON_CALL(connectivity_manager, get_active_network_configuration_slot()).WillByDefault(::testing::Return(2));
+
+    auto result =
+        set_single_variable(make_security_ctrlr_set_variable_data("BasicAuthPassword", "NewGlobalPassword12"));
+    ASSERT_EQ(result.attributeStatus, SetVariableStatusEnum::Accepted);
+
+    const auto connected = NetworkConfigurationComponentVariables::read_profile_from_device_model(*dm, 2);
+    ASSERT_TRUE(connected.has_value());
+    EXPECT_FALSE(connected->basicAuthPassword.has_value())
+        << "the per-slot password of the connected slot was not cleared (B09.FR.27)";
+    const auto persisted = NetworkConfigurationComponentVariables::read_profile_from_device_model(*dm, 1);
+    ASSERT_TRUE(persisted.has_value());
+    EXPECT_TRUE(persisted->basicAuthPassword.has_value())
+        << "the per-slot password of a slot that is not connected was cleared";
+}
+
+// Once the charging station is registered, ActiveNetworkProfile names the connected slot. The connectivity manager's
+// active slot follows NetworkConfigurationPriority and can name another slot when the connected one is dropped from it.
+TEST_F(ProvisioningActiveSlotTest, RejectOcppCsmsUrlOnPersistedSlotOnceRegistered) {
+    set_active_slot(2);
+    ON_CALL(connectivity_manager, is_websocket_connected()).WillByDefault(::testing::Return(true));
+    ON_CALL(connectivity_manager, get_active_network_configuration_slot()).WillByDefault(::testing::Return(1));
+
+    auto result = set_single_variable(make_set_variable_data(2, "OcppCsmsUrl", "wss://new.example.com/ocpp"));
+    EXPECT_TRUE(is_rejected_by_active_slot(result)) << "OcppCsmsUrl on the connected slot must be rejected (B09.FR.22)";
 }
 
 // B09.FR.27 regression: when the per-slot BasicAuthPassword has a non-empty value, a global

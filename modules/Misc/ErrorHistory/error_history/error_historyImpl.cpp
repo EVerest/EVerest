@@ -26,6 +26,9 @@ void error_historyImpl::init() {
 void error_historyImpl::ready() {
 }
 
+void error_historyImpl::shutdown() {
+}
+
 Everest::error::StateFilter convert_state_filter(types::error_history::State filter) {
     switch (filter) {
     case types::error_history::State::Active:
@@ -96,8 +99,18 @@ error_historyImpl::handle_get_errors(types::error_history::FilterArguments& filt
         error_object.sub_type = error->sub_type;
         error_object.origin.module_id = error->origin.module_id;
         error_object.origin.implementation_id = error->origin.implementation_id;
+        if (error->origin.mapping.has_value()) {
+            error_object.origin.mapping = types::error_history::Mapping{error->origin.mapping.value().evse,
+                                                                        error->origin.mapping.value().connector};
+        }
         error_object.message = error->message;
         error_object.description = error->description;
+        if (not error->vendor_id.empty()) {
+            error_object.vendor_id = error->vendor_id;
+        }
+        if (error->trigger_value.has_value()) {
+            error_object.trigger_value = types::error_history::TriggerValue{error->trigger_value.value().text_repr};
+        }
         return error_object;
     });
     return result;

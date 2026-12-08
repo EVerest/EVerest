@@ -82,7 +82,7 @@ TEST_F(TlsTest, BoundPortReportsEphemeralPort) {
 }
 
 TEST_F(TlsTest, StopBeforeServeIsIgnored) {
-    // EvseV2G and IsoMux stop an initialised server before every serve(), which must not end that serve()
+    // stopping an initialised server before serve() must not end that serve()
     using state_t = tls::Server::state_t;
     const auto res = server.init(server_config, nullptr);
     ASSERT_TRUE((res == state_t::init_complete) || (res == state_t::init_socket));
@@ -1002,9 +1002,10 @@ TEST_F(TlsTest, Tls13MultiChainCertificateAuthorities) {
         // SSL_get0_peer_CA_list to pick chains[1].
         //
         // Connection::ssl_context() is marked [[deprecated]] for callers
-        // outside the library (it is only kept for IsoMux); the surrounding
-        // pragmas suppress the deprecation warning here because the test
-        // legitimately needs the raw SSL* to drive SSL_add1_to_CA_list.
+        // outside the library (it is only kept for the libtls and libiso15118
+        // tests); the surrounding pragmas suppress the deprecation warning
+        // here because the test legitimately needs the raw SSL* to drive
+        // SSL_add1_to_CA_list.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
         SSL* ssl = connection->ssl_context();

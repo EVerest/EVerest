@@ -59,7 +59,12 @@ message_20::AuthorizationResponse handle_request(const message_20::Authorization
     }
 
     if (timeout_reached) {
-        set_response_code(res, dt::ResponseCode::FAILED);
+        if (req.selected_authorization_service == dt::Authorization::EIM) {
+            res.evse_processing = dt::Processing::Finished;
+            set_response_code(res, dt::ResponseCode::WARNING_EIMAuthorizationFailure);
+        } else {
+            set_response_code(res, dt::ResponseCode::FAILED);
+        }
         return res;
     }
 
@@ -227,7 +232,6 @@ Result Authorization::finish_authorized(dt::Authorization via, bool allow_instal
     }
     authorization_status = AuthStatus::Pending; // reset
     pnc_attempt.reset();
-    m_ctx.stop_timeout(d20::TimeoutType::ONGOING);
     if (allow_installation and m_ctx.session.offered_services.cert_install_service) {
         return {};
     }
@@ -340,7 +344,7 @@ Result Authorization::handle_authorization_request(const message_20::Authorizati
                 if (timeout_ms > 0) {
                     m_ctx.restart_timeout(d20::TimeoutType::ONGOING, timeout_ms);
                 } else {
-                    m_ctx.stop_timeout(d20::TimeoutType::ONGOING);
+                    m_ctx.clear_timeout(d20::TimeoutType::ONGOING);
                 }
                 eim_timer_started = false;
                 pnc_outcome = PncOutcome{dt::ResponseCode::OK, dt::Processing::Ongoing};
@@ -356,8 +360,14 @@ Result Authorization::handle_authorization_request(const message_20::Authorizati
         return {};
     }
 
+    // [V2G20-2102]: If the timeout is reached, the evse should stop the connection.
+    if (res.response_code == dt::ResponseCode::WARNING_EIMAuthorizationFailure and timeout_ongoing_reached) {
+        m_ctx.session_stopped = true;
+        return {};
+    }
+
     if (res.evse_processing == dt::Processing::Finished) {
-        m_ctx.stop_timeout(d20::TimeoutType::ONGOING);
+        m_ctx.clear_timeout(d20::TimeoutType::ONGOING);
         timeout_ongoing_reached = false;
         eim_timer_started = false;
         if (res.response_code == dt::ResponseCode::OK or
@@ -423,7 +433,7 @@ Result Authorization::handle_certificate_installation_request(const message_20::
                 m_ctx.session_stopped = true;
             }
             cert_install_forwarded = false;
-            m_ctx.stop_timeout(d20::TimeoutType::ONGOING);
+            m_ctx.clear_timeout(d20::TimeoutType::ONGOING);
             return {};
         }
         logf_warning("Authorization: oversized backend certificate response");
@@ -432,7 +442,7 @@ Result Authorization::handle_certificate_installation_request(const message_20::
 
     if (cert_install_failed) {
         // [V2G20-2207], [V2G20-2225]
-        m_ctx.stop_timeout(d20::TimeoutType::ONGOING);
+        m_ctx.clear_timeout(d20::TimeoutType::ONGOING);
         timeout_ongoing_reached = false;
         cert_install_failed = false;
         cert_install_forwarded = false;

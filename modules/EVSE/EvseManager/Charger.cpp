@@ -165,6 +165,8 @@ void Charger::run_state_machine() {
     constexpr int max_mainloop_runs = 10;
     int mainloop_runs = 0;
 
+    handle_connector_lock_confirmation();
+
     // run over state machine loop until current_state does not change anymore
     do {
         mainloop_runs++;
@@ -208,7 +210,7 @@ void Charger::run_state_machine() {
             shared_context.switch_3ph1ph_threephase_ongoing = false;
         }
 
-        // [V2G-DC-968] V2G_SECC_CPOscillator_Retain_Time expired: switch the oscillator off now,
+        // The X1 timer armed by notify_session_stop_res_sent() expired: switch the oscillator off now,
         // whatever state we are in. The timer is anchored at the SessionStopRes send, not at the
         // EV's TCP close. One-shot: always disarm, even if the PWM is already off (e.g. dlink_*
         // arrived first on the ISO-2 TLS path).
@@ -216,7 +218,8 @@ void Charger::run_state_machine() {
             std::chrono::steady_clock::now() >= internal_context.session_stop_pwm_off_deadline.value()) {
             internal_context.session_stop_pwm_off_deadline.reset();
             if (shared_context.pwm_running) {
-                session_log.evse(false, "CP oscillator retain time expired -> X1 [V2G-DC-968]");
+                session_log.evse(false, fmt::format("SessionStopRes X1 timer expired -> X1 [{}]",
+                                                    internal_context.session_stop_pwm_off_requirement));
                 cp_state_X1();
             }
         }
@@ -427,6 +430,10 @@ void Charger::run_state_machine() {
                     session_log.evse(false, "EIM Authorization received");
                 }
 
+                if (not connector_lock_confirmation.confirmed_or_start_wait()) {
+                    break;
+                }
+
                 // If we are restarting, the transaction may already be active
                 if (not shared_context.flag_transaction_active) {
                     if (!start_transaction()) {
@@ -558,6 +565,10 @@ void Charger::run_state_machine() {
                 }
                 // Contract / Plug and Charge
             } else if (shared_context.flag_authorized and shared_context.authorized_pnc) {
+
+                if (not connector_lock_confirmation.confirmed_or_start_wait()) {
+                    break;
+                }
 
                 if (not shared_context.flag_transaction_active) {
                     if (!start_transaction()) {
@@ -1457,6 +1468,9 @@ void Charger::process_cp_events_independent(CPEvent cp_event) {
         break;
     case CPEvent::CarUnplugged:
         shared_context.flag_ev_plugged_in = false;
+        // Not in clear_errors_on_unplug(): that also runs when raising this error re-initializes Idle, e.g. for a
+        // captive cable locked without an EV plugged in.
+        error_handling->clear_connector_lock_confirmation_timeout_error();
         break;
     case CPEvent::PowerOff:
         shared_context.contactor_open = true;
@@ -1987,6 +2001,8 @@ void Charger::setup(const SetupConfig& config) {
     config_context.sleep_before_enabling_pwm_hlc_mode_ms = config.sleep_before_enabling_pwm_hlc_mode_ms;
     config_context.session_id_type = config.session_id_type;
     config_context.hlc_charge_loop_without_energy_timeout_s = config.hlc_charge_loop_without_energy_timeout_s;
+    connector_lock_confirmation.set_timeout(std::chrono::milliseconds(
+        config.charge_mode == ChargeMode::AC ? config.connector_lock_confirmation_timeout_ms : 0));
 
     if (config_context.charge_mode == ChargeMode::DC) {
         shared_context.hlc_charging_active = true;
@@ -2011,6 +2027,40 @@ bool Charger::get_authorized_pnc() {
 bool Charger::get_authorized_eim() {
     Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_get_authorized_eim);
     return (shared_context.flag_authorized and not shared_context.authorized_pnc);
+}
+
+void Charger::handle_connector_lock_confirmation() {
+    switch (connector_lock_confirmation.poll()) {
+    case ConnectorLockConfirmation::Event::None:
+        return;
+    case ConnectorLockConfirmation::Event::ConfirmedAfterTimeout:
+        // Within a session the error clears on unplug; outside one, e.g. a captive cable locked without an EV
+        // plugged in, nothing else would clear it.
+        if (not shared_context.session_active) {
+            error_handling->clear_connector_lock_confirmation_timeout_error();
+        }
+        return;
+    case ConnectorLockConfirmation::Event::TimedOut:
+        break;
+    }
+
+    session_log.evse(false, "Connector lock not confirmed within timeout");
+    error_handling->raise_connector_lock_confirmation_timeout_error(
+        fmt::format("Connector lock not confirmed within {} ms", connector_lock_confirmation.timeout().count()));
+
+    // Not tied to WaitingForAuthentication: a data link error moves a waiting session through T_step_X1 and
+    // T_step_EF before it returns there.
+    const bool authorization_held_for_lock = shared_context.flag_ev_plugged_in and shared_context.flag_authorized and
+                                             not shared_context.flag_transaction_active;
+    if (not authorization_held_for_lock) {
+        return;
+    }
+    // Dropping the authorization lets the lock open again (if it only locks when authorized). The session itself
+    // ends through the raised error, which also terminates the data link of an ISO 15118 session, so stop_session()
+    // is not called here.
+    signal_simple_event(types::evse_manager::SessionEventEnum::Deauthorized);
+    shared_context.flag_authorized = false;
+    shared_context.authorized_pnc = false;
 }
 
 bool Charger::get_authorized_pnc_ready_for_hlc() {
@@ -2655,10 +2705,10 @@ bool Charger::dlink_terminate() {
     return true;
 }
 
-// A positive SessionStopRes was sent: start the CP oscillator retain timer [V2G-DC-968]. The PWM
-// stays on for V2G_SECC_CP_OSCILLATOR_RETAIN and is then switched off by the state machine,
-// independent of the EV's TCP close. dlink_terminate()/dlink_pause() follow later (after the TCP
-// connection is gone) and apply a harmless second X1.
+// A positive SessionStopRes was sent: arm the X1 timer. The PWM stays on for V2G_SECC_CP_OSCILLATOR_RETAIN
+// ([V2G-DC-968]), or MCS_TERMINATE_SS3_HOLD after a terminate on MCS (IEC 61851-23-3 Table CC.111 t109), and
+// is then switched off by the state machine, independent of the EV's TCP close. dlink_terminate()/dlink_pause() follow
+// later (after the TCP connection is gone) and apply a harmless second X1.
 void Charger::notify_session_stop_res_sent(types::iso15118::SessionStopAction action) {
     Everest::scoped_lock_timeout lock(state_machine_mutex,
                                       Everest::MutexDescription::Charger_notify_session_stop_res_sent);
@@ -2685,9 +2735,14 @@ void Charger::notify_session_stop_res_sent(types::iso15118::SessionStopAction ac
         cp_state_X1();
         return;
     }
-    shared_context.hlc_charging_terminate_pause =
-        action == types::iso15118::SessionStopAction::Pause ? HlcTerminatePause::Pause : HlcTerminatePause::Terminate;
-    internal_context.session_stop_pwm_off_deadline = std::chrono::steady_clock::now() + V2G_SECC_CP_OSCILLATOR_RETAIN;
+    const bool pause = action == types::iso15118::SessionStopAction::Pause;
+    shared_context.hlc_charging_terminate_pause = pause ? HlcTerminatePause::Pause : HlcTerminatePause::Terminate;
+    const bool mcs_terminate = mcs_connector and not pause;
+    const std::chrono::milliseconds hold = mcs_terminate ? MCS_TERMINATE_SS3_HOLD : V2G_SECC_CP_OSCILLATOR_RETAIN;
+    internal_context.session_stop_pwm_off_requirement = mcs_terminate ? "IEC 61851-23-3 CC.111 t109" : "V2G-DC-968";
+    internal_context.session_stop_pwm_off_deadline = std::chrono::steady_clock::now() + hold;
+    session_log.evse(false,
+                     fmt::format("X1 in {} ms [{}]", hold.count(), internal_context.session_stop_pwm_off_requirement));
 }
 
 void Charger::notify_hlc_session_started_by_ev() {
