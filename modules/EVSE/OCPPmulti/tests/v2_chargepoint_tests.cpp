@@ -16,6 +16,7 @@ namespace {
 
 using namespace ocpp_multi;
 using testing::_;
+using testing::DoAll;
 using testing::NiceMock;
 using testing::Return;
 using testing::SaveArg;
@@ -267,12 +268,64 @@ TEST_F(ChargePointV2Test, remoteStartForwardsGroupIdToken) {
     EXPECT_EQ(provided.request_id, 42);
 }
 
-TEST_F(ChargePointV2Test, rejectedRemoteStartProvidesNoToken) {
+// RequestStartTransaction is handed to the module for validation before it is accepted
+TEST_F(ChargePointV2Test, remoteStartValidationForwardsRequestAndVerdict) {
+    auto callbacks = m_chargepoint.configure_callbacks();
+    ASSERT_TRUE(callbacks.validate_remote_start_callback.has_value());
+
+    ocpp::v2::RequestStartTransactionRequest request;
+    request.idToken.idToken = "TOKEN123";
+    request.idToken.type = "ISO14443";
+    request.groupIdToken = ocpp::v2::IdToken{};
+    request.groupIdToken->idToken = "PARENT456";
+    request.groupIdToken->type = "ISO14443";
+    request.evseId = EVSE_ID;
+    request.remoteStartId = 42;
+
+    GenericChargePointCallbacks::RemoteStartRequest forwarded;
+    GenericChargePointCallbacks::RemoteStartVerdict verdict;
+    verdict.accepted = false;
+    verdict.status_info = ocpp::v2::StatusInfo{};
+    verdict.status_info->reasonCode = "SiteBusy";
+    EXPECT_CALL(m_callbacks, cb_validate_remote_start(_)).WillOnce(DoAll(SaveArg<0>(&forwarded), Return(verdict)));
+    EXPECT_CALL(m_callbacks, cb_provide_token(_)).Times(0);
+
+    const auto result = callbacks.validate_remote_start_callback.value()(request);
+
+    EXPECT_EQ(result.status, ocpp::v2::RequestStartStopStatusEnum::Rejected);
+    ASSERT_TRUE(result.status_info.has_value());
+    EXPECT_EQ(result.status_info->reasonCode.get(), "SiteBusy");
+    EXPECT_EQ(forwarded.token.idToken.get(), "TOKEN123");
+    ASSERT_TRUE(forwarded.group_id_token.has_value());
+    EXPECT_EQ(forwarded.group_id_token->idToken.get(), "PARENT456");
+    EXPECT_EQ(forwarded.evse_id, EVSE_ID);
+    EXPECT_EQ(forwarded.remote_start_id, 42);
+}
+
+TEST_F(ChargePointV2Test, rejectedRemoteStartProvidesNoTokenAndIsReported) {
     auto callbacks = m_chargepoint.configure_callbacks();
 
     ocpp::v2::RequestStartTransactionResponse response;
     response.status = ocpp::v2::RequestStartStopStatusEnum::Rejected;
+    response.statusInfo = ocpp::v2::StatusInfo{};
+    response.statusInfo->reasonCode = "InternalError";
+    std::optional<ocpp::v2::StatusInfo> reported;
     EXPECT_CALL(m_callbacks, cb_provide_token(_)).Times(0);
+    EXPECT_CALL(m_callbacks, cb_remote_start_response(false, _)).WillOnce(SaveArg<1>(&reported));
+
+    callbacks.remote_start_transaction_callback(ocpp::v2::RequestStartTransactionRequest{}, true, response);
+
+    ASSERT_TRUE(reported.has_value());
+    EXPECT_EQ(reported->reasonCode.get(), "InternalError");
+}
+
+TEST_F(ChargePointV2Test, acceptedRemoteStartIsReported) {
+    auto callbacks = m_chargepoint.configure_callbacks();
+
+    ocpp::v2::RequestStartTransactionResponse response;
+    response.status = ocpp::v2::RequestStartStopStatusEnum::Accepted;
+    EXPECT_CALL(m_callbacks, cb_provide_token(_));
+    EXPECT_CALL(m_callbacks, cb_remote_start_response(true, _));
 
     callbacks.remote_start_transaction_callback(ocpp::v2::RequestStartTransactionRequest{}, true, response);
 }

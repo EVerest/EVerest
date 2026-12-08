@@ -17,7 +17,12 @@
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <utils/exceptions.hpp>
 
+#include <boost/uuid/uuid_generators.hpp>
+#include <boost/uuid/uuid_io.hpp>
+
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -538,6 +543,11 @@ void GenericOcpp::init() {
     // loaded before the error subscriptions and before the charge point starts,
     // so the first converted error already sees it
     init_custom_error_mapping();
+
+    if (mv_config.getRemoteStartValidationEnabled()) {
+        EVLOG_warning << "RemoteStartValidationEnabled is currently experimental! The configuration keys and the "
+                         "behavior of the remote start validation may change without further notice";
+    }
 
     // was originally in ready()
     const auto log_path = mv_config.getMessageLogPath();
@@ -1573,6 +1583,113 @@ void GenericOcpp::cb_provide_token(const IdToken& id_token) {
         provided_token.connectors = id_token.connectors;
     }
     mv_provides.auth_provider.publish_provided_token(provided_token);
+}
+
+GenericOcpp::RemoteStartVerdict GenericOcpp::cb_validate_remote_start(const RemoteStartRequest& request) {
+    using namespace module::conversions;
+    using namespace std::chrono_literals;
+
+    const auto reject = [](const std::string& reason_code, const std::string& additional_info) {
+        ocpp::v2::StatusInfo status_info;
+        status_info.reasonCode = ocpp::CiString<20>(reason_code, ocpp::StringTooLarge::Truncate);
+        status_info.additionalInfo = ocpp::CiString<1024>(additional_info, ocpp::StringTooLarge::Truncate);
+        return RemoteStartVerdict{false, status_info};
+    };
+
+    if (!mv_config.getRemoteStartValidationEnabled()) {
+        return {true, std::nullopt};
+    }
+    const auto timeout_ms = mv_config.getRemoteStartValidationTimeoutMs();
+
+    types::ocpp::RemoteStartValidationRequest validation_request;
+    static thread_local boost::uuids::random_generator uuid_create;
+    validation_request.request_id = boost::uuids::to_string(uuid_create());
+    switch (mv_ocpp_protocol_version.load()) {
+    case ocpp::OcppProtocolVersion::v16:
+        validation_request.ocpp_version = types::ocpp::OcppProtocolVersion::v16;
+        break;
+    case ocpp::OcppProtocolVersion::v21:
+        validation_request.ocpp_version = types::ocpp::OcppProtocolVersion::v21;
+        break;
+    default:
+        validation_request.ocpp_version = types::ocpp::OcppProtocolVersion::v201;
+        break;
+    }
+    validation_request.id_token = to_everest_id_token(request.token);
+    if (request.group_id_token.has_value()) {
+        validation_request.group_id_token = to_everest_id_token(request.group_id_token.value());
+    }
+    validation_request.evse_id = request.evse_id;
+    validation_request.remote_start_id = request.remote_start_id;
+
+    *m_pending_remote_start.handle() = PendingRemoteStart{validation_request.request_id, true, std::nullopt};
+    mv_provides.ocpp_generic.publish_remote_start_validation_request(validation_request);
+
+    auto pending = m_pending_remote_start.handle();
+    pending.wait_for([&pending]() { return pending->verdict.has_value(); }, std::chrono::milliseconds(timeout_ms));
+    pending->awaits_verdict = false;
+    if (!pending->verdict.has_value()) {
+        EVLOG_error << "Rejecting remote start request " << validation_request.request_id << ": no verdict within "
+                    << timeout_ms << " ms";
+        return reject("ValidationTimeout", "No verdict on the remote start request in time");
+    }
+
+    const auto& response = pending->verdict.value();
+    RemoteStartVerdict verdict;
+    verdict.accepted = response.status == types::ocpp::RemoteStartValidationStatus::Accepted;
+    if (response.status_info.has_value()) {
+        ocpp::v2::StatusInfo status_info;
+        status_info.reasonCode =
+            ocpp::CiString<20>(response.status_info.value().reason_code, ocpp::StringTooLarge::Truncate);
+        if (response.status_info.value().additional_info.has_value()) {
+            status_info.additionalInfo = ocpp::CiString<1024>(response.status_info.value().additional_info.value(),
+                                                              ocpp::StringTooLarge::Truncate);
+        }
+        verdict.status_info = status_info;
+    }
+    if (!verdict.accepted) {
+        EVLOG_info << "Remote start request " << validation_request.request_id << " rejected"
+                   << (response.status_info.has_value() ? ": " + response.status_info.value().reason_code : "");
+    }
+    return verdict;
+}
+
+bool GenericOcpp::handle_remote_start_verdict(const types::ocpp::RemoteStartValidationResponse& verdict) {
+    auto pending = m_pending_remote_start.handle();
+    if (!pending->awaits_verdict or pending->verdict.has_value() or pending->request_id != verdict.request_id) {
+        EVLOG_warning << "Ignoring the verdict on remote start request " << verdict.request_id
+                      << ": no such request is waiting for a verdict";
+        return false;
+    }
+    pending->verdict = verdict;
+    m_pending_remote_start.notify_all();
+    return true;
+}
+
+void GenericOcpp::cb_remote_start_response(bool accepted, const std::optional<ocpp::v2::StatusInfo>& status_info) {
+    std::optional<std::string> request_id;
+    {
+        auto pending = m_pending_remote_start.handle();
+        request_id = pending->request_id;
+        *pending = PendingRemoteStart{};
+    }
+    if (!request_id.has_value()) {
+        return;
+    }
+
+    types::ocpp::RemoteStartResult result;
+    result.request_id = request_id.value();
+    result.status = accepted ? types::ocpp::RemoteStartValidationStatus::Accepted
+                             : types::ocpp::RemoteStartValidationStatus::Rejected;
+    if (status_info.has_value()) {
+        types::ocpp::StatusInfoType info;
+        info.reason_code = status_info.value().reasonCode.get();
+        if (status_info.value().additionalInfo.has_value()) {
+            info.additional_info = status_info.value().additionalInfo.value().get();
+        }
+        result.status_info = info;
+    }
+    mv_provides.ocpp_generic.publish_remote_start_result(result);
 }
 
 void GenericOcpp::cb_reservation_update(types::reservation::ReservationUpdateStatus status) {

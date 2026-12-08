@@ -106,6 +106,7 @@ private:
     std::shared_ptr<Everest::error::ErrorManagerReq> m_error_manager_req;
     std::shared_ptr<Everest::error::ErrorManagerReqGlobal> m_error_manager_req_global;
     std::map<std::string, call_function_t> m_call_implementations;
+
     std::shared_ptr<Everest::MQTTAbstraction> m_mqtt_abstraction;
     std::shared_ptr<Everest::config::ConfigServiceClient> m_config_client;
     std::map<std::string, std::string, std::less<>> m_module_names;
@@ -272,6 +273,7 @@ struct ocppImplStub : public ocppImplBase {
                 (override));
     MOCK_METHOD(std::vector<types::ocpp::GetVariableResult>, handle_monitor_and_get_variables,
                 (std::vector<types::ocpp::ComponentVariable> & component_variables), (override));
+    MOCK_METHOD(bool, handle_remote_start_verdict, (types::ocpp::RemoteStartValidationResponse & verdict), (override));
 };
 
 struct session_costImplStub : public session_costImplBase {

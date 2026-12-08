@@ -22,6 +22,8 @@
 #include <generated/interfaces/ocpp_data_transfer/Implementation.hpp>
 #include <generated/interfaces/ocpp_data_transfer/Interface.hpp>
 #include <generated/interfaces/ocpp_device_model/Interface.hpp>
+
+#include <everest/util/async/monitor.hpp>
 #include <generated/interfaces/reservation/Interface.hpp>
 #include <generated/interfaces/session_cost/Implementation.hpp>
 #include <generated/interfaces/system/Interface.hpp>
@@ -50,6 +52,7 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <thread>
 #include <utility>
@@ -109,6 +112,7 @@ struct GenericOcppInterface {
     virtual void handle_monitor_variables(const std::vector<types::ocpp::ComponentVariable>& component_variables) = 0;
     virtual std::vector<types::ocpp::GetVariableResult>
     handle_monitor_and_get_variables(const std::vector<types::ocpp::ComponentVariable>& component_variables) = 0;
+    virtual bool handle_remote_start_verdict(const types::ocpp::RemoteStartValidationResponse& verdict) = 0;
     // session cost
 };
 
@@ -138,6 +142,8 @@ struct ConfigInterface {
     [[nodiscard]] virtual int getGridSupportHeartbeatS() const = 0;
     [[nodiscard]] virtual std::string getMessageLogPath() const = 0;
     [[nodiscard]] virtual int getMessageQueueResumeDelay() const = 0;
+    [[nodiscard]] virtual bool getRemoteStartValidationEnabled() const = 0;
+    [[nodiscard]] virtual int getRemoteStartValidationTimeoutMs() const = 0;
     [[nodiscard]] virtual int getRequestCompositeScheduleDurationS() const = 0;
     [[nodiscard]] virtual std::string getRequestCompositeScheduleUnit() const = 0;
     [[nodiscard]] virtual int getResetStopDelay() const = 0;
@@ -250,6 +256,14 @@ private:
     everest::lib::util::monitor<ResetState> m_reset;
     void join_reset_thread();
 
+    // The remote start that was published for validation and whose response to the CSMS is not known yet.
+    struct PendingRemoteStart {
+        std::optional<std::string> request_id;
+        bool awaits_verdict{false};
+        std::optional<types::ocpp::RemoteStartValidationResponse> verdict;
+    };
+    everest::lib::util::monitor<PendingRemoteStart> m_pending_remote_start;
+
     // Queue the event if OCPP hasn't started yet; returns true when it was queued.
     bool enqueue_if_not_started(std::int32_t evse_id, const Event& event);
 
@@ -292,6 +306,7 @@ public:
     void handle_monitor_variables(const std::vector<types::ocpp::ComponentVariable>& component_variables) override;
     std::vector<types::ocpp::GetVariableResult>
     handle_monitor_and_get_variables(const std::vector<types::ocpp::ComponentVariable>& component_variables) override;
+    bool handle_remote_start_verdict(const types::ocpp::RemoteStartValidationResponse& verdict) override;
 
     // ------------------------------------------------------------------------
     // startup
@@ -418,6 +433,8 @@ protected:
     void cb_powermeter(std::int32_t evse_id, const types::powermeter::Powermeter& power_meter) override;
     void cb_powermeter_public_key_ocmf(std::int32_t evse_id, const std::string& public_key) override;
     void cb_provide_token(const IdToken& id_token) override;
+    RemoteStartVerdict cb_validate_remote_start(const RemoteStartRequest& request) override;
+    void cb_remote_start_response(bool accepted, const std::optional<ocpp::v2::StatusInfo>& status_info) override;
     void cb_ready(std::int32_t evse_id, bool ready) override;
     void cb_reservation_update(types::reservation::ReservationUpdateStatus status) override;
     ocpp::v2::ReserveNowStatusEnum cb_reserve_now(const ocpp::v2::ReserveNowRequest& request) override;

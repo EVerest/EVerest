@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include <everest_api_types/auth/API.hpp>
+
 namespace everest::lib::API::V1_0::types::ocpp {
 
 enum class AttributeEnum {
@@ -298,6 +300,38 @@ struct ConnectionStatus {
     std::optional<std::string> ocpp_interface;
     std::optional<std::string> ocpp_transport;
     std::optional<std::string> ocpp_version;
+};
+
+enum class OcppProtocolVersion {
+    v16,
+    v201,
+    v21,
+};
+
+enum class RemoteStartValidationStatus {
+    Accepted,
+    Rejected,
+};
+
+struct RemoteStartValidationRequest {
+    std::string request_id;
+    OcppProtocolVersion ocpp_version;
+    auth::IdToken id_token;
+    std::optional<auth::IdToken> group_id_token;
+    std::optional<int32_t> evse_id;
+    std::optional<int32_t> remote_start_id;
+};
+
+struct RemoteStartValidationResponse {
+    std::string request_id;
+    RemoteStartValidationStatus status;
+    std::optional<StatusInfoType> status_info;
+};
+
+struct RemoteStartResult {
+    std::string request_id;
+    RemoteStartValidationStatus status;
+    std::optional<StatusInfoType> status_info;
 };
 
 } // namespace everest::lib::API::V1_0::types::ocpp
