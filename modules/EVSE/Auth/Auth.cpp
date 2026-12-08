@@ -29,6 +29,8 @@ void Auth::init() {
         this->config.plug_in_timeout_enabled, this->config.prioritize_authorization_over_stopping_transaction,
         this->config.ignore_connector_faults, this->config.stop_transaction_on_reswipe,
         this->config.deauthorize_on_reswipe, this->info.id, (!this->r_kvs.empty() ? this->r_kvs.at(0).get() : nullptr));
+    this->auth_handler->set_reject_tokens_while_waiting_for_plug_in(
+        this->config.reject_tokens_while_waiting_for_plug_in);
 
     for (const auto& token_provider : this->r_token_provider) {
         token_provider->subscribe_provided_token([this](ProvidedIdToken provided_token) {
