@@ -28,6 +28,7 @@ endif()
 if(LIBEVSE_SECURITY_CTL)
     target_sources(${TEST_TARGET_NAME} PRIVATE
         ctl_tests.cpp
+        sync_tests.cpp
     )
     target_link_libraries(${TEST_TARGET_NAME} PRIVATE
         evse_security_ctl
