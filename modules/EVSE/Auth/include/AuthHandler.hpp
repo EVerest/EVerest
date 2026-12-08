@@ -223,6 +223,13 @@ public:
     void set_deauthorize_on_reswipe(bool deauthorize_on_reswipe);
 
     /**
+     * @brief Set the flag whether tokens presented while another token is being processed are rejected.
+     *
+     * @param reject_concurrent_tokens
+     */
+    void set_reject_concurrent_tokens(bool reject_concurrent_tokens);
+
+    /**
      * @brief Registers the given \p callback to notify the evse about the processed authorization request.
      *
      * @param callback
@@ -314,6 +321,7 @@ private:
     bool ignore_faults;
     bool stop_transaction_on_reswipe;
     bool deauthorize_on_reswipe;
+    bool reject_concurrent_tokens{false};
     ReservationHandler reservation_handler;
 
     std::map<int, std::unique_ptr<EVSEContext>> evses;

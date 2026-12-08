@@ -143,7 +143,11 @@ TokenHandlingResult AuthHandler::on_token(const ProvidedIdToken& provided_token)
         return withdrawn ? TokenHandlingResult::WITHDRAWN : TokenHandlingResult::ALREADY_IN_PROCESS;
     }
 
-    if (!already_in_process) {
+    if (!already_in_process && this->reject_concurrent_tokens && !this->tokens_in_process.empty()) {
+        EVLOG_info << "Rejecting token " << everest::helpers::redact(provided_token.id_token.value)
+                   << " because another token is still being processed";
+        result = TokenHandlingResult::REJECTED;
+    } else if (!already_in_process) {
         // process token if not already in process
         this->tokens_in_process.emplace(provided_token.id_token, TokenInProcess{provided_token});
         this->publish_token_validation_status(provided_token, TokenValidationStatus::Processing);
@@ -1224,6 +1228,11 @@ void AuthHandler::set_stop_transaction_on_reswipe(bool stop_transaction_on_reswi
 void AuthHandler::set_deauthorize_on_reswipe(bool deauthorize_on_reswipe) {
     std::lock_guard<std::mutex> lk(this->event_mutex);
     this->deauthorize_on_reswipe = deauthorize_on_reswipe;
+}
+
+void AuthHandler::set_reject_concurrent_tokens(bool reject_concurrent_tokens) {
+    std::lock_guard<std::mutex> lk(this->event_mutex);
+    this->reject_concurrent_tokens = reject_concurrent_tokens;
 }
 
 void AuthHandler::register_notify_evse_callback(

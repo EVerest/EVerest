@@ -103,6 +103,18 @@ config:
       A master pass token always withdraws pending authorizations, independent of this option.
     type: boolean
     default: false
+  reject_concurrent_tokens:
+    description: >-
+      Boolean value describing the handling of a token that is presented while another token is still being processed,
+      e.g. while the first token is being validated or waits for a plug in to be assigned to an EVSE.
+
+      If true, the token is rejected immediately and the token_validation_status var reports Rejected. Processing of
+      the first token continues unaffected. This applies to every other token, including tokens that would stop a
+      transaction and master pass tokens. Presenting the token that is being processed again is not affected.
+
+      If false, tokens are processed in parallel.
+    type: boolean
+    default: false
 provides:
   main:
     description: This implements the auth interface for EVerest
