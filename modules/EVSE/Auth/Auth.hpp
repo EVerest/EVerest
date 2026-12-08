@@ -67,6 +67,7 @@ struct Conf {
     bool plug_in_timeout_enabled;
     bool stop_transaction_on_reswipe;
     bool deauthorize_on_reswipe;
+    bool reject_concurrent_tokens;
 };
 
 class Auth : public Everest::ModuleBase {
