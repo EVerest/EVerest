@@ -53,6 +53,8 @@ private:
                         std::optional<int> stack_level_opt,
                         std::optional<ChargingProfilePurposeType> charging_profile_purpose_opt, bool check_id_only);
 
+    bool is_replacing_installed_profile(const ChargingProfile& profile, const int connector_id);
+
 protected:
     int get_number_installed_profiles();
     void clear_expired_profiles(const date::utc_clock::time_point& now);

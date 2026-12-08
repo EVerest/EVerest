@@ -452,6 +452,53 @@ TEST_F(ChargepointTestFixture,
     ASSERT_FALSE(sut);
 }
 
+TEST_F(ChargepointTestFixture, ValidateProfile__ValidProfile_AddsNewProfileAtMaxInstalledProfiles__ReturnsFalse) {
+    auto profile = createChargingProfile(createChargeSchedule(ChargingRateUnit::A));
+    const std::vector<ChargingRateUnit>& charging_schedule_allowed_charging_rate_units{ChargingRateUnit::A};
+
+    addConnector(1);
+    auto handler = createSmartChargingHandler();
+
+    handler->add_tx_default_profile(profile, connector_id);
+
+    auto profiles = handler->get_valid_profiles(date_start_range, date_end_range, connector_id);
+    ASSERT_EQ(1, profiles.size());
+
+    auto new_profile =
+        createChargingProfile(2, 0, ChargingProfilePurposeType::TxDefaultProfile, ChargingProfileKindType::Absolute,
+                              RecurrencyKindType::Daily, createChargeSchedule(ChargingRateUnit::A));
+
+    bool sut = handler->validate_profile(new_profile, connector_id, ignore_no_transaction, profile_max_stack_level,
+                                         max_charging_profiles_installed, charging_schedule_max_periods,
+                                         charging_schedule_allowed_charging_rate_units);
+
+    ASSERT_FALSE(sut);
+}
+
+TEST_F(ChargepointTestFixture,
+       ValidateProfile__ValidProfile_UpdatesInstalledProfileAtMaxInstalledProfiles__ReturnsTrue) {
+    auto profile = createChargingProfile(createChargeSchedule(ChargingRateUnit::A));
+    profile.chargingSchedule.chargingSchedulePeriod = {ChargingSchedulePeriod{0, 16, std::nullopt}};
+    const std::vector<ChargingRateUnit>& charging_schedule_allowed_charging_rate_units{ChargingRateUnit::A};
+
+    addConnector(1);
+    auto handler = createSmartChargingHandler();
+
+    handler->add_tx_default_profile(profile, connector_id);
+
+    auto profiles = handler->get_valid_profiles(date_start_range, date_end_range, connector_id);
+    ASSERT_EQ(1, profiles.size());
+
+    auto updated_profile = profile;
+    updated_profile.chargingSchedule.chargingSchedulePeriod = {ChargingSchedulePeriod{0, 6, std::nullopt}};
+
+    bool sut = handler->validate_profile(updated_profile, connector_id, ignore_no_transaction, profile_max_stack_level,
+                                         max_charging_profiles_installed, charging_schedule_max_periods,
+                                         charging_schedule_allowed_charging_rate_units);
+
+    ASSERT_TRUE(sut);
+}
+
 /**
  * NB07 Invalid ChargingSchedule
  *

@@ -151,6 +151,37 @@ int SmartChargingHandler::get_number_installed_profiles() {
     return number;
 }
 
+bool SmartChargingHandler::is_replacing_installed_profile(const ChargingProfile& profile, const int connector_id) {
+    const std::lock_guard<std::mutex> lk_cp(this->charge_point_max_profiles_map_mutex);
+    const std::lock_guard<std::mutex> lk_txd(this->tx_default_profiles_map_mutex);
+    const std::lock_guard<std::mutex> lk_tx(this->tx_profiles_map_mutex);
+
+    const auto replaces_profile_in = [&](const std::map<std::int32_t, ChargingProfile>& stack_level_profiles_map,
+                                         const int profiles_connector_id) {
+        for (const auto& [stack_level, installed_profile] : stack_level_profiles_map) {
+            if (installed_profile.chargingProfileId == profile.chargingProfileId) {
+                return true;
+            }
+            if (profiles_connector_id == connector_id and stack_level == profile.stackLevel and
+                installed_profile.chargingProfilePurpose == profile.chargingProfilePurpose) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (replaces_profile_in(this->stack_level_charge_point_max_profiles_map, 0)) {
+        return true;
+    }
+    for (const auto& [id, connector] : this->connectors) {
+        if (replaces_profile_in(connector->stack_level_tx_default_profiles_map, id) or
+            replaces_profile_in(connector->stack_level_tx_profiles_map, id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 namespace {
 struct CompositeScheduleConfig {
     std::set<ChargingProfilePurposeType> purposes_to_ignore;
@@ -338,7 +369,9 @@ bool SmartChargingHandler::validate_profile(
         }
     }
 
-    if (this->get_number_installed_profiles() >= max_charging_profiles_installed) {
+    // A profile that replaces an installed one does not increase the number of installed profiles
+    if (this->get_number_installed_profiles() >= max_charging_profiles_installed &&
+        !this->is_replacing_installed_profile(profile, connector_id)) {
         EVLOG_warning << "Maximum amount of profiles are installed at the charging point";
         return false;
     }
