@@ -1,9 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <evse_security/utils/load_ctl.hpp>
+#include <ctl/load_ctl.hpp>
 
 #include <cctype>
+#include <cstdio>
+#include <ctime>
 
-namespace ctl {
+namespace evse_security::ctl {
+
+namespace {
+
+// Current UTC as "YYYYMMDDHHMMSSZ", same format and length as GeneralizedTime.
+// Lexicographic comparison against not_before / not_after is chronological.
+std::string utc_now_generalized() noexcept {
+    const std::time_t t = std::time(nullptr);
+    if (t == static_cast<std::time_t>(-1)) return {};
+    std::tm tm{};
+    if (gmtime_r(&t, &tm) == nullptr) return {};
+    char buf[16] = {};
+    std::snprintf(buf, sizeof buf, "%04d%02d%02d%02d%02d%02dZ",
+                  tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                  tm.tm_hour, tm.tm_min, tm.tm_sec);
+    return buf;
+}
+
+} // namespace
 
 std::optional<GeneralizedTime> GeneralizedTime::parse(std::string_view s) {
     if (s.size() != 15 || s.back() != 'Z') {
@@ -29,6 +49,10 @@ ValidationError validate(const TrustList& ctl) noexcept {
     if (!(ctl.not_before < ctl.not_after))
         return ValidationError::ValidityInverted;
 
+    const auto now = utc_now_generalized();
+    if (!now.empty() && (now < ctl.not_before.value || now > ctl.not_after.value))
+        return ValidationError::OutsideValidity;
+
     for (const auto& r : ctl.roots) {
         switch (r.status) {
         case Status::Active:
@@ -50,6 +74,8 @@ const char* to_string(ValidationError e) noexcept {
     switch (e) {
     case ValidationError::None:
         return "ok";
+    case ValidationError::OutsideValidity:
+        return "CTL is not valid at the current time";
     case ValidationError::VersionOutOfRange:
         return "ctlVersion out of range (0..255)";
     case ValidationError::SequenceOutOfRange:
@@ -66,4 +92,4 @@ const char* to_string(ValidationError e) noexcept {
     return "unknown";
 }
 
-} // namespace ctl
+} // namespace evse_security::ctl

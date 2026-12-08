@@ -10,7 +10,7 @@
 #include <evse_security/certificate/x509_wrapper.hpp>
 #include <evse_security/evse_types.hpp>
 
-namespace ctl {
+namespace evse_security::ctl {
 
 using evse_security::CaCertificateType;
 using evse_security::X509Wrapper;
@@ -46,6 +46,7 @@ struct TrustList {
 
 enum class ValidationError {
     None = 0,
+    OutsideValidity,     // <-- added: current time is outside [not_before, not_after]
     VersionOutOfRange,
     SequenceOutOfRange,
     BadNotBefore,
@@ -58,4 +59,4 @@ const char* to_string(ValidationError e) noexcept;
 ValidationError validate(const TrustList& ctl) noexcept;
 bool is_newer(std::uint16_t previous, std::uint16_t candidate) noexcept;
 
-} // namespace ctl
+} // namespace evse_security::ctl

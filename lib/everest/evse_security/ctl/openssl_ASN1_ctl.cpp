@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#include <evse_security/crypto/openssl/openssl_ASN1_ctl.hpp>
+#include <ctl/openssl_ASN1_ctl.hpp>
+#include <ctl/load_ctl.hpp>
 #include <openssl/asn1.h>
 #include <openssl/asn1t.h>
 #include <openssl/crypto.h>
@@ -16,7 +17,6 @@
 #include <vector>
 
 #include <evse_security/crypto/evse_crypto.hpp>
-#include <evse_security/evse_types.hpp>
 
 struct Asn1CtlValidity {
     ASN1_GENERALIZEDTIME* notBefore = nullptr;
@@ -56,7 +56,7 @@ ASN1_SEQUENCE(Asn1CtlValidity) = {ASN1_SIMPLE(Asn1CtlValidity, notBefore, ASN1_G
                                                                    Asn1CtlRootEntry)} ASN1_SEQUENCE_END(Asn1CtlEvpkiCtl)
                     IMPLEMENT_ASN1_FUNCTIONS(Asn1CtlEvpkiCtl)
 
-                        namespace ctl {
+                        namespace evse_security::ctl {
 
     using evse_security::CaCertificateType;
     using evse_security::CryptoSupplier;
@@ -272,4 +272,54 @@ ASN1_SEQUENCE(Asn1CtlValidity) = {ASN1_SIMPLE(Asn1CtlValidity, notBefore, ASN1_G
         return decode_der(der.data(), der.size());
     }
 
+    std::string encode_pem(X509Handle* handle) {
+        if (handle == nullptr) {
+            throw std::runtime_error("encode_pem: null handle");
+        }
+
+        std::vector<std::uint8_t> der;
+        if (!CryptoSupplier::x509_to_der(handle, der)) {
+            throw std::runtime_error("encode_pem: CryptoSupplier::x509_to_der failed");
+        }
+
+        static constexpr char tbl[] =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+        std::string b64;
+        b64.reserve(((der.size() + 2) / 3) * 4);
+
+        std::size_t i = 0;
+        for (; i + 2 < der.size(); i += 3) {
+            const std::uint32_t v = (std::uint32_t{der[i]} << 16) |
+                                    (std::uint32_t{der[i + 1]} << 8) |
+                                    std::uint32_t{der[i + 2]};
+            b64.push_back(tbl[(v >> 18) & 0x3f]);
+            b64.push_back(tbl[(v >> 12) & 0x3f]);
+            b64.push_back(tbl[(v >>  6) & 0x3f]);
+            b64.push_back(tbl[ v        & 0x3f]);
+        }
+        if (i + 1 == der.size()) {
+            const std::uint32_t v = std::uint32_t{der[i]} << 16;
+            b64.push_back(tbl[(v >> 18) & 0x3f]);
+            b64.push_back(tbl[(v >> 12) & 0x3f]);
+            b64 += "==";
+        } else if (i + 2 == der.size()) {
+            const std::uint32_t v = (std::uint32_t{der[i]} << 16) |
+                                    (std::uint32_t{der[i + 1]} << 8);
+            b64.push_back(tbl[(v >> 18) & 0x3f]);
+            b64.push_back(tbl[(v >> 12) & 0x3f]);
+            b64.push_back(tbl[(v >>  6) & 0x3f]);
+            b64 += '=';
+        }
+
+        std::string pem;
+        pem.reserve(b64.size() + b64.size() / 64 + 60);
+        pem += "-----BEGIN CERTIFICATE-----\n";
+        for (std::size_t j = 0; j < b64.size(); j += 64) {
+            pem.append(b64, j, std::min<std::size_t>(64, b64.size() - j));
+            pem.push_back('\n');
+        }
+        pem += "-----END CERTIFICATE-----\n";
+        return pem;
+    }
 } // namespace ctl

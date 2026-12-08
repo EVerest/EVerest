@@ -25,6 +25,15 @@ if(USING_TPM2)
     )
 endif()
 
+if(LIBEVSE_SECURITY_CTL)
+    target_sources(${TEST_TARGET_NAME} PRIVATE
+        ctl_tests.cpp
+    )
+    target_link_libraries(${TEST_TARGET_NAME} PRIVATE
+        evse_security_ctl
+    )
+endif()
+
 if(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
     add_compile_definitions(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
 endif()

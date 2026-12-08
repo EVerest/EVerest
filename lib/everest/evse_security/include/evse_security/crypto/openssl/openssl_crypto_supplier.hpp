@@ -53,8 +53,6 @@ public:
 
     static bool base64_encode_from_bytes(const std::vector<std::uint8_t>& bytes, std::string& out_encoded);
     static bool base64_encode_from_string(const std::string& string, std::string& out_encoded);
-
-    static bool decode_ctl(const std::string& data, ctl::TrustList& out);
 };
 
 } // namespace evse_security
