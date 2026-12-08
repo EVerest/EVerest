@@ -107,13 +107,17 @@ config:
     default: false
   ReportInoperativeError:
     description: >-
-      OCPP 1.6
-      With true, an error that makes the EVSE inoperative reaches the CSMS in two StatusNotification.req: one
+      Selects whether evse_manager/Inoperative is reported to the CSMS, or the errors that cause it in its place.
+      OCPP 1.6: With true, an error that makes the EVSE inoperative reaches the CSMS in two StatusNotification.req: one
       reports the error, the other the status Faulted with the fields of evse_manager/Inoperative. With false,
       evse_manager/Inoperative is not reported and the error that causes it is reported in its place: in a single
       StatusNotification.req with status Faulted and its own fields, including those of its custom error mapping
       entry. Every error is then held back for at most ErrorReportHoldTimeMs before it is reported.
       evse_manager/Inoperative is still reported if the module knows none of the errors that cause it.
+      OCPP 2.x: With true, evse_manager/Inoperative is reported in a NotifyEvent.req of its own, whose cause names
+      the event of the error behind it. With false, that NotifyEvent.req is not sent, as the errors that cause
+      evse_manager/Inoperative are reported in events of their own; it is still sent if evse_manager/Inoperative
+      names no cause. StatusNotification.req is not affected.
     type: boolean
     default: true
   ErrorReportHoldTimeMs:
