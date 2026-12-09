@@ -450,6 +450,7 @@ TEST_F(DeviceModelLimitsTest, value_above_the_max_limit_is_rejected) {
     ASSERT_TRUE(register_der({make_bounded_limit(std::nullopt, 100, "10")}).rejected.empty());
     EXPECT_EQ(set_limit("101"), SetVariableStatusEnum::Rejected);
     EXPECT_EQ(set_limit("100"), SetVariableStatusEnum::Accepted);
+    EXPECT_EQ(set_limit("-1"), SetVariableStatusEnum::Accepted);
 }
 
 TEST_F(DeviceModelLimitsTest, value_above_a_negative_max_limit_is_rejected) {
