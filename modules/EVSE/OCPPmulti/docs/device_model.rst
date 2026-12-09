@@ -267,8 +267,8 @@ The configuration of the other EVerest modules is visible in the device model un
   connector taken from the module's mapping: ``EvseManager`` with instance ``connector_1`` on EVSE 1.
 * One variable per configuration parameter, named like the parameter; a parameter of an implementation is
   prefixed with the implementation id.
-* Data type, unit, limits and mutability come from the manifest. ``WriteOnly`` parameters cannot be monitored,
-  and reports leave out their values.
+* Data type, unit and mutability come from the manifest, and numeric limits are copied when the configuration
+  service supplies them. ``WriteOnly`` parameters cannot be monitored, and reports leave out their values.
 * The values stay in the configuration service, which keeps them across restarts.
 
 Which modules are visible follows the ``access`` block of the OCPP module in the EVerest configuration: reading
