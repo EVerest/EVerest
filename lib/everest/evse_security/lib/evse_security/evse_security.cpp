@@ -18,7 +18,7 @@
 #include <evse_security/certificate/x509_bundle.hpp>
 #include <evse_security/certificate/x509_hierarchy.hpp>
 #include <evse_security/certificate/x509_wrapper.hpp>
-#include <evse_security/utils/enforce_certificate_rules.hpp>
+#include <evse_security/utils/check_certificate_profile.hpp>
 #include <evse_security/utils/evse_filesystem.hpp>
 
 namespace evse_security {
@@ -1580,7 +1580,7 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
                         else
                             subType = "intermediate";
 
-                        if (enforce_certificate_rules(chain.at(i)) != 1) {
+                        if (check_certificate_profile(chain.at(i)) != 1) {
                             EVLOG_error << "Certificate chain invalid at " << subType << ", skipping to next candidate";
                             return true;
                         }

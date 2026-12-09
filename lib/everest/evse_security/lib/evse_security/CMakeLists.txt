@@ -12,7 +12,7 @@ target_sources(evse_security
         certificate/x509_wrapper.cpp
 
         utils/evse_filesystem.cpp
-        utils/enforce_certificate_rules.cpp
+        utils/check_certificate_profile.cpp
 
 
         crypto/interface/crypto_supplier.cpp

@@ -388,7 +388,7 @@ void set_certificate_profiles_dir(const std::string& dir) {
     g_cert_profiles_dir = dir;
 }
 
-int enforce_certificate_rules(const evse_security::X509Wrapper& wrapper, const std::string& manualCertProfile) {
+int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const std::string& manualCertProfile) {
     const std::string dc = wrapper.get_domain_component();
     const std::string basicConstraints = wrapper.get_basic_constraints();
     std::string certType;
