@@ -1,0 +1,13 @@
+# ENPMsg extensions from the SECC: blackout + grid code impact level 2
+00                                  # ENPExtensions preamble
+01 02                               # 2 elements
+00 F0E77C3ADC41477398C9F177F44775BB # EVSE Grid Information
+03                                  # length 3
+00                                  #   preamble: extension bit 0, no OPTIONAL
+00                                  #   gridConnectionPointStatus disconnected (0)
+01                                  #   localGridOperationMode abnormal (1)
+00 1034B91D0CF149AEA59BFE3ED3207467 # Grid Code Impact Level
+03                                  # length 3
+40                                  #   preamble: ext 0, gridCodeImpactLevel2Reason present 1 -> 0100 0000
+02                                  #   gridCodeImpactLevel level2 (2)
+06                                  #   l2UnintentionalIslandProtection (6)

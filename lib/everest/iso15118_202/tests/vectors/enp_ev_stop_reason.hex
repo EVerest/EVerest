@@ -1,0 +1,7 @@
+# ENPMsg extensions from the EVCC before SessionStopReq (V2G202-0351)
+00                                  # ENPExtensions preamble: extension bit 0
+01 01                               # quantity: 1 octet, 1 element
+00                                  # ENPExtension preamble
+0815511C2BAC436AAE024B884BFE09C3    # extensionID: EV Stop Reason
+01                                  # open type length 1
+0B                                  # EVStopReason reachedTargetSOC (11), bare ENUMERATED per ENPExtensions.asn

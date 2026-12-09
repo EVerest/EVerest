@@ -1,0 +1,50 @@
+//
+// ENUMERATED types (uint8_t; reading gives OER_ENUM_UNKNOWN for unknown values >= 128)
+//
+
+{% for tname, values in mod.enums.items() %}
+// {{ tname }}
+typedef uint8_t {{ c.ctype(tname) }};
+enum {
+{% for ident, val in values %}
+    {{ c.enum_const(tname, ident) }} = {{ val }},
+{% endfor %}
+};
+
+{% endfor %}
+//
+// SEQUENCE types, the values to encode. Strings and lists point to the caller's data (a list is
+// items + count, e.g. a const table), which must stay unchanged until the value is encoded.
+//
+
+{% for tname, s in mod.seqs.items() %}
+// {{ tname }}
+typedef struct {
+{% for f in s.fields if f.optional %}
+    bool has_{{ f.cname }};
+{% endfor %}
+{% for f in s.fields %}
+{% if f.kind == "SEQOF" %}
+    struct {
+        {{ c.items_decl(f.elem) }} items;{{ (" // each points to %d octets" % f.elem.arg) if f.elem.kind == "FIXED" else "" }}
+        uint16_t count;{{ (" // %d..%d" % (f.min_count, f.max_count)) if f.max_count else "" }}
+    } {{ f.cname }};
+{% else %}
+    {{ c.decl(f) }} {{ f.cname }};{{ (" // points to %d octets" % f.arg) if f.kind == "FIXED" else "" }}
+{% endif %}
+{% endfor %}
+} {{ c.ctype(tname) }};
+
+{% endfor %}
+#if OER_ENABLE_DECODE
+//
+// Reading in place: one ref type per SEQUENCE, a cursor on a validated value (.r.p == NULL: absent)
+//
+
+{% for tname in mod.seqs %}
+typedef struct {
+    oer_ref_t r;
+} {{ c.ref_type(tname) }};
+{% endfor %}
+#endif
+

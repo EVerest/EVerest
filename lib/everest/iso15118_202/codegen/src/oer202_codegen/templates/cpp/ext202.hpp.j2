@@ -1,0 +1,25 @@
+//
+// {{ mod.name }}
+//
+
+// the extensions in ExtensionSet order
+enum class ExtensionId : std::uint8_t {
+{% for e in ext.exts %}
+    {{ n.ident(e.slot) }} = {{ loop.index0 }},
+{% endfor %}
+};
+
+struct Extensions {
+{% for e in ext.exts %}
+    std::optional<{{ n.value_type(e.field) }}> {{ n.ident(e.slot) }}{}; // {{ e.uuid.hex().upper() }}
+{% endfor %}
+};
+
+// Decodes Canonical OER. On success `out` holds copies of all values, so `data` may be reused
+// right away. On error `out` is empty.
+{{ n.oer }}::Result decode(const std::uint8_t* data, std::size_t len, Extensions& out);
+
+// Encodes every extension that is set, in ExtensionSet order; `out` is replaced. Values the schema
+// doesn't allow give {{ n.oer }}::Result::value and an empty `out`.
+{{ n.oer }}::Result encode(const Extensions& in, std::vector<std::uint8_t>& out);
+

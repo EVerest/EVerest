@@ -1,0 +1,17 @@
+# What is generated for this library. From lib/everest/iso15118_202:
+#   oer202-gen            render every target
+#   oer202-gen --check    verify that the checked-in files are up to date
+# Paths are relative to this file. `oer202-gen --list-options` lists the options per backend.
+# The C target is internal to the library (src/); the C++ headers are its public interface.
+
+config: modules.yaml  # the module configuration
+
+targets:
+  c:      # the C codec: scan and read in place; encode from structs
+    backend: c
+    out: ../src
+
+  cpp:    # C++ value types on top of the C target above
+    backend: cpp
+    out: ../src
+    include_out: ../include/everest/iso15118_202
