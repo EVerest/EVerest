@@ -47,7 +47,7 @@ public:
 
     static bool digest_file_sha256(const fs::path& path, std::vector<std::uint8_t>& out_digest);
 
-    /// Tolerates the whitespace '\t', '\n', '\v', '\f', '\r' and ' ' anywhere in the input
+    /// Tolerates the whitespace '\t', '\n', '\r' and ' ' anywhere in the input
     static bool base64_decode_to_bytes(const std::string& base64_string, std::vector<std::uint8_t>& out_decoded);
     static bool base64_decode_to_bytes(const char* base64, std::size_t length, std::vector<std::uint8_t>& out_decoded);
     static bool base64_decode_to_string(const std::string& base64_string, std::string& out_decoded);

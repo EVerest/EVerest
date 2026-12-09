@@ -3,6 +3,7 @@
 
 #include "gtest/gtest.h"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <everest/tls/openssl_util.hpp>
@@ -354,11 +355,12 @@ TEST(openssl, base64DecodeTrailingNulIsTolerated) {
     EXPECT_EQ(std::memcmp(res.data(), &iso_exi_a_hash[0], res.size()), 0);
 }
 
-TEST(openssl, base64DecodeVerticalTabAndFormFeed) {
-    const char vt_ff[] = "0bXgPQBlvuVr\vMXmERTBR61TKGPwOC\fRYXT4s8d6mPSqk=";
-    auto res = openssl::base64_decode(&vt_ff[0], sizeof(vt_ff) - 1);
-    ASSERT_EQ(res.size(), sizeof(iso_exi_a_hash));
-    EXPECT_EQ(std::memcmp(res.data(), &iso_exi_a_hash[0], res.size()), 0);
+TEST(openssl, base64DecodeVerticalTabAndFormFeedRejected) {
+    // EVP_DecodeUpdate only skips '\t', '\n', '\r' and ' '
+    const char vt[] = "0bXgPQBlvuVr\vMXmERTBR61TKGPwOCRYXT4s8d6mPSqk=";
+    EXPECT_TRUE(openssl::base64_decode(&vt[0], sizeof(vt) - 1).empty());
+    const char ff[] = "0bXgPQBlvuVrMXmERTBR61TKGPwOC\fRYXT4s8d6mPSqk=";
+    EXPECT_TRUE(openssl::base64_decode(&ff[0], sizeof(ff) - 1).empty());
 }
 
 TEST(openssl, base64DecodeInvalidByteRejected) {
@@ -380,6 +382,46 @@ TEST(openssl, base64EncodeEmptyInputReturnsEmpty) {
     const std::uint8_t empty_buf[1] = {0};
     auto res = openssl::base64_encode(empty_buf, 0);
     EXPECT_TRUE(res.empty());
+}
+
+TEST(openssl, base64DecodeEmbeddedNulEndsInput) {
+    const char text[] = "QUJD\0QUI=";
+    const auto res = openssl::base64_decode(&text[0], sizeof(text) - 1);
+    EXPECT_EQ(res, (std::vector<std::uint8_t>{'A', 'B', 'C'}));
+}
+
+TEST(openssl, base64DecodeIntoBuffer) {
+    std::array<std::uint8_t, 4> buffer{};
+    std::size_t buffer_len = 2;
+    EXPECT_FALSE(openssl::base64_decode("QUJD", 4, buffer.data(), buffer_len));
+    EXPECT_EQ(buffer_len, 2);
+    EXPECT_EQ(buffer, (std::array<std::uint8_t, 4>{}));
+
+    buffer_len = buffer.size();
+    EXPECT_FALSE(openssl::base64_decode("QUJD", 4, nullptr, buffer_len));
+    EXPECT_TRUE(openssl::base64_decode("QUJD", 4, buffer.data(), buffer_len));
+    EXPECT_EQ(buffer_len, 3);
+    EXPECT_EQ(buffer, (std::array<std::uint8_t, 4>{'A', 'B', 'C', 0}));
+}
+
+TEST(openssl, base64NullInput) {
+    EXPECT_TRUE(openssl::base64_decode(nullptr, 4).empty());
+    EXPECT_TRUE(openssl::base64_decode(nullptr, 0).empty());
+    EXPECT_TRUE(openssl::base64_encode(nullptr, 4).empty());
+    EXPECT_TRUE(openssl::base64_encode(nullptr, 0).empty());
+}
+
+TEST(openssl, base64EncodeNlWrapsEvery64Characters) {
+    std::vector<std::uint8_t> data(100);
+    for (std::size_t i = 0; i < data.size(); ++i) {
+        data[i] = static_cast<std::uint8_t>(i);
+    }
+    const auto single_line = openssl::base64_encode(data.data(), data.size());
+    ASSERT_EQ(single_line.size(), 136);
+    EXPECT_EQ(single_line.find('\n'), std::string::npos);
+    EXPECT_EQ(openssl::base64_encode(data.data(), data.size(), true),
+              single_line.substr(0, 64) + "\n" + single_line.substr(64, 64) + "\n" + single_line.substr(128) + "\n");
+    EXPECT_EQ(openssl::base64_decode(single_line.data(), single_line.size()), data);
 }
 
 TEST(openssl, sha256) {
