@@ -1,6 +1,5 @@
 .*
 !.clang-format
-!.clang-tidy
 !.ci
 !.github
 !.gitignore
