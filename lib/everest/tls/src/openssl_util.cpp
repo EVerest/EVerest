@@ -12,6 +12,7 @@
 
 #include <everest/tls/openssl_util.hpp>
 
+#include <evse_security/crypto/openssl/openssl_crypto_supplier.hpp>
 #include <evse_security/crypto/openssl/openssl_provider.hpp>
 
 #include <openssl/bio.h>
@@ -135,7 +136,9 @@ template <> bool sha(const void* data, std::size_t len, openssl::sha_512_digest_
 } // namespace
 
 namespace openssl {
+using evse_security::Base64LineBreaks;
 using evse_security::OpenSSLProvider;
+using evse_security::OpenSSLSupplier;
 
 DER::DER(std::size_t size) : DER(nullptr, size) {
 }
@@ -319,86 +322,40 @@ bool sha_512(const void* data, std::size_t len, sha_512_digest_t& digest) {
 }
 
 std::vector<std::uint8_t> base64_decode(const char* text, std::size_t len) {
-    // Strip whitespace; pass everything else to BIO_f_base64. Byte set matches
-    // EVP_Decode*'s B64_WS table so this stays drop-in equivalent to the
-    // evse_security path (consolidation target). NUL terminates the scan: an
-    // embedded NUL almost certainly indicates a length-parameter error and
-    // continuing would feed garbage to the decoder.
-    auto input = std::make_unique<std::uint8_t[]>(len);
-    std::size_t input_len{0};
-
-    for (std::size_t i = 0; i < len; i++) {
-        const auto item = text[i];
-        if (item == '\0') {
-            break;
-        }
-        switch (item) {
-        case '\t':
-        case '\n':
-        case '\v':
-        case '\f':
-        case '\r':
-        case ' ':
-            continue;
-        default:
-            input.get()[input_len++] = static_cast<std::uint8_t>(item);
+    if (text != nullptr) {
+        // an embedded NUL almost certainly means a wrong length, decoding past it would decode garbage
+        if (const auto* nul = static_cast<const char*>(std::memchr(text, '\0', len)); nul != nullptr) {
+            len = static_cast<std::size_t>(nul - text);
         }
     }
 
-    auto* b64 = BIO_new(BIO_f_base64());
-    auto* mem = BIO_new_mem_buf(input.get(), static_cast<int>(input_len));
-    BIO_set_flags(b64, BIO_FLAGS_BASE64_NO_NL);
-    BIO_push(b64, mem);
-
-    std::size_t output_len{0};
-    int read_len{0};
-    std::array<char, 256> buffer{};
-    std::vector<std::uint8_t> result(len);
-
-    while ((read_len = BIO_read(b64, buffer.data(), buffer.size())) > 0) {
-        if ((output_len + read_len) <= result.size()) {
-            std::memcpy(&result[output_len], buffer.data(), read_len);
-            output_len += static_cast<std::size_t>(read_len);
-        } else {
-            // decoded data is larger than the input - can't happen!
-            output_len = 0;
-            break;
-        }
+    std::vector<std::uint8_t> result;
+    if (!OpenSSLSupplier::base64_decode_to_bytes(text, len, result)) {
+        return {};
     }
-
-    result.resize(output_len);
-    BIO_free_all(b64);
     return result;
 }
 
 bool base64_decode(const char* text, std::size_t len, std::uint8_t* out_data, std::size_t& out_len) {
-    assert(out_data != nullptr);
-
-    bool bResult = false;
-    auto res = base64_decode(text, len);
-    if ((res.size() > 0) && (res.size() <= out_len)) {
-        std::memcpy(out_data, res.data(), res.size());
-        out_len = res.size();
-        bResult = true;
+    if (out_data == nullptr) {
+        return false;
     }
-    return bResult;
+
+    const auto res = base64_decode(text, len);
+    if (res.empty() || res.size() > out_len) {
+        return false;
+    }
+    std::memcpy(out_data, res.data(), res.size());
+    out_len = res.size();
+    return true;
 }
 
 std::string base64_encode(const std::uint8_t* data, std::size_t len, bool newLine) {
-    auto* b64 = BIO_new(BIO_f_base64());
-    auto* mem = BIO_new(BIO_s_mem());
-    BIO_push(b64, mem);
-    if (!newLine) {
-        BIO_set_flags(b64, BIO_FLAGS_BASE64_NO_NL);
+    const auto line_breaks = newLine ? Base64LineBreaks::Every64Characters : Base64LineBreaks::None;
+    std::string result;
+    if (!OpenSSLSupplier::base64_encode_from_bytes(data, len, result, line_breaks)) {
+        return {};
     }
-    BIO_write(b64, data, static_cast<int>(len));
-    BIO_flush(b64);
-
-    char* ptr{nullptr};
-    const auto size = BIO_get_mem_data(mem, &ptr);
-
-    std::string result(ptr, size);
-    BIO_free_all(b64);
     return result;
 }
 
