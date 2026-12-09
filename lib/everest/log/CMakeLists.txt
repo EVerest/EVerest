@@ -7,7 +7,6 @@ project(everest-log
 # options
 option(BUILD_BACKTRACE_SUPPORT "Build with backtrace support from libbacktrace" OFF)
 option(BUILD_EXAMPLES "Build liblog example binaries." OFF)
-option(CMAKE_RUN_CLANG_TIDY "Run clang-tidy" OFF)
 
 # library dependencies
 
@@ -55,25 +54,6 @@ if(BUILD_EXAMPLES)
     add_subdirectory(examples)
 else()
     message("Not building liblog example binaries.")
-endif()
-
-# configure clang-tidy if requested
-if(CMAKE_RUN_CLANG_TIDY)
-    message("Running clang-tidy")
-    string(CONCAT CLANG_TIDY_CHECKS "*,"
-                                    "-llvmlibc*,"
-                                    "-fuchsia-default-arguments-calls,"
-                                    "-fuchsia-overloaded-operator,"
-                                    "-fuchsia-statically-constructed-objects,"
-                                    "-readability-function-cognitive-complexity,"
-                                    "-modernize-use-trailing-return-type,"
-                                    "-abseil-string-find-startswith,"
-                                    "-abseil-string-find-str-contains,"
-                                    ";")
-    set(CMAKE_CXX_CLANG_TIDY 
-    clang-tidy;
-    -header-filter='.*'
-    -checks=${CLANG_TIDY_CHECKS})
 endif()
 
 # build doxygen documentation if doxygen is available

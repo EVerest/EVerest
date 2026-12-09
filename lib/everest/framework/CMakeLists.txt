@@ -5,7 +5,6 @@ project(everest-framework
 )
 
 # options
-option(CMAKE_RUN_CLANG_TIDY "Run clang-tidy" OFF)
 option(EVEREST_ENABLE_JS_SUPPORT "Enable everestjs for JavaScript modules" OFF)
 option(EVEREST_ENABLE_PY_SUPPORT "Enable everestpy for Python modules" ON)
 option(EVEREST_ENABLE_RS_SUPPORT "Enable everestrs for Rust modules" OFF)
@@ -185,12 +184,6 @@ if(BUILD_TESTING)
     add_subdirectory(tests)
 else()
     message(STATUS "Not running unit tests")
-endif()
-
-# configure clang-tidy if requested
-if(CMAKE_RUN_CLANG_TIDY)
-    message("Enabling clang-tidy")
-    set(CMAKE_CXX_CLANG_TIDY clang-tidy)
 endif()
 
 # build doxygen documentation if doxygen is available

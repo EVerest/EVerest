@@ -4,4 +4,3 @@
 !.github
 !.gitignore
 build*
-clang-tidy-*

@@ -64,7 +64,6 @@ else()
 endif()
 
 option(CREATE_SYMLINKS "Create symlinks to javascript modules and auxillary files - for development purposes" OFF)
-option(CMAKE_RUN_CLANG_TIDY "Run clang-tidy" OFF)
 option(ISO15118_2_GENERATE_AND_INSTALL_CERTIFICATES "Automatically generate and install certificates for development purposes" ON)
 option(EEBUS_GENERATE_AND_INSTALL_CERTIFICATES "Automatically generate and install certificates for development purposes" OFF)
 option(EVEREST_ENABLE_RUN_SCRIPT_GENERATION "Enables the generation of run scripts (convenience scripts for starting available configurations)" ON)
@@ -308,12 +307,6 @@ if(EVEREST_BUILD_RUNTIME)
     if(EVEREST_BUILD_APPLICATIONS)
       add_subdirectory(applications)
     endif()
-endif()
-
-# configure clang-tidy if requested
-if(CMAKE_RUN_CLANG_TIDY)
-    message("Enabling clang-tidy")
-    set(CMAKE_CXX_CLANG_TIDY clang-tidy)
 endif()
 
 # build doxygen documentation if doxygen is available

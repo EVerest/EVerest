@@ -73,8 +73,12 @@ outputs are in `cmake/assets/iso15118-pki/README.md`.
 
 To iterate faster, build one module (`cmake --build build --target OCPPmulti`) or skip
 heavy ones with `-DEVEREST_EXCLUDE_MODULES="EvseSlac;Evse15118D20"`, quoting the
-list. `cmake -LH build` lists all options; the two easiest to miss are
-`EVEREST_ENABLE_COVERAGE` and `CMAKE_RUN_CLANG_TIDY`, both OFF.
+list. `cmake -LH build` lists all options; the one easiest to miss is
+`EVEREST_ENABLE_COVERAGE`, OFF.
+
+The root `.clang-tidy` applies to the whole tree. Check selected files against the
+compile database with `run-clang-tidy -p build <file regex>`; CMake's own
+`-DCMAKE_CXX_CLANG_TIDY=clang-tidy` checks every compiled file, dependencies included.
 
 Rust modules (`modules/**/Rs*`) build only with `-DEVEREST_ENABLE_RS_SUPPORT=ON`. CMake
 runs cargo on the workspace `modules/Cargo.toml`, selecting the modules it builds with
