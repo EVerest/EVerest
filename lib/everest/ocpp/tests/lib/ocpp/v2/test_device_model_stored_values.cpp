@@ -60,6 +60,15 @@ RegisteredVariable make_limit(const float max_limit) {
     return registered;
 }
 
+RegisteredVariable make_bounded_limit(const std::optional<float> min_limit, const std::optional<float> max_limit,
+                                      const std::string& initial_value) {
+    auto registered = make_limit(0);
+    registered.characteristics.minLimit = min_limit;
+    registered.characteristics.maxLimit = max_limit;
+    registered.attributes.at(0).value = initial_value;
+    return registered;
+}
+
 RegisteredVariable make_vendor_available() {
     RegisteredVariable registered;
     registered.variable = make_variable("VendorAvailable");
@@ -408,6 +417,46 @@ TEST(StoredValuesTest, storage_exception_rejects_the_write_and_keeps_the_registe
         dm.get_variable(registered.component, enabled, AttributeEnum::Actual, value, false, UnsetValue::NotSupported),
         GetVariableStatusEnum::Accepted);
     EXPECT_EQ(value, "true");
+}
+
+class DeviceModelLimitsTest : public DeviceModelStoredValuesTest {
+protected:
+    SetVariableStatusEnum set_limit(const std::string& value) {
+        return dm->set_value(der, make_variable("Limit"), AttributeEnum::Actual, value, "csms");
+    }
+};
+
+TEST_F(DeviceModelLimitsTest, negative_value_is_rejected_below_a_zero_min_limit) {
+    ASSERT_TRUE(register_der({make_bounded_limit(0, std::nullopt, "5")}).rejected.empty());
+    EXPECT_EQ(set_limit("-1"), SetVariableStatusEnum::Rejected);
+    EXPECT_EQ(set_limit("0"), SetVariableStatusEnum::Accepted);
+    EXPECT_EQ(set_limit("7"), SetVariableStatusEnum::Accepted);
+}
+
+TEST_F(DeviceModelLimitsTest, negative_value_is_rejected_below_a_positive_min_limit) {
+    ASSERT_TRUE(register_der({make_bounded_limit(16, std::nullopt, "16")}).rejected.empty());
+    EXPECT_EQ(set_limit("-1"), SetVariableStatusEnum::Rejected);
+    EXPECT_EQ(set_limit("17"), SetVariableStatusEnum::Accepted);
+}
+
+TEST_F(DeviceModelLimitsTest, negative_min_limit_is_compared_signed) {
+    ASSERT_TRUE(register_der({make_bounded_limit(-50, std::nullopt, "0")}).rejected.empty());
+    EXPECT_EQ(set_limit("-100"), SetVariableStatusEnum::Rejected);
+    EXPECT_EQ(set_limit("-50"), SetVariableStatusEnum::Accepted);
+    EXPECT_EQ(set_limit("3"), SetVariableStatusEnum::Accepted);
+}
+
+TEST_F(DeviceModelLimitsTest, value_above_the_max_limit_is_rejected) {
+    ASSERT_TRUE(register_der({make_bounded_limit(std::nullopt, 100, "10")}).rejected.empty());
+    EXPECT_EQ(set_limit("101"), SetVariableStatusEnum::Rejected);
+    EXPECT_EQ(set_limit("100"), SetVariableStatusEnum::Accepted);
+}
+
+TEST_F(DeviceModelLimitsTest, value_above_a_negative_max_limit_is_rejected) {
+    ASSERT_TRUE(register_der({make_bounded_limit(std::nullopt, -10, "-20")}).rejected.empty());
+    EXPECT_EQ(set_limit("-5"), SetVariableStatusEnum::Rejected);
+    EXPECT_EQ(set_limit("0"), SetVariableStatusEnum::Rejected);
+    EXPECT_EQ(set_limit("-10"), SetVariableStatusEnum::Accepted);
 }
 
 } // namespace ocpp::v2
