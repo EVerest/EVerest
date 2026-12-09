@@ -49,7 +49,7 @@ struct SessionState {
 // The power-path state the module currently holds. A session that ends the regular way clears it
 // with PowerDelivery(Stop); one that is torn down instead -- mid-loop TCP drop, plug-out, kill --
 // never gets there, so it has to be undone explicitly, or only EvseManager's CP-event fallback is
-// left. EvseV2G does the same from connection_teardown() off its session.is_charging flag.
+// left.
 struct PowerPath {
     void observe(session::feedback::Signal);
 
@@ -95,10 +95,10 @@ public:
         return connection_established_time;
     }
 
-    // True until the EV has opened TCP/TLS to the endpoint announced in the SDP response. While it is,
-    // a repeated SDP request means the EV has not received the response yet.
+    // True until the TCP connection is accepted. While it is, a repeated SDP request means the EV has not
+    // received the response yet.
     bool awaiting_connection() const {
-        return not connection_established_time.has_value();
+        return not connection_accepted_time.has_value();
     }
 
     void close();
@@ -155,6 +155,7 @@ private:
     // Only set for the duration of the on_packet() call; the packet buffer is reused afterwards.
     io::StreamInputView current_request_frame{};
 
+    std::optional<TimePoint> connection_accepted_time{std::nullopt};
     std::optional<TimePoint> connection_established_time{std::nullopt};
     bool dlink_setup_timer_anchor{false};
 

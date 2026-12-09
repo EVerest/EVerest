@@ -127,6 +127,8 @@ specification for further information about the device model and how it is
 composed. You should be familiar with the OCPP 2.x terms **Component**,
 **Variable**, **VariableCharacteristics**, **VariableAttributes** and
 **VariableMonitoring** to be able to follow the further explanations.
+The :ref:`reference-ocpp-device-model-glossary` defines these and the
+EVerest-specific terms, such as component config and owner.
 
 .. note::
 
@@ -267,8 +269,9 @@ device model, so there are two ways to configure OCPP 1.6:
    configuration keys to device model variables via built-in mappings
    (documented in
    `lib/everest/ocpp/config/v16_to_v2_mapping.md <https://github.com/EVerest/everest-core/blob/main/lib/everest/ocpp/config/v16_to_v2_mapping.md>`_).
-   Custom mappings can be provided using the ``Ocpp16KeyMappingsPath``
-   configuration parameter.
+   Custom mappings can be provided using the
+   :ref:`experimental <project-experimental-components>`
+   ``Ocpp16KeyMappingsPath`` configuration parameter.
 
 2. **Legacy JSON with a one-time migration**: For existing OCPP 1.6
    deployments, set ``EnableLegacyConfigMigration: true``. On the first

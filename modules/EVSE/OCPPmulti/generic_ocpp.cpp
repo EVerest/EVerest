@@ -17,7 +17,12 @@
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <utils/exceptions.hpp>
 
+#include <boost/uuid/uuid_generators.hpp>
+#include <boost/uuid/uuid_io.hpp>
+
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -30,12 +35,33 @@ constexpr const auto CONTRACT_CERTIFICATE_INSTALLATION_ENABLED_VAR_NAME = "Contr
 constexpr const auto EV_CONNECTION_TIMEOUT_VAR_NAME = "EVConnectionTimeOut";
 constexpr const auto MASTER_PASS_GROUP_ID_VAR_NAME = "MasterPassGroupId";
 constexpr const auto PNC_ENABLED_VAR_NAME = "PnCEnabled";
-constexpr const auto SETPOINT_PRIORITY_VAR_NAME = "SetpointPriority";
 constexpr const auto TX_START_POINT_VAR_NAME = "TxStartPoint";
 constexpr const auto TX_STOP_POINT_VAR_NAME = "TxStopPoint";
 
 constexpr std::int32_t LOWEST_SETPOINT_PRIORITY = 1000;
 constexpr std::int32_t HIGHEST_SETPOINT_PRIORITY = 0;
+
+class DeviceModelConnection : public module::device_model::DeviceModelOwnerConnection {
+public:
+    explicit DeviceModelConnection(ocpp_device_modelIntf& device_model) : device_model(device_model) {
+    }
+
+    std::string module_id() const override {
+        return this->device_model.module_id;
+    }
+
+    void set_registration_result(const types::ocpp_device_model::RegistrationResult& result) override {
+        this->device_model.call_set_registration_result(result);
+    }
+
+    types::ocpp::SetVariableStatusEnumType set_value(const types::ocpp_device_model::WriteRequest& request,
+                                                     const std::string& request_id) override {
+        return this->device_model.call_set_value(request, request_id);
+    }
+
+private:
+    ocpp_device_modelIntf& device_model;
+};
 
 std::optional<ocpp::v2::IdToken> get_authorised_id_token(const types::evse_manager::SessionEvent& session_event) {
     using namespace module::conversions;
@@ -518,6 +544,11 @@ void GenericOcpp::init() {
     // so the first converted error already sees it
     init_custom_error_mapping();
 
+    if (mv_config.getRemoteStartValidationEnabled()) {
+        EVLOG_warning << "RemoteStartValidationEnabled is currently experimental! The configuration keys and the "
+                         "behavior of the remote start validation may change without further notice";
+    }
+
     // was originally in ready()
     const auto log_path = mv_config.getMessageLogPath();
     if (!fs::exists(log_path)) {
@@ -532,6 +563,7 @@ void GenericOcpp::init() {
     init_evse_maps();
     init_subscribe();
     init_evse_subscribe();
+    init_external_owners();
 }
 
 void GenericOcpp::ready(const ConfigServiceClient& client) {
@@ -591,6 +623,7 @@ void GenericOcpp::ready(const ConfigServiceClient& client) {
             /*with_der_components=*/true, der_wired_evse_ids);
     }
     mv_device_model_sources.config_service_access = module::device_model::make_config_service_access(client);
+    ready_external_owners();
 
     // clang-format off
     ocpp_multi::GenericChargePointInterface::init_args_t args{
@@ -608,6 +641,7 @@ void GenericOcpp::ready(const ConfigServiceClient& client) {
         everest_device_model_database_path,
         mv_device_model_sources.everest_device_model.get(),
         mv_device_model_sources.config_service_access.get(),
+        mv_device_model_sources.external_owners.get(),
         mv_config.getOcpp16KeyMappingsPath(),
         static_cast<std::int32_t>(mv_config.getOcpp16NetworkConfigSlot()),
         mv_config.getEnableLegacyConfigMigration(),
@@ -771,6 +805,7 @@ void GenericOcpp::init_evse_subscribe() {
         evse->subscribe_powermeter_public_key_ocmf(
             [this, evse_id](const auto& power_meter) { cb_powermeter_public_key_ocmf(evse_id, power_meter); });
         evse->subscribe_ev_info([this, evse_id](const auto& ev_info) { cb_ev_info(evse_id, ev_info); });
+        evse->subscribe_enforced_limits([this, evse_id](const auto& limits) { cb_enforced_limits(evse_id, limits); });
         auto fault_handler = [this, evse_id](const auto& error) { cb_fault_handler(evse_id, error); };
         auto fault_cleared_handler = [this, evse_id](const auto& error) { cb_fault_cleared_handler(evse_id, error); };
         // A permanent fault from the evse requirement indicates that the evse should move to faulted state
@@ -829,6 +864,42 @@ bool GenericOcpp::enqueue_if_not_started(std::int32_t evse_id, const Event& even
         result = true;
     }
     return result;
+}
+
+void GenericOcpp::init_external_owners() {
+    std::vector<std::shared_ptr<module::device_model::DeviceModelOwnerConnection>> connections;
+    for (const auto& device_model : mv_requires.device_model) {
+        connections.push_back(std::make_shared<DeviceModelConnection>(*device_model));
+    }
+    mv_device_model_sources.external_owners =
+        std::make_unique<module::device_model::ExternalOwners>(std::move(connections));
+
+    for (std::size_t index = 0; index < mv_requires.device_model.size(); ++index) {
+        mv_requires.device_model.at(index)->subscribe_owner_message(
+            [this, index](const types::ocpp_device_model::OwnerMessage& message) {
+                mv_device_model_sources.external_owners->on_owner_message(index, message);
+            });
+    }
+}
+
+void GenericOcpp::ready_external_owners() {
+    // Asked in parallel, so that the time each module waits for its owners does not add up
+    std::vector<std::future<types::ocpp_device_model::Registrations>> answers;
+    for (const auto& device_model : mv_requires.device_model) {
+        EVLOG_info << "Asking " << device_model->module_id << " for the registrations of its device model owners";
+        answers.push_back(
+            std::async(std::launch::async, [&device_model]() { return device_model->call_get_registrations(); }));
+    }
+    for (std::size_t index = 0; index < answers.size(); ++index) {
+        types::ocpp_device_model::Registrations registrations;
+        try {
+            registrations = answers.at(index).get();
+        } catch (const std::exception& e) {
+            EVLOG_error << "No registrations from " << mv_requires.device_model.at(index)->module_id << ": "
+                        << e.what();
+        }
+        mv_device_model_sources.external_owners->set_startup_registrations(index, registrations);
+    }
 }
 
 void GenericOcpp::ready_module_configuration() {
@@ -1232,6 +1303,14 @@ void GenericOcpp::cb_error_handler(const Everest::error::Error& error) {
     }
 }
 
+void GenericOcpp::cb_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) {
+    // not queued while starting: the limits are republished periodically
+    if (not mv_started.load()) {
+        return;
+    }
+    mv_charge_point.on_enforced_limits(evse_id, limits);
+}
+
 void GenericOcpp::cb_ev_info(std::int32_t evse_id, const types::evse_manager::EVInfo& ev_info) {
     if (mv_started.load()) {
         if (ev_info.soc.has_value()) {
@@ -1446,7 +1525,7 @@ void GenericOcpp::cb_ocpp_messages(const std::string& message, ocpp::MessageDire
 
 bool GenericOcpp::cb_pause_charging(std::int32_t evse_id) {
     bool result{false};
-    if (evse_id > 0 && evse_id <= mv_requires.evse_manager.size()) {
+    if (evse_id > 0 && static_cast<std::size_t>(evse_id) <= mv_requires.evse_manager.size()) {
         result = mv_requires.evse_manager.at(evse_id - 1)->call_pause_charging();
     }
     return result;
@@ -1504,6 +1583,113 @@ void GenericOcpp::cb_provide_token(const IdToken& id_token) {
         provided_token.connectors = id_token.connectors;
     }
     mv_provides.auth_provider.publish_provided_token(provided_token);
+}
+
+GenericOcpp::RemoteStartVerdict GenericOcpp::cb_validate_remote_start(const RemoteStartRequest& request) {
+    using namespace module::conversions;
+    using namespace std::chrono_literals;
+
+    const auto reject = [](const std::string& reason_code, const std::string& additional_info) {
+        ocpp::v2::StatusInfo status_info;
+        status_info.reasonCode = ocpp::CiString<20>(reason_code, ocpp::StringTooLarge::Truncate);
+        status_info.additionalInfo = ocpp::CiString<1024>(additional_info, ocpp::StringTooLarge::Truncate);
+        return RemoteStartVerdict{false, status_info};
+    };
+
+    if (!mv_config.getRemoteStartValidationEnabled()) {
+        return {true, std::nullopt};
+    }
+    const auto timeout_ms = mv_config.getRemoteStartValidationTimeoutMs();
+
+    types::ocpp::RemoteStartValidationRequest validation_request;
+    static thread_local boost::uuids::random_generator uuid_create;
+    validation_request.request_id = boost::uuids::to_string(uuid_create());
+    switch (mv_ocpp_protocol_version.load()) {
+    case ocpp::OcppProtocolVersion::v16:
+        validation_request.ocpp_version = types::ocpp::OcppProtocolVersion::v16;
+        break;
+    case ocpp::OcppProtocolVersion::v21:
+        validation_request.ocpp_version = types::ocpp::OcppProtocolVersion::v21;
+        break;
+    default:
+        validation_request.ocpp_version = types::ocpp::OcppProtocolVersion::v201;
+        break;
+    }
+    validation_request.id_token = to_everest_id_token(request.token);
+    if (request.group_id_token.has_value()) {
+        validation_request.group_id_token = to_everest_id_token(request.group_id_token.value());
+    }
+    validation_request.evse_id = request.evse_id;
+    validation_request.remote_start_id = request.remote_start_id;
+
+    *m_pending_remote_start.handle() = PendingRemoteStart{validation_request.request_id, true, std::nullopt};
+    mv_provides.ocpp_generic.publish_remote_start_validation_request(validation_request);
+
+    auto pending = m_pending_remote_start.handle();
+    pending.wait_for([&pending]() { return pending->verdict.has_value(); }, std::chrono::milliseconds(timeout_ms));
+    pending->awaits_verdict = false;
+    if (!pending->verdict.has_value()) {
+        EVLOG_error << "Rejecting remote start request " << validation_request.request_id << ": no verdict within "
+                    << timeout_ms << " ms";
+        return reject("ValidationTimeout", "No verdict on the remote start request in time");
+    }
+
+    const auto& response = pending->verdict.value();
+    RemoteStartVerdict verdict;
+    verdict.accepted = response.status == types::ocpp::RemoteStartValidationStatus::Accepted;
+    if (response.status_info.has_value()) {
+        ocpp::v2::StatusInfo status_info;
+        status_info.reasonCode =
+            ocpp::CiString<20>(response.status_info.value().reason_code, ocpp::StringTooLarge::Truncate);
+        if (response.status_info.value().additional_info.has_value()) {
+            status_info.additionalInfo = ocpp::CiString<1024>(response.status_info.value().additional_info.value(),
+                                                              ocpp::StringTooLarge::Truncate);
+        }
+        verdict.status_info = status_info;
+    }
+    if (!verdict.accepted) {
+        EVLOG_info << "Remote start request " << validation_request.request_id << " rejected"
+                   << (response.status_info.has_value() ? ": " + response.status_info.value().reason_code : "");
+    }
+    return verdict;
+}
+
+bool GenericOcpp::handle_remote_start_verdict(const types::ocpp::RemoteStartValidationResponse& verdict) {
+    auto pending = m_pending_remote_start.handle();
+    if (!pending->awaits_verdict or pending->verdict.has_value() or pending->request_id != verdict.request_id) {
+        EVLOG_warning << "Ignoring the verdict on remote start request " << verdict.request_id
+                      << ": no such request is waiting for a verdict";
+        return false;
+    }
+    pending->verdict = verdict;
+    m_pending_remote_start.notify_all();
+    return true;
+}
+
+void GenericOcpp::cb_remote_start_response(bool accepted, const std::optional<ocpp::v2::StatusInfo>& status_info) {
+    std::optional<std::string> request_id;
+    {
+        auto pending = m_pending_remote_start.handle();
+        request_id = pending->request_id;
+        *pending = PendingRemoteStart{};
+    }
+    if (!request_id.has_value()) {
+        return;
+    }
+
+    types::ocpp::RemoteStartResult result;
+    result.request_id = request_id.value();
+    result.status = accepted ? types::ocpp::RemoteStartValidationStatus::Accepted
+                             : types::ocpp::RemoteStartValidationStatus::Rejected;
+    if (status_info.has_value()) {
+        types::ocpp::StatusInfoType info;
+        info.reason_code = status_info.value().reasonCode.get();
+        if (status_info.value().additionalInfo.has_value()) {
+            info.additional_info = status_info.value().additionalInfo.value().get();
+        }
+        result.status_info = info;
+    }
+    mv_provides.ocpp_generic.publish_remote_start_result(result);
 }
 
 void GenericOcpp::cb_reservation_update(types::reservation::ReservationUpdateStatus status) {
@@ -1615,7 +1801,7 @@ void GenericOcpp::cb_reset(const std::optional<const std::int32_t>& evse_id, Res
 
 bool GenericOcpp::cb_resume_charging(std::int32_t evse_id) {
     bool result{false};
-    if (evse_id > 0 && evse_id <= mv_requires.evse_manager.size()) {
+    if (evse_id > 0 && static_cast<std::size_t>(evse_id) <= mv_requires.evse_manager.size()) {
         result = mv_requires.evse_manager.at(evse_id - 1)->call_resume_charging();
     }
     return result;
@@ -1748,7 +1934,7 @@ GenericOcpp::cb_stop_transaction(std::int32_t evse_id, types::evse_manager::Stop
 
     auto result = ocpp::v2::RequestStartStopStatusEnum::Rejected;
 
-    if (evse_id > 0 && evse_id <= mv_requires.evse_manager.size()) {
+    if (evse_id > 0 && static_cast<std::size_t>(evse_id) <= mv_requires.evse_manager.size()) {
         types::evse_manager::StopTransactionRequest req;
         req.reason = stop_reason;
         result = mv_requires.evse_manager.at(evse_id - 1)->call_stop_transaction(req)
@@ -1806,7 +1992,7 @@ void GenericOcpp::cb_transaction_event_response(const ocpp::v2::TransactionEvent
 ocpp::v2::UnlockConnectorResponse GenericOcpp::cb_unlock_connector(std::int32_t evse_id, std::int32_t connector_id) {
     // FIXME: This needs to properly handle different connectors
     ocpp::v2::UnlockConnectorResponse response;
-    if (evse_id > 0 && evse_id <= mv_requires.evse_manager.size()) {
+    if (evse_id > 0 && static_cast<std::size_t>(evse_id) <= mv_requires.evse_manager.size()) {
         if (mv_requires.evse_manager.at(evse_id - 1)->call_force_unlock(connector_id)) {
             response.status = ocpp::v2::UnlockStatusEnum::Unlocked;
         } else {
@@ -1825,7 +2011,7 @@ bool GenericOcpp::cb_update_allowed_energy_transfer_modes(
 
     bool result{false};
     const auto evse_id = m_transaction_handler->get_evse_id(transaction_id);
-    if (evse_id > 0 && evse_id <= mv_requires.evse_manager.size()) {
+    if (evse_id > 0 && static_cast<std::size_t>(evse_id) <= mv_requires.evse_manager.size()) {
         auto& evse = mv_requires.evse_manager.at(evse_id - 1); // evse_id starts at 1 if valid
 
         if (evse != nullptr) {
@@ -1871,7 +2057,7 @@ void GenericOcpp::cb_variable_monitor(const ocpp::v2::Component& component, cons
         }
     }
     if (requested_forms.empty()) {
-        EVLOG_warning << "cb_variable_monitor: unexpected variable: " << component.name << ':' << variable.name;
+        // The variable listener reports every variable change, not only the monitored ones, so this is normal
         return;
     }
     // one echo per registered form (canonical or legacy key-only)
@@ -2507,7 +2693,7 @@ void GenericOcpp::set_external_limits(const std::vector<ocpp::v2::EnhancedCompos
 
 void GenericOcpp::wait_all_ready() {
     auto ready_handle = mv_evse_ready_map.handle();
-    ready_handle.wait([this, &ready_handle]() {
+    ready_handle.wait([&ready_handle]() {
         for (const auto& [evse, ready] : *ready_handle) {
             if (!ready) {
                 return false;

@@ -56,6 +56,11 @@ steps to reproduce the issue.
 The repository provides issue templates for bugs and feature requests to help you
 provide all necessary information.
 
+Maintainers triage new issues. An issue starts in the status ``Backlog`` and is
+moved to ``Ready`` once it has been discussed and can be picked up. The status is
+shown in the sidebar of the issue. Say so in the issue if you want to implement it
+yourself, so that maintainers can take this into account when they triage it.
+
 Pull requests
 -------------
 
@@ -83,9 +88,15 @@ eventually which impact the change will have. Issue and pull request templates
 of the repositories of the EVerest organization support a proper format
 of code contributions.
 
-Every pull request for a feature request must link an issue. Pull requests for
-bugfixes do not necessarily need to link an issue, but they should contain a
-proper description of the bug that is fixed.
+Every pull request for a feature request must link an issue, and that issue must
+be in the status ``Ready`` before the pull request is opened. Opening the issue
+and the pull request at the same time leaves maintainers no room to discuss
+whether and how the feature should be implemented. Maintainers may close a
+feature pull request whose issue is not ``Ready`` and ask you to reopen it once
+the issue has been discussed.
+
+Pull requests for bugfixes do not necessarily need to link an issue, but they
+should contain a proper description of the bug that is fixed.
 
 You can use draft pull requests if you want to share your current state
 and start a discussion about your changes. As soon as a draft pull request
@@ -129,12 +140,23 @@ The release related labels are always set by hand:
   label in the format ``backport <branch>`` (e.g. ``backport stable/2026.02``).
   This automatically creates a cherry-pick PR targeting the specified branch once
   the original PR is merged. If the cherry-pick does not apply cleanly, the
-  workflow comments on the original PR and the backport must be performed
-  manually.
+  workflow opens the backport PR as a draft with the conflicts committed, to be
+  resolved by hand.
+- ``no-backport`` records the decision that a PR is not backported.
 - ``include-in-release`` and ``post-release`` steer the merge window of the
   upcoming release.
 - ``EVerestAPI changed``, ``EVerestAPI breaking change``, ``experimental`` and
   ``deprecation`` track changes to the EVerest public API.
+
+Every bug fix, test or CI PR against ``main`` needs a backport decision before
+it can be merged. A PR counts as one when its title has the type ``fix``,
+``test`` or ``ci`` (``bugfix``, ``hotfix`` and ``tests`` count as well). The
+``backport decision`` check fails until the PR carries either a
+``backport <branch>`` label or ``no-backport``, and it also fails when it
+carries both. Setting labels needs triage permission, so as an author without
+it, say in the description whether the change affects a stable release and a
+maintainer sets the label during review. PRs of any other type pass the check
+and can still be backported with a ``backport <branch>`` label.
 
 If you need a label that doesn't exist, discuss with maintainers before creating it.
 

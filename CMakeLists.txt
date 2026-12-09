@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(everest-core
-    VERSION 2026.10.0
+    VERSION 2027.04.0
     DESCRIPTION "The open operating system for e-mobility charging stations"
 	LANGUAGES CXX C
 )
@@ -277,7 +277,7 @@ if(EVEREST_BUILD_RUNTIME)
     if (ISO15118_2_GENERATE_AND_INSTALL_CERTIFICATES)
         # the ISO 15118 modules load this PKI for TLS and Plug and Charge
         get_property(EVEREST_BUILT_MODULES GLOBAL PROPERTY EVEREST_MODULES)
-        set(ISO15118_PKI_MODULES Ev15118 EvseV2G Evse15118D20)
+        set(ISO15118_PKI_MODULES Ev15118 Evse15118D20)
         set(ISO15118_PKI_NEEDED OFF)
         foreach(module IN LISTS ISO15118_PKI_MODULES)
             if(module IN_LIST EVEREST_BUILT_MODULES)

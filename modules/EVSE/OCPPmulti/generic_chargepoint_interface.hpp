@@ -6,11 +6,13 @@
 #include <everest/ocpp_module_common/custom_error_mapping.hpp>
 #include <everest/ocpp_module_common/device_model/config_service_binding.hpp>
 #include <everest/ocpp_module_common/device_model/everest_device_model.hpp>
+#include <everest/ocpp_module_common/device_model/external_owners.hpp>
 #include <everest/ocpp_module_common/error_handling.hpp>
 #include <everest/ocpp_module_common/transaction_handler.hpp>
 
 #include <generated/types/authorization.hpp>
 #include <generated/types/charger_information.hpp>
+#include <generated/types/energy.hpp>
 #include <generated/types/evse_board_support.hpp>
 #include <generated/types/evse_manager.hpp>
 #include <generated/types/iso15118.hpp>
@@ -75,6 +77,18 @@ struct GenericChargePointCallbacks {
         std::optional<ocpp::v2::IdToken> group_id_token;
     };
 
+    struct RemoteStartRequest {
+        ocpp::v2::IdToken token;
+        std::optional<ocpp::v2::IdToken> group_id_token; // v2.x only
+        std::optional<std::int32_t> evse_id;             // the EVSE the request names, if any
+        std::optional<std::int32_t> remote_start_id;     // v2.x only
+    };
+
+    struct RemoteStartVerdict {
+        bool accepted{false};
+        std::optional<ocpp::v2::StatusInfo> status_info;
+    };
+
     virtual void cb_all_connectors_unavailable() = 0;
     virtual void cb_boot_notification(const ocpp::v2::BootNotificationResponse& boot_notification_response) = 0;
     virtual bool cb_cancel_reservation(std::int32_t reservation_id) = 0;
@@ -95,6 +109,7 @@ struct GenericChargePointCallbacks {
     virtual void cb_default_price(const types::session_cost::DefaultPrice& messages) = 0;
     /// \brief Carries the full set of currently-active DER controls, emitted after every accepted transition.
     virtual void cb_der_active_directives(const std::vector<ocpp::v21::SetDERControlRequest>& active_controls) = 0;
+    virtual void cb_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) = 0;
     virtual void cb_ev_info(std::int32_t evse_id, const types::evse_manager::EVInfo& ev_info) = 0;
     virtual void cb_fault_cleared_handler(std::int32_t evse_id, const Everest::error::Error& error) = 0;
     virtual void cb_fault_handler(std::int32_t evse_id, const Everest::error::Error& error) = 0;
@@ -120,6 +135,12 @@ struct GenericChargePointCallbacks {
     virtual void cb_powermeter(std::int32_t evse_id, const types::powermeter::Powermeter& power_meter) = 0;
     virtual void cb_powermeter_public_key_ocmf(std::int32_t evse_id, const std::string& public_key) = 0;
     virtual void cb_provide_token(const IdToken& id_token) = 0;
+    /// \brief Decides whether a remote start request of the CSMS is accepted. Blocks the caller, which is
+    /// libocpp's message thread, until the verdict is known.
+    virtual RemoteStartVerdict cb_validate_remote_start(const RemoteStartRequest& request) = 0;
+    /// \brief Reports the response to a remote start request of the CSMS. Must be called for every request that
+    /// was passed to cb_validate_remote_start; a call for any other request is ignored.
+    virtual void cb_remote_start_response(bool accepted, const std::optional<ocpp::v2::StatusInfo>& status_info) = 0;
     virtual void cb_ready(std::int32_t evse_id, bool ready) = 0;
     virtual void cb_reservation_update(types::reservation::ReservationUpdateStatus status) = 0;
     virtual ocpp::v2::ReserveNowStatusEnum cb_reserve_now(const ocpp::v2::ReserveNowRequest& request) = 0;
@@ -239,6 +260,9 @@ struct GenericChargePointInterface {
         /// \brief Access to the module configurations shown in the device model; nullptr shows none. Must outlive the
         /// charge point.
         ocpp_module_common::device_model::ConfigServiceAccess* config_service{nullptr};
+        /// \brief The owners of the ocpp_device_model connections; nullptr registers none. Must outlive the charge
+        /// point.
+        ocpp_module_common::device_model::ExternalOwners* external_owners{nullptr};
         std::string v16_ocpp16_key_mappings_path;
         std::int32_t v16_ocpp16_network_config_slot;
         bool v16_enable_legacy_config_migration;
@@ -276,6 +300,8 @@ struct GenericChargePointInterface {
     on_change_availability(const ocpp::v2::ChangeAvailabilityRequest& request) = 0;
     virtual void on_enabled(std::int32_t evse_id, std::int32_t connector_id) = 0;
     virtual void on_ev_charging_needs(const ocpp::v2::NotifyEVChargingNeedsRequest& request) = 0;
+    /// \brief Report the limits offered to the EV, the source of the Current.Offered and Power.Offered measurands
+    virtual void on_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) = 0;
     virtual void on_event(const EventInfo& event) = 0;
 
     virtual void on_event_authorised(std::int32_t evse_id, std::int32_t connector_id,

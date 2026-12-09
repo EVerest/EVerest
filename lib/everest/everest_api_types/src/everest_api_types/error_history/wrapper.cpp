@@ -37,6 +37,22 @@ auto optToExternal(std::optional<SrcT> const& src) -> std::optional<decltype(to_
     return srcToTarOpt(src, [](SrcT const& val) { return to_external_api(val); });
 }
 
+std::optional<::types::error_history::TriggerValue>
+trigger_value_to_internal(std::optional<generic::TriggerValue> const& val) {
+    if (val and val->text_repr) {
+        return ::types::error_history::TriggerValue{val->text_repr.value()};
+    }
+    return std::nullopt;
+}
+
+std::optional<generic::TriggerValue>
+trigger_value_to_external(std::optional<::types::error_history::TriggerValue> const& val) {
+    if (val) {
+        return generic::TriggerValue{val->text_repr};
+    }
+    return std::nullopt;
+}
+
 template <class SrcT> auto vecToExternal(std::vector<SrcT> const& src) {
     return srcToTarVec(src, [](SrcT const& val) { return to_external_api(val); });
 }
@@ -133,10 +149,25 @@ Severity_External to_external_api(Severity_Internal const& val) {
     throw std::out_of_range("Unexpected value for everest::lib::API::V1_0::types::error_history::Severity_Internal");
 }
 
+Mapping_Internal to_internal_api(Mapping_External const& val) {
+    Mapping_Internal result;
+    result.evse = val.evse;
+    result.connector = val.connector;
+    return result;
+}
+
+Mapping_External to_external_api(Mapping_Internal const& val) {
+    Mapping_External result;
+    result.evse = val.evse;
+    result.connector = val.connector;
+    return result;
+}
+
 ImplementationIdentifier_Internal to_internal_api(ImplementationIdentifier_External const& val) {
     ImplementationIdentifier_Internal result;
     result.module_id = val.module_id;
     result.implementation_id = val.implementation_id;
+    result.mapping = optToInternal(val.mapping);
     return result;
 }
 
@@ -144,6 +175,7 @@ ImplementationIdentifier_External to_external_api(ImplementationIdentifier_Inter
     ImplementationIdentifier_External result;
     result.module_id = val.module_id;
     result.implementation_id = val.implementation_id;
+    result.mapping = optToExternal(val.mapping);
     return result;
 }
 
@@ -194,6 +226,8 @@ ErrorObject_Internal to_internal_api(ErrorObject_External const& val) {
     result.uuid = val.uuid;
     result.state = to_internal_api(val.state);
     result.sub_type = val.sub_type;
+    result.vendor_id = val.vendor_id;
+    result.trigger_value = trigger_value_to_internal(val.trigger_value);
     return result;
 }
 
@@ -208,6 +242,8 @@ ErrorObject_External to_external_api(ErrorObject_Internal const& val) {
     result.uuid = val.uuid;
     result.state = to_external_api(val.state);
     result.sub_type = val.sub_type;
+    result.vendor_id = val.vendor_id;
+    result.trigger_value = trigger_value_to_external(val.trigger_value);
     return result;
 }
 

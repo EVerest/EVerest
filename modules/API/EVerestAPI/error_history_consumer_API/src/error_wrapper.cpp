@@ -24,6 +24,9 @@ types::error_history::ImplementationIdentifier framework_to_internal_api(Impleme
     types::error_history::ImplementationIdentifier result;
     result.implementation_id = val.implementation_id;
     result.module_id = val.module_id;
+    if (val.mapping.has_value()) {
+        result.mapping = types::error_history::Mapping{val.mapping.value().evse, val.mapping.value().connector};
+    }
     return result;
 }
 
@@ -54,6 +57,12 @@ types::error_history::ErrorObject framework_to_internal_api(Everest::error::Erro
     result.state = framework_to_internal_api(val.state);
     if (not val.sub_type.empty()) {
         result.sub_type.emplace(val.sub_type);
+    }
+    if (not val.vendor_id.empty()) {
+        result.vendor_id.emplace(val.vendor_id);
+    }
+    if (val.trigger_value.has_value()) {
+        result.trigger_value = types::error_history::TriggerValue{val.trigger_value.value().text_repr};
     }
     return result;
 }

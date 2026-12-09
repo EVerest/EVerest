@@ -11,7 +11,10 @@
 #include <ocpp/v16/variable_resolver.hpp>
 #include <ocpp/v2/ocpp16_key_mappings.hpp>
 
+#include <functional>
+#include <mutex>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace ocpp {
@@ -28,11 +31,23 @@ class ChargePointConfigurationDeviceModel : private ChargePointConfigurationBase
                                             public ChargePointConfigurationConnectivity {
 public:
     using SetResult = v2::SetVariableStatusEnum;
+    /// \brief Whether the variables that \p owner registers at runtime can be given an OCPP 1.6 key
+    using RuntimeTargetOwner = std::function<bool(const std::string& owner)>;
 
 protected:
     std::unique_ptr<v2::DeviceModelVariablesInterface> storage;
     VariableResolver resolver;
 
+private:
+    ocpp::v2::Ocpp16KeyMappings custom_key_mappings;
+    RuntimeTargetOwner runtime_target_owner;
+
+    bool is_mapping_target_owner(const std::string& owner) const;
+    /// \brief Whether the variable is in the device model and its owner allows an OCPP 1.6 key on it
+    bool is_mapping_target(const v2::Component& component, const v2::Variable& variable) const;
+    ocpp::v2::Ocpp16KeyMappings usable_key_mappings() const;
+
+protected:
     SetResult setInternalAllowChargingProfileWithoutStartSchedule(const std::string& value);
     SetResult setInternalCentralSystemURI(const std::string& value);
     SetResult setInternalCompositeScheduleDefaultLimitAmps(const std::string& value);
@@ -43,6 +58,7 @@ protected:
     SetResult setInternalIgnoredProfilePurposesOffline(const std::string& value);
     SetResult setInternalOcspRequestInterval(const std::string& value);
     SetResult setInternalRejectRemoteStartTransactionWithoutConnectorId(const std::string& value);
+    SetResult setInternalBootNotificationAfterNetworkProfileSwitch(const std::string& value);
     SetResult setInternalRemoteStartTransactionWithoutConnectorIdFindFirst(const std::string& value);
     SetResult setInternalReportSuspendedEVSEReasonChange(const std::string& value);
     SetResult setInternalRetryBackoffRandomRange(const std::string& value);
@@ -108,21 +124,48 @@ protected:
     std::string calculateSupportedMeasurands();
 
 public:
+    /// \brief When the key mapping, the supported feature profiles and the measurands are read from the device model
+    enum class Load {
+        OnConstruction,
+        Deferred, ///< by load(), so that values registered with the device model in between are included
+    };
+
+    /// \param custom_key_mappings The entries apply to targets that the component configuration defines and, with
+    /// \p runtime_target_owner, to targets of the owners it accepts. Such an owner may register the target of a custom
+    /// key after load(); the target of a built-in key it must register before.
     explicit ChargePointConfigurationDeviceModel(
         const std::string_view& ocpp_main_path,
         std::unique_ptr<v2::DeviceModelVariablesInterface> device_model_interface,
-        ocpp::v2::Ocpp16KeyMappings custom_key_mappings = {});
+        ocpp::v2::Ocpp16KeyMappings custom_key_mappings = {}, Load load_mode = Load::OnConstruction,
+        RuntimeTargetOwner runtime_target_owner = {});
     virtual ~ChargePointConfigurationDeviceModel() = default;
+
+    /// \brief Applies the usable entries of the key mapping and reads the supported feature profiles and measurands
+    /// from the device model, replacing those read before. Call it before any other member when constructed with
+    /// Load::Deferred.
+    void load();
 
     /// \brief The device model backing this configuration.
     v2::DeviceModelVariablesInterface& get_device_model() {
         return *storage;
     }
 
+    /// \brief The key mapping in effect, without the entries whose target cannot hold the key's value (see
+    /// v2::usable_key_mappings).
+    const VariableResolver& get_variable_resolver() const {
+        return resolver;
+    }
+
+    /// \brief The key mapping, to add and remove the keys of device model owners. load() keeps them.
+    VariableResolver& get_variable_resolver() {
+        return resolver;
+    }
+
     void check_integrity(int32_t expected_number_of_connectors) override;
 
     // UserConfig and Internal
-    std::string getChargeBoxSerialNumber() override;
+    std::string getSerialNumber() override;
+    std::optional<CiString<25>> getChargeBoxSerialNumber() override;
     std::optional<CiString<25>> getChargePointSerialNumber() override;
     CiString<50> getFirmwareVersion() override;
     std::optional<CiString<20>> getICCID() override;
@@ -130,7 +173,7 @@ public:
     std::optional<CiString<25>> getMeterSerialNumber() override;
     std::optional<CiString<25>> getMeterType() override;
 
-    KeyValue getChargeBoxSerialNumberKeyValue() override;
+    std::optional<KeyValue> getChargeBoxSerialNumberKeyValue() override;
     KeyValue getFirmwareVersionKeyValue() override;
 
     std::optional<KeyValue> getChargePointSerialNumberKeyValue() override;
@@ -202,6 +245,7 @@ public:
     std::optional<bool> getAllowChargingProfileWithoutStartSchedule() override;
     std::optional<bool> getQueueAllMessages() override;
     std::optional<bool> getRejectRemoteStartTransactionWithoutConnectorId() override;
+    std::optional<bool> getBootNotificationAfterNetworkProfileSwitch() override;
     std::optional<bool> getRemoteStartTransactionWithoutConnectorIdFindFirst() override;
     std::optional<bool> getReportClearedErrors() override;
     std::optional<int> getMessageQueueSizeThreshold() override;
@@ -264,6 +308,7 @@ public:
     std::optional<KeyValue> getPublicKeyKeyValue(std::uint32_t connector_id) override;
     std::optional<KeyValue> getQueueAllMessagesKeyValue() override;
     std::optional<KeyValue> getRejectRemoteStartTransactionWithoutConnectorIdKeyValue() override;
+    std::optional<KeyValue> getBootNotificationAfterNetworkProfileSwitchKeyValue() override;
     std::optional<KeyValue> getRemoteStartTransactionWithoutConnectorIdFindFirstKeyValue() override;
     std::optional<KeyValue> getReportClearedErrorsKeyValue() override;
     std::optional<KeyValue> getSeccLeafSubjectCommonNameKeyValue() override;
@@ -282,6 +327,7 @@ public:
     bool setMeterPublicKey(std::int32_t connector_id, const std::string& public_key_pem) override;
     void setOcspRequestInterval(std::int32_t ocsp_request_interval) override;
     void setRejectRemoteStartTransactionWithoutConnectorId(bool reject) override;
+    void setBootNotificationAfterNetworkProfileSwitch(bool enabled) override;
     void setRemoteStartTransactionWithoutConnectorIdFindFirst(bool find_first) override;
     void setReportSuspendedEVSEReasonChange(bool report_suspended_evse_reason_change) override;
     void setRetryBackoffRandomRange(std::int32_t retry_backoff_random_range) override;
@@ -571,6 +617,9 @@ private:
     void appendSupportedMeasurandsKeyValue(std::vector<KeyValue>& all,
                                            const utils::OrderedUniqueStringList& valid_measurands) const;
     std::optional<ConfigurationStatus> setCustomKey(const std::string& key, const std::string& value);
+
+    /// \brief Serializes the read-modify-write of the MeterPublicKeys list, which the connectors share.
+    std::mutex m_meter_public_keys_mutex;
 };
 
 } // namespace v16

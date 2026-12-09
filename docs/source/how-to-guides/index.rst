@@ -126,11 +126,18 @@ Have a look at this categorized list of all guides:
 
       How to change the codes, texts and device model components OCPP reports for EVerest errors.
 
+   .. grid-item-card:: Add Components to the OCPP Device Model from an External Application
+      :link: ocpp-device-model-external-owners
+      :link-type: doc
+
+      How an application outside EVerest adds its own components and variables to the OCPP device model and handles
+      the writes to them.
+
    .. grid-item-card:: Migrate from EvseV2G and IsoMux to Evse15118D20
       :link: iso15118-stack-migration
       :link-type: doc
 
-      How to move a deployment from the deprecated EvseV2G and IsoMux modules to Evse15118D20.
+      How to move a deployment from the removed EvseV2G and IsoMux modules to Evse15118D20.
 
    .. grid-item-card:: Control Connector Availability During a Firmware Update
       :link: firmware-update-connector-availability
@@ -156,11 +163,13 @@ Have a look at this categorized list of all guides:
     security-best-practices
     bringup/index
     choosing-version-and-upgrading
+    compatibility-testing
     pionix-belay-box
     integrate-tariff-and-cost
     devcontainer-usage/index
     c++-coding-guidelines
     ocpp-storage-migration
     ocpp-custom-error-mapping
+    ocpp-device-model-external-owners
     iso15118-stack-migration
     firmware-update-connector-availability

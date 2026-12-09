@@ -5,6 +5,7 @@
 
 #include "generic_chargepoint_interface.hpp"
 #include "ocpp_module_common_aliases.hpp"
+#include "offered_limits.hpp"
 
 #include <optional>
 
@@ -30,6 +31,7 @@ private:
     std::unique_ptr<ocpp::v2::ChargePointInterface> m_charge_point;
     // written from command threads (register_variable_listener), read from libocpp callback thread
     everest::lib::util::monitor<listener_t> m_variable_listener;
+    OfferedLimitsCache m_offered_limits;
 
     void check_configured(const std::string_view& fn);
     /// \brief Ends the registrations with the device model and destroys the charge point, before the device model is
@@ -43,8 +45,11 @@ private:
     void cb_default_price(const std::vector<ocpp::DisplayMessageContent>& messages);
     ocpp::v2::GetLogResponse cb_get_log_request(const ocpp::v2::GetLogRequest& request);
     bool cb_is_reset_allowed(const std::optional<const std::int32_t>& evse_id, const ocpp::v2::ResetEnum& type);
-    ocpp::v2::RequestStartStopStatusEnum
-    cb_remote_start_transaction(const ocpp::v2::RequestStartTransactionRequest& request, bool authorize_remote_start);
+    void cb_remote_start_transaction(const ocpp::v2::RequestStartTransactionRequest& request,
+                                     bool authorize_remote_start,
+                                     const ocpp::v2::RequestStartTransactionResponse& response);
+    ocpp::v2::RemoteStartValidationResult
+    cb_validate_remote_start(const ocpp::v2::RequestStartTransactionRequest& request);
     void cb_reset(const std::optional<const std::int32_t>& evse_id, const ocpp::v2::ResetEnum& type);
     ocpp::v2::RequestStartStopStatusEnum cb_stop_transaction(std::int32_t evse_id,
                                                              const ocpp::v2::ReasonEnum& stop_reason);
@@ -115,6 +120,7 @@ public:
     on_change_availability(const ocpp::v2::ChangeAvailabilityRequest& request) override;
     void on_enabled(std::int32_t evse_id, std::int32_t connector_id) override;
     void on_ev_charging_needs(const ocpp::v2::NotifyEVChargingNeedsRequest& request) override;
+    void on_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) override;
     void on_event(const EventInfo& event) override;
 
     void on_event_authorised(std::int32_t evse_id, std::int32_t connector_id,

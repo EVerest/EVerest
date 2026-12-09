@@ -192,6 +192,14 @@ active_modules:
           implementation_id: external_limits
         - module_id: evse_manager_2_ocpp_sink
           implementation_id: external_limits
+      device_model:
+        - module_id: device_model_api
+          implementation_id: main
+  device_model_api:
+    module: ocpp_device_model_API
+    config_module:
+      cfg_communication_check_to_s: 0
+      cfg_registration_timeout_s: 2
   ocpp_api:
     module: ocpp_consumer_API
     config_module:
@@ -295,33 +303,6 @@ active_modules:
           implementation_id: energy_grid
         - module_id: evse_manager_2_api_sink
           implementation_id: energy_grid
-  api:
-    module: API
-    connections:
-      evse_manager:
-        - module_id: evse_manager_1
-          implementation_id: evse
-        - module_id: evse_manager_2
-          implementation_id: evse
-      ocpp:
-        - module_id: ocpp
-          implementation_id: ocpp_generic
-      error_history:
-        - module_id: error_history
-          implementation_id: error_history
-      evse_energy_sink:
-        - module_id: evse_manager_1_api_sink
-          implementation_id: external_limits
-        - module_id: evse_manager_2_api_sink
-          implementation_id: external_limits
-  ev_api:
-    module: EvAPI
-    connections:
-      ev_manager:
-        - implementation_id: ev_manager
-          module_id: ev_manager_1
-        - implementation_id: ev_manager
-          module_id: ev_manager_2
   error_history:
     module: ErrorHistory
     config_implementation:

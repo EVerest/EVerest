@@ -5,10 +5,12 @@
 /// \brief Tests that the OCPP 1.6 config factory backs the configuration with the device model database and takes
 /// over the EVerest device model database of earlier versions.
 
+#include <fstream>
 #include <gtest/gtest.h>
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -21,6 +23,8 @@
 #include <everest/ocpp_module_common/device_model/config_service_binding.hpp>
 #include <everest/ocpp_module_common/device_model/definitions.hpp>
 #include <everest/ocpp_module_common/device_model/everest_device_model.hpp>
+#include <everest/ocpp_module_common/device_model/external_owners.hpp>
+#include <nlohmann/json.hpp>
 #include <ocpp/v2/comparators.hpp>
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <ocpp/v2/device_model_storage_interface.hpp>
@@ -218,6 +222,266 @@ TEST_F(ChargePointConfigFactoryV16Test, ConfigurationViewsAreRegistered) {
 
     result.registrations.end();
     EXPECT_EQ(config_service.handlers, 0);
+}
+
+// A module configuration view is registered at runtime, so the mapping file cannot give it an OCPP 1.6 key
+TEST_F(ChargePointConfigFactoryV16Test, MappingToConfigurationViewIsIgnored) {
+    const auto mapping_file = work_dir / "mappings.yaml";
+    std::ofstream(mapping_file) << R"yaml(
+mappings:
+  - ocpp16_key: AuthConnectionTimeout
+    component:
+      name: Auth
+      instance: auth
+    variable:
+      name: connection_timeout
+)yaml";
+    FakeConfigService config_service;
+    auto params = make_params();
+    params.Ocpp16KeyMappingsPath = mapping_file.string();
+    auto result = module::config_factory_v16::create_charge_point_configuration(work_dir, params, n_evse, {}, nullptr,
+                                                                                &config_service);
+
+    ocpp::v2::Component component = make_component("Auth");
+    component.instance = "auth";
+    const auto& resolver = result.configuration->get_variable_resolver();
+    EXPECT_FALSE(resolver.key_to_cv("AuthConnectionTimeout").has_value());
+    EXPECT_FALSE(resolver.cv_to_key(component, make_variable("connection_timeout")).has_value());
+    EXPECT_FALSE(result.configuration->get("AuthConnectionTimeout").has_value());
+
+    std::string value;
+    EXPECT_EQ(result.configuration->get_device_model().get_variable(component, make_variable("connection_timeout"),
+                                                                    ocpp::v2::AttributeEnum::Actual, value, false,
+                                                                    ocpp::v2::UnsetValue::NotSupported),
+              ocpp::v2::GetVariableStatusEnum::Accepted);
+    EXPECT_EQ(value, "60");
+}
+
+namespace dm_types = types::ocpp_device_model;
+
+class OwnerConnection : public ocpp_module_common::device_model::DeviceModelOwnerConnection {
+public:
+    std::string module_id() const override {
+        return "device_model_api";
+    }
+    void set_registration_result(const dm_types::RegistrationResult& result) override {
+        this->results.push_back(result);
+    }
+    types::ocpp::SetVariableStatusEnumType set_value(const dm_types::WriteRequest& request,
+                                                     const std::string& request_id) override {
+        // Published before the answer, as the module providing the interface does
+        if (this->owners != nullptr) {
+            dm_types::OwnerMessage message;
+            message.write_result =
+                dm_types::WriteResult{request_id, request, types::ocpp::SetVariableStatusEnumType::Accepted};
+            this->owners->on_owner_message(0, message);
+        }
+        return types::ocpp::SetVariableStatusEnumType::Accepted;
+    }
+    ocpp_module_common::device_model::ExternalOwners* owners{nullptr};
+    std::vector<dm_types::RegistrationResult> results;
+};
+
+/// \brief Registrations of one owner with a single variable of \p component_name that has an Actual \p value
+dm_types::Registrations make_registrations(const std::string& component_name, const types::ocpp::Variable& variable,
+                                           dm_types::DataEnum data_type, const std::string& value) {
+    dm_types::VariableAttribute attribute;
+    attribute.value = value;
+    dm_types::RegisteredVariable registered_variable;
+    registered_variable.variable = variable;
+    registered_variable.characteristics.data_type = data_type;
+    registered_variable.characteristics.supports_monitoring = true;
+    registered_variable.attributes.push_back(attribute);
+    dm_types::RegisteredComponent component;
+    component.component.name = component_name;
+    component.variables.push_back(registered_variable);
+    dm_types::Registration registration;
+    registration.components.push_back(component);
+    dm_types::Registrations registrations;
+    registrations.registrations.push_back(registration);
+    return registrations;
+}
+
+TEST_F(ChargePointConfigFactoryV16Test, ExternalOwnersAreRegistered) {
+    const auto connection = std::make_shared<OwnerConnection>();
+    ocpp_module_common::device_model::ExternalOwners owners({connection});
+    connection->owners = &owners;
+
+    types::ocpp::Variable fan_speed;
+    fan_speed.name = "FanSpeed";
+    owners.set_startup_registrations(0,
+                                     make_registrations("CoolingCtrlr", fan_speed, dm_types::DataEnum::integer, "40"));
+
+    auto result = module::config_factory_v16::create_charge_point_configuration(work_dir, make_params(), n_evse, {},
+                                                                                nullptr, nullptr, &owners);
+    ASSERT_EQ(result.registrations.results().size(), 1u);
+    EXPECT_EQ(result.registrations.results().front().owner, "device_model_api");
+    ASSERT_EQ(connection->results.size(), 1u);
+    EXPECT_EQ(connection->results.front().status, dm_types::RegistrationStatus::Accepted);
+
+    std::string value;
+    EXPECT_EQ(result.configuration->get_device_model().get_variable(
+                  make_component("CoolingCtrlr"), make_variable("FanSpeed"), ocpp::v2::AttributeEnum::Actual, value,
+                  false, ocpp::v2::UnsetValue::NotSupported),
+              ocpp::v2::GetVariableStatusEnum::Accepted);
+    EXPECT_EQ(value, "40");
+
+    result.registrations.end();
+    EXPECT_EQ(result.configuration->get_device_model().get_variable(
+                  make_component("CoolingCtrlr"), make_variable("FanSpeed"), ocpp::v2::AttributeEnum::Actual, value,
+                  false, ocpp::v2::UnsetValue::NotSupported),
+              ocpp::v2::GetVariableStatusEnum::UnknownComponent);
+}
+
+// Unlike a module configuration view, a variable of an external owner can be given an OCPP 1.6 key
+TEST_F(ChargePointConfigFactoryV16Test, MappingToExternalOwnerApplies) {
+    const auto mapping_file = work_dir / "mappings.yaml";
+    std::ofstream(mapping_file) << R"yaml(
+mappings:
+  - ocpp16_key: CoolingFanSpeed
+    component:
+      name: CoolingCtrlr
+    variable:
+      name: FanSpeed
+)yaml";
+    const auto connection = std::make_shared<OwnerConnection>();
+    ocpp_module_common::device_model::ExternalOwners owners({connection});
+    connection->owners = &owners;
+    types::ocpp::Variable fan_speed;
+    fan_speed.name = "FanSpeed";
+    owners.set_startup_registrations(0,
+                                     make_registrations("CoolingCtrlr", fan_speed, dm_types::DataEnum::integer, "40"));
+    auto params = make_params();
+    params.Ocpp16KeyMappingsPath = mapping_file.string();
+
+    auto result = module::config_factory_v16::create_charge_point_configuration(work_dir, params, n_evse, {}, nullptr,
+                                                                                nullptr, &owners);
+
+    EXPECT_TRUE(result.configuration->get_variable_resolver().key_to_cv("CoolingFanSpeed").has_value());
+    const auto kv = result.configuration->get("CoolingFanSpeed");
+    ASSERT_TRUE(kv.has_value());
+    EXPECT_EQ(kv->value, "40");
+    result.registrations.end();
+}
+
+/// \brief The registrations of make_registrations for CoolingCtrlr.FanSpeed with the value 40 and \p key as OCPP 1.6
+/// key
+dm_types::Registrations make_keyed_fan_speed(const std::string& key) {
+    types::ocpp::Variable fan_speed;
+    fan_speed.name = "FanSpeed";
+    auto registrations = make_registrations("CoolingCtrlr", fan_speed, dm_types::DataEnum::integer, "40");
+    registrations.registrations.at(0).components.at(0).variables.at(0).ocpp16_key = key;
+    return registrations;
+}
+
+TEST_F(ChargePointConfigFactoryV16Test, KeyDeclaredByExternalOwnerApplies) {
+    const auto connection = std::make_shared<OwnerConnection>();
+    ocpp_module_common::device_model::ExternalOwners owners({connection});
+    connection->owners = &owners;
+    owners.set_startup_registrations(0, make_keyed_fan_speed("CoolingFanSpeed"));
+
+    auto result = module::config_factory_v16::create_charge_point_configuration(work_dir, make_params(), n_evse, {},
+                                                                                nullptr, nullptr, &owners);
+
+    ASSERT_EQ(connection->results.size(), 1u);
+    EXPECT_TRUE(connection->results.front().rejected.empty());
+    const auto kv = result.configuration->get("CoolingFanSpeed");
+    ASSERT_TRUE(kv.has_value());
+    EXPECT_EQ(kv->value, "40");
+    EXPECT_EQ(result.configuration->getSupportedFeatureProfilesSet().count(ocpp::v16::SupportedFeatureProfiles::Custom),
+              1u);
+
+    result.registrations.end();
+    EXPECT_FALSE(result.configuration->get_variable_resolver().key_to_cv("CoolingFanSpeed").has_value());
+}
+
+TEST_F(ChargePointConfigFactoryV16Test, KeyDeclaredForAVariableTheMappingFileNamesIsRefused) {
+    const auto mapping_file = work_dir / "mappings.yaml";
+    std::ofstream(mapping_file) << R"yaml(
+mappings:
+  - ocpp16_key: VendorFanSpeed
+    component:
+      name: CoolingCtrlr
+    variable:
+      name: FanSpeed
+)yaml";
+    const auto connection = std::make_shared<OwnerConnection>();
+    ocpp_module_common::device_model::ExternalOwners owners({connection});
+    connection->owners = &owners;
+    owners.set_startup_registrations(0, make_keyed_fan_speed("CoolingFanSpeed"));
+    auto params = make_params();
+    params.Ocpp16KeyMappingsPath = mapping_file.string();
+
+    auto result = module::config_factory_v16::create_charge_point_configuration(work_dir, params, n_evse, {}, nullptr,
+                                                                                nullptr, &owners);
+
+    ASSERT_EQ(connection->results.size(), 1u);
+    ASSERT_EQ(connection->results.front().rejected.size(), 1u);
+    EXPECT_EQ(connection->results.front().rejected.front().reason,
+              dm_types::RegistrationRejectionReason::Ocpp16KeyInUse);
+    EXPECT_FALSE(result.configuration->get("CoolingFanSpeed").has_value());
+    EXPECT_FALSE(result.configuration->get_device_model()
+                     .get_variable_meta_data(make_component("CoolingCtrlr"), make_variable("FanSpeed"))
+                     .has_value());
+    result.registrations.end();
+}
+
+TEST_F(ChargePointConfigFactoryV16Test, KeyDeclaredLikeTheMappingFileIsServedByTheFile) {
+    const auto mapping_file = work_dir / "mappings.yaml";
+    std::ofstream(mapping_file) << R"yaml(
+mappings:
+  - ocpp16_key: CoolingFanSpeed
+    component:
+      name: CoolingCtrlr
+    variable:
+      name: FanSpeed
+)yaml";
+    const auto connection = std::make_shared<OwnerConnection>();
+    ocpp_module_common::device_model::ExternalOwners owners({connection});
+    connection->owners = &owners;
+    owners.set_startup_registrations(0, make_keyed_fan_speed("CoolingFanSpeed"));
+    auto params = make_params();
+    params.Ocpp16KeyMappingsPath = mapping_file.string();
+
+    auto result = module::config_factory_v16::create_charge_point_configuration(work_dir, params, n_evse, {}, nullptr,
+                                                                                nullptr, &owners);
+
+    ASSERT_EQ(connection->results.size(), 1u);
+    EXPECT_TRUE(connection->results.front().rejected.empty());
+    const auto kv = result.configuration->get("CoolingFanSpeed");
+    ASSERT_TRUE(kv.has_value());
+    EXPECT_EQ(kv->value, "40");
+    result.registrations.end();
+}
+
+// The supported feature profiles depend on values that an external owner may provide
+TEST_F(ChargePointConfigFactoryV16Test, FeatureProfilesSeeValuesOfExternalOwners) {
+    const auto component_config_dir = work_dir / "component_config";
+    fs::copy(LIBOCPP_COMPONENT_CONFIG_DIR, component_config_dir, fs::copy_options::recursive);
+    const auto customization_ctrlr_path = component_config_dir / "standardized" / "CustomizationCtrlr.json";
+    auto customization_ctrlr = nlohmann::json::parse(std::ifstream(customization_ctrlr_path));
+    customization_ctrlr.at("properties").erase("CustomImplementationCaliforniaPricingEnabled");
+    std::ofstream(customization_ctrlr_path) << customization_ctrlr.dump(2);
+
+    const auto connection = std::make_shared<OwnerConnection>();
+    ocpp_module_common::device_model::ExternalOwners owners({connection});
+    connection->owners = &owners;
+    types::ocpp::Variable cost_and_price_enabled;
+    cost_and_price_enabled.name = "CustomImplementationEnabled";
+    cost_and_price_enabled.instance = "org.openchargealliance.costmsg";
+    owners.set_startup_registrations(
+        0, make_registrations("CustomizationCtrlr", cost_and_price_enabled, dm_types::DataEnum::boolean, "true"));
+
+    auto params = make_params();
+    params.DeviceModelConfigPath = component_config_dir.string();
+    auto result = module::config_factory_v16::create_charge_point_configuration(work_dir, params, n_evse, {}, nullptr,
+                                                                                nullptr, &owners);
+    ASSERT_EQ(connection->results.size(), 1u);
+    ASSERT_EQ(connection->results.front().status, dm_types::RegistrationStatus::Accepted);
+
+    EXPECT_EQ(
+        result.configuration->getSupportedFeatureProfilesSet().count(ocpp::v16::SupportedFeatureProfiles::CostAndPrice),
+        1u);
 }
 
 // The configuration views are stopped before the device model that holds them is destroyed

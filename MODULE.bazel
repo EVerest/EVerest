@@ -1,6 +1,6 @@
 module(
     name = "everest-core",
-    version = "2026.10.0",
+    version = "2027.04.0",
 )
 
 ###############################################################################
@@ -21,7 +21,7 @@ bazel_dep(name = "boost.utility", version = BOOST_VERSION)
 bazel_dep(name = "boost.program_options", version = BOOST_VERSION)
 bazel_dep(name = "cxx.rs", version = "1.0.194")
 bazel_dep(name = "fast_float", version = "6.1.6")
-bazel_dep(name = "fmt", version = "12.2.0", repo_name = "com_github_fmtlib_fmt")
+bazel_dep(name = "fmt", version = "12.2.1", repo_name = "com_github_fmtlib_fmt")
 bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
 bazel_dep(name = "nlohmann_json", version = "3.12.0.bcr.1", repo_name = "com_github_nlohmann_json")
 bazel_dep(name = "libcap", version = "2.27.bcr.1")

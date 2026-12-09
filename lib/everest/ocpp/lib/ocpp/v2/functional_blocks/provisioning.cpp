@@ -38,11 +38,6 @@ const auto DEFAULT_BOOT_NOTIFICATION_RETRY_INTERVAL = std::chrono::seconds(30);
 namespace ocpp::v2 {
 
 namespace {
-std::optional<std::vector<int>> parse_network_configuration_priority(const std::string& value,
-                                                                     bool skip_invalid_tokens);
-
-bool only_removes_slots(const std::vector<int>& new_slots, const std::vector<int>& current_slots);
-
 bool component_variable_change_requires_websocket_option_update_without_reconnect(
     const ComponentVariable& component_variable);
 } // namespace
@@ -84,9 +79,9 @@ void Provisioning::handle_message(const ocpp::EnhancedMessage<MessageType>& mess
     const auto& json_message = message.message;
 
     if (message.messageType == MessageType::BootNotificationResponse) {
-        this->handle_boot_notification_response(json_message);
+        this->handle_boot_notification_response(this->read_boot_notification_response(json_message));
     } else if (message.messageType == MessageType::SetVariables) {
-        this->handle_set_variables_req(json_message);
+        this->handle_set_variables_req(message);
     } else if (message.messageType == MessageType::GetVariables) {
         this->handle_get_variables_req(message);
     } else if (message.messageType == MessageType::GetBaseReport) {
@@ -104,6 +99,9 @@ void Provisioning::handle_message(const ocpp::EnhancedMessage<MessageType>& mess
 
 void Provisioning::boot_notification_req(const BootReasonEnum& reason, const bool initiated_by_trigger_message) {
     EVLOG_debug << "Sending BootNotification";
+    if (reason != BootReasonEnum::Triggered) {
+        this->m_last_boot_reason = reason;
+    }
     BootNotificationRequest req;
 
     ChargingStation charging_station;
@@ -113,8 +111,15 @@ void Provisioning::boot_notification_req(const BootReasonEnum& reason, const boo
         this->context.device_model.get_value<std::string>(ControllerComponentVariables::ChargePointVendor);
     charging_station.firmwareVersion.emplace(
         this->context.device_model.get_value<std::string>(ControllerComponentVariables::FirmwareVersion));
-    charging_station.serialNumber.emplace(
-        this->context.device_model.get_value<std::string>(ControllerComponentVariables::ChargeBoxSerialNumber));
+
+    // ChargeBoxSerialNumber is deprecated; ChargePointSerialNumber is the fallback
+    auto serial_number =
+        this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::ChargeBoxSerialNumber);
+    if (!serial_number.has_value()) {
+        serial_number = this->context.device_model.get_optional_value<std::string>(
+            ControllerComponentVariables::ChargePointSerialNumber);
+    }
+    charging_station.serialNumber = serial_number;
 
     auto iccid = this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::ICCID);
     auto imsi = this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::IMSI);
@@ -135,6 +140,11 @@ void Provisioning::boot_notification_req(const BootReasonEnum& reason, const boo
 
     const ocpp::Call<BootNotificationRequest> call(req);
     this->context.message_dispatcher.dispatch_call(call, initiated_by_trigger_message);
+}
+
+void Provisioning::retry_boot_notification_req() {
+    this->boot_notification_timer.stop();
+    this->boot_notification_req(this->m_last_boot_reason);
 }
 
 void Provisioning::stop_bootnotification_timer() {
@@ -199,16 +209,37 @@ void Provisioning::notify_report_req(const int request_id, const std::vector<Rep
     }
 }
 
+CallResult<BootNotificationResponse> Provisioning::read_boot_notification_response(const json& json_message) {
+    try {
+        CallResult<BootNotificationResponse> call_result = json_message;
+        return call_result;
+    } catch (...) {
+        if (this->registration_status != RegistrationStatusEnum::Accepted) {
+            // The message queue does not send a BootNotificationRequest again once the CSMS answered it
+            const auto retry_interval =
+                this->m_last_boot_notification_retry_interval.value_or(DEFAULT_BOOT_NOTIFICATION_RETRY_INTERVAL);
+            EVLOG_warning << "Could not read BootNotificationResponse, sending BootNotificationRequest again in "
+                          << retry_interval.count() << "s";
+            this->boot_notification_timer.timeout([this]() { this->boot_notification_req(this->m_last_boot_reason); },
+                                                  retry_interval);
+        }
+        throw;
+    }
+}
+
 void Provisioning::handle_boot_notification_response(CallResult<BootNotificationResponse> call_result) {
     EVLOG_info << "Received BootNotificationResponse: " << call_result.msg
                << "\nwith messageId: " << call_result.uniqueId;
 
     const auto msg = call_result.msg;
 
+    if (msg.status == RegistrationStatusEnum::Accepted) {
+        // Before the dispatcher sees the acceptance: the queue refuses messages that require registration until then
+        this->message_queue.set_registration_status_accepted();
+    }
     this->registration_status = msg.status;
 
     if (this->registration_status == RegistrationStatusEnum::Accepted) {
-        this->message_queue.set_registration_status_accepted();
         this->firmware_update.on_registration_accepted();
         // B01.FR.06 Only use boot timestamp if TimeSource contains Heartbeat
         if (this->time_sync_callback.has_value() and
@@ -242,11 +273,9 @@ void Provisioning::handle_boot_notification_response(CallResult<BootNotification
         if (msg.interval > 0) {
             retry_interval = std::chrono::seconds(msg.interval);
         }
-        this->boot_notification_timer.timeout(
-            [this, msg]() {
-                this->boot_notification_req(BootReasonEnum::PowerUp); // FIXME(piet): Choose correct reason here
-            },
-            retry_interval);
+        this->m_last_boot_notification_retry_interval = retry_interval;
+        this->boot_notification_timer.timeout([this]() { this->boot_notification_req(this->m_last_boot_reason); },
+                                              retry_interval);
     }
 
     if (this->boot_notification_callback.has_value()) {
@@ -255,8 +284,20 @@ void Provisioning::handle_boot_notification_response(CallResult<BootNotification
     }
 }
 
-void Provisioning::handle_set_variables_req(Call<SetVariablesRequest> call) {
+void Provisioning::handle_set_variables_req(const EnhancedMessage<MessageType>& message) {
+    const Call<SetVariablesRequest> call = message.call_message;
     const auto msg = call.msg;
+
+    // B05.FR.11 forbids the CSMS to send more entries, but specifies no answer of the Charging Station; answered like
+    // B06.FR.16, with the error code of OCPP-J. Each entry may wait for the owner of its variable, so an oversized
+    // request could outlast the message timeout of the CSMS.
+    const auto max_variables_per_message =
+        this->context.device_model.get_value<int>(ControllerComponentVariables::ItemsPerMessageSetVariables);
+    if (msg.setVariableData.size() > max_variables_per_message) {
+        const auto call_error = CallError(call.uniqueId, "OccurrenceConstraintViolation", "", json({}));
+        this->context.message_dispatcher.dispatch_call_error(call_error);
+        return;
+    }
 
     SetVariablesResponse response;
 
@@ -286,7 +327,7 @@ void Provisioning::handle_get_variables_req(const EnhancedMessage<MessageType>& 
     // B06.FR.16
     if (msg.getVariableData.size() > max_variables_per_message) {
         // send a CALLERROR
-        const auto call_error = CallError(call.uniqueId, "OccurenceConstraintViolation", "", json({}));
+        const auto call_error = CallError(call.uniqueId, "OccurrenceConstraintViolation", "", json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
         return;
     }
@@ -334,7 +375,7 @@ void Provisioning::handle_get_report_req(const EnhancedMessage<MessageType>& mes
     // B08.FR.17
     if (msg.componentVariable.has_value() and msg.componentVariable->size() > max_items_per_message) {
         // send a CALLERROR
-        const auto call_error = CallError(call.uniqueId, "OccurenceConstraintViolation", "", json({}));
+        const auto call_error = CallError(call.uniqueId, "OccurrenceConstraintViolation", "", json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
         return;
     }
@@ -428,7 +469,8 @@ void Provisioning::handle_set_network_profile_req(Call<SetNetworkProfileRequest>
         return;
     }
 
-    const auto profile_validation = this->validate_network_profile_content(msg.configurationSlot, msg.connectionData);
+    const auto profile_validation =
+        NetworkConfigurationComponentVariables::validate_profile_content(msg.configurationSlot, msg.connectionData);
     if (profile_validation.has_value()) {
         const auto warning = "CSMS attempted to set a network profile with invalid URL/security configuration";
         EVLOG_warning << warning;
@@ -653,8 +695,7 @@ void Provisioning::handle_variable_changed(const SetVariableData& set_variable_d
         // Writes to other slots are picked up on the next connect.
         try {
             const std::int32_t slot = std::stoi(set_variable_data.component.instance.value().get());
-            const auto active_slot_opt =
-                this->context.device_model.get_optional_value<int>(ControllerComponentVariables::ActiveNetworkProfile);
+            const auto active_slot_opt = this->active_network_profile_slot();
             if (active_slot_opt.has_value() and active_slot_opt.value() == slot) {
                 const auto message_timeout = std::stoi(set_variable_data.attributeValue.get());
                 this->message_queue.update_message_timeout(message_timeout);
@@ -733,8 +774,7 @@ Provisioning::validate_set_network_configuration_slot(const SetVariableData& set
         // B09.FR.22: Reject SetVariables targeting the currently active slot or any slot listed
         // in the current NetworkConfigurationPriority. The spec mandates a single reasonCode
         // `PriorityNetworkConf` for every such slot (no separate "active" reason code).
-        const auto active_slot_opt =
-            this->context.device_model.get_optional_value<int>(ControllerComponentVariables::ActiveNetworkProfile);
+        const auto active_slot_opt = this->active_network_profile_slot();
         if (active_slot_opt.has_value() && slot == active_slot_opt.value()) {
             EVLOG_warning << "Cannot set NetworkConfiguration variable for slot " << slot
                           << " which is the currently active network profile";
@@ -744,7 +784,8 @@ Provisioning::validate_set_network_configuration_slot(const SetVariableData& set
         const auto priority_slot_opt = this->context.device_model.get_optional_value<std::string>(
             ControllerComponentVariables::NetworkConfigurationPriority);
         if (priority_slot_opt.has_value()) {
-            const auto priority_slots = parse_network_configuration_priority(priority_slot_opt.value(), true).value();
+            const auto priority_slots =
+                NetworkConfigurationComponentVariables::parse_priority(priority_slot_opt.value(), true).value();
             for (const auto priority_slot : priority_slots) {
                 if (priority_slot == slot) {
                     EVLOG_warning << "Cannot set NetworkConfiguration variable for slot " << slot
@@ -777,26 +818,6 @@ Provisioning::validate_set_network_configuration_slot(const SetVariableData& set
     return std::nullopt;
 }
 
-std::optional<std::string> Provisioning::validate_network_profile_content(const int32_t configuration_slot,
-                                                                          const NetworkConnectionProfile& profile) {
-    // Validate URL scheme matches security profile
-    const std::string url = profile.ocppCsmsUrl.get();
-    const bool is_wss = url.find("wss://") == 0;
-    const bool is_ws = url.find("ws://") == 0;
-    if (is_wss && profile.securityProfile < 2) {
-        EVLOG_warning << "configurationSlot " << configuration_slot
-                      << ": wss:// URL requires securityProfile >= 2, got " << profile.securityProfile;
-        return "InvalidNetworkConf";
-    }
-    if (is_ws && profile.securityProfile >= 2) {
-        EVLOG_warning << "configurationSlot " << configuration_slot
-                      << ": ws:// URL is not allowed with securityProfile >= 2, got " << profile.securityProfile;
-        return "InvalidNetworkConf";
-    }
-
-    return std::nullopt;
-}
-
 std::optional<std::string>
 Provisioning::validate_network_profile_security_preconditions(const int32_t configuration_slot,
                                                               const NetworkConnectionProfile& profile) {
@@ -826,49 +847,14 @@ Provisioning::validate_network_profile_security_preconditions(const int32_t conf
 
 std::optional<std::string>
 Provisioning::validate_network_configuration_priority(const SetVariableData& set_variable_data) {
-    const auto slots = parse_network_configuration_priority(set_variable_data.attributeValue.get(), false);
-    if (!slots.has_value()) {
-        return "InvalidNetworkConf";
-    }
-
-    std::vector<int> stored_slots;
-    const auto current_priority = this->context.device_model.get_optional_value<std::string>(
-        ControllerComponentVariables::NetworkConfigurationPriority);
-    if (current_priority.has_value()) {
-        stored_slots = parse_network_configuration_priority(current_priority.value(), true).value();
-    }
     // B09.FR.20 exists only in OCPP 2.1; OCPP 2.0.1 validates every listed slot (A05.FR.02/03, B10.FR.02)
-    if (this->context.ocpp_version == OcppProtocolVersion::v21 && only_removes_slots(slots.value(), stored_slots)) {
-        return std::nullopt;
-    }
-    const std::set<int> current_slots(stored_slots.begin(), stored_slots.end());
-
-    for (const auto slot : slots.value()) {
-        const bool added = current_slots.count(slot) == 0;
-        const auto profile_opt =
-            NetworkConfigurationComponentVariables::read_profile_from_device_model(this->context.device_model, slot);
-
-        if (!profile_opt.has_value()) {
-            if (added) {
-                EVLOG_warning << "Could not find network profile for configurationSlot: " << slot;
-                return "InvalidNetworkConf";
-            }
-            continue;
-        }
-        // B09.FR.34 and errata 2.10: validate content only for slots being activated.
-        if (added) {
-            if (const auto result = this->validate_network_profile_content(slot, profile_opt.value());
-                result.has_value()) {
-                return result;
-            }
-        }
-        // A05.FR.02/03: certificate preconditions apply to every slot in the requested priority list.
-        if (const auto result = this->validate_network_profile_security_preconditions(slot, profile_opt.value());
-            result.has_value()) {
-            return result;
-        }
-    }
-    return std::nullopt;
+    const bool accept_removal_only = this->context.ocpp_version == OcppProtocolVersion::v21;
+    // A05.FR.02/03: certificate preconditions apply to every slot in the requested priority list.
+    return NetworkConfigurationComponentVariables::validate_priority_write(
+        this->context.device_model, set_variable_data.attributeValue.get(), accept_removal_only,
+        [this](const int32_t slot, const NetworkConnectionProfile& profile) {
+            return this->validate_network_profile_security_preconditions(slot, profile);
+        });
 }
 
 std::optional<std::string> Provisioning::validate_set_variable(const SetVariableData& set_variable_data) {
@@ -926,9 +912,23 @@ Provisioning::set_variables_internal(const std::vector<SetVariableData>& set_var
     return response;
 }
 
+std::optional<int> Provisioning::active_network_profile_slot() const {
+    // ActiveNetworkProfile is persisted once the CSMS accepted the charging station. Until then, for example while it
+    // registers through another profile (B10.FR.10), the connected slot is the active one. Once accepted, the
+    // persisted slot is authoritative: the connectivity manager's slot follows NetworkConfigurationPriority, which
+    // may no longer list the connected slot.
+    if (this->registration_status != RegistrationStatusEnum::Accepted and
+        this->context.connectivity_manager.is_websocket_connected()) {
+        const auto connected_slot = this->context.connectivity_manager.get_active_network_configuration_slot();
+        if (connected_slot.has_value()) {
+            return connected_slot;
+        }
+    }
+    return this->context.device_model.get_optional_value<int>(ControllerComponentVariables::ActiveNetworkProfile);
+}
+
 void Provisioning::clear_active_slot_variable(const Variable& variable, const std::string& reason_tag) {
-    const auto active_slot_opt =
-        this->context.device_model.get_optional_value<int>(ControllerComponentVariables::ActiveNetworkProfile);
+    const auto active_slot_opt = this->active_network_profile_slot();
     if (!active_slot_opt.has_value()) {
         return;
     }
@@ -962,8 +962,7 @@ void Provisioning::try_apply_active_slot_identity_override(const GetVariableData
         result.attributeStatus != GetVariableStatusEnum::Accepted) {
         return;
     }
-    const auto active_slot_opt =
-        this->context.device_model.get_optional_value<int>(ControllerComponentVariables::ActiveNetworkProfile);
+    const auto active_slot_opt = this->active_network_profile_slot();
     if (!active_slot_opt.has_value()) {
         return;
     }
@@ -1021,38 +1020,6 @@ bool Provisioning::is_slot_allowed_by_priority_values_list(int32_t slot) {
 }
 
 namespace {
-std::optional<std::vector<int>> parse_network_configuration_priority(const std::string& value,
-                                                                     const bool skip_invalid_tokens) {
-    std::vector<int> slots;
-    for (const auto& token : ocpp::split_string(value, ',')) {
-        try {
-            slots.push_back(std::stoi(token));
-        } catch (const std::exception& e) {
-            EVLOG_warning << (skip_invalid_tokens ? "Stored" : "New")
-                          << " NetworkConfigurationPriority contains non-integer token '" << token << "': " << e.what();
-            if (!skip_invalid_tokens) {
-                return std::nullopt;
-            }
-        }
-    }
-    return slots;
-}
-
-bool only_removes_slots(const std::vector<int>& new_slots, const std::vector<int>& current_slots) {
-    if (new_slots.size() >= current_slots.size()) {
-        return false;
-    }
-    auto current = current_slots.begin();
-    for (const auto slot : new_slots) {
-        current = std::find(current, current_slots.end(), slot);
-        if (current == current_slots.end()) {
-            return false;
-        }
-        ++current;
-    }
-    return true;
-}
-
 /**
  * Determine for a component variable whether it affects the Websocket Connection Options (cf.
  * get_ws_connection_options); return true if it is furthermore writable and does not require a reconnect

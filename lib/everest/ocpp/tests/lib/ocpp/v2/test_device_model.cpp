@@ -565,6 +565,38 @@ TEST_F(DeviceModelTest, test_check_integrity_invalid_missing_required_variable_v
     EXPECT_THROW(dm->check_integrity(evse_connector_structure), DeviceModelError);
 }
 
+TEST_F(DeviceModelTest, test_check_integrity_serial_number_either_value_is_enough) {
+    const auto& box = ControllerComponentVariables::ChargeBoxSerialNumber;
+    const auto& point = ControllerComponentVariables::ChargePointSerialNumber;
+
+    device_model_test_helper.set_variable_attribute_value_null("InternalCtrlr", std::nullopt, std::nullopt,
+                                                               std::nullopt, "ChargeBoxSerialNumber", std::nullopt,
+                                                               AttributeEnum::Actual);
+    dm = device_model_test_helper.get_device_model();
+    EXPECT_THROW(dm->check_integrity(evse_connector_structure), DeviceModelError);
+
+    dm->set_value(point.component, point.variable.value(), AttributeEnum::Actual, "cpserial", "test", true);
+    EXPECT_NO_THROW(dm->check_integrity(evse_connector_structure));
+
+    dm->set_value(box.component, box.variable.value(), AttributeEnum::Actual, "boxserial", "test", true);
+    EXPECT_NO_THROW(dm->check_integrity(evse_connector_structure));
+}
+
+// A registration cannot provide a reserved variable, so the error points at the component config
+TEST_F(DeviceModelTest, test_check_integrity_missing_reserved_variable_names_the_component_config) {
+    device_model_test_helper.remove_variable_from_db("OCPPCommCtrlr", std::nullopt, std::nullopt, std::nullopt,
+                                                     "MessageTimeout", "Default");
+    dm = device_model_test_helper.get_device_model();
+    try {
+        dm->check_integrity(evse_connector_structure);
+        FAIL() << "The missing MessageTimeout did not fail the integrity check";
+    } catch (const DeviceModelError& e) {
+        const std::string message = e.what();
+        EXPECT_NE(message.find("OCPPCommCtrlr/MessageTimeout"), std::string::npos) << message;
+        EXPECT_NE(message.find("define it with a value in the component config"), std::string::npos) << message;
+    }
+}
+
 TEST_F(DeviceModelTest, test_get_variable_unset_as_empty_string_is_accepted_and_empty) {
     const auto& organization_name = ControllerComponentVariables::OrganizationName;
     ASSERT_TRUE(device_model_test_helper.set_variable_attribute_value_null("SecurityCtrlr", std::nullopt, std::nullopt,
@@ -867,6 +899,32 @@ TEST_F(DeviceModelTest, test_set_monitor_with_id_of_other_variable_is_rejected) 
     const auto update_results = dm->set_monitors({update_request});
     ASSERT_EQ(update_results.size(), 1);
     EXPECT_EQ(update_results[0].status, SetMonitoringStatusEnum::Accepted);
+}
+
+/// N04.FR.18: an id that belongs to a hardwired monitor is rejected, and the monitor is not replaced
+TEST_F(DeviceModelTest, test_set_monitor_with_id_of_hardwired_monitor_is_rejected) {
+    const auto& interval = ControllerComponentVariables::AlignedDataInterval;
+    clear_all_monitors(*dm, interval.component, interval.variable.value());
+
+    const auto set_results = dm->set_monitors(
+        {make_monitor_request(interval.component, interval.variable.value(), MonitorEnum::UpperThreshold, 1000.0F, 3)},
+        VariableMonitorType::HardWiredMonitor);
+    ASSERT_EQ(set_results.size(), 1);
+    ASSERT_EQ(set_results[0].status, SetMonitoringStatusEnum::Accepted);
+    const auto monitor_id = set_results[0].id.value();
+
+    auto update_request =
+        make_monitor_request(interval.component, interval.variable.value(), MonitorEnum::UpperThreshold, 1200.0F, 3);
+    update_request.id = monitor_id;
+    const auto update_results = dm->set_monitors({update_request});
+    ASSERT_EQ(update_results.size(), 1);
+    EXPECT_EQ(update_results[0].status, SetMonitoringStatusEnum::Rejected);
+
+    const auto meta = dm->get_variable_meta_data(interval.component, interval.variable.value());
+    ASSERT_TRUE(meta.has_value());
+    ASSERT_EQ(meta->monitors.count(monitor_id), 1);
+    EXPECT_EQ(meta->monitors.at(monitor_id).type, VariableMonitorType::HardWiredMonitor);
+    EXPECT_EQ(meta->monitors.at(monitor_id).monitor.value, 1000.0F);
 }
 
 /// N07.FR.18: a numeric Delta monitor measures from the value of its last trigger

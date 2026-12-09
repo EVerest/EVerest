@@ -190,6 +190,27 @@ protected:
         reopen(mappings);
     }
 
+    /// Registers an integer variable with the value 7 under a runtime owner, replacing the owner's registration
+    static void register_runtime_variable(ocpp::v2::DeviceModelRegistryInterface& registry,
+                                          const std::string& component, const std::string& variable,
+                                          const std::string& owner = "TEST_OWNER") {
+        ocpp::v2::VariableAttribute attribute;
+        attribute.value = "7";
+        ocpp::v2::RegisteredVariable registered;
+        registered.variable = ocpp::v2::Variable{variable};
+        registered.characteristics.dataType = ocpp::v2::DataEnum::integer;
+        registered.characteristics.supportsMonitoring = false;
+        registered.attributes.push_back(attribute);
+        const auto result = registry.register_components(
+            owner, {ocpp::v2::RegisteredComponent{ocpp::v2::Component{component}, {registered}}}, nullptr);
+        ASSERT_TRUE(result.rejected.empty());
+    }
+
+    void register_runtime_variable(const std::string& component, const std::string& variable) {
+        register_runtime_variable(dynamic_cast<ocpp::v2::DeviceModel&>(config->get_device_model()), component,
+                                  variable);
+    }
+
     bool in_device_model(const std::string& component, const std::string& variable) {
         return config->get_device_model()
             .get_mutability(ocpp::v2::Component{component}, ocpp::v2::Variable{variable},
@@ -257,6 +278,19 @@ TEST_F(LegacyKeyOverride, MigratedValueIsStoredInEvseScopedOverrideTarget) {
     EXPECT_EQ(kv->value, MIGRATED_LIGHT_INTENSITY);
 }
 
+TEST_F(LegacyKeyOverride, CustomKeyOnEvseScopedTargetFollowsItsMutability) {
+    migrate({{"VendorBrightness", {vendor_evse_component(), ocpp::v2::Variable{"Brightness"}}}});
+
+    auto kv = config->get("VendorBrightness");
+    ASSERT_TRUE(kv.has_value());
+    EXPECT_FALSE(kv->readonly);
+
+    EXPECT_EQ(config->set("VendorBrightness", "30"), ocpp::v16::ConfigurationStatus::Accepted);
+    kv = config->get("VendorBrightness");
+    ASSERT_TRUE(kv.has_value());
+    EXPECT_EQ(kv->value, "30");
+}
+
 TEST_F(LegacyKeyOverride, GetAndSetUseOverrideTarget) {
     migrate(light_intensity_override());
 
@@ -310,36 +344,273 @@ TEST_F(LegacyKeyOverride, IntegrityCheckPassesWithExistingTarget) {
     EXPECT_NO_THROW(config->check_integrity(NUMBER_OF_CONNECTORS));
 }
 
-TEST_F(LegacyKeyOverride, IntegrityCheckFailsWhenTargetMissing) {
+TEST_F(LegacyKeyOverride, CustomKeyWithMissingTargetIsNotAvailable) {
+    migrate({});
+    reopen({{"VendorFanSpeed", {ocpp::v2::Component{"DoesNotExist"}, ocpp::v2::Variable{"FanSpeed"}}}});
+    EXPECT_NO_THROW(config->check_integrity(NUMBER_OF_CONNECTORS));
+    EXPECT_FALSE(config->get("VendorFanSpeed").has_value());
+
+    const auto all = config->get_all_key_value();
+    EXPECT_TRUE(std::none_of(all.begin(), all.end(), [](const auto& kv) { return kv.key == "VendorFanSpeed"; }));
+}
+
+// The target is registered as on every boot, after the configuration was constructed
+TEST_F(LegacyKeyOverride, CustomKeyWithRegisteredTargetIsNotAvailable) {
+    migrate({});
+    reopen({{"VendorFanSpeed", {ocpp::v2::Component{"VendorRuntime"}, ocpp::v2::Variable{"FanSpeed"}}}});
+    register_runtime_variable("VendorRuntime", "FanSpeed");
+
+    EXPECT_FALSE(config->get("VendorFanSpeed").has_value());
+    EXPECT_FALSE(config->get_variable_resolver().key_to_cv("VendorFanSpeed").has_value());
+    EXPECT_FALSE(config->get_variable_resolver()
+                     .cv_to_key(ocpp::v2::Component{"VendorRuntime"}, ocpp::v2::Variable{"FanSpeed"})
+                     .has_value());
+    EXPECT_EQ(device_model_value("VendorRuntime", "FanSpeed"), "7");
+}
+
+// A registration that precedes the configuration makes no difference
+TEST_F(LegacyKeyOverride, MappingsToVariablesRegisteredBeforehandAreIgnored) {
+    migrate({});
+    config.reset();
+    auto device_model = std::make_unique<ocpp::v2::DeviceModel>(
+        std::make_unique<ocpp::v2::DeviceModelStorageSqlite>((work_dir / "device_model.db").string()));
+    register_runtime_variable(*device_model, "VendorRuntime", "FanSpeed");
+    config = std::make_unique<ocpp::v16::ChargePointConfigurationDeviceModel>(
+        CONFIG_DIR_V16, std::move(device_model),
+        ocpp::v2::Ocpp16KeyMappings{
+            {"VendorFanSpeed", {ocpp::v2::Component{"VendorRuntime"}, ocpp::v2::Variable{"FanSpeed"}}},
+            {"LightIntensity", {ocpp::v2::Component{"VendorRuntime"}, ocpp::v2::Variable{"FanSpeed"}}}});
+
+    EXPECT_FALSE(config->get("VendorFanSpeed").has_value());
+    EXPECT_FALSE(config->get_variable_resolver().key_to_cv("VendorFanSpeed").has_value());
+    EXPECT_FALSE(config->get_variable_resolver().is_overridden(ocpp::v16::keys::valid_keys::LightIntensity));
+    const auto kv = config->get("LightIntensity");
+    ASSERT_TRUE(kv.has_value());
+    EXPECT_EQ(kv->value, MIGRATED_LIGHT_INTENSITY);
+}
+
+TEST_F(LegacyKeyOverride, MappingsToVariablesOfAllowedOwnersRegisteredBeforeLoadApply) {
+    migrate({});
+    config.reset();
+    auto device_model = std::make_unique<ocpp::v2::DeviceModel>(
+        std::make_unique<ocpp::v2::DeviceModelStorageSqlite>((work_dir / "device_model.db").string()));
+    auto& registry = *device_model;
+    config = std::make_unique<ocpp::v16::ChargePointConfigurationDeviceModel>(
+        CONFIG_DIR_V16, std::move(device_model),
+        ocpp::v2::Ocpp16KeyMappings{
+            {"VendorFanSpeed", {ocpp::v2::Component{"VendorRuntime"}, ocpp::v2::Variable{"FanSpeed"}}},
+            {"LightIntensity", {ocpp::v2::Component{"VendorLight"}, ocpp::v2::Variable{"Intensity"}}}},
+        ocpp::v16::ChargePointConfigurationDeviceModel::Load::Deferred,
+        [](const std::string& owner) { return owner == "TEST_OWNER" || owner == "LIGHT_OWNER"; });
+    register_runtime_variable(registry, "VendorRuntime", "FanSpeed");
+    register_runtime_variable(registry, "VendorLight", "Intensity", "LIGHT_OWNER");
+    config->load();
+
+    EXPECT_NO_THROW(config->check_integrity(NUMBER_OF_CONNECTORS));
+    const auto fan_speed = config->get("VendorFanSpeed");
+    ASSERT_TRUE(fan_speed.has_value());
+    EXPECT_EQ(fan_speed->value, "7");
+    EXPECT_TRUE(config->get_variable_resolver().is_overridden(ocpp::v16::keys::valid_keys::LightIntensity));
+    const auto light_intensity = config->get("LightIntensity");
+    ASSERT_TRUE(light_intensity.has_value());
+    EXPECT_EQ(light_intensity->value, "7");
+}
+
+// The owner of a custom key's target may register after the configuration is loaded, and release it again
+TEST_F(LegacyKeyOverride, CustomKeyOfAllowedOwnerFollowsItsRegistration) {
+    migrate({});
+    config.reset();
+    auto device_model = std::make_unique<ocpp::v2::DeviceModel>(
+        std::make_unique<ocpp::v2::DeviceModelStorageSqlite>((work_dir / "device_model.db").string()));
+    auto& registry = *device_model;
+    config = std::make_unique<ocpp::v16::ChargePointConfigurationDeviceModel>(
+        CONFIG_DIR_V16, std::move(device_model),
+        ocpp::v2::Ocpp16KeyMappings{
+            {"VendorFanSpeed", {ocpp::v2::Component{"VendorRuntime"}, ocpp::v2::Variable{"FanSpeed"}}}},
+        ocpp::v16::ChargePointConfigurationDeviceModel::Load::OnConstruction,
+        [](const std::string& owner) { return owner == "TEST_OWNER"; });
+    EXPECT_FALSE(config->get("VendorFanSpeed").has_value());
+
+    register_runtime_variable(registry, "VendorRuntime", "FanSpeed");
+    const auto registered = config->get("VendorFanSpeed");
+    ASSERT_TRUE(registered.has_value());
+    EXPECT_EQ(registered->value, "7");
+    EXPECT_EQ(config->set("VendorFanSpeed", "9"), ocpp::v16::ConfigurationStatus::Accepted);
+
+    registry.unregister_components("TEST_OWNER");
+    EXPECT_FALSE(config->get("VendorFanSpeed").has_value());
+    const auto all = config->get_all_key_value();
+    EXPECT_TRUE(std::none_of(all.begin(), all.end(), [](const auto& kv) { return kv.key == "VendorFanSpeed"; }));
+}
+
+TEST_F(LegacyKeyOverride, MappingsToVariablesOfOtherOwnersAreIgnored) {
+    migrate({});
+    config.reset();
+    auto device_model = std::make_unique<ocpp::v2::DeviceModel>(
+        std::make_unique<ocpp::v2::DeviceModelStorageSqlite>((work_dir / "device_model.db").string()));
+    auto& registry = *device_model;
+    config = std::make_unique<ocpp::v16::ChargePointConfigurationDeviceModel>(
+        CONFIG_DIR_V16, std::move(device_model),
+        ocpp::v2::Ocpp16KeyMappings{
+            {"VendorFanSpeed", {ocpp::v2::Component{"VendorRuntime"}, ocpp::v2::Variable{"FanSpeed"}}},
+            {"LightIntensity", {ocpp::v2::Component{"VendorLight"}, ocpp::v2::Variable{"Intensity"}}}},
+        ocpp::v16::ChargePointConfigurationDeviceModel::Load::Deferred,
+        [](const std::string& owner) { return owner == "ANOTHER_OWNER"; });
+    register_runtime_variable(registry, "VendorLight", "Intensity", "LIGHT_OWNER");
+    config->load();
+    register_runtime_variable(registry, "VendorRuntime", "FanSpeed");
+
+    EXPECT_FALSE(config->get("VendorFanSpeed").has_value());
+    EXPECT_FALSE(config->get_variable_resolver().is_overridden(ocpp::v16::keys::valid_keys::LightIntensity));
+    const auto kv = config->get("LightIntensity");
+    ASSERT_TRUE(kv.has_value());
+    EXPECT_EQ(kv->value, MIGRATED_LIGHT_INTENSITY);
+}
+
+TEST_F(LegacyKeyOverride, MissingTargetFallsBackToBuiltinMapping) {
     migrate(light_intensity_override("DoesNotExist"));
-    EXPECT_THROW(config->check_integrity(NUMBER_OF_CONNECTORS), std::runtime_error);
+    EXPECT_NO_THROW(config->check_integrity(NUMBER_OF_CONNECTORS));
+    EXPECT_FALSE(config->get_variable_resolver().is_overridden(ocpp::v16::keys::valid_keys::LightIntensity));
+
+    EXPECT_EQ(device_model_value("OCPP16LegacyCtrlr", "LightIntensity"), MIGRATED_LIGHT_INTENSITY);
+    const auto kv = config->get("LightIntensity");
+    ASSERT_TRUE(kv.has_value());
+    EXPECT_EQ(kv->value, MIGRATED_LIGHT_INTENSITY);
 }
 
-TEST_F(LegacyKeyOverride, MigrationRejectsTargetWithOtherDataType) {
-    EXPECT_THROW(migrate(light_intensity_override("LightsOn")), ocpp::v2::Ocpp16KeyMappingsError);
+TEST_F(LegacyKeyOverride, TargetWithOtherDataTypeFallsBackToBuiltinMapping) {
+    migrate(light_intensity_override("LightsOn"));
+    EXPECT_NO_THROW(config->check_integrity(NUMBER_OF_CONNECTORS));
+    EXPECT_FALSE(config->get_variable_resolver().is_overridden(ocpp::v16::keys::valid_keys::LightIntensity));
+
+    EXPECT_EQ(device_model_value("OCPP16LegacyCtrlr", "LightIntensity"), MIGRATED_LIGHT_INTENSITY);
+    const auto kv = config->get("LightIntensity");
+    ASSERT_TRUE(kv.has_value());
+    EXPECT_EQ(kv->value, MIGRATED_LIGHT_INTENSITY);
 }
 
-TEST_F(LegacyKeyOverride, IntegrityCheckFailsForTargetWithOtherDataType) {
+TEST_F(LegacyKeyOverride, TargetWithOtherDataTypeIsDroppedWithoutMigration) {
     migrate({});
-    ASSERT_NO_THROW(config->check_integrity(NUMBER_OF_CONNECTORS));
     reopen(light_intensity_override("LightsOn"));
-    EXPECT_THROW(config->check_integrity(NUMBER_OF_CONNECTORS), std::runtime_error);
+    EXPECT_NO_THROW(config->check_integrity(NUMBER_OF_CONNECTORS));
+    EXPECT_FALSE(config->get_variable_resolver().is_overridden(ocpp::v16::keys::valid_keys::LightIntensity));
 }
 
-TEST_F(LegacyKeyOverride, UpdateRejectsTargetWithOtherDataType) {
+TEST_F(LegacyKeyOverride, UpdateKeepsBuiltInVariableForTargetWithOtherDataType) {
     migrate({});
-    EXPECT_THROW(update(light_intensity_override("LightsOn")), ocpp::v2::Ocpp16KeyMappingsError);
+    update(light_intensity_override("LightsOn"));
+    EXPECT_TRUE(in_device_model("OCPP16LegacyCtrlr", "LightIntensity"));
+    EXPECT_FALSE(config->get_variable_resolver().is_overridden(ocpp::v16::keys::valid_keys::LightIntensity));
 }
 
-TEST_F(LegacyKeyOverride, MigrationRejectsTargetWithoutActualAttribute) {
-    EXPECT_THROW(migrate(light_intensity_override("LightLevel")), ocpp::v2::Ocpp16KeyMappingsError);
+TEST_F(LegacyKeyOverride, TargetWithoutActualAttributeFallsBackToBuiltinMapping) {
+    migrate(light_intensity_override("LightLevel"));
+    EXPECT_NO_THROW(config->check_integrity(NUMBER_OF_CONNECTORS));
+    EXPECT_FALSE(config->get_variable_resolver().is_overridden(ocpp::v16::keys::valid_keys::LightIntensity));
+
+    EXPECT_EQ(device_model_value("OCPP16LegacyCtrlr", "LightIntensity"), MIGRATED_LIGHT_INTENSITY);
+    const auto kv = config->get("LightIntensity");
+    ASSERT_TRUE(kv.has_value());
+    EXPECT_EQ(kv->value, MIGRATED_LIGHT_INTENSITY);
 }
 
-TEST_F(LegacyKeyOverride, IntegrityCheckFailsForTargetWithoutActualAttribute) {
+TEST_F(LegacyKeyOverride, TargetWithoutActualAttributeIsDroppedWithoutMigration) {
     migrate({});
-    ASSERT_NO_THROW(config->check_integrity(NUMBER_OF_CONNECTORS));
     reopen(light_intensity_override("LightLevel"));
-    EXPECT_THROW(config->check_integrity(NUMBER_OF_CONNECTORS), std::runtime_error);
+    EXPECT_NO_THROW(config->check_integrity(NUMBER_OF_CONNECTORS));
+    EXPECT_FALSE(config->get_variable_resolver().is_overridden(ocpp::v16::keys::valid_keys::LightIntensity));
+}
+
+// Keys of device model owners are mapped before load(), while the startup registrations are applied
+TEST_F(LegacyKeyOverride, OwnerKeysMappedBeforeLoadAreKept) {
+    migrate({});
+    config.reset();
+    auto device_model = std::make_unique<ocpp::v2::DeviceModel>(
+        std::make_unique<ocpp::v2::DeviceModelStorageSqlite>((work_dir / "device_model.db").string()));
+    auto& registry = *device_model;
+    config = std::make_unique<ocpp::v16::ChargePointConfigurationDeviceModel>(
+        CONFIG_DIR_V16, std::move(device_model), ocpp::v2::Ocpp16KeyMappings{},
+        ocpp::v16::ChargePointConfigurationDeviceModel::Load::Deferred,
+        [](const std::string& owner) { return owner == "TEST_OWNER" || owner == "LIGHT_OWNER"; });
+    register_runtime_variable(registry, "VendorRuntime", "FanSpeed");
+    register_runtime_variable(registry, "VendorLight", "Intensity", "LIGHT_OWNER");
+    auto& resolver = config->get_variable_resolver();
+    ASSERT_FALSE(
+        resolver.add_owner_key("VendorFanSpeed", ocpp::v2::Component{"VendorRuntime"}, ocpp::v2::Variable{"FanSpeed"})
+            .has_value());
+    ASSERT_FALSE(
+        resolver.add_owner_key("LightIntensity", ocpp::v2::Component{"VendorLight"}, ocpp::v2::Variable{"Intensity"})
+            .has_value());
+    config->load();
+
+    const auto fan_speed = config->get("VendorFanSpeed");
+    ASSERT_TRUE(fan_speed.has_value());
+    EXPECT_EQ(fan_speed->value, "7");
+    const auto light_intensity = config->get("LightIntensity");
+    ASSERT_TRUE(light_intensity.has_value());
+    EXPECT_EQ(light_intensity->value, "7");
+    EXPECT_EQ(config->getSupportedFeatureProfilesSet().count(ocpp::v16::SupportedFeatureProfiles::Custom), 1u);
+
+    const auto all = config->get_all_key_value();
+    EXPECT_EQ(std::count_if(all.begin(), all.end(), [](const auto& kv) { return kv.key.get() == "VendorFanSpeed"; }),
+              1);
+}
+
+// The Custom profile is derived once in load(), so a key mapped later does not add it
+TEST_F(LegacyKeyOverride, OwnerKeyMappedAfterLoadIsServedWithoutTheCustomProfile) {
+    migrate({});
+    config.reset();
+    auto device_model = std::make_unique<ocpp::v2::DeviceModel>(
+        std::make_unique<ocpp::v2::DeviceModelStorageSqlite>((work_dir / "device_model.db").string()));
+    auto& registry = *device_model;
+    config = std::make_unique<ocpp::v16::ChargePointConfigurationDeviceModel>(
+        CONFIG_DIR_V16, std::move(device_model), ocpp::v2::Ocpp16KeyMappings{},
+        ocpp::v16::ChargePointConfigurationDeviceModel::Load::OnConstruction,
+        [](const std::string& owner) { return owner == "TEST_OWNER"; });
+    ASSERT_EQ(config->getSupportedFeatureProfilesSet().count(ocpp::v16::SupportedFeatureProfiles::Custom), 0u);
+    register_runtime_variable(registry, "VendorRuntime", "FanSpeed");
+    ASSERT_FALSE(
+        config->get_variable_resolver()
+            .add_owner_key("VendorFanSpeed", ocpp::v2::Component{"VendorRuntime"}, ocpp::v2::Variable{"FanSpeed"})
+            .has_value());
+
+    ASSERT_EQ(config->get("VendorFanSpeed")->value, "7");
+    EXPECT_EQ(config->set("VendorFanSpeed", "9"), ocpp::v16::ConfigurationStatus::Accepted);
+    EXPECT_EQ(config->get("VendorFanSpeed")->value, "9");
+    const auto all = config->get_all_key_value();
+    EXPECT_EQ(std::count_if(all.begin(), all.end(), [](const auto& kv) { return kv.key.get() == "VendorFanSpeed"; }),
+              1);
+    EXPECT_EQ(config->getSupportedFeatureProfilesSet().count(ocpp::v16::SupportedFeatureProfiles::Custom), 0u);
+}
+
+TEST_F(LegacyKeyOverride, RemovedOwnerKeysAreNoLongerServed) {
+    migrate({});
+    config.reset();
+    auto device_model = std::make_unique<ocpp::v2::DeviceModel>(
+        std::make_unique<ocpp::v2::DeviceModelStorageSqlite>((work_dir / "device_model.db").string()));
+    auto& registry = *device_model;
+    config = std::make_unique<ocpp::v16::ChargePointConfigurationDeviceModel>(
+        CONFIG_DIR_V16, std::move(device_model), ocpp::v2::Ocpp16KeyMappings{},
+        ocpp::v16::ChargePointConfigurationDeviceModel::Load::OnConstruction,
+        [](const std::string& owner) { return owner == "TEST_OWNER" || owner == "LIGHT_OWNER"; });
+    register_runtime_variable(registry, "VendorRuntime", "FanSpeed");
+    register_runtime_variable(registry, "VendorLight", "Intensity", "LIGHT_OWNER");
+    auto& resolver = config->get_variable_resolver();
+    ASSERT_FALSE(
+        resolver.add_owner_key("VendorFanSpeed", ocpp::v2::Component{"VendorRuntime"}, ocpp::v2::Variable{"FanSpeed"})
+            .has_value());
+    ASSERT_FALSE(
+        resolver.add_owner_key("LightIntensity", ocpp::v2::Component{"VendorLight"}, ocpp::v2::Variable{"Intensity"})
+            .has_value());
+    ASSERT_EQ(config->get("LightIntensity")->value, "7");
+
+    resolver.remove_owner_key("VendorFanSpeed");
+    resolver.remove_owner_key("LightIntensity");
+
+    EXPECT_FALSE(config->get("VendorFanSpeed").has_value());
+    const auto light_intensity = config->get("LightIntensity");
+    ASSERT_TRUE(light_intensity.has_value());
+    EXPECT_EQ(light_intensity->value, MIGRATED_LIGHT_INTENSITY);
 }
 
 } // namespace

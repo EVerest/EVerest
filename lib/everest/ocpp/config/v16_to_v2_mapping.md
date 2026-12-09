@@ -127,7 +127,7 @@ cross-compiling without `CMAKE_CROSSCOMPILING_EMULATOR`.
 | `CpoName` | VariableAttribute | `SecurityCtrlr` | `OrganizationName` | `Actual` |
 | `CertSigningWaitMinimum` | VariableAttribute | `SecurityCtrlr` | `CertSigningWaitMinimum` | `Actual` |
 | `CertSigningRepeatTimes` | VariableAttribute | `SecurityCtrlr` | `CertSigningRepeatTimes` | `Actual` |
-| `CertificateStoreMaxLength` | VariableAttribute | `SecurityCtrlr` | `CertificateEntries` | `Actual` |
+| `CertificateStoreMaxLength` | VariableCharacteristics | `SecurityCtrlr` | `CertificateEntries` | `maxLimit` |
 
 ## PnC Profile
 
@@ -180,6 +180,7 @@ The keys in this section are stored in `OCPP16LegacyCtrlr`. An entry for one of 
 | `NumberOfConnectors` | VariableAttribute | `OCPP16LegacyCtrlr` | `NumberOfConnectors` | `Actual` |
 | `ConnectorEvseIds` | VariableAttribute | `OCPP16LegacyCtrlr` | `ConnectorEvseIds` | `Actual` |
 | `RejectRemoteStartTransactionWithoutConnectorId` | VariableAttribute | `OCPP16LegacyCtrlr` | `RejectRemoteStartTransactionWithoutConnectorId` | `Actual` |
+| `BootNotificationAfterNetworkProfileSwitch` | VariableAttribute | `OCPP16LegacyCtrlr` | `BootNotificationAfterNetworkProfileSwitch` | `Actual` |
 | `RemoteStartTransactionWithoutConnectorIdFindFirst` | VariableAttribute | `OCPP16LegacyCtrlr` | `RemoteStartTransactionWithoutConnectorIdFindFirst` | `Actual` |
 | `ReportClearedErrors` | VariableAttribute | `OCPP16LegacyCtrlr` | `ReportClearedErrors` | `Actual` |
 | `SwitchSecurityProfileConnectionTimeout` | VariableAttribute | `OCPP16LegacyCtrlr` | `SwitchSecurityProfileConnectionTimeout` | `Actual` |

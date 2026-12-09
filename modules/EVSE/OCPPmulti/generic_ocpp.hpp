@@ -21,6 +21,9 @@
 #include <generated/interfaces/ocpp_1_6_charge_point/Implementation.hpp>
 #include <generated/interfaces/ocpp_data_transfer/Implementation.hpp>
 #include <generated/interfaces/ocpp_data_transfer/Interface.hpp>
+#include <generated/interfaces/ocpp_device_model/Interface.hpp>
+
+#include <everest/util/async/monitor.hpp>
 #include <generated/interfaces/reservation/Interface.hpp>
 #include <generated/interfaces/session_cost/Implementation.hpp>
 #include <generated/interfaces/system/Interface.hpp>
@@ -42,12 +45,14 @@
 #include <ocpp/v21/messages/SetDERControl.hpp>
 
 #include <everest/ocpp_module_common/device_model/everest_device_model.hpp>
+#include <everest/ocpp_module_common/device_model/external_owners.hpp>
 #include <everest/ocpp_module_common/error_handling.hpp>
 #include <everest/ocpp_module_common/transaction_handler.hpp>
 
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <thread>
 #include <utility>
@@ -78,6 +83,7 @@ struct GenericOcppInterface {
         const std::vector<std::unique_ptr<charger_informationIntf>>& charger_information;
         const std::vector<std::unique_ptr<ocpp_data_transferIntf>>& data_transfer;
         const std::vector<std::unique_ptr<display_messageIntf>>& display_message;
+        const std::vector<std::unique_ptr<ocpp_device_modelIntf>>& device_model;
         const std::vector<std::unique_ptr<external_energy_limitsIntf>>& evse_energy_sink;
         const std::vector<std::unique_ptr<evse_managerIntf>>& evse_manager;
         const std::vector<std::unique_ptr<iso15118_extensionsIntf>>& extensions_15118;
@@ -106,6 +112,7 @@ struct GenericOcppInterface {
     virtual void handle_monitor_variables(const std::vector<types::ocpp::ComponentVariable>& component_variables) = 0;
     virtual std::vector<types::ocpp::GetVariableResult>
     handle_monitor_and_get_variables(const std::vector<types::ocpp::ComponentVariable>& component_variables) = 0;
+    virtual bool handle_remote_start_verdict(const types::ocpp::RemoteStartValidationResponse& verdict) = 0;
     // session cost
 };
 
@@ -135,6 +142,8 @@ struct ConfigInterface {
     [[nodiscard]] virtual int getGridSupportHeartbeatS() const = 0;
     [[nodiscard]] virtual std::string getMessageLogPath() const = 0;
     [[nodiscard]] virtual int getMessageQueueResumeDelay() const = 0;
+    [[nodiscard]] virtual bool getRemoteStartValidationEnabled() const = 0;
+    [[nodiscard]] virtual int getRemoteStartValidationTimeoutMs() const = 0;
     [[nodiscard]] virtual int getRequestCompositeScheduleDurationS() const = 0;
     [[nodiscard]] virtual std::string getRequestCompositeScheduleUnit() const = 0;
     [[nodiscard]] virtual int getResetStopDelay() const = 0;
@@ -147,6 +156,8 @@ struct DeviceModelSources {
     // thread safe - used by libocpp and GenericOcpp
     std::unique_ptr<module::device_model::EverestDeviceModel> everest_device_model;
     std::unique_ptr<module::device_model::ConfigServiceAccess> config_service_access;
+    // thread safe - the owners of the ocpp_device_model connections, created in init()
+    std::unique_ptr<module::device_model::ExternalOwners> external_owners;
 };
 
 class GenericOcpp : public GenericOcppInterface, public GenericChargePointCallbacks {
@@ -245,6 +256,14 @@ private:
     everest::lib::util::monitor<ResetState> m_reset;
     void join_reset_thread();
 
+    // The remote start that was published for validation and whose response to the CSMS is not known yet.
+    struct PendingRemoteStart {
+        std::optional<std::string> request_id;
+        bool awaits_verdict{false};
+        std::optional<types::ocpp::RemoteStartValidationResponse> verdict;
+    };
+    everest::lib::util::monitor<PendingRemoteStart> m_pending_remote_start;
+
     // Queue the event if OCPP hasn't started yet; returns true when it was queued.
     bool enqueue_if_not_started(std::int32_t evse_id, const Event& event);
 
@@ -287,6 +306,7 @@ public:
     void handle_monitor_variables(const std::vector<types::ocpp::ComponentVariable>& component_variables) override;
     std::vector<types::ocpp::GetVariableResult>
     handle_monitor_and_get_variables(const std::vector<types::ocpp::ComponentVariable>& component_variables) override;
+    bool handle_remote_start_verdict(const types::ocpp::RemoteStartValidationResponse& verdict) override;
 
     // ------------------------------------------------------------------------
     // startup
@@ -345,11 +365,14 @@ protected:
     void init_error_handlers();
     void init_evse_maps();
     void init_subscribe();
+    void init_external_owners();
     void init_evse_subscribe();
 
     void ready_custom_error_mapping(const GenericChargePointInterface::ConnectorStructure& evse_connector_structure);
     void ready_event_queue();
     void ready_module_configuration();
+    /// \brief Asks every ocpp_device_model connection for the registrations of its owners
+    void ready_external_owners();
     void ready_transaction_handler();
 
     // Pop-and-set discipline for configure_network promises: find the pending request keyed by \p request_id
@@ -385,6 +408,7 @@ protected:
     ocpp::v2::DataTransferResponse cb_data_transfer(const ocpp::v2::DataTransferRequest& request) override;
     void cb_default_price(const types::session_cost::DefaultPrice& messages) override;
     void cb_der_active_directives(const std::vector<ocpp::v21::SetDERControlRequest>& active_controls) override;
+    void cb_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) override;
     void cb_ev_info(std::int32_t evse_id, const types::evse_manager::EVInfo& ev_info) override;
     void cb_fault_cleared_handler(std::int32_t evse_id, const Everest::error::Error& error) override;
     void cb_fault_handler(std::int32_t evse_id, const Everest::error::Error& error) override;
@@ -409,6 +433,8 @@ protected:
     void cb_powermeter(std::int32_t evse_id, const types::powermeter::Powermeter& power_meter) override;
     void cb_powermeter_public_key_ocmf(std::int32_t evse_id, const std::string& public_key) override;
     void cb_provide_token(const IdToken& id_token) override;
+    RemoteStartVerdict cb_validate_remote_start(const RemoteStartRequest& request) override;
+    void cb_remote_start_response(bool accepted, const std::optional<ocpp::v2::StatusInfo>& status_info) override;
     void cb_ready(std::int32_t evse_id, bool ready) override;
     void cb_reservation_update(types::reservation::ReservationUpdateStatus status) override;
     ocpp::v2::ReserveNowStatusEnum cb_reserve_now(const ocpp::v2::ReserveNowRequest& request) override;

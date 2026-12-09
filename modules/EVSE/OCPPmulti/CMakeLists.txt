@@ -1,6 +1,6 @@
 #
 # AUTO GENERATED - MARKED REGIONS WILL BE KEPT
-# template version 3
+# template version 7
 #
 
 # module setup:
@@ -29,10 +29,12 @@ target_sources(${MODULE_NAME}
     generic_chargepoint.cpp
     generic_ocpp.cpp
     grid_support/grid_support_state.cpp
+    offered_limits.cpp
     v2_chargepoint.cpp
     v16_chargepoint.cpp
     v16_connection_config_validator.cpp
     v16_conversions.cpp
+    v16_key_binder.cpp
     v16_variable_access.cpp
 )
 target_link_libraries(${MODULE_NAME}

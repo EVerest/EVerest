@@ -107,7 +107,7 @@ TEST(GridSupportDer, LiveCapabilityHonorsPersistedDisabled) {
     interfaces.add_evse_energy_sink("energy_node", 1);
     interfaces.add_evse_manager("evse_manager_1");
     interfaces.add_evse_manager("evse_manager_2");
-    interfaces.add_extensions_15118("evsev2g");
+    interfaces.add_extensions_15118("iso15118_extensions");
     interfaces.add_grid_support("grid_support_1", 1);
     interfaces.add_reservation("reservation");
     interfaces.set_evse_hlc_capable(true); // an AC DER controller needs an EVSE that speaks ISO 15118
@@ -159,7 +159,7 @@ TEST(GridSupportDer, LiveCapabilityHonorsPersistedEnabled) {
     interfaces.add_evse_energy_sink("energy_node", 1);
     interfaces.add_evse_manager("evse_manager_1");
     interfaces.add_evse_manager("evse_manager_2");
-    interfaces.add_extensions_15118("evsev2g");
+    interfaces.add_extensions_15118("iso15118_extensions");
     interfaces.add_grid_support("grid_support_1", 1);
     interfaces.add_reservation("reservation");
     interfaces.set_evse_hlc_capable(true); // an AC DER controller needs an EVSE that speaks ISO 15118
@@ -207,7 +207,7 @@ TEST(GridSupportDer, BufferedCapabilityHonorsPersistedDisabledOnFlush) {
     interfaces.add_evse_energy_sink("energy_node", 1);
     interfaces.add_evse_manager("evse_manager_1");
     interfaces.add_evse_manager("evse_manager_2");
-    interfaces.add_extensions_15118("evsev2g");
+    interfaces.add_extensions_15118("iso15118_extensions");
     interfaces.add_grid_support("grid_support_1", 1);
     interfaces.add_reservation("reservation");
     interfaces.set_evse_hlc_capable(true); // an AC DER controller needs an EVSE that speaks ISO 15118
@@ -271,7 +271,7 @@ TEST(GridSupportDer, CapabilityIsReportedThroughTheEverestDeviceModel) {
     interfaces.add_evse_energy_sink("energy_node", 1);
     interfaces.add_evse_manager("evse_manager_1");
     interfaces.add_evse_manager("evse_manager_2");
-    interfaces.add_extensions_15118("evsev2g");
+    interfaces.add_extensions_15118("iso15118_extensions");
     interfaces.add_grid_support("grid_support_1", 1);
     interfaces.add_reservation("reservation");
     interfaces.set_evse_hlc_capable(true);
@@ -315,7 +315,7 @@ TEST(GridSupportDer, CapabilityOfAnEvseWithoutDerControllerIsRejected) {
     interfaces.add_evse_energy_sink("energy_node", 1);
     interfaces.add_evse_manager("evse_manager_1");
     interfaces.add_evse_manager("evse_manager_2");
-    interfaces.add_extensions_15118("evsev2g");
+    interfaces.add_extensions_15118("iso15118_extensions");
     interfaces.add_grid_support("grid_support_1", 1);
     interfaces.add_reservation("reservation");
     interfaces.set_evse_hlc_capable(true);

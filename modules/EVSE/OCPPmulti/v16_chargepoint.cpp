@@ -12,8 +12,10 @@
 #include <everest/ocpp_module_common/conversions.hpp>
 #include <everest/ocpp_module_common/v16/conversions.hpp>
 #include <everest/ocpp_module_common/v16/error_mapping.hpp>
+#include <ocpp/common/constants.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -34,6 +36,8 @@ constexpr const auto CONNECTION_TIMEOUT_VARIABLE = "EVConnectionTimeOut";
 constexpr const auto ISO15118_PNC_ENABLED_CONFIG_KEY = "ISO15118PnCEnabled";
 constexpr const auto ISO15118_PNC_ENABLED_COMPONENT = "ISO15118Ctrlr";
 constexpr const auto ISO15118_PNC_ENABLED_VARIABLE = "PnCEnabled";
+
+constexpr const auto SUPPLY_VOLTAGE_CONFIG_KEY = "SupplyVoltage";
 
 constexpr const auto SWITCHING_PHASES_REASON = "SwitchingPhases";
 constexpr const auto REPORT_SUSPENDED_EVSE_REASON_CHANGE_CONFIG_KEY = "ReportSuspendedEVSEReasonChange";
@@ -216,6 +220,21 @@ ocpp::ReservationCheckStatus ChargePointV16::cb_is_token_reserved_for_connector(
     return status;
 }
 
+ocpp::v16::RemoteStartStopStatus
+ChargePointV16::cb_validate_remote_start(const ocpp::v16::RemoteStartTransactionRequest& request) {
+    ocpp_multi::GenericChargePointCallbacks::RemoteStartRequest remote_start;
+    remote_start.token = {request.idTag.get(), "Central"};
+    if (request.connectorId.has_value()) {
+        if (const auto evse = evse_from_ocpp_connector(request.connectorId.value())) {
+            remote_start.evse_id = evse->evse_id;
+        }
+    }
+    const auto verdict = m_callbacks_ptr->cb_validate_remote_start(remote_start);
+    // nothing changes the status of the response after the validation
+    m_callbacks_ptr->cb_remote_start_response(verdict.accepted, verdict.status_info);
+    return verdict.accepted ? ocpp::v16::RemoteStartStopStatus::Accepted : ocpp::v16::RemoteStartStopStatus::Rejected;
+}
+
 void ChargePointV16::cb_provide_token(const std::string& id_token, std::vector<std::int32_t> referenced_connectors,
                                       bool prevalidated) {
     ocpp_multi::GenericChargePointCallbacks::IdToken token;
@@ -390,21 +409,20 @@ ocpp::v16::GetLogResponse ChargePointV16::cb_upload_logs(ocpp::v16::GetLogReques
 }
 
 void ChargePointV16::cb_variable_listener(const ocpp::v16::KeyValue& key_value) {
-    // In ocpp::v16::ChargePoint a key-specific callback replaces the generic one; forward so other modules (e.g.
-    // EvseManager, Auth) still receive the change
     cb_generic_configuration_key_changed(key_value);
 
+    // Resolved at every change, as the key of an owner's variable is mapped and removed at runtime
+    const auto mapping = m_charge_point_configuration->get_variable_resolver().key_to_cv(key_value.key.get());
+    if (!mapping.has_value() || !key_value.value.has_value() || m_monitored_variables.handle()->count(*mapping) == 0) {
+        return;
+    }
     // copy under lock, invoke outside
     const listener_t listener = *m_variable_listener.handle();
-    // fired key -> canonical CV
-    const auto mapping = m_variable_resolver->key_to_cv(key_value.key.get());
     if (listener == nullptr) {
         EVLOG_warning << "cb_variable_listener: no listener configured";
-    } else if (!mapping.has_value()) {
-        EVLOG_warning << "cb_variable_listener: no mapping for " << key_value.key;
-    } else if (key_value.value.has_value()) {
-        listener(mapping->first, mapping->second, key_value.value.value());
+        return;
     }
+    listener(mapping->first, mapping->second, key_value.value.value());
 }
 
 ocpp::v16::ErrorInfo ChargePointV16::convert_error(const Everest::error::Error& error) {
@@ -494,6 +512,8 @@ void ChargePointV16::configure_callbacks() {
     m_charge_point->register_signed_update_firmware_callback(
         [this](auto&&... args) { return cb_signed_update_firmware(args...); });
     m_charge_point->register_provide_token_callback([this](auto&&... args) { cb_provide_token(args...); });
+    m_charge_point->register_validate_remote_start_callback(
+        [this](auto&&... args) { return cb_validate_remote_start(args...); });
     m_charge_point->register_disable_evse_callback([this](auto&&... args) { return cb_disable_evse(args...); });
     m_charge_point->register_set_system_time_callback([this](auto&&... args) { return cb_set_system_time(args...); });
     m_charge_point->register_enable_evse_callback([this](auto&&... args) { return cb_enable_evse(args...); });
@@ -518,12 +538,13 @@ void ChargePointV16::configure_callbacks() {
         [this](auto&&... args) { return cb_set_display_message(args...); });
     m_charge_point->register_data_transfer_callback([this](auto&&... args) { return cb_data_transfer(args...); });
     m_charge_point->register_generic_configuration_key_changed_callback(
-        [this](auto&&... args) { cb_generic_configuration_key_changed(args...); });
+        [this](auto&&... args) { cb_variable_listener(args...); });
 }
 
 void ChargePointV16::configure_data_model(const config_info_t& config,
                                           ocpp_module_common::device_model::EverestDeviceModel* everest_device_model,
-                                          ocpp_module_common::device_model::ConfigServiceAccess* config_service) {
+                                          ocpp_module_common::device_model::ConfigServiceAccess* config_service,
+                                          ocpp_module_common::device_model::ExternalOwners* external_owners) {
     const auto ocpp_share_path = fs::path(config.ocpp_share_path);
 
     const module::config_factory_v16::Ocpp16DeviceModelParams params{
@@ -539,19 +560,19 @@ void ChargePointV16::configure_data_model(const config_info_t& config,
     };
 
     end_device_model_registrations();
+    // m_variable_access references the resolver of the configuration it replaces
+    m_variable_access.reset();
     auto factory_result = module::config_factory_v16::create_charge_point_configuration(
         ocpp_share_path, params, static_cast<int32_t>(config.number_of_connectors),
-        config.everest_device_model_database_path, everest_device_model, config_service);
+        config.everest_device_model_database_path, everest_device_model, config_service, external_owners);
     m_charge_point_configuration = std::move(factory_result.configuration);
-    m_custom_mappings = std::move(factory_result.custom_mappings);
+    m_key_binder = std::move(factory_result.key_binder);
     m_device_model_registrations = std::move(factory_result.registrations);
 
     // m_charge_point is constructed later in init(); the lambdas resolve it at call time.
     // check_configured() guards get/set_variables until then.
-    m_variable_access.reset();
-    m_variable_resolver.emplace(m_custom_mappings);
     m_variable_access.emplace(
-        m_variable_resolver.value(), m_charge_point_configuration->get_device_model(),
+        m_charge_point_configuration->get_variable_resolver(), m_charge_point_configuration->get_device_model(),
         [this](const std::vector<ocpp::CiString<50>>& keys) {
             ocpp::v16::GetConfigurationRequest request;
             if (!keys.empty()) {
@@ -607,8 +628,10 @@ void ChargePointV16::init(init_args_t& args) {
         args.fail_on_device_model_conflicts,
     };
 
-    configure_data_model(config, args.everest_device_model, args.config_service);
+    configure_data_model(config, args.everest_device_model, args.config_service, args.external_owners);
 
+    // the charge point created below starts without offered limits
+    m_offered_limits.clear();
     // clang-format off
     m_charge_point = std::make_unique<ocpp::v16::ChargePoint>(
         *m_charge_point_configuration,
@@ -767,6 +790,26 @@ void ChargePointV16::on_der_alarm(const ocpp::v21::NotifyDERAlarmRequest& reques
 
 void ChargePointV16::on_der_republish_active_directives() {
     // DER / grid_support is OCPP 2.x only
+}
+
+void ChargePointV16::on_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) {
+    check_configured("on_enforced_limits");
+    const auto supply_voltage_V = [this]() {
+        const auto configured = get<std::int32_t>(*m_charge_point, SUPPLY_VOLTAGE_CONFIG_KEY);
+        return configured ? static_cast<float>(configured.value()) : ocpp::LOW_VOLTAGE;
+    };
+    const auto floor_to_int = [](float value) { return static_cast<std::int32_t>(std::floor(value)); };
+
+    const auto offered = m_offered_limits.update(evse_id, limits.limits_root_side, supply_voltage_V);
+    if (not offered) {
+        return;
+    }
+    if (offered->max_power_W) {
+        m_charge_point->on_max_power_offered(evse_id, floor_to_int(offered->max_power_W.value()));
+    }
+    if (offered->max_current_A) {
+        m_charge_point->on_max_current_offered(evse_id, floor_to_int(offered->max_current_A.value()));
+    }
 }
 
 void ChargePointV16::on_event(const EventInfo& event) {
@@ -1013,13 +1056,9 @@ void ChargePointV16::register_variable_listener(const ocpp::v2::Component& compo
             *handle = std::move(listener);
         }
     }
-    const auto reverse = m_variable_resolver->cv_to_key(component, variable);
-    if (reverse.has_value()) {
-        // register outside the lock: libocpp may fire the callback synchronously
-        m_charge_point->register_configuration_key_changed_callback(
-            reverse.value(), [this](auto&&... args) { cb_variable_listener(args...); });
-    }
-    // no 1.6 key: nothing to hook; direct writes are covered by synthesized monitor events
+    // A change of a key is reported through cb_variable_listener; a variable without a key gets the monitor events
+    // that direct writes synthesize
+    m_monitored_variables.handle()->emplace(component, variable);
 }
 
 std::optional<ocpp::v2::ComponentVariable> ChargePointV16::resolve_to_canonical(const ocpp::v2::Component& component,
@@ -1027,7 +1066,7 @@ std::optional<ocpp::v2::ComponentVariable> ChargePointV16::resolve_to_canonical(
     check_configured("resolve_to_canonical");
     if (component.name.get().empty()) {
         // legacy key-only form: canonical form is the mapped CV, if any
-        const auto mapping = m_variable_resolver->key_to_cv(variable.name.get());
+        const auto mapping = m_charge_point_configuration->get_variable_resolver().key_to_cv(variable.name.get());
         if (!mapping.has_value()) {
             return std::nullopt;
         }

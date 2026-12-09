@@ -21,8 +21,8 @@ namespace stubs {
 // The device model sources are the first base, so that they outlive GenericOcpp as in the module
 struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_multi::GenericOcpp {
     GenericOcppTester(ocpp_multi::GenericChargePointInterface& charge_point, const ModuleInfo& info,
-                      ocpp_multi::ConfigInterface& config, const provides_t& provides, const requires_t& requires) :
-        ocpp_multi::GenericOcpp(charge_point, info, config, provides, requires, *this) {
+                      ocpp_multi::ConfigInterface& config, const provides_t& provides, const requires_t& requirements) :
+        ocpp_multi::GenericOcpp(charge_point, info, config, provides, requirements, *this) {
     }
 
     using ocpp_multi::GenericOcpp::cb_all_connectors_unavailable;
@@ -35,6 +35,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::cb_connector_effective_operative_status;
     using ocpp_multi::GenericOcpp::cb_data_transfer;
     using ocpp_multi::GenericOcpp::cb_default_price;
+    using ocpp_multi::GenericOcpp::cb_enforced_limits;
     using ocpp_multi::GenericOcpp::cb_ev_info;
     using ocpp_multi::GenericOcpp::cb_fault_cleared_handler;
     using ocpp_multi::GenericOcpp::cb_fault_handler;
@@ -53,6 +54,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::cb_powermeter_public_key_ocmf;
     using ocpp_multi::GenericOcpp::cb_provide_token;
     using ocpp_multi::GenericOcpp::cb_ready;
+    using ocpp_multi::GenericOcpp::cb_remote_start_response;
     using ocpp_multi::GenericOcpp::cb_reservation_update;
     using ocpp_multi::GenericOcpp::cb_reserve_now;
     using ocpp_multi::GenericOcpp::cb_reset;
@@ -73,6 +75,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::cb_update_allowed_energy_transfer_modes;
     using ocpp_multi::GenericOcpp::cb_update_firmware_request;
     using ocpp_multi::GenericOcpp::cb_validate_network_profile;
+    using ocpp_multi::GenericOcpp::cb_validate_remote_start;
     using ocpp_multi::GenericOcpp::cb_variable_monitor;
     using ocpp_multi::GenericOcpp::cb_variable_set;
     using ocpp_multi::GenericOcpp::cb_waiting_for_external_ready;
@@ -153,7 +156,7 @@ protected:
         interfaces->add_evse_energy_sink("energy_node", 1);
         interfaces->add_evse_manager("evse_manager_1");
         interfaces->add_evse_manager("evse_manager_2");
-        interfaces->add_extensions_15118("evsev2g");
+        interfaces->add_extensions_15118("iso15118_extensions");
         interfaces->add_reservation("reservation");
         chargepoint.load_store("default_store.json");
         EXPECT_CALL(chargepoint, init(_)).Times(1);
@@ -207,7 +210,7 @@ protected:
         interfaces->add_evse_energy_sink("energy_node", 1);
         interfaces->add_evse_manager("evse_manager_1");
         interfaces->add_evse_manager("evse_manager_2");
-        interfaces->add_extensions_15118("evsev2g");
+        interfaces->add_extensions_15118("iso15118_extensions");
         interfaces->add_reservation("reservation");
         chargepoint.load_store("default_store.json");
         EXPECT_CALL(chargepoint, init(_)).Times(1).WillOnce([this](const auto& args) {

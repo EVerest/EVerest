@@ -4,6 +4,7 @@
 
 #include <everest/ocpp_module_common/device_model/device_model_conflicts.hpp>
 #include <everest/ocpp_module_common/device_model/everest_device_model.hpp>
+#include <everest/ocpp_module_common/device_model/external_owners.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -58,7 +59,8 @@ struct DeviceModelInitializationContext {
     fs::path database_path;
     fs::path migration_files_path;
     fs::path component_config_path;
-    std::optional<fs::path> custom_mappings_path;
+    // loaded once, so the migration and the device model configuration log the file's problems once
+    ocpp::v2::Ocpp16KeyMappings custom_mappings;
     std::int32_t ocpp16_network_config_slot{1};
 };
 
@@ -94,13 +96,16 @@ DeviceModelInitializationContext resolve_device_model_initialization_context(con
     context.component_config_path = component_config_path.value();
 
     if (!config.Ocpp16KeyMappingsPath.empty()) {
+        EVLOG_warning << "Ocpp16KeyMappingsPath is currently experimental! The OCPP 1.6 key mapping file format and "
+                         "its behavior may change without further notice";
         const auto custom_mappings_path =
             resolve_device_model_resource_path(ocpp_share_path, fs::path(config.Ocpp16KeyMappingsPath));
         if (!custom_mappings_path.has_value()) {
             EVLOG_AND_THROW(std::runtime_error(
                 fmt::format("Could not locate OCPP 1.6 key mapping file at '{}'.", config.Ocpp16KeyMappingsPath)));
         }
-        context.custom_mappings_path = custom_mappings_path.value();
+        EVLOG_info << "Custom OCPP 1.6 key mappings provided, loading from " << custom_mappings_path.value();
+        context.custom_mappings = ocpp::v2::load_ocpp16_key_mappings_from_yaml(custom_mappings_path.value());
     }
 
     context.ocpp16_network_config_slot = static_cast<int32_t>(config.Ocpp16NetworkConfigSlot);
@@ -136,18 +141,11 @@ void patch_number_of_connectors(
                   << " in component configs; NumberOfConnectors may not match the number of connected EVSEs.";
 }
 
-ocpp::v2::Ocpp16KeyMappings load_custom_mappings(const DeviceModelInitializationContext& context) {
-    if (!context.custom_mappings_path.has_value()) {
-        return {};
-    }
-    return ocpp::v2::load_ocpp16_key_mappings_from_yaml(context.custom_mappings_path.value());
-}
-
 void initialize_device_model_direct(const DeviceModelInitializationContext& context, std::int32_t n_evse) {
     EVLOG_info << "Updating device model database from component configs.";
     auto component_configs = ocpp::v2::get_all_component_configs(context.component_config_path);
     ocpp::v2::ensure_ocpp16_legacy_ctrlr(component_configs);
-    ocpp::v2::remove_overridden_ocpp16_legacy_variables(component_configs, load_custom_mappings(context));
+    ocpp::v2::remove_overridden_ocpp16_legacy_variables(component_configs, context.custom_mappings);
     patch_number_of_connectors(component_configs, n_evse);
     ocpp::v2::InitDeviceModelDb init_device_model_db(context.database_path, context.migration_files_path);
     init_device_model_db.initialize_database(component_configs, false);
@@ -170,14 +168,9 @@ void initialize_device_model_with_migration(const fs::path& ocpp_share_path, con
     auto component_configs = ocpp::v2::get_all_component_configs(context.component_config_path);
     ocpp::v2::ensure_ocpp16_legacy_ctrlr(component_configs);
 
-    if (context.custom_mappings_path.has_value()) {
-        EVLOG_info << "Custom OCPP 1.6 key mappings provided, loading from " << context.custom_mappings_path.value();
-    }
-    const auto custom_mappings = load_custom_mappings(context);
-
-    ocpp::v2::patch_component_config_with_ocpp16(component_configs, *legacy_charge_point_config, custom_mappings,
-                                                 context.ocpp16_network_config_slot);
-    ocpp::v2::remove_overridden_ocpp16_legacy_variables(component_configs, custom_mappings);
+    ocpp::v2::patch_component_config_with_ocpp16(component_configs, *legacy_charge_point_config,
+                                                 context.custom_mappings, context.ocpp16_network_config_slot);
+    ocpp::v2::remove_overridden_ocpp16_legacy_variables(component_configs, context.custom_mappings);
 
     ocpp::v2::InitDeviceModelDb init_device_model_db(context.database_path, context.migration_files_path);
     init_device_model_db.initialize_database(component_configs, false);
@@ -189,7 +182,8 @@ config_factory_result_t create_device_model_charge_point_configuration(
     const fs::path& ocpp_share_path, const DeviceModelInitializationContext& context,
     const fs::path& everest_device_model_database_path,
     ocpp_module_common::device_model::EverestDeviceModel* everest_device_model,
-    ocpp_module_common::device_model::ConfigServiceAccess* config_service, const std::int32_t n_evse,
+    ocpp_module_common::device_model::ConfigServiceAccess* config_service,
+    ocpp_module_common::device_model::ExternalOwners* external_owners, const std::int32_t n_evse,
     const bool fail_on_device_model_conflicts) {
     // The database is pre-seeded by initialize_device_model_* above, so the 1-arg ctor is correct here.
     auto device_model_storage = std::make_unique<ocpp::v2::DeviceModelStorageSqlite>(context.database_path);
@@ -200,14 +194,17 @@ config_factory_result_t create_device_model_charge_point_configuration(
     // One-time migration, mirroring the v2 path (ocpp::v2::ChargePoint::initialize)
     ocpp::v2::NetworkConfigurationComponentVariables::migrate_from_blob_if_needed(*device_model);
 
-    auto custom_mappings = load_custom_mappings(context);
-
     // Register only once the configuration owns the device model, so the registrations end before it is destroyed
     auto& registry = *device_model;
-    // Pass a copy so the returned mappings match the ones the configuration runs with.
+    // Loading is deferred so that the key mapping, the supported feature profiles and the measurands include the
+    // startup registrations. Of the variables registered at runtime, only those of external owners take OCPP 1.6 keys.
     auto configuration = std::make_unique<ocpp::v16::ChargePointConfigurationDeviceModel>(
-        ocpp_share_path.string(), std::move(device_model), custom_mappings);
+        ocpp_share_path.string(), std::move(device_model), context.custom_mappings,
+        ocpp::v16::ChargePointConfigurationDeviceModel::Load::Deferred,
+        ocpp_module_common::device_model::is_external_owner);
 
+    auto key_binder = std::make_unique<ocpp_multi::V16KeyBinder>(
+        configuration->get_variable_resolver(), configuration->get_device_model(), context.custom_mappings);
     ocpp_module_common::device_model::DeviceModelRegistrations registrations;
     if (everest_device_model != nullptr) {
         registrations.register_everest_device_model(*everest_device_model, registry);
@@ -215,13 +212,18 @@ config_factory_result_t create_device_model_charge_point_configuration(
     if (config_service != nullptr) {
         registrations.register_config_service(*config_service, registry);
     }
+    if (external_owners != nullptr) {
+        registrations.register_external_owners(*external_owners, registry, key_binder.get());
+    }
     // Also removes the monitors and stored values of variables registered in OCPP 2.x mode only, such as DER
     registry.remove_monitors_and_values_of_absent_variables();
     ocpp_module_common::device_model::check_device_model_conflicts(registrations.results(),
                                                                    fail_on_device_model_conflicts);
+    configuration->load();
+    key_binder->on_file_mappings_loaded();
     configuration->check_integrity(n_evse);
 
-    return {std::move(configuration), std::move(custom_mappings), std::move(registrations)};
+    return {std::move(configuration), std::move(key_binder), std::move(registrations)};
 }
 
 /// \brief Loads the legacy OCPP 1.6 JSON config used as the one-time device-model migration source.
@@ -269,7 +271,8 @@ config_factory_result_t
 create_charge_point_configuration(const fs::path& ocpp_share_path, const Ocpp16DeviceModelParams& config,
                                   std::int32_t n_evse, const fs::path& everest_device_model_database_path,
                                   ocpp_module_common::device_model::EverestDeviceModel* everest_device_model,
-                                  ocpp_module_common::device_model::ConfigServiceAccess* config_service) {
+                                  ocpp_module_common::device_model::ConfigServiceAccess* config_service,
+                                  ocpp_module_common::device_model::ExternalOwners* external_owners) {
     const auto context = resolve_device_model_initialization_context(ocpp_share_path, config);
 
     const bool db_initialized =
@@ -300,7 +303,7 @@ create_charge_point_configuration(const fs::path& ocpp_share_path, const Ocpp16D
     }
 
     return create_device_model_charge_point_configuration(ocpp_share_path, context, everest_device_model_database_path,
-                                                          everest_device_model, config_service, n_evse,
+                                                          everest_device_model, config_service, external_owners, n_evse,
                                                           config.FailOnDeviceModelConflicts);
 }
 

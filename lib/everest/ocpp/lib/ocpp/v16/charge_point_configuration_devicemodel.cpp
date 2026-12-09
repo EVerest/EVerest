@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <exception>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -47,6 +48,8 @@ constexpr const std::string_view pnc_feature{"PnC"};
 
 // Matches the shipped OCPPCommCtrlr.NetworkProfileConnectionAttempts component-config default.
 constexpr std::int32_t default_network_profile_connection_attempts{3};
+// OCPP 1.6 KeyValue.value is a CiString500Type
+constexpr std::size_t max_configuration_value_length{500};
 
 constexpr v16::ConfigurationStatus convert(SetResult res) {
     switch (res) {
@@ -126,28 +129,15 @@ void raise_not_found(const std::string_view& section, const std::string_view& na
 
 // Component/Variable support ...
 
-std::optional<bool> isReadOnly(DeviceModelInterface& storage, const std::string_view& component,
-                               const std::string_view& variable, v2::AttributeEnum attribute) {
+std::optional<bool> isReadOnly(DeviceModelInterface& storage, const v2::Component& component,
+                               const v2::Variable& variable, v2::AttributeEnum attribute) {
     // known keys are checked via is_readonly() in known_keys.hpp
     // for other keys get_mutability() is used
-    const v2::Component component_v{std::string{component}};
-    const v2::Variable variable_v{std::string{variable}};
-    std::optional<bool> result;
-    const auto res = storage.get_mutability(component_v, variable_v, attribute);
-    if (res) {
-        result = res.value() == v2::MutabilityEnum::ReadOnly;
+    const auto mutability = storage.get_mutability(component, variable, attribute);
+    if (!mutability) {
+        return std::nullopt;
     }
-    return result;
-}
-
-inline std::optional<bool> isReadOnly(DeviceModelInterface& storage, const v2::RequiredComponentVariable& var,
-                                      v2::AttributeEnum attribute) {
-    const std::string component = var.component.name;
-    std::string variable;
-    if (var.variable) {
-        variable = var.variable.value().name;
-    }
-    return isReadOnly(storage, component, variable, attribute);
+    return mutability.value() == v2::MutabilityEnum::ReadOnly;
 }
 
 /// readonly when the device model mutability is ReadOnly (or unknown)
@@ -574,6 +564,17 @@ ChargePointConfigurationDeviceModel::setInternalRejectRemoteStartTransactionWith
         return SetResult::Rejected;
     }
     return set_value_check(*storage, resolver, keys::valid_keys::RejectRemoteStartTransactionWithoutConnectorId, value);
+}
+
+ChargePointConfigurationDeviceModel::SetResult
+ChargePointConfigurationDeviceModel::setInternalBootNotificationAfterNetworkProfileSwitch(const std::string& value) {
+    if (not getBootNotificationAfterNetworkProfileSwitch().has_value()) {
+        return SetResult::UnknownVariable;
+    }
+    if (not isBool(value)) {
+        return SetResult::Rejected;
+    }
+    return set_value_check(*storage, resolver, keys::valid_keys::BootNotificationAfterNetworkProfileSwitch, value);
 }
 
 ChargePointConfigurationDeviceModel::SetResult
@@ -1217,11 +1218,55 @@ std::string ChargePointConfigurationDeviceModel::calculateSupportedMeasurands() 
 
 ChargePointConfigurationDeviceModel::ChargePointConfigurationDeviceModel(
     const std::string_view& ocpp_main_path, std::unique_ptr<v2::DeviceModelVariablesInterface> device_model_interface,
-    v2::Ocpp16KeyMappings custom_key_mappings) :
+    v2::Ocpp16KeyMappings custom_key_mappings, Load load_mode, RuntimeTargetOwner runtime_target_owner) :
     ChargePointConfigurationBase(ocpp_main_path),
     storage(std::move(device_model_interface)),
-    resolver(custom_key_mappings) {
-    // logged here rather than in the loader, which runs twice on a migration boot
+    custom_key_mappings(std::move(custom_key_mappings)),
+    runtime_target_owner(std::move(runtime_target_owner)) {
+    if (load_mode == Load::OnConstruction) {
+        load();
+    }
+}
+
+// The migration sees the component configuration only, so a target of a runtime owner gets no migrated value
+bool ChargePointConfigurationDeviceModel::is_mapping_target_owner(const std::string& owner) const {
+    return owner == v2::VARIABLE_OWNER_COMPONENT_CONFIG || (runtime_target_owner && runtime_target_owner(owner));
+}
+
+bool ChargePointConfigurationDeviceModel::is_mapping_target(const v2::Component& component,
+                                                            const v2::Variable& variable) const {
+    const auto meta = storage->get_variable_meta_data(component, variable);
+    return meta.has_value() && is_mapping_target_owner(meta->owner);
+}
+
+v2::Ocpp16KeyMappings ChargePointConfigurationDeviceModel::usable_key_mappings() const {
+    v2::Ocpp16KeyMappings checked;
+    // A custom key is looked up at every access, so it is kept for a runtime owner that registers its target later
+    v2::Ocpp16KeyMappings awaiting_owner;
+    for (const auto& [key, target] : custom_key_mappings) {
+        const bool awaits_owner = runtime_target_owner && !keys::convert(key).has_value() &&
+                                  !storage->get_variable_meta_data(target.first, target.second).has_value();
+        (awaits_owner ? awaiting_owner : checked).emplace(key, target);
+    }
+    auto usable = v2::usable_key_mappings(
+        checked,
+        [this](const v2::Component& component, const v2::Variable& variable) -> std::optional<v2::MappingTargetInfo> {
+            const auto meta = storage->get_variable_meta_data(component, variable);
+            if (!meta.has_value() || !is_mapping_target_owner(meta->owner)) {
+                return std::nullopt;
+            }
+            const auto actual = storage->get_mutability(component, variable, v2::AttributeEnum::Actual);
+            return v2::MappingTargetInfo{meta->characteristics.dataType, actual.has_value()};
+        },
+        true);
+    usable.merge(awaiting_owner);
+    return usable;
+}
+
+void ChargePointConfigurationDeviceModel::load() {
+    resolver.replace_file_mappings(usable_key_mappings());
+    // logged here rather than in the loader, which runs twice on a migration boot, and after unusable overrides
+    // were dropped
     for (const auto& [key, target] : resolver.overrides()) {
         const auto builtin = keys::convert_v2(key);
         EVLOG_info << "OCPP 1.6 key " << keys::convert(key) << " is custom-mapped to "
@@ -1276,24 +1321,65 @@ void ChargePointConfigurationDeviceModel::check_integrity(int32_t expected_numbe
         }
     };
 
-    // Helper: check a NetworkConfiguration slot-backed key is non-empty
-    const auto slot = get_active_network_slot(*storage);
+    // Helper: check at least one of the keys is present in storage
+    const auto require_one_of = [&](keys::valid_keys key, keys::valid_keys alternative) {
+        if (!get_optional<std::string>(*storage, resolver, key).has_value() &&
+            !get_optional<std::string>(*storage, resolver, alternative).has_value()) {
+            errors.emplace_back(std::string(keys::convert(key)) + " or " + std::string(keys::convert(alternative)));
+        }
+    };
+
     const auto has_non_empty = [&](const v2::ComponentVariable& cv) {
         const auto val = get_optional<std::string>(*storage, cv, v2::AttributeEnum::Actual);
         return val.has_value() && !val->empty();
     };
-    const auto require_nc = [&](std::string_view name, const v2::Variable& nc_var) {
-        if (!has_non_empty(NC::get_component_variable(slot, nc_var))) {
-            errors.emplace_back(std::string(name));
+    // Names of the NetworkConfiguration slot-backed keys that are missing for the given slot.
+    // B09.FR.16: an empty per-slot Identity falls back to the SecurityCtrlr global.
+    const auto missing_slot_keys = [&](int32_t slot) {
+        std::vector<std::string> missing;
+        if (!has_non_empty(NC::get_component_variable(slot, NC::OcppCsmsUrl))) {
+            missing.emplace_back("CentralSystemURI");
         }
-    };
-    // B09.FR.16: an empty per-slot value falls back to the SecurityCtrlr global
-    const auto require_nc_with_fallback = [&](std::string_view name, const v2::Variable& nc_var,
-                                              const v2::ComponentVariable& fallback_cv) {
-        if (!has_non_empty(NC::get_component_variable(slot, nc_var)) && !has_non_empty(fallback_cv)) {
-            errors.emplace_back(std::string(name));
+        if (!has_non_empty(NC::get_component_variable(slot, NC::Identity)) &&
+            !has_non_empty(CC::SecurityCtrlrIdentity)) {
+            missing.emplace_back("ChargePointId");
         }
+        if (!has_non_empty(NC::get_component_variable(slot, NC::SecurityProfile))) {
+            missing.emplace_back("SecurityProfile");
+        }
+        return missing;
     };
+    // The connection needs only one usable slot: try the active network slot first, fallback to configured slots if
+    // that fails.
+    std::vector<std::string> slot_errors = missing_slot_keys(get_active_network_slot(*storage));
+    if (!slot_errors.empty()) {
+        std::optional<std::vector<std::string>> first_priority_errors;
+        bool usable = false;
+
+        for (const auto& token : utils::split_string(',', get_network_configuration_priority())) {
+            int32_t slot = 0;
+            try {
+                slot = std::stoi(token);
+            } catch (const std::exception&) {
+                continue;
+            }
+
+            auto missing = missing_slot_keys(slot);
+            if (missing.empty()) {
+                usable = true;
+                break;
+            }
+            if (!first_priority_errors.has_value()) {
+                first_priority_errors = std::move(missing);
+            }
+        }
+        if (usable) {
+            slot_errors.clear();
+        } else if (first_priority_errors.has_value()) {
+            slot_errors = std::move(first_priority_errors.value());
+        }
+    }
+    errors.insert(errors.end(), slot_errors.begin(), slot_errors.end());
 
     // NumberOfConnectors: must be present and match the actual number of connected EVSEs
     const auto num_opt = get_optional<int32_t>(*storage, resolver, keys::valid_keys::NumberOfConnectors);
@@ -1325,16 +1411,11 @@ void ChargePointConfigurationDeviceModel::check_integrity(int32_t expected_numbe
     require(keys::valid_keys::TransactionMessageRetryInterval);
     require(keys::valid_keys::UnlockConnectorOnEVSideDisconnect);
 
-    // Internal profile required keys: identity/connectivity are NC slot-backed
-    require_nc("CentralSystemURI", NC::OcppCsmsUrl);
-    require_nc_with_fallback("ChargePointId", NC::Identity, CC::SecurityCtrlrIdentity);
-    require(keys::valid_keys::ChargeBoxSerialNumber);
+    // ChargeBoxSerialNumber is deprecated; ChargePointSerialNumber is accepted instead if available
+    require_one_of(keys::valid_keys::ChargeBoxSerialNumber, keys::valid_keys::ChargePointSerialNumber);
     require(keys::valid_keys::ChargePointModel);
     require(keys::valid_keys::ChargePointVendor);
     require(keys::valid_keys::FirmwareVersion);
-
-    // Security profile required key (NC slot-backed)
-    require_nc("SecurityProfile", NC::SecurityProfile);
 
     // Profile-conditional required keys: warn and strip the profile rather than failing, to preserve
     // backwards compatibility with migrated OCPP 1.6 configs that listed a profile without its full key set.
@@ -1382,40 +1463,6 @@ void ChargePointConfigurationDeviceModel::check_integrity(int32_t expected_numbe
     check_profile(SupportedFeatureProfiles::CostAndPrice,
                   [&](auto require_for_profile) { require_for_profile(keys::valid_keys::CustomDisplayCostAndPrice); });
 
-    // A custom-mapped key is stored only in the Actual attribute of its target, so the target must exist in the device
-    // model, have an Actual attribute and hold the data type of the key's built-in variable
-    // TODO(dynamic-runtime-dm-updates): checked once at startup, so a target that is added to the device model at
-    // runtime is reported as missing
-    for (const auto& [key, cv] : resolver.overrides()) {
-        const auto& [component, variable] = cv;
-        const auto target_name = v2::describe_mapping_target(component, variable);
-        const auto target = storage->get_variable_meta_data(component, variable);
-        if (!target.has_value()) {
-            errors.emplace_back(std::string(keys::convert(key)) + " (custom-mapped to " + target_name +
-                                ", which is not in the device model)");
-            continue;
-        }
-        if (!storage->get_mutability(component, variable, v2::AttributeEnum::Actual).has_value()) {
-            errors.emplace_back(std::string(keys::convert(key)) + " (custom-mapped to " + target_name +
-                                ", which has no Actual attribute)");
-            continue;
-        }
-        const auto builtin = keys::convert_v2(key);
-        if (!builtin.has_value()) {
-            continue;
-        }
-        // the built-in variable is usually removed from the device model; remove_overridden_ocpp16_legacy_variables
-        // checks the data type before it does so
-        const auto legacy = storage->get_variable_meta_data(builtin->first, builtin->second);
-        if (legacy.has_value() && legacy->characteristics.dataType != target->characteristics.dataType) {
-            errors.emplace_back(
-                std::string(keys::convert(key)) + " (custom-mapped to " + target_name + " with dataType " +
-                v2::conversions::data_enum_to_string(target->characteristics.dataType) + ", its built-in variable " +
-                v2::describe_mapping_target(builtin->first, builtin->second) + " has dataType " +
-                v2::conversions::data_enum_to_string(legacy->characteristics.dataType) + ")");
-        }
-    }
-
     if (!errors.empty()) {
         for (const auto& err : errors) {
             EVLOG_error << "OCPP 1.6 device model integrity check: missing or misconfigured key: " << err;
@@ -1446,21 +1493,20 @@ bool ChargePointConfigurationDeviceModel::shouldExposeKey(keys::valid_keys key) 
 }
 
 std::optional<KeyValue> ChargePointConfigurationDeviceModel::getCustomKeyValue(const std::string& key) {
-    const auto it = resolver.custom_keys().find(key);
-    if (it == resolver.custom_keys().end()) {
+    const auto target = resolver.custom_key_to_cv(key);
+    if (!target.has_value()) {
         return std::nullopt;
     }
 
-    const auto& [component, variable] = it->second;
-    if (!key_exists(*storage, component, variable)) {
+    const auto& [component, variable] = target.value();
+    if (!is_mapping_target(component, variable)) {
         return std::nullopt;
     }
 
     // a known key without a value is reported without one (OCPP 1.6 KeyValue.value)
     KeyValue kv;
     kv.key = key;
-    kv.readonly =
-        isReadOnly(*storage, component.name.get(), variable.name.get(), v2::AttributeEnum::Actual).value_or(true);
+    kv.readonly = isReadOnly(*storage, component, variable, v2::AttributeEnum::Actual).value_or(true);
     if (const auto value = get_optional<std::string>(*storage, component, variable, v2::AttributeEnum::Actual)) {
         kv.value = value.value();
     }
@@ -1480,12 +1526,11 @@ void ChargePointConfigurationDeviceModel::appendDefaultPriceTextKeyValues(std::v
 
 void ChargePointConfigurationDeviceModel::appendMeterPublicKeyKeyValues(std::vector<KeyValue>& all,
                                                                         const std::string& meter_public_keys) const {
-    if (meter_public_keys.empty()) {
-        return;
-    }
-
     const auto keys_list = utils::split_string(',', meter_public_keys);
     for (std::size_t idx = 0; idx < keys_list.size(); ++idx) {
+        if (keys_list.at(idx).empty()) {
+            continue;
+        }
         KeyValue kv;
         kv.key = meterPublicKeyString(static_cast<std::uint32_t>(idx + 1));
         kv.value = keys_list.at(idx);
@@ -1597,13 +1642,13 @@ void ChargePointConfigurationDeviceModel::appendSupportedMeasurandsKeyValue(
 
 std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::setCustomKey(const std::string& key,
                                                                                      const std::string& value) {
-    const auto it = resolver.custom_keys().find(key);
-    if (it == resolver.custom_keys().end()) {
+    const auto target = resolver.custom_key_to_cv(key);
+    if (!target.has_value()) {
         return std::nullopt;
     }
 
-    const auto& [component, variable] = it->second;
-    if (!key_exists(*storage, component, variable)) {
+    const auto& [component, variable] = target.value();
+    if (!is_mapping_target(component, variable)) {
         return std::nullopt;
     }
 
@@ -1613,8 +1658,19 @@ std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::setCusto
 // ----------------------------------------------------------------------------
 // UserConfig and Internal
 
-std::string ChargePointConfigurationDeviceModel::getChargeBoxSerialNumber() {
-    return get_value<std::string>(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
+std::string ChargePointConfigurationDeviceModel::getSerialNumber() {
+    // ChargeBoxSerialNumber is deprecated; ChargePointSerialNumber is the fallback
+    if (const auto serial = get_optional<std::string>(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber)) {
+        return serial.value();
+    }
+    if (const auto serial = get_optional<std::string>(*storage, resolver, keys::valid_keys::ChargePointSerialNumber)) {
+        return serial.value();
+    }
+    EVLOG_AND_THROW(std::runtime_error("Neither ChargeBoxSerialNumber nor ChargePointSerialNumber is configured"));
+}
+
+std::optional<CiString<25>> ChargePointConfigurationDeviceModel::getChargeBoxSerialNumber() {
+    return get_optional<std::string>(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
 }
 
 std::optional<CiString<25>> ChargePointConfigurationDeviceModel::getChargePointSerialNumber() {
@@ -1641,8 +1697,8 @@ std::optional<CiString<25>> ChargePointConfigurationDeviceModel::getMeterType() 
     return get_optional<std::string>(*storage, resolver, keys::valid_keys::MeterType);
 }
 
-KeyValue ChargePointConfigurationDeviceModel::getChargeBoxSerialNumberKeyValue() {
-    return get_key_value(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
+std::optional<KeyValue> ChargePointConfigurationDeviceModel::getChargeBoxSerialNumberKeyValue() {
+    return get_key_value_optional(*storage, resolver, keys::valid_keys::ChargeBoxSerialNumber);
 }
 
 KeyValue ChargePointConfigurationDeviceModel::getFirmwareVersionKeyValue() {
@@ -2123,6 +2179,10 @@ std::optional<bool> ChargePointConfigurationDeviceModel::getRejectRemoteStartTra
     return get_optional<bool>(*storage, resolver, keys::valid_keys::RejectRemoteStartTransactionWithoutConnectorId);
 }
 
+std::optional<bool> ChargePointConfigurationDeviceModel::getBootNotificationAfterNetworkProfileSwitch() {
+    return get_optional<bool>(*storage, resolver, keys::valid_keys::BootNotificationAfterNetworkProfileSwitch);
+}
+
 std::optional<bool> ChargePointConfigurationDeviceModel::getRemoteStartTransactionWithoutConnectorIdFindFirst() {
     return get_optional<bool>(*storage, resolver, keys::valid_keys::RemoteStartTransactionWithoutConnectorIdFindFirst);
 }
@@ -2164,28 +2224,24 @@ std::optional<std::int32_t> ChargePointConfigurationDeviceModel::getSwitchSecuri
 }
 
 std::optional<KeyValue> ChargePointConfigurationDeviceModel::getPublicKeyKeyValue(const std::uint32_t connector_id) {
-    std::optional<KeyValue> result;
-    const auto max = getNumberOfConnectors();
-    if ((connector_id > max) || (connector_id < 1)) {
+    if (connector_id < 1 || connector_id > static_cast<std::uint32_t>(getNumberOfConnectors())) {
         EVLOG_warning << "Cannot get MeterPublicKey for connector " << connector_id
                       << ", because the connector id does not exist.";
-    } else {
-        // MeterPublicKeys are migrated and stored as a single CSL value.
-        const auto meter_public_keys = get_optional<std::string>(*storage, resolver, keys::valid_keys::MeterPublicKeys);
-        if (meter_public_keys.has_value() && !meter_public_keys->empty()) {
-            const auto keys_list = utils::split_string(',', meter_public_keys.value());
-            const std::size_t index = static_cast<std::size_t>(connector_id - 1);
-
-            if (index < keys_list.size()) {
-                KeyValue kv;
-                kv.key = meterPublicKeyString(connector_id);
-                kv.readonly = true;
-                kv.value = keys_list.at(index);
-                result = std::move(kv);
-            }
-        }
+        return std::nullopt;
     }
-    return result;
+
+    const auto meter_public_keys = get_optional<std::string>(*storage, resolver, keys::valid_keys::MeterPublicKeys);
+    const auto keys_list = utils::split_string(',', meter_public_keys.value_or(""));
+    const auto index = static_cast<std::size_t>(connector_id - 1);
+    if (index >= keys_list.size() || keys_list.at(index).empty()) {
+        return std::nullopt;
+    }
+
+    KeyValue kv;
+    kv.key = meterPublicKeyString(connector_id);
+    kv.readonly = true;
+    kv.value = keys_list.at(index);
+    return kv;
 }
 
 KeyValue ChargePointConfigurationDeviceModel::getAuthorizeConnectorZeroOnConnectorOneKeyValue() {
@@ -2357,6 +2413,10 @@ ChargePointConfigurationDeviceModel::getRejectRemoteStartTransactionWithoutConne
     return get_key_value_optional(*storage, resolver, keys::valid_keys::RejectRemoteStartTransactionWithoutConnectorId);
 }
 
+std::optional<KeyValue> ChargePointConfigurationDeviceModel::getBootNotificationAfterNetworkProfileSwitchKeyValue() {
+    return get_key_value_optional(*storage, resolver, keys::valid_keys::BootNotificationAfterNetworkProfileSwitch);
+}
+
 std::optional<KeyValue>
 ChargePointConfigurationDeviceModel::getRemoteStartTransactionWithoutConnectorIdFindFirstKeyValue() {
     return get_key_value_optional(*storage, resolver,
@@ -2428,7 +2488,7 @@ std::optional<std::vector<KeyValue>> ChargePointConfigurationDeviceModel::getAll
 
     const auto max = getNumberOfConnectors();
 
-    for (std::uint32_t i = 0; i <= max; i++) {
+    for (std::uint32_t i = 1; i <= max; i++) {
         auto res = getPublicKeyKeyValue(i);
         if (res) {
             list.push_back(std::move(res.value()));
@@ -2478,6 +2538,10 @@ void ChargePointConfigurationDeviceModel::setRejectRemoteStartTransactionWithout
     setInternalRejectRemoteStartTransactionWithoutConnectorId(to_string(reject));
 }
 
+void ChargePointConfigurationDeviceModel::setBootNotificationAfterNetworkProfileSwitch(bool enabled) {
+    setInternalBootNotificationAfterNetworkProfileSwitch(to_string(enabled));
+}
+
 void ChargePointConfigurationDeviceModel::setRemoteStartTransactionWithoutConnectorIdFindFirst(bool find_first) {
     setInternalRemoteStartTransactionWithoutConnectorIdFindFirst(to_string(find_first));
 }
@@ -2513,16 +2577,39 @@ bool ChargePointConfigurationDeviceModel::setIgnoredProfilePurposesOffline(
 
 bool ChargePointConfigurationDeviceModel::setMeterPublicKey(const std::int32_t connector_id,
                                                             const std::string& public_key_pem) {
-    bool result{false};
-    if (connector_id > getNumberOfConnectors() || connector_id < 1) {
+    const auto number_of_connectors = getNumberOfConnectors();
+    if (connector_id > number_of_connectors || connector_id < 1) {
         EVLOG_warning << "Cannot set MeterPublicKey for connector " << connector_id
                       << ", because the connector id does not exist.";
-    } else {
-        const auto key = meterPublicKeyString(connector_id);
-        const auto res = set_value(*storage, "Internal", key, public_key_pem);
-        result = res == SetResult::Accepted;
+        return false;
     }
-    return result;
+    if (public_key_pem.find(',') != std::string::npos) {
+        EVLOG_warning << "Cannot set MeterPublicKey for connector " << connector_id
+                      << ", because the key contains a comma.";
+        return false;
+    }
+    if (public_key_pem.size() > max_configuration_value_length) {
+        EVLOG_warning << "Cannot set MeterPublicKey for connector " << connector_id << ", because the key exceeds "
+                      << max_configuration_value_length << " characters.";
+        return false;
+    }
+
+    const std::lock_guard<std::mutex> lock(m_meter_public_keys_mutex);
+    // one list element per connector, an empty element for a connector without a key
+    const auto stored = get_optional<std::string>(*storage, resolver, keys::valid_keys::MeterPublicKeys);
+    auto keys_list = utils::split_string(',', stored.value_or(""));
+    if (keys_list.size() < static_cast<std::size_t>(number_of_connectors)) {
+        keys_list.resize(static_cast<std::size_t>(number_of_connectors));
+    }
+    keys_list.at(static_cast<std::size_t>(connector_id - 1)) = public_key_pem;
+
+    const auto res = set_value(*storage, resolver, keys::valid_keys::MeterPublicKeys, utils::to_csl(keys_list));
+    if (res != SetResult::Accepted) {
+        EVLOG_warning << "Cannot set MeterPublicKey for connector " << connector_id
+                      << ", because the device model did not accept the value: " << res;
+        return false;
+    }
+    return true;
 }
 
 void ChargePointConfigurationDeviceModel::setOcspRequestInterval(const std::int32_t ocsp_request_interval) {
@@ -3701,6 +3788,9 @@ std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::set(cons
         case keys::valid_keys::RejectRemoteStartTransactionWithoutConnectorId:
             result = convert(setInternalRejectRemoteStartTransactionWithoutConnectorId(value_str));
             break;
+        case keys::valid_keys::BootNotificationAfterNetworkProfileSwitch:
+            result = convert(setInternalBootNotificationAfterNetworkProfileSwitch(value_str));
+            break;
         case keys::valid_keys::RemoteStartTransactionWithoutConnectorIdFindFirst:
             result = convert(setInternalRemoteStartTransactionWithoutConnectorIdFindFirst(value_str));
             break;
@@ -3923,7 +4013,6 @@ std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::set(cons
         case keys::valid_keys::ReserveConnectorZeroSupported:
         case keys::valid_keys::AdditionalRootCertificateCheck:
         case keys::valid_keys::CertificateSignedMaxChainSize:
-        case keys::valid_keys::CertificateStoreMaxLength:
         case keys::valid_keys::ChargeProfileMaxStackLevel:
         case keys::valid_keys::ChargingScheduleMaxPeriods:
         case keys::valid_keys::ConnectorSwitch3to1PhaseSupported:
@@ -3944,6 +4033,7 @@ std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::set(cons
         case keys::valid_keys::StopTxnSampledDataMaxLength:
         case keys::valid_keys::LocalAuthListMaxLength:
         case keys::valid_keys::MaxChargingProfilesInstalled:
+        case keys::valid_keys::CertificateStoreMaxLength:
         default:
             // derived by the stack, e.g. CentralSystemURI from the active network slot, or reported from limits
             break;

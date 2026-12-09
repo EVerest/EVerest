@@ -5,7 +5,9 @@
 
 #include <fstream>
 #include <map>
+#include <optional>
 #include <sstream>
+#include <utility>
 
 #include <nlohmann/json-schema.hpp>
 #include <ryml.hpp>
@@ -40,50 +42,6 @@ namespace {
 
     error_message.write(msg.str, static_cast<std::streamsize>(msg.len));
     throw Ocpp16KeyMappingsError(error_message.str());
-}
-
-/// Entries for known OCPP 1.6 keys override the built-in mapping; only OCPP16LegacyCtrlr keys may be overridden.
-/// Every target is the storage of exactly one key, so no entry may target the built-in mapping of another key or
-/// the target of another entry. A target whose value the OCPP 1.6 stack computes, such as the maxLimit CV of a
-/// max-limit key, is not storage.
-void validate_targets(const Ocpp16KeyMappings& mappings, const std::filesystem::path& mapping_file_path) {
-    const auto error_prefix = "Invalid custom mapping in '" + mapping_file_path.string() + "': key '";
-
-    std::map<std::pair<Component, Variable>, std::string> key_by_target;
-    for (const auto& [ocpp16_key, cv] : mappings) {
-        const auto& [component, variable] = cv;
-
-        // a key that cannot be overridden is the more useful error than a problem with its target
-        if (const auto key = v16::keys::convert(ocpp16_key); key.has_value() && !v16::is_overridable_key(key.value())) {
-            const auto builtin = v16::keys::convert_v2(key.value());
-            const auto builtin_target = builtin.has_value() ? describe_mapping_target(builtin->first, builtin->second)
-                                                            : std::string{"no variable"};
-            throw Ocpp16KeyMappingsError(
-                error_prefix + ocpp16_key + "' is a built-in OCPP 1.6 key mapped to " + builtin_target +
-                "; only built-in keys mapped to OCPP16LegacyCtrlr can be custom-mapped, except NumberOfConnectors, "
-                "SupportedFeatureProfiles, MeterPublicKeys and DefaultPriceText");
-        }
-
-        if (v16::is_read_only_derived_cv(component, variable)) {
-            throw Ocpp16KeyMappingsError(error_prefix + ocpp16_key + "' targets " +
-                                         describe_mapping_target(component, variable) +
-                                         ", whose value the OCPP 1.6 stack computes at runtime");
-        }
-
-        // the built-in table on purpose: a variable freed by an override in the same file is not reused
-        if (const auto owner = v16::keys::convert_v2(component, variable, AttributeEnum::Actual);
-            owner.has_value() && owner.value() != ocpp16_key) {
-            throw Ocpp16KeyMappingsError(error_prefix + ocpp16_key + "' targets " +
-                                         describe_mapping_target(component, variable) +
-                                         ", which is the built-in mapping of OCPP 1.6 key '" + owner.value() + "'");
-        }
-
-        if (const auto [it, inserted] = key_by_target.emplace(cv, ocpp16_key); !inserted) {
-            throw Ocpp16KeyMappingsError(error_prefix + ocpp16_key + "' targets " +
-                                         describe_mapping_target(component, variable) +
-                                         ", which is also the target of key '" + it->second + "'");
-        }
-    }
 }
 
 [[noreturn]] void yaml_error_basic(c4::csubstr msg, const ryml::ErrorDataBasic& err, void*) {
@@ -186,6 +144,104 @@ std::string describe_mapping_target(const Component& component, const Variable& 
     return result;
 }
 
+std::optional<KeyMappingConflict>
+find_key_mapping_conflict(const std::string& ocpp16_key, const std::pair<Component, Variable>& cv,
+                          const Ocpp16KeyMappings& accepted,
+                          const std::map<std::pair<Component, Variable>, std::string>& key_by_target) {
+    const auto& [component, variable] = cv;
+
+    // a second entry for a key is never used, whatever it targets
+    if (accepted.find(ocpp16_key) != accepted.end()) {
+        return KeyMappingConflict{true, "an earlier entry maps the same key"};
+    }
+
+    // Connection config is managed by the standardized OCPP 1.6 keys (with their reboot/reconnect
+    // semantics) or direct canonical CV access; a custom key would write it without either.
+    if (v16::is_connection_config_cv(component, variable)) {
+        return KeyMappingConflict{false, "it targets connection configuration " +
+                                             describe_mapping_target(component, variable) +
+                                             ", which is managed via the standardized OCPP 1.6 keys"};
+    }
+
+    // a key that cannot be overridden is the more useful reason than a problem with its target
+    if (const auto key = v16::keys::convert(ocpp16_key); key.has_value() && !v16::is_overridable_key(key.value())) {
+        const auto builtin = v16::keys::convert_v2(key.value());
+        const auto builtin_target =
+            builtin.has_value() ? describe_mapping_target(builtin->first, builtin->second) : std::string{"no variable"};
+        const bool in_use = builtin.has_value() && !(builtin->first == ControllerComponents::OCPP16LegacyCtrlr);
+        return KeyMappingConflict{
+            in_use, "it is a built-in OCPP 1.6 key mapped to " + builtin_target +
+                        "; only built-in keys mapped to OCPP16LegacyCtrlr can be custom-mapped, except "
+                        "NumberOfConnectors, SupportedFeatureProfiles, MeterPublicKeys and DefaultPriceText"};
+    }
+
+    if (v16::is_read_only_derived_cv(component, variable)) {
+        return KeyMappingConflict{false, "it targets " + describe_mapping_target(component, variable) +
+                                             ", whose value the OCPP 1.6 stack computes at runtime"};
+    }
+
+    // the built-in table on purpose: a variable freed by an override in the same file is not reused
+    if (const auto owner = v16::keys::convert_v2(component, variable, AttributeEnum::Actual);
+        owner.has_value() && owner.value() != ocpp16_key) {
+        return KeyMappingConflict{true, "it targets " + describe_mapping_target(component, variable) +
+                                            ", which is the built-in mapping of OCPP 1.6 key '" + owner.value() + "'"};
+    }
+
+    if (const auto it = key_by_target.find(cv); it != key_by_target.end()) {
+        return KeyMappingConflict{true, "it targets " + describe_mapping_target(component, variable) +
+                                            ", which is already the target of key '" + it->second + "'"};
+    }
+
+    return std::nullopt;
+}
+
+std::optional<std::string> find_mapping_target_problem(const std::string& ocpp16_key,
+                                                       const std::pair<Component, Variable>& cv,
+                                                       const MappingTargetLookup& lookup) {
+    const auto target = lookup(cv.first, cv.second);
+    if (!target.has_value()) {
+        return std::string{"which is not defined in the component configuration"};
+    }
+    if (!target->has_actual_attribute) {
+        return std::string{"which has no Actual attribute"};
+    }
+    const auto key = v16::keys::convert(ocpp16_key);
+    if (!key.has_value()) {
+        return std::nullopt;
+    }
+    const auto builtin = v16::keys::convert_v2(key.value());
+    if (!builtin.has_value()) {
+        return std::nullopt;
+    }
+    // missing at runtime once remove_overridden_ocpp16_legacy_variables removed it for this override
+    const auto legacy = lookup(builtin->first, builtin->second);
+    if (legacy.has_value() && legacy->data_type != target->data_type) {
+        return "with dataType " + conversions::data_enum_to_string(target->data_type) + ", but its built-in variable " +
+               describe_mapping_target(builtin->first, builtin->second) + " has dataType " +
+               conversions::data_enum_to_string(legacy->data_type);
+    }
+    return std::nullopt;
+}
+
+Ocpp16KeyMappings usable_key_mappings(const Ocpp16KeyMappings& mappings, const MappingTargetLookup& lookup,
+                                      bool log_problems) {
+    Ocpp16KeyMappings result;
+    for (const auto& [ocpp16_key, cv] : mappings) {
+        const auto problem = find_mapping_target_problem(ocpp16_key, cv, lookup);
+        if (!problem.has_value()) {
+            result.emplace(ocpp16_key, cv);
+        } else if (log_problems) {
+            // The key of a custom key is looked up in the device model on every access, so a kept entry would start
+            // to work once an owner registers its target at runtime
+            EVLOG_error << "OCPP 1.6 key " << ocpp16_key << " is custom-mapped to "
+                        << describe_mapping_target(cv.first, cv.second) << ", " << problem.value()
+                        << (v16::keys::convert(ocpp16_key).has_value() ? "; using its built-in mapping instead"
+                                                                       : "; the key is not available");
+        }
+    }
+    return result;
+}
+
 nlohmann::json get_ocpp16_key_mapping_schema() {
     return nlohmann::json::parse(R"json(
 {
@@ -271,6 +327,7 @@ Ocpp16KeyMappings load_ocpp16_key_mappings_from_yaml(const std::filesystem::path
 
     // The schema validation ensures that the following usage of .at(...) is safe
     Ocpp16KeyMappings mappings;
+    std::map<std::pair<Component, Variable>, std::string> key_by_target;
     for (const auto& entry : yaml_json.at("mappings")) {
         const auto ocpp16_key = entry.at("ocpp16_key").get<std::string>();
 
@@ -295,26 +352,17 @@ Ocpp16KeyMappings load_ocpp16_key_mappings_from_yaml(const std::filesystem::path
             variable.instance = entry.at("variable").at("instance").get<std::string>();
         }
 
-        // a duplicate key is the more useful error than a problem with its target
-        if (mappings.find(ocpp16_key) != mappings.end()) {
-            throw Ocpp16KeyMappingsError("Duplicate ocpp16_key in key mapping file '" + mapping_file_path.string() +
-                                         "': " + ocpp16_key);
+        auto cv = std::make_pair(component, variable);
+        if (const auto conflict = find_key_mapping_conflict(ocpp16_key, cv, mappings, key_by_target)) {
+            EVLOG_error << "Ignoring the entry for key '" << ocpp16_key << "' in key mapping file '"
+                        << mapping_file_path.string() << "': " << conflict->reason;
+            continue;
         }
 
-        // Connection config is managed by the standardized OCPP 1.6 keys (with their reboot/reconnect
-        // semantics) or direct canonical CV access; a custom key would write it without either.
-        if (v16::is_connection_config_cv(component, variable)) {
-            throw Ocpp16KeyMappingsError(
-                "Invalid custom mapping in '" + mapping_file_path.string() + "': key '" + ocpp16_key +
-                "' targets connection configuration " + component.name.get() + "/" + variable.name.get() +
-                "; connection configuration is managed via the standardized OCPP 1.6 keys and must not be "
-                "custom-mapped");
-        }
-
-        mappings.emplace(ocpp16_key, std::make_pair(component, variable));
+        key_by_target.emplace(cv, ocpp16_key);
+        mappings.emplace(ocpp16_key, std::move(cv));
     }
 
-    validate_targets(mappings, mapping_file_path);
     return mappings;
 }
 

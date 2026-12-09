@@ -23,6 +23,7 @@ ocpp::v2::Ocpp16KeyMappings create_custom_mappings(
 // also see memory_storage.cpp
 const std::map<std::string, std::string> expected_key_value = {
     {"AuthorizeConnectorZeroOnConnectorOne", "true"},
+    {"BootNotificationAfterNetworkProfileSwitch", "true"},
     {"CentralSystemURI", "127.0.0.1:8180/steve/websocket/CentralSystemService/"},
     {"ChargeBoxSerialNumber", "cp001"},
     {"ChargePointId", "cp001"},
@@ -183,8 +184,8 @@ TEST_P(Configuration, Set) {
     EXPECT_EQ(get()->set("ConnectorPhaseRotationMaxLength", "3"), read_only_result);
     EXPECT_EQ(get()->set("MeterType", "Meter-1"), read_only_result);
     EXPECT_EQ(get()->set("UseSslDefaultVerifyPaths", "false"), read_only_result);
-    EXPECT_EQ(get()->set("CertificateStoreMaxLength", "10"), read_only_result);
     // derived by the stack
+    EXPECT_EQ(get()->set("CertificateStoreMaxLength", "10"), std::nullopt);
     EXPECT_EQ(get()->set("NumberOfConnectors", "5"), std::nullopt);
 
     // read-write key
@@ -248,6 +249,27 @@ TEST_P(Configuration, SetGetReportSuspendedEVSEReasonChange) {
     EXPECT_EQ(kv.value().value, "false");
 }
 
+TEST_P(Configuration, SetGetBootNotificationAfterNetworkProfileSwitch) {
+    using ConfigurationStatus = ocpp::v16::ConfigurationStatus;
+    ASSERT_NE(get(), nullptr);
+
+    EXPECT_EQ(get()->getBootNotificationAfterNetworkProfileSwitch(), true);
+    auto kv = get()->get("BootNotificationAfterNetworkProfileSwitch");
+    ASSERT_TRUE(kv);
+    EXPECT_EQ(kv.value().value, "true");
+    EXPECT_FALSE(kv.value().readonly);
+
+    EXPECT_EQ(get()->set("BootNotificationAfterNetworkProfileSwitch", "false"), ConfigurationStatus::Accepted);
+    EXPECT_EQ(get()->getBootNotificationAfterNetworkProfileSwitch(), false);
+
+    EXPECT_EQ(get()->set("BootNotificationAfterNetworkProfileSwitch", "NotABool"), ConfigurationStatus::Rejected);
+    EXPECT_EQ(get()->getBootNotificationAfterNetworkProfileSwitch(), false);
+
+    // restore the default, the JSON backend persists to the user config
+    get()->setBootNotificationAfterNetworkProfileSwitch(true);
+    EXPECT_EQ(get()->getBootNotificationAfterNetworkProfileSwitch(), true);
+}
+
 TEST_P(Configuration, GetAllKeyValue) {
     ASSERT_NE(get(), nullptr);
 
@@ -296,10 +318,9 @@ TEST_F(Configuration, setCustomKeyV2) {
 
     const std::string key{"GTCustom"};
     const std::string value{"GTCustomValue"};
-    createV2Config(create_custom_mappings({{key, {"SomeOtherCtrlr", "GTCustomVar"}}}));
-
-    // set an initial value
+    // a mapping target must exist when the configuration is created
     device_model->set("SomeOtherCtrlr", "GTCustomVar", "");
+    createV2Config(create_custom_mappings({{key, {"SomeOtherCtrlr", "GTCustomVar"}}}));
 
     EXPECT_TRUE(v2_config->get(key).has_value());
     auto kv = v2_config->get(key);
@@ -322,13 +343,12 @@ TEST_F(Configuration, setCustomKeyV2) {
 TEST_F(Configuration, SetV2) {
     using ConfigurationStatus = ocpp::v16::ConfigurationStatus;
     ASSERT_TRUE(device_model);
-    createV2Config(create_custom_mappings({{"ACustomKey", {"SomeOtherCtrlr", "ACustomKeyVar"}},
-                                           {"ACustomRWKey", {"SomeOtherCtrlr", "ACustomRWKeyVar"}}}));
-
-    // set an initial custom key value
+    // a mapping target must exist when the configuration is created
     device_model->set("SomeOtherCtrlr", "ACustomKeyVar", "");
     device_model->set("SomeOtherCtrlr", "ACustomRWKeyVar", "");
     device_model->set_readonly("ACustomKeyVar");
+    createV2Config(create_custom_mappings({{"ACustomKey", {"SomeOtherCtrlr", "ACustomKeyVar"}},
+                                           {"ACustomRWKey", {"SomeOtherCtrlr", "ACustomRWKeyVar"}}}));
 
     // non-existent key
     EXPECT_FALSE(v2_config->get("DoesNotExist").has_value());
@@ -401,9 +421,9 @@ TEST_F(Configuration, SetV2) {
 
 TEST_F(Configuration, SetV2RejectsStackDerivedKeys) {
     ASSERT_TRUE(device_model);
-    for (const auto* key :
-         {"CentralSystemURI", "ChargePointId", "ChargingScheduleAllowedChargingRateUnit", "HostName",
-          "LocalAuthListMaxLength", "NumberOfConnectors", "SupportedFeatureProfiles", "SupportedMeasurands"}) {
+    for (const auto* key : {"CentralSystemURI", "ChargePointId", "ChargingScheduleAllowedChargingRateUnit", "HostName",
+                            "LocalAuthListMaxLength", "CertificateStoreMaxLength", "NumberOfConnectors",
+                            "SupportedFeatureProfiles", "SupportedMeasurands"}) {
         const auto before = v2_config->get(key);
         EXPECT_EQ(v2_config->set(key, "ToThisValue"), std::nullopt) << key;
         const auto after = v2_config->get(key);

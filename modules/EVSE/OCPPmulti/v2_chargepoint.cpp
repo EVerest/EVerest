@@ -12,7 +12,9 @@
 #include <everest/ocpp_module_common/conversions.hpp>
 #include <everest/ocpp_module_common/device_model/device_model_conflicts.hpp>
 #include <everest/ocpp_module_common/error_handling.hpp>
+#include <ocpp/common/constants.hpp>
 #include <ocpp/v2/availability_state_registration.hpp>
+#include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <ocpp/v2/database_handler.hpp>
 #include <ocpp/v2/device_model.hpp>
 #include <ocpp/v2/device_model_helpers.hpp>
@@ -243,6 +245,22 @@ std::optional<T> get_device_model_value(ocpp::v2::ChargePointInterface& charge_p
     return res;
 }
 
+void append_offered_limits(ocpp::v2::MeterValue& meter_value, const ocpp_multi::OfferedLimits& offered) {
+    const auto append = [&meter_value](ocpp::v2::MeasurandEnum measurand, const std::string& unit,
+                                       const std::optional<float>& value) {
+        if (not value) {
+            return;
+        }
+        auto sampled_value =
+            module::conversions::to_ocpp_sampled_value(ocpp::v2::ReadingContextEnum::Sample_Periodic, measurand, unit,
+                                                       std::nullopt, ocpp::v2::LocationEnum::Outlet);
+        sampled_value.value = value.value();
+        meter_value.sampledValue.push_back(sampled_value);
+    };
+    append(ocpp::v2::MeasurandEnum::Current_Offered, "A", offered.max_current_A);
+    append(ocpp::v2::MeasurandEnum::Power_Offered, "W", offered.max_power_W);
+}
+
 } // namespace
 
 namespace ocpp_multi {
@@ -273,9 +291,14 @@ bool ChargePointV2::cb_is_reset_allowed(const std::optional<const std::int32_t>&
     return m_callbacks_ptr->cb_is_reset_allowed(evse_id, convert(type));
 }
 
-ocpp::v2::RequestStartStopStatusEnum
-ChargePointV2::cb_remote_start_transaction(const ocpp::v2::RequestStartTransactionRequest& request,
-                                           bool authorize_remote_start) {
+void ChargePointV2::cb_remote_start_transaction(const ocpp::v2::RequestStartTransactionRequest& request,
+                                                bool authorize_remote_start,
+                                                const ocpp::v2::RequestStartTransactionResponse& response) {
+    const bool accepted = response.status == ocpp::v2::RequestStartStopStatusEnum::Accepted;
+    m_callbacks_ptr->cb_remote_start_response(accepted, response.statusInfo);
+    if (!accepted) {
+        return;
+    }
     ocpp_multi::GenericChargePointCallbacks::IdToken token;
     token.token = request.idToken;
     token.prevalidated = !authorize_remote_start;
@@ -283,7 +306,19 @@ ChargePointV2::cb_remote_start_transaction(const ocpp::v2::RequestStartTransacti
     token.evse_id = request.evseId;
     token.request_id = request.remoteStartId;
     m_callbacks_ptr->cb_provide_token(token);
-    return ocpp::v2::RequestStartStopStatusEnum::Accepted;
+}
+
+ocpp::v2::RemoteStartValidationResult
+ChargePointV2::cb_validate_remote_start(const ocpp::v2::RequestStartTransactionRequest& request) {
+    ocpp_multi::GenericChargePointCallbacks::RemoteStartRequest remote_start;
+    remote_start.token = request.idToken;
+    remote_start.group_id_token = request.groupIdToken;
+    remote_start.evse_id = request.evseId;
+    remote_start.remote_start_id = request.remoteStartId;
+    const auto verdict = m_callbacks_ptr->cb_validate_remote_start(remote_start);
+    return {verdict.accepted ? ocpp::v2::RequestStartStopStatusEnum::Accepted
+                             : ocpp::v2::RequestStartStopStatusEnum::Rejected,
+            verdict.status_info};
 }
 
 void ChargePointV2::cb_reset(const std::optional<const std::int32_t>& evse_id, const ocpp::v2::ResetEnum& type) {
@@ -384,9 +419,8 @@ ocpp::v2::Callbacks ChargePointV2::configure_callbacks() {
     callbacks.default_price_callback = [this](auto&&... args) { cb_default_price(args...); };
     callbacks.get_log_request_callback = [this](auto&&... args) { return cb_get_log_request(args...); };
     callbacks.is_reset_allowed_callback = [this](auto&&... args) { return cb_is_reset_allowed(args...); };
-    callbacks.remote_start_transaction_callback = [this](auto&&... args) {
-        return cb_remote_start_transaction(args...);
-    };
+    callbacks.remote_start_transaction_callback = [this](auto&&... args) { cb_remote_start_transaction(args...); };
+    callbacks.validate_remote_start_callback = [this](auto&&... args) { return cb_validate_remote_start(args...); };
     callbacks.reset_callback = [this](auto&&... args) { cb_reset(args...); };
     callbacks.stop_transaction_callback = [this](auto&&... args) { return cb_stop_transaction(args...); };
     callbacks.tariff_message_callback = [this](auto&&... args) { cb_tariff_message(args...); };
@@ -489,6 +523,9 @@ void ChargePointV2::init(init_args_t& args) {
     if (args.config_service != nullptr) {
         m_device_model_registrations.register_config_service(*args.config_service, *m_device_model);
     }
+    if (args.external_owners != nullptr) {
+        m_device_model_registrations.register_external_owners(*args.external_owners, *m_device_model);
+    }
     ocpp::v2::register_availability_states(*m_device_model, args.evse_connector_structure);
     module::device_model::check_device_model_conflicts(m_device_model_registrations.results(),
                                                        args.fail_on_device_model_conflicts);
@@ -498,6 +535,7 @@ void ChargePointV2::init(init_args_t& args) {
     auto database_handler = std::make_shared<ocpp::v2::DatabaseHandler>(
         std::make_unique<everest::db::sqlite::Connection>(args.v2_core_database_path / "cp.db"), sql_init_path);
 
+    m_offered_limits.clear();
     // clang-format off
     m_charge_point =
         std::make_unique<ocpp::v2::ChargePoint>(
@@ -610,6 +648,19 @@ void ChargePointV2::on_ev_charging_needs(const ocpp::v2::NotifyEVChargingNeedsRe
     check_configured("on_ev_charging_needs");
     m_charge_point->on_ev_charging_needs(request);
 }
+
+void ChargePointV2::on_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) {
+    check_configured("on_enforced_limits");
+    const auto supply_voltage_V = [this]() {
+        const auto& supply_voltage = ocpp::v2::ControllerComponentVariables::SupplyVoltage;
+        const auto configured =
+            get_device_model_value<std::int32_t>(*m_charge_point, supply_voltage.component,
+                                                 supply_voltage.variable.value(), ocpp::v2::AttributeEnum::Actual);
+        return configured ? static_cast<float>(configured.value()) : ocpp::LOW_VOLTAGE;
+    };
+    m_offered_limits.update(evse_id, limits.limits_root_side, supply_voltage_V);
+}
+
 void ChargePointV2::on_event(const EventInfo& event) {
     check_configured("on_event");
     if (!event.error) {
@@ -983,6 +1034,7 @@ void ChargePointV2::on_meter_value(std::int32_t evse_id, std::optional<float> so
         sampled_soc_value.value = soc.value();
         meter_value.sampledValue.push_back(sampled_soc_value);
     }
+    append_offered_limits(meter_value, m_offered_limits.get(evse_id));
     m_charge_point->on_meter_value(evse_id, meter_value);
 }
 
