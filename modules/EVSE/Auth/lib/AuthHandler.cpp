@@ -143,9 +143,9 @@ TokenHandlingResult AuthHandler::on_token(const ProvidedIdToken& provided_token)
         return withdrawn ? TokenHandlingResult::WITHDRAWN : TokenHandlingResult::ALREADY_IN_PROCESS;
     }
 
-    if (!already_in_process && this->reject_concurrent_tokens && !this->tokens_in_process.empty()) {
+    if (!already_in_process && this->reject_concurrent_tokens && this->is_any_token_being_validated()) {
         EVLOG_info << "Rejecting token " << everest::helpers::redact(provided_token.id_token.value)
-                   << " because another token is still being processed";
+                   << " because another token is still being validated";
         result = TokenHandlingResult::REJECTED;
     } else if (!already_in_process) {
         // process token if not already in process
@@ -453,6 +453,13 @@ TokenHandlingResult AuthHandler::handle_token(ProvidedIdToken& provided_token, s
                     return TokenHandlingResult::REJECTED;
                 }
 
+                if (this->reject_concurrent_tokens && this->is_other_token_waiting_for_plug_in(
+                                                          provided_token.id_token, validation_result.parent_id_token)) {
+                    EVLOG_info << "Rejecting token " << everest::helpers::redact(provided_token.id_token.value)
+                               << " because another token is waiting for a plug in";
+                    return TokenHandlingResult::REJECTED;
+                }
+
                 if (validation_result.parent_id_token.has_value()) {
                     provided_token.parent_id_token = validation_result.parent_id_token.value();
                 }
@@ -609,6 +616,22 @@ bool AuthHandler::is_authorization_pending(const ProvidedIdToken& provided_id_to
             !token_in_process->second.withdrawn &&
             this->references_any_evse(token_in_process->second.token, referenced_evses)) ||
            this->is_authorized_without_transaction(provided_id_token.id_token, referenced_evses);
+}
+
+bool AuthHandler::is_any_token_being_validated() {
+    return std::any_of(this->tokens_in_process.begin(), this->tokens_in_process.end(),
+                       [](const auto& entry) { return !entry.second.accepted; });
+}
+
+bool AuthHandler::is_other_token_waiting_for_plug_in(const IdToken& id_token,
+                                                     const std::optional<IdToken>& parent_id_token) {
+    return std::any_of(this->tokens_in_process.begin(), this->tokens_in_process.end(),
+                       [&id_token, &parent_id_token](const auto& entry) {
+                           const auto& other = entry.second;
+                           return other.accepted && !other.withdrawn &&
+                                  !is_same_token_or_group(id_token, parent_id_token, other.token.id_token,
+                                                          other.token.parent_id_token);
+                       });
 }
 
 bool AuthHandler::references_any_evse(const ProvidedIdToken& provided_id_token, const std::vector<int>& evse_ids) {

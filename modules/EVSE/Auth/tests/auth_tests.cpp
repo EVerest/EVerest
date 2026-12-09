@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <gmock/gmock.h>
@@ -1937,8 +1938,8 @@ TEST_F(AuthTest, test_deauthorize_on_reswipe_interrupts_wait_for_plug_in) {
     ASSERT_FALSE(this->auth_receiver->get_authorization(1));
 }
 
-/// \brief Test that a token presented while another token waits for a plug in is rejected if reject_concurrent_tokens
-/// is true, and that tokens are processed again once the first token is assigned to an evse
+/// \brief Test that a token presented while another token waits for a plug in is validated and rejected if
+/// reject_concurrent_tokens is true, and that tokens are accepted again once the first token is assigned to an evse
 TEST_F(AuthTest, test_reject_concurrent_tokens_while_waiting_for_plug_in) {
     this->auth_handler->set_reject_concurrent_tokens(true);
 
@@ -1953,6 +1954,8 @@ TEST_F(AuthTest, test_reject_concurrent_tokens_while_waiting_for_plug_in) {
     }
     {
         testing::InSequence seq;
+        EXPECT_CALL(mock_publish_token_validation_status_callback,
+                    Call(Field(&ProvidedIdToken::id_token, token_b.id_token), TokenValidationStatus::Processing));
         EXPECT_CALL(mock_publish_token_validation_status_callback,
                     Call(Field(&ProvidedIdToken::id_token, token_b.id_token), TokenValidationStatus::Rejected));
         EXPECT_CALL(mock_publish_token_validation_status_callback,
@@ -1981,6 +1984,89 @@ TEST_F(AuthTest, test_reject_concurrent_tokens_while_waiting_for_plug_in) {
 
     ASSERT_TRUE(this->auth_handler->on_token(token_b_evse_2) == TokenHandlingResult::USED_TO_START_TRANSACTION);
     ASSERT_TRUE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief Test that a token presented while another token is still being validated is rejected without validation if
+/// reject_concurrent_tokens is true
+TEST_F(AuthTest, test_reject_concurrent_tokens_while_validating) {
+    this->auth_handler->set_reject_concurrent_tokens(true);
+
+    std::promise<void> validation_entered;
+    std::promise<void> validation_released;
+    std::shared_future<void> released = validation_released.get_future().share();
+    std::atomic<int> validations_of_token_b{0};
+    this->auth_handler->register_validate_token_callback(
+        [&validation_entered, released, &validations_of_token_b](const ProvidedIdToken& provided_token) {
+            if (provided_token.id_token.value == VALID_TOKEN_1) {
+                validation_entered.set_value();
+                released.wait();
+            } else {
+                validations_of_token_b++;
+            }
+            ValidationResult result;
+            result.authorization_status = AuthorizationStatus::Accepted;
+            return std::vector<ValidationResult>{result};
+        });
+
+    const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1});
+    const ProvidedIdToken token_b = get_provided_token(VALID_TOKEN_2, std::vector<int32_t>{2});
+
+    for (const auto status :
+         {TokenValidationStatus::Processing, TokenValidationStatus::Accepted, TokenValidationStatus::UsedToStart}) {
+        EXPECT_CALL(mock_publish_token_validation_status_callback,
+                    Call(Field(&ProvidedIdToken::id_token, token_a.id_token), status));
+    }
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, token_b.id_token), TokenValidationStatus::Rejected));
+
+    TokenHandlingResult result_a;
+    std::thread t1([this, token_a, &result_a]() { result_a = this->auth_handler->on_token(token_a); });
+    ASSERT_EQ(validation_entered.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+
+    EXPECT_TRUE(this->auth_handler->on_token(token_b) == TokenHandlingResult::REJECTED);
+    EXPECT_EQ(validations_of_token_b, 0);
+
+    validation_released.set_value();
+    this->auth_handler->handle_session_event(
+        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+    t1.join();
+
+    ASSERT_TRUE(result_a == TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief Test that a token sharing the parent id with a token that waits for a plug in is not rejected if
+/// reject_concurrent_tokens is true, so it withdraws the pending authorization
+TEST_F(AuthTest, test_reject_concurrent_tokens_allows_same_group_while_waiting_for_plug_in) {
+    this->auth_handler->set_reject_concurrent_tokens(true);
+    this->auth_handler->set_deauthorize_on_reswipe(true);
+
+    const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    const ProvidedIdToken token_b = get_provided_token(VALID_TOKEN_3, std::vector<int32_t>{1, 2});
+
+    for (const auto status :
+         {TokenValidationStatus::Processing, TokenValidationStatus::Accepted, TokenValidationStatus::Withdrawn}) {
+        EXPECT_CALL(mock_publish_token_validation_status_callback,
+                    Call(Field(&ProvidedIdToken::id_token, token_a.id_token), status));
+    }
+    for (const auto status : {TokenValidationStatus::Processing, TokenValidationStatus::Withdrawn}) {
+        EXPECT_CALL(mock_publish_token_validation_status_callback,
+                    Call(Field(&ProvidedIdToken::id_token, token_b.id_token), status));
+    }
+
+    TokenHandlingResult result_a;
+    std::thread t1([this, token_a, &result_a]() { result_a = this->auth_handler->on_token(token_a); });
+
+    // let token A reach the wait for a plug in, which is shorter than CONNECTION_TIMEOUT
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+    EXPECT_TRUE(this->auth_handler->on_token(token_b) == TokenHandlingResult::WITHDRAWN);
+    t1.join();
+
+    ASSERT_TRUE(result_a == TokenHandlingResult::WITHDRAWN);
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
 }
 
 /// \brief Test that swiping a different token with the same parent id withdraws an authorization without transaction

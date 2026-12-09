@@ -52,11 +52,12 @@ The following flow diagram gives a simplified overview of how an incoming token 
     The processing of each authorization request and the respective validation runs in an individual thread. This 
     allows the parallel processing of authorization requests.
 
-    If ``reject_concurrent_tokens`` is true, a token presented while another token is still being processed (validated
-    or waiting for a plug in to be assigned to an EVSE) is rejected immediately. This is useful for charging stations
-    with multiple EVSEs and a shared authorization interface, to make sure that a token is assigned to an EVSE before
-    the next token is accepted. It applies to every other token, including tokens that would stop a transaction and
-    master pass tokens.
+    If ``reject_concurrent_tokens`` is true, a token presented while another token is still being validated is rejected
+    immediately, without validation. Once the other token is accepted and waits for a plug in to be assigned to an
+    EVSE, a further token is validated. It is rejected unless it shares its id token or parent id
+    token (group id) with the waiting token or is a master pass token, so it can still withdraw the pending
+    authorization or stop transactions. This is useful for charging stations with multiple EVSEs and a shared
+    authorization interface, to make sure that a token is assigned to an EVSE before the next token is accepted.
 
 Integration in EVerest
 ======================

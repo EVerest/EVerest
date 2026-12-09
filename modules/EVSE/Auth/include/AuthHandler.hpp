@@ -223,7 +223,9 @@ public:
     void set_deauthorize_on_reswipe(bool deauthorize_on_reswipe);
 
     /**
-     * @brief Set the flag whether tokens presented while another token is being processed are rejected.
+     * @brief Set the flag whether tokens presented while another token is being validated or waits for a plug in are
+     * rejected. While another token waits for a plug in, only tokens of a different group that are not a master pass
+     * are rejected.
      *
      * @param reject_concurrent_tokens
      */
@@ -364,6 +366,11 @@ private:
     /// \brief Returns true if \p provided_id_token was accepted and is still being processed, or authorized one of
     /// \p referenced_evses without a transaction.
     bool is_authorization_pending(const ProvidedIdToken& provided_id_token, const std::vector<int>& referenced_evses);
+    /// \brief Returns true if a token is being processed that has not been accepted by a validator yet.
+    bool is_any_token_being_validated();
+    /// \brief Returns true if another accepted token waits for a plug in that shares neither the id token nor the
+    /// parent id token (group id) with the given ones.
+    bool is_other_token_waiting_for_plug_in(const IdToken& id_token, const std::optional<IdToken>& parent_id_token);
     /// \brief Returns true if \p provided_id_token references at least one of \p evse_ids.
     bool references_any_evse(const ProvidedIdToken& provided_id_token, const std::vector<int>& evse_ids);
     /// \brief Finds a pending authorization at \p referenced_evses that shares the id token or parent id token (group
