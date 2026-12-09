@@ -5,7 +5,7 @@
 
 //
 // AUTO GENERATED - MARKED REGIONS WILL BE KEPT
-// template version 3
+// template version 7
 //
 
 #include "ld-ev.hpp"
@@ -66,6 +66,8 @@ public:
     [[nodiscard]] int getGridSupportHeartbeatS() const override;
     [[nodiscard]] std::string getMessageLogPath() const override;
     [[nodiscard]] int getMessageQueueResumeDelay() const override;
+    [[nodiscard]] bool getRemoteStartValidationEnabled() const override;
+    [[nodiscard]] int getRemoteStartValidationTimeoutMs() const override;
     [[nodiscard]] int getRequestCompositeScheduleDurationS() const override;
     [[nodiscard]] std::string getRequestCompositeScheduleUnit() const override;
     [[nodiscard]] int getResetStopDelay() const override;
@@ -98,6 +100,8 @@ struct Conf {
     int MessageQueueResumeDelay;
     std::string Mode;
     int Ocpp16NetworkConfigSlot;
+    bool RemoteStartValidationEnabled;
+    int RemoteStartValidationTimeoutMs;
     int RequestCompositeScheduleDurationS;
     std::string RequestCompositeScheduleUnit;
     int ResetStopDelay;

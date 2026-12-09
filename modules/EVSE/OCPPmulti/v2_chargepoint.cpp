@@ -294,7 +294,9 @@ bool ChargePointV2::cb_is_reset_allowed(const std::optional<const std::int32_t>&
 void ChargePointV2::cb_remote_start_transaction(const ocpp::v2::RequestStartTransactionRequest& request,
                                                 bool authorize_remote_start,
                                                 const ocpp::v2::RequestStartTransactionResponse& response) {
-    if (response.status != ocpp::v2::RequestStartStopStatusEnum::Accepted) {
+    const bool accepted = response.status == ocpp::v2::RequestStartStopStatusEnum::Accepted;
+    m_callbacks_ptr->cb_remote_start_response(accepted, response.statusInfo);
+    if (!accepted) {
         return;
     }
     ocpp_multi::GenericChargePointCallbacks::IdToken token;
@@ -304,6 +306,19 @@ void ChargePointV2::cb_remote_start_transaction(const ocpp::v2::RequestStartTran
     token.evse_id = request.evseId;
     token.request_id = request.remoteStartId;
     m_callbacks_ptr->cb_provide_token(token);
+}
+
+ocpp::v2::RemoteStartValidationResult
+ChargePointV2::cb_validate_remote_start(const ocpp::v2::RequestStartTransactionRequest& request) {
+    ocpp_multi::GenericChargePointCallbacks::RemoteStartRequest remote_start;
+    remote_start.token = request.idToken;
+    remote_start.group_id_token = request.groupIdToken;
+    remote_start.evse_id = request.evseId;
+    remote_start.remote_start_id = request.remoteStartId;
+    const auto verdict = m_callbacks_ptr->cb_validate_remote_start(remote_start);
+    return {verdict.accepted ? ocpp::v2::RequestStartStopStatusEnum::Accepted
+                             : ocpp::v2::RequestStartStopStatusEnum::Rejected,
+            verdict.status_info};
 }
 
 void ChargePointV2::cb_reset(const std::optional<const std::int32_t>& evse_id, const ocpp::v2::ResetEnum& type) {
@@ -405,6 +420,7 @@ ocpp::v2::Callbacks ChargePointV2::configure_callbacks() {
     callbacks.get_log_request_callback = [this](auto&&... args) { return cb_get_log_request(args...); };
     callbacks.is_reset_allowed_callback = [this](auto&&... args) { return cb_is_reset_allowed(args...); };
     callbacks.remote_start_transaction_callback = [this](auto&&... args) { cb_remote_start_transaction(args...); };
+    callbacks.validate_remote_start_callback = [this](auto&&... args) { return cb_validate_remote_start(args...); };
     callbacks.reset_callback = [this](auto&&... args) { cb_reset(args...); };
     callbacks.stop_transaction_callback = [this](auto&&... args) { return cb_stop_transaction(args...); };
     callbacks.tariff_message_callback = [this](auto&&... args) { cb_tariff_message(args...); };

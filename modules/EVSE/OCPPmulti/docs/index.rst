@@ -335,6 +335,61 @@ Provides: ocpp_generic
 Provides an API to control the OCPP service and to set and get OCPP-specific data, independently of the active
 protocol version.
 
+.. _handwritten_ocppmulti_remote-start-validation:
+
+Remote start validation
+"""""""""""""""""""""""
+
+.. warning::
+
+   The remote start validation is currently **experimental**: the configuration keys
+   ``RemoteStartValidationEnabled`` and ``RemoteStartValidationTimeoutMs``, the topics of the ``ocpp_consumer_API``
+   module and the behavior described here may change without further notice. They are exempt from the stability
+   guarantees and the deprecation period of the EVerest public API until promoted to stable (see
+   :ref:`project-experimental-components`). The module logs a warning at startup when the validation is enabled.
+
+Lets another module accept or reject a remote start of the CSMS (**RemoteStartTransaction.req** in OCPP 1.6,
+**RequestStartTransactionRequest** in OCPP 2.x) before the charging station answers it. The validation is switched
+on with the configuration key ``RemoteStartValidationEnabled``:
+
+* ``false`` (default): remote starts are answered as before.
+* ``true``: every remote start that passed the checks of the charging station itself (connector available, not
+  reserved for another token, valid charging profile) is published as **remote_start_validation_request**. The
+  request names the id token and the EVSE if the CSMS named one. A module answers with the command
+  **remote_start_verdict** and the ``request_id`` of the request. Only on ``Accepted`` the charging
+  profile is installed and the token is handed to the authorization. On ``Rejected`` the CSMS receives *Rejected*;
+  in OCPP 2.x the reason given with the verdict is sent as ``statusInfo``, in OCPP 1.6 it is only logged.
+
+With the validation switched on, a remote start is rejected with the reason ``ValidationTimeout`` whenever no
+verdict arrives within ``RemoteStartValidationTimeoutMs``, also when no module listens. **remote_start_verdict**
+returns ``false`` for a verdict that is not used: its ``request_id`` is unknown, it came too late, or the request
+already has a verdict.
+
+While a remote start waits for its verdict, the thread that handles messages of the CSMS is blocked: the charging
+station handles no other message of the CSMS, including the responses to its own requests. The wait ends with the
+verdict, at the latest after ``RemoteStartValidationTimeoutMs`` (100 to 500 ms, default 500).
+
+For every remote start that was published for validation, **remote_start_result** reports what the CSMS was told,
+with the ``request_id`` of the validation request. It is *Rejected* although the verdict was *Accepted* when the
+verdict came too late or, in OCPP 2.x, when the charging profile of the request could not be stored. In OCPP 2.x it
+is published after the response was handed over for sending, in OCPP 1.6 directly after the validation.
+
+The :ref:`ocpp_consumer_API <everest_modules_handwritten_ocpp_consumer_API>` module forwards the request, the
+verdict and the result for applications outside EVerest, on ``e2m/remote_start_validation_request``,
+``m2e/remote_start_verdict`` and ``e2m/remote_start_result``. These topics are experimental. For such an
+application the following applies in addition:
+
+* It has to answer from state it already has. It must not send a command of the API, such as
+  ``data_transfer_outgoing``, and wait for its reply before it sends the verdict: that reply cannot arrive while the
+  remote start waits for its verdict.
+* A command of the application that waits for the CSMS holds back the delivery of the application's further
+  messages until it has returned, the verdict included. A remote start that has to be validated meanwhile is
+  rejected.
+* With a ``replyTo`` header on the verdict, the application is told whether the verdict was used.
+* Neither the request nor the result is cached, so they cannot be queried with a ``get`` topic.
+* The communication check of the API module has no influence on the validation: an application that is not running
+  is noticed only by the timeout of each request.
+
 Provides: session_cost
 ^^^^^^^^^^^^^^^^^^^^^^
 
