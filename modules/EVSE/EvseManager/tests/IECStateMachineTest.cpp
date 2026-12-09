@@ -610,8 +610,7 @@ TEST_F(ConnectorLockTest, captive_locks_on_plug_present_without_car) {
     EXPECT_GT(lock_count, 0) << "captive mode should lock as soon as a plug is present, even in state A";
 }
 
-// The AsyncTimeout poll resolution is 500ms, so a configured delay of D fires in [D, D+500)ms.
-// With a 200ms delay that is up to ~700ms; assertions wait past 1000ms to stay robust.
+// A configured delay of D fires shortly after D; assertions wait well past it to stay robust.
 TEST_F(ConnectorLockTest, captive_lock_debounce_waits_before_locking) {
     auto sm = create_state_machine(false, true, 200);
 
@@ -635,7 +634,7 @@ TEST_F(ConnectorLockTest, captive_lock_debounce_cancelled_if_plug_pulled_back) {
 }
 
 TEST_F(ConnectorLockTest, captive_lock_debounce_removal_racing_expiry_leaves_socket_unlocked) {
-    // A 1200ms delay fires at the 1500ms poll, leaving ample margin for the removal at 300ms.
+    // A 1200ms delay leaves ample margin for the removal at 300ms.
     auto sm = create_state_machine(false, true, 1200);
 
     // Remove while the debounce is still pending: the expiry must not lock the now empty socket,
@@ -931,6 +930,32 @@ TEST_F(CpStateFTest, x1_request_reenables_automatic_reset) {
     bsp.raise_event(Event::A);
     EXPECT_EQ(bsp.cp_commands, std::vector<std::string>{"X1"})
         << "after an X1 request the A event should reset the CP state again";
+}
+
+// [V2G3-M07-27]: after T_step_EF the EVSE processes a new matching process. EFtoBCD (which
+// starts SLAC matching) must follow the BSP's B report at once, not wait for a timer thread.
+TEST_F(CpStateFTest, ef_to_bcd_is_signalled_promptly_after_state_f) {
+    auto sm = create_state_machine();
+    std::atomic<bool> ef_to_bcd{false};
+    sm->signal_event.connect([&](module::CPEvent event) {
+        if (event == module::CPEvent::EFtoBCD) {
+            ef_to_bcd = true;
+        }
+    });
+
+    bsp.raise_event(Event::B);
+    sm->set_cp_state_F();
+    bsp.raise_event(Event::F);
+    std::this_thread::sleep_for(50ms);
+    sm->set_cp_state_X1();
+
+    const auto before = std::chrono::steady_clock::now();
+    bsp.raise_event(Event::B);
+    const auto took_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before).count();
+
+    EXPECT_TRUE(ef_to_bcd);
+    EXPECT_LT(took_ms, 150) << "processing the B report after state F must not block";
 }
 
 TEST_F(CpStateFTest, pwm_request_reenables_automatic_reset) {
