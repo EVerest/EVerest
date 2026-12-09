@@ -459,4 +459,12 @@ TEST_F(DeviceModelLimitsTest, value_above_a_negative_max_limit_is_rejected) {
     EXPECT_EQ(set_limit("-10"), SetVariableStatusEnum::Accepted);
 }
 
+TEST_F(DeviceModelLimitsTest, fractional_limits_bound_the_integer_value_exactly) {
+    ASSERT_TRUE(register_der({make_bounded_limit(15.5f, 100.5f, "50")}).rejected.empty());
+    EXPECT_EQ(set_limit("15"), SetVariableStatusEnum::Rejected);
+    EXPECT_EQ(set_limit("16"), SetVariableStatusEnum::Accepted);
+    EXPECT_EQ(set_limit("100"), SetVariableStatusEnum::Accepted);
+    EXPECT_EQ(set_limit("101"), SetVariableStatusEnum::Rejected);
+}
+
 } // namespace ocpp::v2
