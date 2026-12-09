@@ -1870,7 +1870,7 @@ TEST_F(ChargerMinX1Test, ReplugAfterUnplugEnablesPwmImmediately) {
     EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
 }
 
-TEST_F(ChargerMinX1Test, EvPauseKeepsPwmOffForThreeSeconds) {
+TEST_F(ChargerMinX1Test, EvPauseKeepsNominalPwm) {
     // Charging with PWM on and the relays closed
     auto& ctx = charger->get_shared_context();
     ctx.pwm_running = true;
@@ -1881,38 +1881,56 @@ TEST_F(ChargerMinX1Test, EvPauseKeepsPwmOffForThreeSeconds) {
     charger->run_state_machine();
     ASSERT_EQ(charger->current_state(), Charger::EvseState::Charging);
     ASSERT_TRUE(pwm_on());
-    // charging has been running for a while, the last duty cycle update is long ago
-    charger->get_internal_context().last_pwm_update = std::chrono::steady_clock::now() - std::chrono::seconds(10);
 
-    // EV goes C->B (CPEvent::CarRequestedStopPower): stop via StoppingCharging, which switches to X1
+    // EV goes C->B (CPEvent::CarRequestedStopPower) because it is full: the PWM stays on, X1 followed by PWM would
+    // wake it up again
     ctx.iec_allow_close_contactor = false;
     charger->run_state_machine();
     EXPECT_EQ(charger->current_state(), Charger::EvseState::StoppingCharging);
-    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"X1"});
-    EXPECT_FALSE(pwm_on());
+    EXPECT_TRUE(pwm_on());
 
     // Relays are open (CPEvent::PowerOff): the pause was initiated by the EV
     ctx.contactor_open = true;
     charger->run_state_machine();
     EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
-    EXPECT_FALSE(pwm_on());
-
-    // The next tick must not enable the PWM again: the 5 s update throttle only knows the last duty cycle update
-    charger->run_state_machine();
-    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
-    EXPECT_FALSE(pwm_on());
-
-    // Just before the 3 s are over: still waiting
-    pwm_off_since(std::chrono::milliseconds(2900));
-    charger->run_state_machine();
-    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
-    EXPECT_FALSE(pwm_on());
-
-    // 3 s in X1: nominal PWM comes back so the EV can resume
-    pwm_off_since(std::chrono::milliseconds(3000));
     charger->run_state_machine();
     EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
     EXPECT_TRUE(pwm_on());
+    EXPECT_TRUE(observed_cp_state_commands.empty());
+}
+
+TEST_F(ChargerMinX1Test, EvPauseSwitchesToX1WhenTheTransactionStopsBeforeTheRelaysOpen) {
+    auto& ctx = charger->get_shared_context();
+    ctx.pwm_running = true;
+    charger->get_internal_context().update_pwm_last_duty_cycle = 0.27;
+    ctx.contactor_open = false;
+    ctx.iec_allow_close_contactor = false;
+    charger->current_state(Charger::EvseState::StoppingCharging);
+    charger->run_state_machine();
+    ASSERT_TRUE(pwm_on());
+
+    ctx.flag_transaction_active = false;
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::StoppingCharging);
+    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"X1"});
+    EXPECT_FALSE(pwm_on());
+
+    ctx.contactor_open = true;
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Finished);
+    EXPECT_FALSE(pwm_on());
+}
+
+TEST_F(ChargerMinX1Test, EvseStopInStoppingChargingSwitchesToX1) {
+    auto& ctx = charger->get_shared_context();
+    ctx.pwm_running = true;
+    charger->get_internal_context().update_pwm_last_duty_cycle = 0.27;
+    ctx.contactor_open = false;
+    ctx.flag_paused_by_evse = true;
+    charger->current_state(Charger::EvseState::StoppingCharging);
+    charger->run_state_machine();
+    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"X1"});
+    EXPECT_FALSE(pwm_on());
 }
 
 // CP states E and F switch the PWM off as well. cp_state_E()/cp_state_F() are private, so they are reached through

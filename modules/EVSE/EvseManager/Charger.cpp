@@ -1212,7 +1212,7 @@ void Charger::run_state_machine() {
             - switch to this state to stop charging gracefully
             - DC/AC ISO: Sends a stop request via ISO first.
             - DC/AC ISO: Sends a pause request via ISO first if the user paused the session.
-            - BC: Disables PWM
+            - BC: Disables PWM, except when the EV paused (state B) and the session continues in ChargingPausedEV
             - After that trigger to stop the charging, it waits for the EV to go to state B (it tracks if the relays
             open up).
             - If they don't after a timeout, it performs a hard stop (open relays, stop DC power supplies)
@@ -1255,9 +1255,14 @@ void Charger::run_state_machine() {
                         // Request stop via ISO protocol, EV is expected to shut down session
                         signal_hlc_stop_charging();
                     }
-                } else {
-                    cp_state_X1();
                 }
+            }
+
+            // Basic charging: a pause by the EV keeps the nominal PWM so the EV can resume from ChargingPausedEV.
+            // Switching to X1 and back would wake up an EV that went to state B because it is full.
+            if (not shared_context.hlc_charging_active and (initialize_state or shared_context.pwm_running) and
+                (stop_ends_session() or stop_is_evse_pause())) {
+                cp_state_X1();
             }
 
             if (internal_context.d20_pause_ramp_start.has_value() and not internal_context.d20_pause_notified and
@@ -1284,16 +1289,13 @@ void Charger::run_state_machine() {
             }
 
             // Those are fatal, so we can not recover without replugging.
-            if (not shared_context.flag_transaction_active or not shared_context.flag_ev_plugged_in or
-                not shared_context.flag_authorized or shared_context.flag_disable_requested) {
+            if (stop_ends_session()) {
                 set_state(EvseState::Finished);
                 break;
             }
 
-            // Charging is stopped now, move on to paused state. A pause the user lifted while it was still being
-            // stopped is still an EVSE pause: ChargingPausedEVSE resumes it, ChargingPausedEV would wait for the EV.
-            if (not power_available() or shared_context.flag_paused_by_evse or
-                internal_context.stopping_for_evse_pause or stop_charging_on_fatal_error_internal()) {
+            // Charging is stopped now, move on to paused state.
+            if (stop_is_evse_pause()) {
                 // Paused was initiated by EVSE, continue to PausedEVSE
                 shared_context.hlc_session_paused_by_evse = shared_context.hlc_charging_active;
                 set_state(EvseState::ChargingPausedEVSE);
@@ -1564,6 +1566,18 @@ bool Charger::must_wait_in_x1_before_pwm() {
                                             IEC_MIN_X1_BEFORE_PWM_MS - in_x1_ms));
     }
     return true;
+}
+
+bool Charger::stop_ends_session() const {
+    return not shared_context.flag_transaction_active or not shared_context.flag_ev_plugged_in or
+           not shared_context.flag_authorized or shared_context.flag_disable_requested;
+}
+
+// A pause the user lifted while it was still being stopped is still an EVSE pause: ChargingPausedEVSE resumes it,
+// ChargingPausedEV would wait for the EV.
+bool Charger::stop_is_evse_pause() {
+    return not power_available() or shared_context.flag_paused_by_evse or internal_context.stopping_for_evse_pause or
+           stop_charging_on_fatal_error_internal();
 }
 
 void Charger::cp_state_X1() {
