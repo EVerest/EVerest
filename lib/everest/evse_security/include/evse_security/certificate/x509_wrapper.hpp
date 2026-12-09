@@ -103,10 +103,10 @@ public:
     /// @return
     std::string get_export_string() const;
 
-    /// @brief If the certificate is within the validity date. Can return false in 2 cases,
-    /// if it is expired (current date > valid_to) or if (current data < valid_in), that is
-    /// we are not in force yet
-    bool is_valid() const;
+    /// @param near_future_tolerance_seconds 
+    /// @brief Certificates whose NotBefore is within this many
+    /// seconds in the future are still accepted (with a warning). Default is 0 (strict).
+    bool is_valid(int64_t near_future_tolerance_seconds = 0) const;
 
     /// @brief  If the certificate will be valid in the future, that is (current date > valid_in)
     /// and (current data > valid_to)

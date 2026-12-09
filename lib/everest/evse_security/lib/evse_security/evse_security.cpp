@@ -372,7 +372,7 @@ InstallCertificateResult EvseSecurity::install_ca_certificate(const std::string&
     try {
         X509Wrapper new_cert(certificate, EncodingFormat::PEM);
 
-        if (!new_cert.is_valid()) {
+        if (!new_cert.is_valid(5)) {
             return InstallCertificateResult::Expired;
         }
 
@@ -595,7 +595,7 @@ DeleteResult EvseSecurity::delete_certificate(const CertificateHashData& certifi
 
             return true;
         }); // End for each chain
-    }       // End for each leaf directory
+    } // End for each leaf directory
 
     if (!found_certificate) {
         response.result = DeleteCertificateResult::NotFound;
@@ -699,6 +699,53 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
 
             // TODO(ioan): properly rename key path here for fast retrieval
             // @see 'get_private_key_path_of_certificate' and 'get_certificate_path_of_key'
+
+            // Clean up superseded leaf certificate files. When a new cert is installed, all
+            // older cert/key pairs in the same directory are no longer needed for ISO 15118-2
+            // PnC. In-progress TLS sessions are unaffected since key material is held in memory.
+            // Old certs are identified by having a different private key than the newly installed cert.
+            //
+            // IMPORTANT: Collect all files to delete BEFORE deleting any of them. A cert/key pair
+            // is often stored in two files (single leaf + full chain), both sharing the same key.
+            // Deleting the key mid-iteration would prevent the second file from being matched,
+            // leaving an orphaned cert file that causes PrivateKeyNotFound errors on subsequent calls.
+            try {
+                std::set<fs::path> files_to_delete;
+                X509CertificateBundle all_certs(cert_path, EncodingFormat::PEM);
+                all_certs.for_each_chain([&](const fs::path& old_file, const std::vector<X509Wrapper>& chain) {
+                    // Skip the newly written single cert file
+                    if (chain.empty() || old_file == file_path) {
+                        return true;
+                    }
+                    auto old_key =
+                        get_private_key_path_of_certificate(chain.at(0), key_path, this->private_key_password);
+                    if (old_key.has_value() && old_key.value() != private_key_path) {
+                        files_to_delete.insert(old_file);
+                        files_to_delete.insert(old_key.value());
+                    }
+                    return true;
+                });
+
+                for (const auto& f : files_to_delete) {
+                    EVLOG_info << "Removing superseded leaf file: " << f;
+                    filesystem_utils::delete_file(f);
+                }
+            } catch (const CertificateLoadException& e) {
+                EVLOG_warning << "Could not clean up old leaf certificates: " << e.what();
+            }
+
+            std::set<fs::path> files_to_delete;
+            for (const auto& entry : fs::recursive_directory_iterator(key_path)) {
+                if (false == fs::is_regular_file(entry)) {
+                    continue;
+                }
+
+                auto key_file_path = entry.path();
+                if (is_keyfile(key_file_path) && key_file_path != private_key_path) {
+                    EVLOG_info << "Removing not required key file: " << key_file_path;
+                    filesystem_utils::delete_file(key_file_path);
+                }
+            }
 
             return InstallCertificateResult::Accepted;
         }
@@ -1336,8 +1383,8 @@ GetCertificateFullInfoResult EvseSecurity::get_all_valid_certificates_info(LeafC
                                                                            EncodingFormat encoding, bool include_ocsp) {
     const std::lock_guard<std::mutex> guard(EvseSecurity::security_mutex);
 
-    GetCertificateFullInfoResult result =
-        get_full_leaf_certificate_info_internal({certificate_type, encoding, include_ocsp, true, true});
+    GetCertificateFullInfoResult result = get_full_leaf_certificate_info_internal(
+        {certificate_type, encoding, include_ocsp, true, true, .near_future_tolerance_seconds = 5});
 
     // If we failed, simply return the result
     if (result.status != GetCertificateInfoStatus::Accepted) {
@@ -1382,8 +1429,8 @@ GetCertificateInfoResult EvseSecurity::get_leaf_certificate_info(LeafCertificate
 
 GetCertificateInfoResult EvseSecurity::get_leaf_certificate_info_internal(LeafCertificateType certificate_type,
                                                                           EncodingFormat encoding, bool include_ocsp) {
-    GetCertificateFullInfoResult result =
-        get_full_leaf_certificate_info_internal({certificate_type, encoding, include_ocsp, false, false, false});
+    GetCertificateFullInfoResult result = get_full_leaf_certificate_info_internal(
+        {certificate_type, encoding, include_ocsp, false, false, false, .near_future_tolerance_seconds = 5});
     GetCertificateInfoResult internal_result;
 
     internal_result.status = result.status;
@@ -1446,15 +1493,39 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
 
         // Iterate all certificates from newest to the oldest
         leaf_certificates.for_each_chain_ordered(
-            [&](const fs::path& /*file*/, const std::vector<X509Wrapper>& chain) {
+            [&](const fs::path& file, const std::vector<X509Wrapper>& chain) {
                 bool is_valid = false;
 
                 if (not chain.empty()) {
                     is_valid |= chain.at(0).is_valid();
 
+                    const int64_t valid_in = chain.at(0).get_valid_in();
+                    const int64_t valid_to = chain.at(0).get_valid_to();
+
                     if (params.include_future_valid) {
                         is_valid |= chain.at(0).is_valid_in_future();
                     }
+
+                    if (params.near_future_tolerance_seconds > 0) {
+                        // Accept certs whose NotBefore is within the tolerance window.
+                        // Handles the case where the CSMS sets NotBefore to the exact
+                        // signing second and integer-second rounding causes valid_in == 1.
+                        const bool tolerance_hit =
+                            (valid_in > 0 && valid_in <= params.near_future_tolerance_seconds && valid_to > 0);
+                        if (tolerance_hit) {
+                            EVLOG_info << "Certificate accepted via near-future tolerance (" << valid_in
+                                       << "s <= " << params.near_future_tolerance_seconds << "s window)";
+                        }
+                        is_valid |= tolerance_hit;
+                    }
+
+                } else {
+                    EVLOG_warning << "Certificate chain file has no certificates: " << file;
+                }
+
+                if (not is_valid) {
+                    EVLOG_info << "Skipping invalid/expired certificate: "
+                               << (chain.empty() ? "empty chain" : chain.at(0).get_common_name());
                 }
 
                 if (is_valid) {
