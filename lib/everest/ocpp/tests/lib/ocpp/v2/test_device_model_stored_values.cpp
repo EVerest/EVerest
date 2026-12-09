@@ -459,6 +459,12 @@ TEST_F(DeviceModelLimitsTest, value_above_a_negative_max_limit_is_rejected) {
     EXPECT_EQ(set_limit("-10"), SetVariableStatusEnum::Accepted);
 }
 
+TEST_F(DeviceModelLimitsTest, max_limit_above_float_integer_precision_is_compared_exactly) {
+    ASSERT_TRUE(register_der({make_bounded_limit(std::nullopt, 16777216.0f, "10")}).rejected.empty());
+    EXPECT_EQ(set_limit("16777217"), SetVariableStatusEnum::Rejected);
+    EXPECT_EQ(set_limit("16777216"), SetVariableStatusEnum::Accepted);
+}
+
 TEST_F(DeviceModelLimitsTest, fractional_limits_bound_the_integer_value_exactly) {
     ASSERT_TRUE(register_der({make_bounded_limit(15.5f, 100.5f, "50")}).rejected.empty());
     EXPECT_EQ(set_limit("15"), SetVariableStatusEnum::Rejected);

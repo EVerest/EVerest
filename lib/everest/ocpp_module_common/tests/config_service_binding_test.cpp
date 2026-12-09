@@ -431,6 +431,17 @@ TEST(ConfigServiceBindingTest, NegativeIntegerLimitsAreRepresented) {
     EXPECT_EQ(decimal.maxLimit, 10);
 }
 
+TEST(ConfigServiceBindingTest, RangeBelowZeroIsRepresented) {
+    everest::config::ConfigurationParameterCharacteristics characteristics;
+    characteristics.datatype = everest::config::Datatype::Integer;
+    characteristics.mutability = everest::config::Mutability::ReadWrite;
+    characteristics.min_value = -20;
+    characteristics.max_value = -10;
+    const auto integer = dm::to_variable_characteristics(characteristics);
+    EXPECT_EQ(integer.minLimit, -20);
+    EXPECT_EQ(integer.maxLimit, -10);
+}
+
 // The views in a real device model: values are read from memory, written through the configuration service, and
 // changes at the configuration service reach GetVariables
 TEST(ConfigServiceBindingTest, ViewsInTheDeviceModel) {
