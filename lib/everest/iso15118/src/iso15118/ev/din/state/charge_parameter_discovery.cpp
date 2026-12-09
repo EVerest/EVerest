@@ -106,20 +106,20 @@ Result ChargeParameterDiscovery::feed(Event ev) {
         report_dc_limits(m_ctx, result.limits.value());
     }
 
+    // [V2G-DC-650] applies to Ongoing answers too. A finished response with no energy goes to SessionStop; an SECC
+    // may reject a CableCheckReq there with FAILED_SequenceError. An Ongoing answer may omit the status.
+    auto stop =
+        res->dc_evse_charge_parameter.has_value()
+            ? stop_before_start(m_ctx, "ChargeParameterDiscovery", res->dc_evse_charge_parameter->dc_evse_status)
+            : stop_before_start(m_ctx);
+    if (stop) {
+        return std::move(*stop);
+    }
+
     if (not result.finished) {
-        if (auto stop = stop_before_start(m_ctx)) {
-            return std::move(*stop);
-        }
         // EVSEProcessing::Ongoing: re-poll. The session owns the ongoing guard.
         send(m_ctx);
         return Result::awaiting();
-    }
-
-    // A finished response with no energy goes to SessionStop; an SECC may reject a CableCheckReq there with
-    // FAILED_SequenceError.
-    if (auto stop =
-            stop_before_start(m_ctx, "ChargeParameterDiscovery", res->dc_evse_charge_parameter->dc_evse_status)) {
-        return std::move(*stop);
     }
 
     m_ctx.feedback.ev_power_ready();

@@ -46,9 +46,11 @@ inline bool holds_stop_for_lock_fault(const Context& ctx) {
            not ctx.lock_fault_hold_ended();
 }
 
-// [V2G-DC-650]: EVSE_Shutdown, EVSE_EmergencyShutdown and EVSENotification StopCharging stop charging.
-// [V2G-DC-637]: other status codes are informational; EVSE_IsolationMonitoringActive and
-// EVSE_Malfunction stay set in real SECCs.
+// [V2G-DC-650]: EVSE_Shutdown stops charging; [V2G-DC-893] and [V2G-DC-899] also exempt EVSE_EmergencyShutdown
+// from the codes the EVCC disregards. [V2G-DC-637]: other status codes are informational;
+// EVSE_IsolationMonitoringActive and EVSE_Malfunction stay set in real SECCs.
+// StopCharging is no DC stop signal ([V2G-DC-500] keeps EVSENotification at None), but SECCs send it alone for a
+// no-energy stop (#3609), so it is honored.
 inline bool evse_requests_stop(const message_din::datatypes::DcEvseStatus& status) {
     namespace dt = message_din::datatypes;
     if (status.evse_notification == dt::EvseNotification::StopCharging) {
@@ -72,7 +74,8 @@ inline std::optional<Result> stop_before_start(Context& ctx) {
 }
 
 // As above, and an EVSE stop terminates the session, even over an EV pause or a lock fault hold.
-// SessionStopReq is in sequence after CableCheckRes [V2G-DC-965] and PreChargeRes [V2G-DC-458].
+// SessionStopReq is in sequence after ChargeParameterDiscoveryRes [V2G-DC-965]/[V2G-DC-966], CableCheckRes
+// [V2G-DC-455]/[V2G-DC-499] and PreChargeRes [V2G-DC-458].
 inline std::optional<Result> stop_before_start(Context& ctx, const char* state_name,
                                                const message_din::datatypes::DcEvseStatus& status) {
     namespace dt = message_din::datatypes;

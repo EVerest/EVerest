@@ -205,6 +205,32 @@ SCENARIO("DIN 70121 EV ChargeParameterDiscovery diverts to SessionStop when the 
     }
 }
 
+SCENARIO("DIN 70121 EV ChargeParameterDiscovery stops on an EVSE stop in an Ongoing answer [V2G-DC-650]") {
+    bool power_ready = false;
+    int stops_from_charger = 0;
+    ev::feedback::Callbacks callbacks{};
+    callbacks.ev_power_ready = [&power_ready]() { power_ready = true; };
+    callbacks.stop_from_charger = [&stops_from_charger]() { ++stops_from_charger; };
+    const auto status_code =
+        GENERATE(dt::DcEvseStatusCode::EVSE_IsolationMonitoringActive, dt::DcEvseStatusCode::EVSE_Shutdown,
+                 dt::DcEvseStatusCode::EVSE_EmergencyShutdown);
+    const auto notification = status_code == dt::DcEvseStatusCode::EVSE_IsolationMonitoringActive
+                                  ? dt::EvseNotification::StopCharging
+                                  : dt::EvseNotification::None;
+    PrimedState<State> primed{callbacks, seed_params};
+
+    primed.handle_response(make_response(header(), dt::ResponseCode::OK, dt::EvseProcessing::Ongoing,
+                                         evse_parameter(status_code, notification, 120000.0)));
+    primed.feed(ev::din::Event::V2GTP_MESSAGE);
+
+    REQUIRE(primed.fsm.get_current_state_id() == StateID::SessionStop);
+    REQUIRE(power_ready == false);
+    REQUIRE(stops_from_charger == 1);
+    const auto requests = primed.take_requests();
+    REQUIRE(requests.get<message_din::SessionStopRequest>().has_value());
+    REQUIRE_FALSE(requests.get<message_din::ChargeParameterDiscoveryRequest>().has_value());
+}
+
 SCENARIO("DIN 70121 EV ChargeParameterDiscovery terminates on a SECC stop over a latched EV pause") {
     const ev::feedback::Callbacks callbacks{};
     const auto status_code = GENERATE(dt::DcEvseStatusCode::EVSE_Ready, dt::DcEvseStatusCode::EVSE_Shutdown);

@@ -96,10 +96,10 @@ Result CableCheck::feed(Event ev) {
     if (finished) {
         m_ctx.end_lock_fault_hold();
     }
-    // Checked in any EVSEProcessing state. [V2G-DC-893/894]: once EVSEProcessing is Finished the EVCC
-    // disregards EVSEIsolationStatus and every EVSEStatusCode except EVSE_Shutdown and
-    // EVSE_EmergencyShutdown before sending PreChargeReq. [V2G-DC-899]: an EVSE stop ends CableCheck, also
-    // while the lock fault holds the EV stop.
+    // Checked in any EVSEProcessing state. [V2G-DC-893]/[V2G-DC-894] (Finished) and [V2G-DC-899]/[V2G-DC-900]
+    // (Ongoing): the EVCC disregards EVSEIsolationStatus and every EVSEStatusCode except EVSE_Shutdown and
+    // EVSE_EmergencyShutdown. [V2G-DC-650]: an EVSE stop ends CableCheck, also while the lock fault holds the EV
+    // stop.
     if (auto stop = stop_before_start(m_ctx, "CableCheck", res->dc_evse_status)) {
         return std::move(*stop);
     }
