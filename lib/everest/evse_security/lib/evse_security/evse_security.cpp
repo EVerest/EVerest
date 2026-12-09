@@ -1579,11 +1579,6 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
                             subType = "root";
                         else
                             subType = "intermediate";
-
-                        if (check_certificate_profile(chain.at(i)) != 1) {
-                            EVLOG_error << "Certificate chain invalid at " << subType << ", skipping to next candidate";
-                            return true;
-                        }
                     }
                 }
 

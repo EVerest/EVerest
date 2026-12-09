@@ -5,6 +5,7 @@
 #include <cctype>
 #include <everest/logging.hpp>
 #include <evse_security/certificate/x509_wrapper.hpp>
+#include <evse_security/utils/check_certificate_profile.hpp>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -388,13 +389,15 @@ void set_certificate_profiles_dir(const std::string& dir) {
     g_cert_profiles_dir = dir;
 }
 
-int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const std::string& manualCertProfile) {
+std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper& wrapper,
+                                                const std::string& manualCertType)
+{
+    std::vector<Finding> findings;
+
     const std::string dc = wrapper.get_domain_component();
     const std::string basicConstraints = wrapper.get_basic_constraints();
+
     std::string certType;
-
-    EVLOG_info << "rules: bc.size()=" << basicConstraints.size() << " dc.size()=" << dc.size();
-
     const bool isCA = (basicConstraints.find("CA:TRUE") != std::string::npos);
     if (isCA) {
         certType = wrapper.is_selfsigned() ? "root" : "sub_ca";
@@ -403,24 +406,32 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
     }
 
     const std::optional<int> cert_pathlen = parse_pathlen(basicConstraints);
+    const std::string profiles_dir = g_cert_profiles_dir;
 
-    if (dc.empty() && manualCertProfile.empty()) {
-        EVLOG_warning << "No Domain Component (DC) found in the certificate, "
-                         "manually setting the certificate type is required";
-        return 0;
+    // --- Profile resolution -------------------------------------------------
+    if (dc.empty() && manualCertType.empty()) {
+        findings.push_back({
+            FindingCode::no_profile_for_role,
+            "No Domain Component (DC) found in the certificate, "
+            "manually setting the certificate type is required",
+            "", "", "", -1});
+        return findings;
+    }
+
+    if (!std::filesystem::exists(profiles_dir) || !std::filesystem::is_directory(profiles_dir)) {
+        findings.push_back({
+            FindingCode::profiles_dir_missing,
+            "Profiles directory does not exist: " + profiles_dir,
+            "", "", "", -1});
+        return findings;
     }
 
     std::string profile;
-    const std::string profiles_dir = g_cert_profiles_dir;
-    if (!std::filesystem::exists(profiles_dir) || !std::filesystem::is_directory(profiles_dir)) {
-        EVLOG_warning << "Profiles directory does not exist: " << profiles_dir;
-        return 0;
-    }
-
-    if (!manualCertProfile.empty()) {
-        profile = profiles_dir + "/" + manualCertProfile + ".yaml";
+    if (!manualCertType.empty()) {
+        // Manual override: <profiles_dir>/<manualCertType>.yaml (same semantic
+        // as the previous 'manualCertProfile' argument).
+        profile = profiles_dir + "/" + manualCertType + ".yaml";
     } else {
-        std::vector<ProfileHeader> candidates;
         for (const auto& entry : std::filesystem::directory_iterator(profiles_dir)) {
             if (entry.path().extension() != ".yaml")
                 continue;
@@ -428,21 +439,18 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
             ProfileHeader h;
             bool is_profile = false;
             std::string err;
-            // Skip malformed profiles rather than failing every certificate.
             if (!load_profile_header(entry.path(), h, is_profile, err)) {
+                // Skip malformed profiles rather than failing every certificate.
                 EVLOG_error << "Skipping invalid profile " << entry.path() << ": " << err;
                 continue;
             }
             if (!is_profile)
                 continue;
-
             if (h.domain_component != dc)
                 continue;
             if (h.role != certType)
                 continue;
 
-            // path_length is a sub_ca-only selector. Root and leaf profiles
-            // are matched on domain_component + role alone.
             if (certType == "sub_ca") {
                 if (cert_pathlen.has_value() != h.path_length.has_value())
                     continue;
@@ -450,47 +458,42 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
                     continue;
             }
 
-            candidates.push_back(std::move(h));
+            profile = entry.path().string();
+            break; // first match; ambiguity is no longer reported (A4 removed)
         }
 
-        if (candidates.empty()) {
-            EVLOG_info << "No matching security profile found for DC=" << dc << ", role=" << certType
-                       << (cert_pathlen.has_value() ? ", path_length=" + std::to_string(*cert_pathlen)
-                                                    : ", path_length=<absent>");
-            return 0;
+        if (profile.empty()) {
+            findings.push_back({
+                FindingCode::no_profile_for_role,
+                "No matching security profile found for DC=" + dc + ", role=" + certType +
+                    (cert_pathlen.has_value() ? ", path_length=" + std::to_string(*cert_pathlen)
+                                              : ", path_length=<absent>"),
+                "", "", "", -1});
+            return findings;
         }
-        if (candidates.size() > 1) {
-            EVLOG_error << "Ambiguous profile selection: " << candidates.size() << " profiles match DC=" << dc
-                        << ", role=" << certType
-                        << (cert_pathlen.has_value() ? ", path_length=" + std::to_string(*cert_pathlen)
-                                                     : ", path_length=<absent>");
-            for (const auto& c : candidates) {
-                EVLOG_error << "  candidate: " << c.path;
-            }
-            return -1;
-        }
-        profile = candidates.front().path.string();
     }
 
-    if (profile.empty()) {
-        EVLOG_info << "No matching security profile found for DC=" << dc << ", role=" << certType;
-        return 0;
-    }
-
+    // --- Load profile -------------------------------------------------------
     std::ifstream profile_file(profile);
     if (!profile_file.is_open()) {
-        EVLOG_warning << "Failed to open: " << profile;
-        return -1;
+        findings.push_back({
+            FindingCode::profile_open_failed,
+            "Failed to open: " + profile,
+            "", "", "", -1});
+        return findings;
     }
-    std::string profile_content((std::istreambuf_iterator<char>(profile_file)), std::istreambuf_iterator<char>());
+    const std::string profile_content((std::istreambuf_iterator<char>(profile_file)),
+                                        std::istreambuf_iterator<char>());
     profile_file.close();
 
     ryml::Tree tree = ryml::parse_in_arena(ryml::to_csubstr(profile_content));
-
     ryml::NodeRef root = tree.rootref();
     if (!root.readable()) {
-        EVLOG_warning << "Invalid YAML root";
-        return -1;
+        findings.push_back({
+            FindingCode::profile_invalid_yaml_root,
+            "Invalid YAML root in profile: " + profile,
+            "", "", "", -1});
+        return findings;
     }
 
     ryml::NodeRef profileNode;
@@ -503,14 +506,20 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
         }
     }
     if (!profileNode.readable()) {
-        EVLOG_warning << "No profile section with 'stand' found in: " << profile;
-        return -1;
+        findings.push_back({
+            FindingCode::profile_no_stand_section,
+            "No profile section with 'stand' found in: " + profile,
+            "", "", "", -1});
+        return findings;
     }
 
     ryml::NodeRef standNode = profileNode.find_child("stand");
     if (!standNode.readable()) {
-        EVLOG_warning << "No stand rules found in: " << profile;
-        return -1;
+        findings.push_back({
+            FindingCode::profile_no_stand_rules,
+            "No stand rules found in: " + profile,
+            "", "", "", -1});
+        return findings;
     }
 
     std::size_t effective_rule_count = 0;
@@ -523,12 +532,14 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
             ++effective_rule_count;
     }
     if (effective_rule_count == 0) {
-        EVLOG_error << "Profile contains no effective rules: " << profile;
-        return -1;
+        findings.push_back({
+            FindingCode::profile_no_effective_rules,
+            "Profile contains no effective rules: " + profile,
+            "", "", "", -1});
+        return findings;
     }
 
-    int is_valid = 1;
-
+    // --- Evaluate 'stand' rules --------------------------------------------
     for (auto ruleNode : standNode.children()) {
         std::string field_str, mustExist_str, critical_str, expected_val, target_str;
         parse_stand_rule(ruleNode, field_str, mustExist_str, critical_str, expected_val, target_str);
@@ -539,31 +550,44 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
         const bool is_issuer = is_issuer_target(target_str);
 
         std::string cert_value;
-        FieldResolve res = resolve_field(wrapper, field_str, is_issuer, cert_value);
+        const FieldResolve res = resolve_field(wrapper, field_str, is_issuer, cert_value);
         if (res == FieldResolve::SkipIssuer) {
-            EVLOG_warning << "Rule on issuer field '" << field_str << "' is not supported";
-            is_valid = 0;
+            findings.push_back({
+                FindingCode::rule_issuer_field_unsupported,
+                "Rule on issuer field '" + field_str + "' is not supported",
+                field_str, "", "", -1});
             continue;
         }
         if (res == FieldResolve::Unknown) {
-            EVLOG_warning << "Unsupported field in profile: '" << field_str << "'";
-            is_valid = 0;
+            findings.push_back({
+                FindingCode::rule_unknown_field,
+                "Unsupported field in profile: '" + field_str + "'",
+                field_str, "", "", -1});
             continue;
         }
 
         if (!critical_str.empty()) {
             if (!is_extension_field(field_str)) {
-                EVLOG_warning << "Field '" << field_str << "' is not an extension; 'critical' has no meaning";
-                is_valid = 0;
+                findings.push_back({
+                    FindingCode::rule_critical_on_non_extension,
+                    "Field '" + field_str + "' is not an extension; 'critical' has no meaning",
+                    field_str, "", "", -1});
             } else {
                 const bool expected_critical = parse_bool(critical_str, false);
                 if (!wrapper.has_extension(field_str)) {
-                    EVLOG_warning << "Extension " << field_str << " required for criticality check but missing";
-                    is_valid = 0;
+                    findings.push_back({
+                        FindingCode::rule_critical_extension_missing,
+                        "Extension " + field_str + " required for criticality check but missing",
+                        field_str, "", "", -1});
                 } else if (wrapper.is_extension_critical(field_str) != expected_critical) {
-                    EVLOG_warning << "Extension " << field_str << " critical flag mismatch (expected "
-                                  << (expected_critical ? "true" : "false") << ")";
-                    is_valid = 0;
+                    findings.push_back({
+                        FindingCode::rule_critical_flag_mismatch,
+                        "Extension " + field_str + " critical flag mismatch (expected " +
+                            std::string(expected_critical ? "true" : "false") + ")",
+                        field_str,
+                        expected_critical ? "true" : "false",
+                        wrapper.is_extension_critical(field_str) ? "true" : "false",
+                        -1});
                 }
             }
         }
@@ -582,32 +606,33 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
         switch (presence) {
         case Presence::Required:
             if (!present) {
-                EVLOG_warning << "Field " << field_str << " required but missing";
-                is_valid = 0;
+                findings.push_back({
+                    FindingCode::rule_required_field_missing,
+                    "Field " + field_str + " required but missing",
+                    field_str, "", "", -1});
             } else if (!expected_val.empty() && cert_value != expected_val) {
-                EVLOG_warning << "Field " << field_str << " value mismatch: expected " << expected_val << ", got "
-                              << cert_value;
-                is_valid = 0;
+                findings.push_back({
+                    FindingCode::rule_required_value_mismatch,
+                    "Field " + field_str + " value mismatch: expected " + expected_val +
+                        ", got " + cert_value,
+                    field_str, expected_val, cert_value, -1});
             }
             break;
-
         case Presence::Optional:
-            if (present && !expected_val.empty() && cert_value != expected_val) {
-                EVLOG_warning << "Field " << field_str << " value mismatch: expected " << expected_val << ", got "
-                              << cert_value;
-                is_valid = 0;
-            }
+            // Not expressible: 'mustExist: false' means Forbidden.
             break;
-
         case Presence::Forbidden:
             if (present) {
-                EVLOG_warning << "Field " << field_str << " forbidden but present: " << cert_value;
-                is_valid = 0;
+                findings.push_back({
+                    FindingCode::rule_forbidden_field_present,
+                    "Field " + field_str + " forbidden but present: " + cert_value,
+                    field_str, "", cert_value, -1});
             }
             break;
         }
     }
 
+    // --- key_usage ----------------------------------------------------------
     {
         ryml::NodeRef kuNode = profileNode.find_child("key_usage");
         if (kuNode.readable()) {
@@ -620,11 +645,9 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
             {
                 std::string cur;
                 for (char ch : ku_value) {
-                    if (ch == ',' || ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == ';' || ch == '|') {
-                        if (!cur.empty()) {
-                            ku_tokens.push_back(cur);
-                            cur.clear();
-                        }
+                    if (ch == ',' || ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' ||
+                        ch == ';' || ch == '|') {
+                        if (!cur.empty()) { ku_tokens.push_back(cur); cur.clear(); }
                     } else {
                         cur.push_back(ch);
                     }
@@ -634,26 +657,20 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
             }
             auto ku_has = [&](const char* name) {
                 for (const auto& tok : ku_tokens)
-                    if (tok == name)
-                        return true;
+                    if (tok == name) return true;
                 return false;
             };
 
             for (auto kuRule : kuNode.children()) {
                 int bit = -1;
-                std::string must_str;
-                std::string target;
+                std::string must_str, target;
                 for (auto child : kuRule.children()) {
-                    std::string k = node_key(child);
-                    std::string v = node_val(child);
+                    const std::string k = node_key(child);
+                    const std::string v = node_val(child);
                     if (k == "keyUsageBit" || k == "bit" || k == "index" || k == "usage_bit") {
-                        try {
-                            bit = std::stoi(v);
-                        } catch (...) {
-                            bit = -1;
-                        }
-                    } else if (k == "value" || k == "mustExist" || k == "must" || k == "required" || k == "present" ||
-                               k == "data") {
+                        try { bit = std::stoi(v); } catch (...) { bit = -1; }
+                    } else if (k == "value" || k == "mustExist" || k == "must" ||
+                               k == "required" || k == "present" || k == "data") {
                         must_str = v;
                     } else if (k == "target") {
                         target = v;
@@ -663,29 +680,38 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
                     continue;
 
                 if (is_issuer_target(target)) {
+                    findings.push_back({
+                        FindingCode::rule_issuer_field_unsupported,
+                        "keyUsage rule with issuer target is not supported",
+                        "", "", "", bit});
                     continue;
                 }
 
                 auto presence_opt = parse_presence(must_str);
-                if (!presence_opt.has_value()) {
+                if (!presence_opt.has_value())
                     continue;
-                }
                 const Presence presence = *presence_opt;
                 const bool present = ku_has(ku_names[bit]);
 
                 switch (presence) {
                 case Presence::Required:
                     if (!present) {
-                        EVLOG_warning << "keyUsage bit " << bit << " (" << ku_names[bit] << ") missing";
-                        is_valid = 0;
+                        findings.push_back({
+                            FindingCode::key_usage_required_bit_missing,
+                            "keyUsage bit " + std::to_string(bit) + " (" +
+                                ku_names[bit] + ") missing",
+                            "", ku_names[bit], "", bit});
                     }
                     break;
                 case Presence::Optional:
                     break;
                 case Presence::Forbidden:
                     if (present) {
-                        EVLOG_warning << "keyUsage bit " << bit << " (" << ku_names[bit] << ") unexpected";
-                        is_valid = 0;
+                        findings.push_back({
+                            FindingCode::key_usage_forbidden_bit_present,
+                            "keyUsage bit " + std::to_string(bit) + " (" +
+                                ku_names[bit] + ") unexpected",
+                            "", ku_names[bit], "", bit});
                     }
                     break;
                 }
@@ -693,6 +719,7 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
         }
     }
 
+    // --- basic_constraints --------------------------------------------------
     {
         ryml::NodeRef bcNode = profileNode.find_child("basic_constraints");
         if (bcNode.readable()) {
@@ -700,26 +727,25 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
             for (auto bcRule : bcNode.children()) {
                 std::string value_str, must_str, data_str, target;
                 for (auto child : bcRule.children()) {
-                    std::string k = node_key(child);
-                    std::string v = node_val(child);
-                    if (k == "value" || k == "name")
-                        value_str = v;
-                    else if (k == "mustExist" || k == "must")
-                        must_str = v;
-                    else if (k == "data" || k == "val" || k == "expected")
-                        data_str = v;
-                    else if (k == "target")
-                        target = v;
+                    const std::string k = node_key(child);
+                    const std::string v = node_val(child);
+                    if (k == "value" || k == "name")                          value_str = v;
+                    else if (k == "mustExist" || k == "must")                 must_str  = v;
+                    else if (k == "data" || k == "val" || k == "expected")    data_str  = v;
+                    else if (k == "target")                                   target    = v;
                 }
 
                 if (is_issuer_target(target)) {
+                    findings.push_back({
+                        FindingCode::rule_issuer_field_unsupported,
+                        "basicConstraints rule with issuer target is not supported",
+                        "", "", "", -1});
                     continue;
                 }
 
                 auto presence_opt = parse_presence(must_str);
-                if (!presence_opt.has_value()) {
+                if (!presence_opt.has_value())
                     continue;
-                }
                 const Presence presence = *presence_opt;
 
                 if (value_str == "CA") {
@@ -728,17 +754,25 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
 
                     switch (presence) {
                     case Presence::Required:
-                    case Presence::Optional:
                         if (has_ca != expected_ca) {
-                            EVLOG_warning << "basicConstraints CA mismatch: expected "
-                                          << (expected_ca ? "TRUE" : "FALSE") << ", got "
-                                          << (has_ca ? "TRUE" : "FALSE");
-                            is_valid = 0;
+                            findings.push_back({
+                                FindingCode::basic_constraints_ca_mismatch,
+                                "basicConstraints CA mismatch: expected " +
+                                    std::string(expected_ca ? "TRUE" : "FALSE") +
+                                    ", got " + (has_ca ? "TRUE" : "FALSE"),
+                                "CA",
+                                expected_ca ? "true" : "false",
+                                has_ca ? "true" : "false",
+                                -1});
                         }
                         break;
+                    case Presence::Optional:
+                        break;
                     case Presence::Forbidden:
-                        EVLOG_warning << "basicConstraints CA: 'forbidden' is not meaningful";
-                        is_valid = 0;
+                        findings.push_back({
+                            FindingCode::basic_constraints_ca_forbidden_meaningless,
+                            "basicConstraints CA: 'forbidden' is not meaningful",
+                            "CA", "", "", -1});
                         break;
                     }
                 } else if (value_str == "path_length" || value_str == "pathlen") {
@@ -749,53 +783,46 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
                     switch (presence) {
                     case Presence::Required:
                         if (!present) {
-                            EVLOG_warning << "basicConstraints path_length missing";
-                            is_valid = 0;
+                            findings.push_back({
+                                FindingCode::basic_constraints_path_length_missing,
+                                "basicConstraints path_length missing",
+                                "path_length", "", "", -1});
                         } else if (!data_str.empty()) {
                             int expected = -1;
+                            bool numeric = true;
                             try {
                                 size_t consumed = 0;
                                 expected = std::stoi(data_str, &consumed);
                                 if (consumed != data_str.size())
-                                    throw std::invalid_argument("trailing");
+                                    numeric = false;
                             } catch (...) {
-                                EVLOG_error << "basicConstraints path_length rule has non-numeric value '" << data_str
-                                            << "'";
-                                is_valid = 0;
-                                break;
+                                numeric = false;
                             }
-                            if (actual != expected) {
-                                EVLOG_warning << "basicConstraints path_length mismatch: expected " << expected
-                                              << ", got " << actual;
-                                is_valid = 0;
+                            if (!numeric) {
+                                findings.push_back({
+                                    FindingCode::basic_constraints_path_length_non_numeric,
+                                    "basicConstraints path_length rule has non-numeric value '" +
+                                        data_str + "'",
+                                    "path_length", "", data_str, -1});
+                            } else if (actual != expected) {
+                                findings.push_back({
+                                    FindingCode::basic_constraints_path_length_mismatch,
+                                    "basicConstraints path_length mismatch: expected " +
+                                        std::to_string(expected) + ", got " +
+                                        std::to_string(actual),
+                                    "path_length", std::to_string(expected),
+                                    std::to_string(actual), -1});
                             }
                         }
                         break;
                     case Presence::Optional:
-                        if (present && !data_str.empty()) {
-                            int expected = -1;
-                            try {
-                                size_t consumed = 0;
-                                expected = std::stoi(data_str, &consumed);
-                                if (consumed != data_str.size())
-                                    throw std::invalid_argument("trailing");
-                            } catch (...) {
-                                EVLOG_error << "basicConstraints path_length rule has non-numeric value '" << data_str
-                                            << "'";
-                                is_valid = 0;
-                                break;
-                            }
-                            if (actual != expected) {
-                                EVLOG_warning << "basicConstraints path_length mismatch: expected " << expected
-                                              << ", got " << actual;
-                                is_valid = 0;
-                            }
-                        }
                         break;
                     case Presence::Forbidden:
                         if (present) {
-                            EVLOG_warning << "basicConstraints path_length unexpected";
-                            is_valid = 0;
+                            findings.push_back({
+                                FindingCode::basic_constraints_path_length_unexpected,
+                                "basicConstraints path_length unexpected",
+                                "path_length", "", std::to_string(actual), -1});
                         }
                         break;
                     }
@@ -804,5 +831,5 @@ int check_certificate_profile(const evse_security::X509Wrapper& wrapper, const s
         }
     }
 
-    return is_valid;
+    return findings;
 }

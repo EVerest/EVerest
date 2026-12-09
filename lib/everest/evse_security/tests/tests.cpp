@@ -57,6 +57,44 @@ bool equal_certificate_strings(const std::string& cert1, const std::string& cert
     return true;
 }
 
+namespace {
+
+template <typename Findings>
+bool has_cert_violation(const Findings& findings) {
+    for (const auto& f : findings) {
+        switch (f.code) {
+        case FindingCode::rule_critical_extension_missing:
+        case FindingCode::rule_critical_flag_mismatch:
+        case FindingCode::rule_required_field_missing:
+        case FindingCode::rule_required_value_mismatch:
+        case FindingCode::rule_forbidden_field_present:
+        case FindingCode::key_usage_required_bit_missing:
+        case FindingCode::key_usage_forbidden_bit_present:
+        case FindingCode::basic_constraints_ca_mismatch:
+        case FindingCode::basic_constraints_path_length_missing:
+        case FindingCode::basic_constraints_path_length_mismatch:
+        case FindingCode::basic_constraints_path_length_unexpected:
+            return true;
+        default:
+            break;
+        }
+    }
+    return false;
+}
+
+template <typename Findings>
+std::string dump_findings(const Findings& findings) {
+    if (findings.empty())
+        return " (no findings)";
+    std::string s = "\n";
+    for (const auto& f : findings)
+        s += "  - " + f.message + "\n";
+    return s;
+}
+
+} // namespace
+
+
 namespace evse_security {
 
 class EvseSecurityTests : public ::testing::Test {
@@ -1789,8 +1827,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_valid_cso_cpo_subca1_passes_rules) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 1) << "Valid CSO-CPO Sub-CA 1 should pass rules";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(findings.empty())
+        << "Valid CSO-CPO Sub-CA 1 should pass rules; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_valid_cso_cpo_subca2_passes_rules) {
@@ -1802,8 +1841,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_valid_cso_cpo_subca2_passes_rules) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "CSO-CPOSub-CA2");
-    EXPECT_EQ(result, 1) << "Valid CSO-CPO Sub-CA 2 should pass rules";
+    const auto findings = check_certificate_profile(wrapper, "CSO-CPOSub-CA2");
+    EXPECT_TRUE(findings.empty())
+        << "Valid CSO-CPO Sub-CA 2 should pass rules; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_mo_root_ca_missing_ski_fails) {
@@ -1815,8 +1855,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_mo_root_ca_missing_ski_fails) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "MO-EMSPRootCA");
-    EXPECT_EQ(result, 0) << "MO Root CA missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper, "MO-EMSPRootCA");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "MO Root CA missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_mo_root_ca_unexpected_aki_fails) {
@@ -1829,8 +1870,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_mo_root_ca_unexpected_aki_fails) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "MO-EMSPRootCA");
-    EXPECT_EQ(result, 0) << "MO Root CA with unexpected Authority Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper, "MO-EMSPRootCA");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "MO Root CA with unexpected Authority Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_valid_mo_root_ca_passes_rules) {
@@ -1842,8 +1884,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_valid_mo_root_ca_passes_rules) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "MO-EMSPRootCA");
-    EXPECT_EQ(result, 1) << "Valid MO Root CA should pass rules";
+    const auto findings = check_certificate_profile(wrapper, "MO-EMSPRootCA");
+    EXPECT_TRUE(findings.empty())
+        << "Valid MO Root CA should pass rules; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_valid_mo_subca1_passes_rules) {
@@ -1855,8 +1898,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_valid_mo_subca1_passes_rules) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "MO-EMSPSub-CA1");
-    EXPECT_EQ(result, 1) << "Valid MO Sub-CA 1 should pass rules";
+    const auto findings = check_certificate_profile(wrapper, "MO-EMSPSub-CA1");
+    EXPECT_TRUE(findings.empty())
+        << "Valid MO Sub-CA 1 should pass rules; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_valid_mo_subca2_passes_rules) {
@@ -1868,8 +1912,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_valid_mo_subca2_passes_rules) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "MO-EMSPSub-CA2");
-    EXPECT_EQ(result, 1) << "Valid MO Sub-CA 2 should pass rules";
+    const auto findings = check_certificate_profile(wrapper, "MO-EMSPSub-CA2");
+    EXPECT_TRUE(findings.empty())
+        << "Valid MO Sub-CA 2 should pass rules; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_valid_ocsp_passes_rules) {
@@ -1881,8 +1926,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_valid_ocsp_passes_rules) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OCSP");
-    EXPECT_EQ(result, 1) << "Valid OCSP should pass rules";
+    const auto findings = check_certificate_profile(wrapper, "OCSP");
+    EXPECT_TRUE(findings.empty())
+        << "Valid OCSP should pass rules; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_valid_oem_root_ca_passes_rules) {
@@ -1894,8 +1940,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_valid_oem_root_ca_passes_rules) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMRootCA");
-    EXPECT_EQ(result, 1) << "Valid OEM Root CA should pass rules";
+    const auto findings = check_certificate_profile(wrapper, "OEMRootCA");
+    EXPECT_TRUE(findings.empty())
+        << "Valid OEM Root CA should pass rules; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_oem_subca1_missing_ski_fails) {
@@ -1907,8 +1954,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_oem_subca1_missing_ski_fails) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMSub-CA1");
-    EXPECT_EQ(result, 0) << "OEM Sub-CA 1 missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper, "OEMSub-CA1");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "OEM Sub-CA 1 missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_valid_oem_subca1_passes_rules) {
@@ -1920,8 +1968,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_valid_oem_subca1_passes_rules) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMSub-CA1");
-    EXPECT_EQ(result, 1) << "Valid OEM Sub-CA 1 should pass rules";
+    const auto findings = check_certificate_profile(wrapper, "OEMSub-CA1");
+    EXPECT_TRUE(findings.empty())
+        << "Valid OEM Sub-CA 1 should pass rules; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_valid_oem_subca2_passes_rules) {
@@ -1933,8 +1982,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_valid_oem_subca2_passes_rules) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMSub-CA2");
-    EXPECT_EQ(result, 1) << "Valid OEM Sub-CA 2 should pass rules";
+    const auto findings = check_certificate_profile(wrapper, "OEMSub-CA2");
+    EXPECT_TRUE(findings.empty())
+        << "Valid OEM Sub-CA 2 should pass rules; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_valid_v2g_root_ca_passes_rules) {
@@ -1946,8 +1996,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_valid_v2g_root_ca_passes_rules) {
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 1) << "Valid V2G Root CA should pass rules";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(findings.empty())
+        << "Valid V2G Root CA should pass rules; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_contract_leaf_missing_crl_distribution_points_fails) {
@@ -1960,8 +2011,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_contract_leaf_missing_crl_dist
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 0) << "Contract Leaf missing CRL Distribution Points should fail";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "Contract Leaf missing CRL Distribution Points should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_contract_leaf_missing_subject_key_identifier_fails) {
@@ -1973,8 +2025,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_contract_leaf_missing_subject_
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 0) << "Contract Leaf missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "Contract Leaf missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_cso_cpo_subca1_unexpected_crl_distribution_points_fails) {
@@ -1987,8 +2040,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_cso_cpo_subca1_unexpected_crl_
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 0) << "CSO-CPO Sub-CA 1 with unexpected CRL Distribution Points should fail";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "CSO-CPO Sub-CA 1 with unexpected CRL Distribution Points should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_cso_cpo_subca1_missing_subject_key_identifier_fails) {
@@ -2001,8 +2055,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_cso_cpo_subca1_missing_subject
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 0) << "CSO-CPO Sub-CA 1 missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "CSO-CPO Sub-CA 1 missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_cso_cpo_subca2_unexpected_crl_distribution_points_fails) {
@@ -2015,8 +2070,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_cso_cpo_subca2_unexpected_crl_
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 0) << "CSO-CPO Sub-CA 2 with unexpected CRL Distribution Points should fail";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "CSO-CPO Sub-CA 2 with unexpected CRL Distribution Points should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_cso_cpo_subca2_missing_subject_key_identifier_fails) {
@@ -2029,8 +2085,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_cso_cpo_subca2_missing_subject
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 0) << "CSO-CPO Sub-CA 2 missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "CSO-CPO Sub-CA 2 missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_mo_emsp_subca1_missing_crl_distribution_points_fails) {
@@ -2043,8 +2100,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_mo_emsp_subca1_missing_crl_dis
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "MO-EMSPSub-CA1");
-    EXPECT_EQ(result, 0) << "MO-EMSP Sub-CA 1 missing CRL Distribution Points should fail";
+    const auto findings = check_certificate_profile(wrapper, "MO-EMSPSub-CA1");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "MO-EMSP Sub-CA 1 missing CRL Distribution Points should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_mo_emsp_subca1_missing_subject_key_identifier_fails) {
@@ -2057,8 +2115,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_mo_emsp_subca1_missing_subject
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "MO-EMSPSub-CA1");
-    EXPECT_EQ(result, 0) << "MO-EMSP Sub-CA 1 missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper, "MO-EMSPSub-CA1");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "MO-EMSP Sub-CA 1 missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_mo_emsp_subca2_missing_crl_distribution_points_fails) {
@@ -2071,8 +2130,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_mo_emsp_subca2_missing_crl_dis
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "MO-EMSPSub-CA2");
-    EXPECT_EQ(result, 0) << "MO-EMSP Sub-CA 2 missing CRL Distribution Points should fail";
+    const auto findings = check_certificate_profile(wrapper, "MO-EMSPSub-CA2");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "MO-EMSP Sub-CA 2 missing CRL Distribution Points should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_mo_emsp_subca2_missing_subject_key_identifier_fails) {
@@ -2085,8 +2145,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_mo_emsp_subca2_missing_subject
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "MO-EMSPSub-CA2");
-    EXPECT_EQ(result, 0) << "MO-EMSP Sub-CA 2 missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper, "MO-EMSPSub-CA2");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "MO-EMSP Sub-CA 2 missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_ocsp_unexpected_crl_distribution_points_fails) {
@@ -2098,8 +2159,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_ocsp_unexpected_crl_distributi
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OCSP");
-    EXPECT_EQ(result, 0) << "OCSP with unexpected CRL Distribution Points should fail";
+    const auto findings = check_certificate_profile(wrapper, "OCSP");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "OCSP with unexpected CRL Distribution Points should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_ocsp_missing_subject_key_identifier_fails) {
@@ -2111,8 +2173,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_ocsp_missing_subject_key_ident
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OCSP");
-    EXPECT_EQ(result, 0) << "OCSP missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper, "OCSP");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "OCSP missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_provisional_missing_crl_distribution_points_fails) {
@@ -2125,8 +2188,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_provisional_missing_crl_di
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMProvisional");
-    EXPECT_EQ(result, 0) << "OEM Provisional missing CRL Distribution Points should fail";
+    const auto findings = check_certificate_profile(wrapper, "OEMProvisional");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "OEM Provisional missing CRL Distribution Points should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_provisional_missing_subject_key_identifier_fails) {
@@ -2139,8 +2203,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_provisional_missing_subjec
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMProvisional");
-    EXPECT_EQ(result, 0) << "OEM Provisional missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper, "OEMProvisional");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "OEM Provisional missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_root_ca_missing_subject_key_identifier_fails) {
@@ -2152,8 +2217,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_root_ca_missing_subject_ke
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMRootCA");
-    EXPECT_EQ(result, 0) << "OEM Root CA missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper, "OEMRootCA");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "OEM Root CA missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_root_ca_unexpected_authority_key_identifier_fails) {
@@ -2166,8 +2232,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_root_ca_unexpected_authori
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMRootCA");
-    EXPECT_EQ(result, 0) << "OEM Root CA with unexpected Authority Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper, "OEMRootCA");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "OEM Root CA with unexpected Authority Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_subca1_missing_crl_distribution_points_fails) {
@@ -2179,8 +2246,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_subca1_missing_crl_distrib
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMSub-CA1");
-    EXPECT_EQ(result, 0) << "OEM Sub-CA 1 missing CRL Distribution Points should fail";
+    const auto findings = check_certificate_profile(wrapper, "OEMSub-CA1");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "OEM Sub-CA 1 missing CRL Distribution Points should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_subca2_missing_crl_distribution_points_fails) {
@@ -2192,8 +2260,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_subca2_missing_crl_distrib
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMSub-CA2");
-    EXPECT_EQ(result, 0) << "OEM Sub-CA 2 missing CRL Distribution Points should fail";
+    const auto findings = check_certificate_profile(wrapper, "OEMSub-CA2");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "OEM Sub-CA 2 missing CRL Distribution Points should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_subca2_missing_subject_key_identifier_fails) {
@@ -2205,8 +2274,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_oem_subca2_missing_subject_key
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper, "OEMSub-CA2");
-    EXPECT_EQ(result, 0) << "OEM Sub-CA 2 missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper, "OEMSub-CA2");
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "OEM Sub-CA 2 missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_secc_leaf_unexpected_crl_distribution_points_fails) {
@@ -2218,8 +2288,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_secc_leaf_unexpected_crl_distr
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 0) << "SECC Leaf with unexpected CRL Distribution Points should fail";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "SECC Leaf with unexpected CRL Distribution Points should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_secc_leaf_missing_subject_key_identifier_fails) {
@@ -2231,8 +2302,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_secc_leaf_missing_subject_key_
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 0) << "SECC Leaf missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "SECC Leaf missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_v2g_root_ca_missing_subject_key_identifier_fails) {
@@ -2244,8 +2316,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_v2g_root_ca_missing_subject_ke
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 0) << "V2G Root CA missing Subject Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "V2G Root CA missing Subject Key Identifier should fail; got:" << dump_findings(findings);
 }
 
 TEST_F(EvseSecurityTestsWithRules, verify_invalid_v2g_root_ca_unexpected_authority_key_identifier_fails) {
@@ -2258,8 +2331,9 @@ TEST_F(EvseSecurityTestsWithRules, verify_invalid_v2g_root_ca_unexpected_authori
     std::string pem((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     X509Wrapper wrapper(pem, EncodingFormat::PEM);
 
-    int result = check_certificate_profile(wrapper);
-    EXPECT_EQ(result, 0) << "V2G Root CA with unexpected Authority Key Identifier should fail";
+    const auto findings = check_certificate_profile(wrapper);
+    EXPECT_TRUE(has_cert_violation(findings))
+        << "V2G Root CA with unexpected Authority Key Identifier should fail; got:" << dump_findings(findings);
 }
 } // namespace evse_security
 // FIXME(piet): Add more tests for getRootCertificateHashData (incl. V2GCertificateChain etc.)
