@@ -54,12 +54,16 @@ std::string AbstractCryptoSupplier::x509_get_common_name(X509Handle* /*handle*/)
     default_crypto_supplier_usage_error() return {};
 }
 
-std::string AbstractCryptoSupplier::x509_get_key_usage(X509Handle* /*handle*/) {
+KeyUsage AbstractCryptoSupplier::x509_get_key_usage(X509Handle* /*handle*/) {
     default_crypto_supplier_usage_error() return {};
 }
 
-std::string AbstractCryptoSupplier::x509_get_basic_constraints(X509Handle* /*handle*/) {
+BasicConstraints AbstractCryptoSupplier::x509_get_basic_constraints(X509Handle* /*handle*/) {
     default_crypto_supplier_usage_error() return {};
+}
+
+std::optional<EllipticCurve> AbstractCryptoSupplier::x509_get_curve(X509Handle* /*handle*/) {
+    default_crypto_supplier_usage_error() return std::nullopt;
 }
 
 std::string AbstractCryptoSupplier::x509_get_subject_key_identifier(X509Handle* /*handle*/) {

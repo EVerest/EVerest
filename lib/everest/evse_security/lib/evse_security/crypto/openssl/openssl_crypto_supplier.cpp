@@ -813,81 +813,90 @@ std::string OpenSSLSupplier::x509_get_serial_number(X509Handle* handle) {
     return serial;
 }
 
-std::string OpenSSLSupplier::x509_get_key_usage(X509Handle* handle) {
+KeyUsage OpenSSLSupplier::x509_get_key_usage(X509Handle* handle) {
+    KeyUsage result;
+
     const X509* x509 = get(handle);
     if (x509 == nullptr) {
-        return {};
+        return result;
+    }
+
+    // Distinguish absent from present-but-malformed: X509_get_ext_d2i returns
+    // nullptr in both cases, X509_get_ext_by_NID only when absent.
+    if (X509_get_ext_by_NID(x509, NID_key_usage, -1) < 0) {
+        return result;
     }
 
     const ASN1_BIT_STRING* usage =
         static_cast<const ASN1_BIT_STRING*>(X509_get_ext_d2i(x509, NID_key_usage, nullptr, nullptr));
     if (usage == nullptr) {
-        return {};
+        return result;
     }
 
-    std::vector<std::string> usages;
-    auto add_usage = [&usages](int bit, const char* name) {
-        if (bit) {
-            usages.emplace_back(name);
+    result.present = true;
+    for (int bit = 0; bit < 9; ++bit) {
+        if (ASN1_BIT_STRING_get_bit(usage, bit) != 0) {
+            result.bits.set(static_cast<std::size_t>(bit));
         }
-    };
-
-    add_usage(ASN1_BIT_STRING_get_bit(usage, 0), "digitalSignature");
-    add_usage(ASN1_BIT_STRING_get_bit(usage, 1), "nonRepudiation");
-    add_usage(ASN1_BIT_STRING_get_bit(usage, 2), "keyEncipherment");
-    add_usage(ASN1_BIT_STRING_get_bit(usage, 3), "dataEncipherment");
-    add_usage(ASN1_BIT_STRING_get_bit(usage, 4), "keyAgreement");
-    add_usage(ASN1_BIT_STRING_get_bit(usage, 5), "keyCertSign");
-    add_usage(ASN1_BIT_STRING_get_bit(usage, 6), "cRLSign");
-    add_usage(ASN1_BIT_STRING_get_bit(usage, 7), "encipherOnly");
-    add_usage(ASN1_BIT_STRING_get_bit(usage, 8), "decipherOnly");
+    }
 
     ASN1_BIT_STRING_free(const_cast<ASN1_BIT_STRING*>(usage));
-
-    if (usages.empty()) {
-        return {};
-    }
-
-    std::ostringstream oss;
-    for (size_t i = 0; i < usages.size(); ++i) {
-        if (i > 0) {
-            oss << ", ";
-        }
-        oss << usages[i];
-    }
-    return oss.str();
+    return result;
 }
 
-std::string OpenSSLSupplier::x509_get_basic_constraints(X509Handle* handle) {
+BasicConstraints OpenSSLSupplier::x509_get_basic_constraints(X509Handle* handle) {
+    BasicConstraints result;
+
     const X509* x509 = get(handle);
     if (x509 == nullptr) {
-        return {};
+        return result;
+    }
+
+    if (X509_get_ext_by_NID(x509, NID_basic_constraints, -1) < 0) {
+        return result;
     }
 
     BASIC_CONSTRAINTS* bc =
         static_cast<BASIC_CONSTRAINTS*>(X509_get_ext_d2i(x509, NID_basic_constraints, nullptr, nullptr));
     if (bc == nullptr) {
-        return {};
+        return result;
     }
 
-    std::string result;
-    if (bc->ca) {
-        result = "CA:TRUE";
-    } else {
-        result = "CA:FALSE";
-    }
+    result.present = true;
+    result.ca = (bc->ca != 0);
 
     if (bc->pathlen != nullptr) {
-        result += ", pathlen:";
-        char* pathlen_str = i2s_ASN1_INTEGER(nullptr, bc->pathlen);
-        if (pathlen_str != nullptr) {
-            result += pathlen_str;
-            OPENSSL_free(pathlen_str);
+        // pathlen is a non-negative INTEGER per RFC 5280. Values above INT_MAX are
+        // effectively infinite; clamp rather than truncate silently.
+        const long pathlen_long = ASN1_INTEGER_get(bc->pathlen);
+        if (pathlen_long >= 0) {
+            result.path_length = static_cast<int>(std::min<long>(pathlen_long, std::numeric_limits<int>::max()));
         }
     }
 
     BASIC_CONSTRAINTS_free(bc);
     return result;
+}
+
+std::optional<EllipticCurve> OpenSSLSupplier::x509_get_curve(X509Handle* handle) {
+    const X509* x509 = get(handle);
+    if (x509 == nullptr) {
+        return std::nullopt;
+    }
+
+    EVP_PKEY* pkey = X509_get0_pubkey(x509);
+    if (pkey == nullptr || EVP_PKEY_base_id(pkey) != EVP_PKEY_EC) {
+        return std::nullopt;
+    }
+
+    std::array<char, 80> group{};
+    std::size_t group_len = 0;
+    if (EVP_PKEY_get_group_name(pkey, group.data(), group.size(), &group_len) != 1) {
+        return EllipticCurve::Unknown;
+    }
+
+    const auto curve = curve_from_name(std::string_view(group.data(), group_len));
+    return curve.value_or(EllipticCurve::Unknown);
 }
 
 std::string OpenSSLSupplier::x509_get_subject_key_identifier(X509Handle* handle) {

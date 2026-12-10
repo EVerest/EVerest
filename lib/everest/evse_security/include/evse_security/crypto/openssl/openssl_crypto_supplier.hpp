@@ -40,7 +40,8 @@ public:
     static std::string x509_get_issuer_locality(X509Handle* handle);
     static std::string x509_get_issuer_domain_component(X509Handle* handle);
     static std::string x509_get_common_name(X509Handle* handle);
-    static std::string x509_get_key_usage(X509Handle* handle);
+    static KeyUsage x509_get_key_usage(X509Handle* handle);
+    static std::optional<EllipticCurve> x509_get_curve(X509Handle* handle);
     static std::string x509_get_subject_key_identifier(X509Handle* handle);
     static std::string x509_get_authority_key_identifier(X509Handle* handle);
     static std::string x509_get_crl_distribution_points(X509Handle* handle);
@@ -52,7 +53,7 @@ public:
     static std::string x509_get_extended_key_usage(X509Handle* handle);
     static std::string x509_get_certificate_policies(X509Handle* handle);
     static std::string x509_get_authority_info_access(X509Handle* handle);
-    static std::string x509_get_basic_constraints(X509Handle* handle);
+    static BasicConstraints x509_get_basic_constraints(X509Handle* handle);
     static bool x509_get_validity(X509Handle* handle, std::int64_t& out_valid_in, std::int64_t& out_valid_to);
     static bool x509_is_selfsigned(X509Handle* handle);
     static bool x509_is_ca(X509Handle* handle);

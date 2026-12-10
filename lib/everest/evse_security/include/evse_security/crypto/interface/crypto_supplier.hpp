@@ -51,13 +51,19 @@ public:
 
     /// @brief Get the Key Usage extension from a certificate
     /// @param handle Certificate handle
-    /// @return Comma-separated list of key usage names, or empty if not present
-    static std::string x509_get_key_usage(X509Handle* handle);
+    /// @return The typed key usage value; 'present' is false if the extension is absent
+    static KeyUsage x509_get_key_usage(X509Handle* handle);
 
     /// @brief Get the Basic Constraints extension from a certificate
     /// @param handle Certificate handle
-    /// @return String representation (e.g. "CA:TRUE" or "CA:FALSE"), or empty if not present
-    static std::string x509_get_basic_constraints(X509Handle* handle);
+    /// @return The typed basic constraints value; 'present' is false if the extension is absent
+    static BasicConstraints x509_get_basic_constraints(X509Handle* handle);
+
+    /// @brief Get the elliptic curve of the certificate's public key, if it is an EC key
+    /// @param handle Certificate handle
+    /// @return The curve, EllipticCurve::Unknown for an EC key on an unrecognised curve,
+    /// or std::nullopt for a non-EC key
+    static std::optional<EllipticCurve> x509_get_curve(X509Handle* handle);
 
     /// @brief Get the Subject Key Identifier extension from a certificate
     /// @param handle Certificate handle

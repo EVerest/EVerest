@@ -206,12 +206,16 @@ std::string X509Wrapper::get_issuer_name_hash() const {
     return CryptoSupplier::x509_get_issuer_name_hash(get());
 }
 
-std::string X509Wrapper::get_key_usage() const {
+KeyUsage X509Wrapper::get_key_usage() const {
     return CryptoSupplier::x509_get_key_usage(get());
 }
 
-std::string X509Wrapper::get_basic_constraints() const {
+BasicConstraints X509Wrapper::get_basic_constraints() const {
     return CryptoSupplier::x509_get_basic_constraints(get());
+}
+
+std::optional<EllipticCurve> X509Wrapper::get_curve() const {
+    return CryptoSupplier::x509_get_curve(get());
 }
 
 bool X509Wrapper::has_extension(const std::string& name) const {

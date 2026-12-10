@@ -14,7 +14,13 @@
 #include <string>
 #include <vector>
 
+
+
 namespace {
+
+using evse_security::BasicConstraints;
+using evse_security::EllipticCurve;
+using evse_security::KeyUsage;
 
 // find_child() returns an invalid node if the key is absent; has_val()/has_key()
 // assert on such nodes, so guard with readable() first.
@@ -127,38 +133,6 @@ inline void parse_stand_rule(ryml::ConstNodeRef ruleNode, std::string& field, st
                 val = v;
             }
         }
-    }
-}
-
-std::optional<int> parse_pathlen(const std::string& bc) {
-    const std::string lower = to_lower(bc);
-    const size_t pos = lower.find("pathlen");
-    if (pos == std::string::npos)
-        return std::nullopt;
-
-    const size_t colon = bc.find(':', pos);
-    if (colon == std::string::npos)
-        return std::nullopt;
-
-    size_t i = colon + 1;
-    while (i < bc.size() && std::isspace(static_cast<unsigned char>(bc[i])))
-        ++i;
-    const size_t start = i;
-    while (i < bc.size() && std::isdigit(static_cast<unsigned char>(bc[i])))
-        ++i;
-    if (i == start)
-        return std::nullopt;
-
-    if (i < bc.size()) {
-        const char c = bc[i];
-        if (!(std::isspace(static_cast<unsigned char>(c)) || c == ',' || c == ')' || c == ';')) {
-            return std::nullopt;
-        }
-    }
-    try {
-        return std::stoi(bc.substr(start, i - start));
-    } catch (...) {
-        return std::nullopt;
     }
 }
 
@@ -333,11 +307,11 @@ FieldResolve resolve_field(const evse_security::X509Wrapper& w, const std::strin
         return FieldResolve::SkipIssuer;
 
     if (field == "keyUsage") {
-        out = w.get_key_usage();
+        out = w.get_key_usage().to_string();
         return FieldResolve::Value;
     }
     if (field == "basicConstraints") {
-        out = w.get_basic_constraints();
+        out = w.get_basic_constraints().to_string();
         return FieldResolve::Value;
     }
     if (field == "subjectKeyIdentifier") {
@@ -392,20 +366,20 @@ void set_certificate_profiles_dir(const std::string& dir) {
 std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper& wrapper,
                                                 const std::string& manualCertType)
 {
+
+    const auto basic_constraints = wrapper.get_basic_constraints();
+    const bool isCA = basic_constraints.ca;
+    const std::optional<int> cert_pathlen = basic_constraints.path_length;
     std::vector<Finding> findings;
-
     const std::string dc = wrapper.get_domain_component();
-    const std::string basicConstraints = wrapper.get_basic_constraints();
-
     std::string certType;
-    const bool isCA = (basicConstraints.find("CA:TRUE") != std::string::npos);
+
     if (isCA) {
         certType = wrapper.is_selfsigned() ? "root" : "sub_ca";
     } else {
         certType = "leaf";
     }
 
-    const std::optional<int> cert_pathlen = parse_pathlen(basicConstraints);
     const std::string profiles_dir = g_cert_profiles_dir;
 
     // --- Profile resolution -------------------------------------------------
@@ -636,30 +610,8 @@ std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper&
     {
         ryml::NodeRef kuNode = profileNode.find_child("key_usage");
         if (kuNode.readable()) {
-            static const char* ku_names[] = {"digitalSignature", "nonRepudiation", "keyEncipherment",
-                                             "dataEncipherment", "keyAgreement",   "keyCertSign",
-                                             "cRLSign",          "encipherOnly",   "decipherOnly"};
-            const std::string ku_value = wrapper.get_key_usage();
-
-            std::vector<std::string> ku_tokens;
-            {
-                std::string cur;
-                for (char ch : ku_value) {
-                    if (ch == ',' || ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' ||
-                        ch == ';' || ch == '|') {
-                        if (!cur.empty()) { ku_tokens.push_back(cur); cur.clear(); }
-                    } else {
-                        cur.push_back(ch);
-                    }
-                }
-                if (!cur.empty())
-                    ku_tokens.push_back(cur);
-            }
-            auto ku_has = [&](const char* name) {
-                for (const auto& tok : ku_tokens)
-                    if (tok == name) return true;
-                return false;
-            };
+            const KeyUsage ku = wrapper.get_key_usage();
+            auto ku_has = [&](int bit) { return ku.has(bit); };
 
             for (auto kuRule : kuNode.children()) {
                 int bit = -1;
@@ -691,27 +643,27 @@ std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper&
                 if (!presence_opt.has_value())
                     continue;
                 const Presence presence = *presence_opt;
-                const bool present = ku_has(ku_names[bit]);
+                const bool present = ku_has(bit);
 
                 switch (presence) {
                 case Presence::Required:
                     if (!present) {
+                        const std::string ku_name(KeyUsage::name(bit));
                         findings.push_back({
                             FindingCode::key_usage_required_bit_missing,
-                            "keyUsage bit " + std::to_string(bit) + " (" +
-                                ku_names[bit] + ") missing",
-                            "", ku_names[bit], "", bit});
+                            "keyUsage bit " + std::to_string(bit) + " (" + ku_name + ") missing",
+                            "", ku_name, "", bit});
                     }
                     break;
                 case Presence::Optional:
                     break;
                 case Presence::Forbidden:
                     if (present) {
+                        const std::string ku_name(KeyUsage::name(bit));
                         findings.push_back({
                             FindingCode::key_usage_forbidden_bit_present,
-                            "keyUsage bit " + std::to_string(bit) + " (" +
-                                ku_names[bit] + ") unexpected",
-                            "", ku_names[bit], "", bit});
+                            "keyUsage bit " + std::to_string(bit) + " (" + ku_name + ") unexpected",
+                            "", ku_name, "", bit});
                     }
                     break;
                 }
@@ -723,7 +675,6 @@ std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper&
     {
         ryml::NodeRef bcNode = profileNode.find_child("basic_constraints");
         if (bcNode.readable()) {
-            const std::string bc_value = wrapper.get_basic_constraints();
             for (auto bcRule : bcNode.children()) {
                 std::string value_str, must_str, data_str, target;
                 for (auto child : bcRule.children()) {
@@ -749,7 +700,7 @@ std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper&
                 const Presence presence = *presence_opt;
 
                 if (value_str == "CA") {
-                    const bool has_ca = bc_value.find("CA:TRUE") != std::string::npos;
+                    const bool has_ca = basic_constraints.ca;
                     const bool expected_ca = parse_bool(data_str, false);
 
                     switch (presence) {
@@ -776,7 +727,7 @@ std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper&
                         break;
                     }
                 } else if (value_str == "path_length" || value_str == "pathlen") {
-                    const std::optional<int> actual_opt = parse_pathlen(bc_value);
+                    const std::optional<int> actual_opt = basic_constraints.path_length;
                     const bool present = actual_opt.has_value();
                     const int actual = actual_opt.value_or(-1);
 

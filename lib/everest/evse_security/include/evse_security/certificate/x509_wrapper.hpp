@@ -120,12 +120,17 @@ public:
     std::string get_issuer_key_hash() const;
 
     /// @brief Get the Key Usage extension from the certificate
-    /// @return Comma-separated list of key usage names, or empty if not present
-    std::string get_key_usage() const;
+    /// @return The typed key usage value; 'present' is false if the extension is absent
+    KeyUsage get_key_usage() const;
 
     /// @brief Get the Basic Constraints extension from the certificate
-    /// @return String representation (e.g. "CA:TRUE" or "CA:FALSE"), or empty if not present
-    std::string get_basic_constraints() const;
+    /// @return The typed basic constraints value; 'present' is false if the extension is absent
+    BasicConstraints get_basic_constraints() const;
+
+    /// @brief Get the elliptic curve of the certificate's public key, if it is an EC key
+    /// @return The curve, EllipticCurve::Unknown for an EC key on an unrecognised curve,
+    /// or std::nullopt for a non-EC key
+    std::optional<EllipticCurve> get_curve() const;
 
     bool has_extension(const std::string& name) const;
     bool is_extension_critical(const std::string& name) const;
