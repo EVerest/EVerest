@@ -27,6 +27,7 @@ struct Script {
     std::size_t stop_requests{0};
     std::size_t pause_requests{0};
     std::size_t terminations{0};
+    std::size_t emergency_shutdowns{0};
     // Set by Controller::loop() for the duration of the loop body.
     const iso15118::ev::Feedback* feedback{nullptr};
 };
@@ -68,6 +69,7 @@ void reset() {
     s.stop_requests = 0;
     s.pause_requests = 0;
     s.terminations = 0;
+    s.emergency_shutdowns = 0;
 }
 
 void set_loop_body(LoopBody body) {
@@ -213,6 +215,12 @@ std::size_t terminations() {
     return s.terminations;
 }
 
+std::size_t emergency_shutdowns() {
+    auto& s = script();
+    std::lock_guard lock(s.mutex);
+    return s.emergency_shutdowns;
+}
+
 } // namespace fake_controller
 
 namespace iso15118::ev {
@@ -259,6 +267,12 @@ void Controller::request_stop() {
     auto& s = fake_controller::script();
     std::lock_guard lock(s.mutex);
     ++s.stop_requests;
+}
+
+void Controller::emergency_shutdown() {
+    auto& s = fake_controller::script();
+    std::lock_guard lock(s.mutex);
+    ++s.emergency_shutdowns;
 }
 
 void Controller::request_pause() {

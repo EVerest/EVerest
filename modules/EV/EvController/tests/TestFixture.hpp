@@ -118,6 +118,7 @@ inline PeerActions make_peer_actions(ActionMocks& mocks) {
     };
     actions.iso.permit_ac_start = [&mocks] { mocks.iso.records.push_back("permit_ac_start()"); };
     actions.iso.stop_charging = [&mocks]() { mocks.iso.call_stop_charging(); };
+    actions.iso.emergency_shutdown = [&mocks] { mocks.iso.records.push_back("emergency_shutdown()"); };
     actions.iso.pause_charging = [&mocks]() { mocks.iso.call_pause_charging(); };
     actions.iso.update_dc_current_limits = [&mocks](float current, float, float discharge) {
         mocks.iso.last_discharge_current = discharge;
