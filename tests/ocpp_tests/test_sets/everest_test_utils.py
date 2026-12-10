@@ -107,6 +107,54 @@ class SystemStoreConfigurationStrategy(EverestConfigAdjustmentStrategy):
         return adjusted
 
 
+class EvseManagerResumeTransactionStrategy(EverestConfigAdjustmentStrategy):
+    """Sets `resume_transaction_on_startup`, so that a transaction survives a restart of EVerest. The
+    EvseManager keeps its record in a PersistentStore next to the OCPP message log or, with file_storage,
+    in a directory of its own there."""
+
+    def __init__(self, resume_on_startup: str, evse_manager_id: str = "connector_1",
+                 ev_detect_timeout_ms: Optional[int] = None, file_storage: bool = False):
+        self._resume_on_startup = resume_on_startup
+        self._evse_manager_id = evse_manager_id
+        self._ev_detect_timeout_ms = ev_detect_timeout_ms
+        self._file_storage = file_storage
+
+    def adjust_everest_configuration(self, everest_config: dict) -> dict:
+        adjusted = deepcopy(everest_config)
+        modules = adjusted["active_modules"]
+        evse_manager = modules[self._evse_manager_id]
+        config_module = evse_manager.setdefault("config_module", {})
+        config_module["resume_transaction_on_startup"] = self._resume_on_startup
+        if self._ev_detect_timeout_ms is not None:
+            config_module["resume_transaction_ev_detect_timeout_ms"] = self._ev_detect_timeout_ms
+
+        if self._file_storage:
+            config_module["resume_transaction_storage_path"] = str(self._storage_directory(modules) / "evse_sessions")
+            return adjusted
+
+        if "persistent_store" not in modules:
+            modules["persistent_store"] = {
+                "module": "PersistentStore",
+                "config_module": {"sqlite_db_file_path": str(self._storage_directory(modules) / "persistent_store.db")},
+            }
+        evse_manager.setdefault("connections", {})["store"] = [
+            {"module_id": "persistent_store", "implementation_id": "main"}
+        ]
+        return adjusted
+
+    @staticmethod
+    def _storage_directory(modules: dict) -> Path:
+        ocpp_modules = [module for module in modules.values() if module.get("module") == "OCPPmulti"]
+        if len(ocpp_modules) != 1:
+            raise ValueError(f"EvseManagerResumeTransactionStrategy requires exactly one OCPPmulti module, "
+                             f"found {len(ocpp_modules)}")
+        message_log_path = ocpp_modules[0].get("config_module", {}).get("MessageLogPath")
+        if not message_log_path:
+            raise ValueError("EvseManagerResumeTransactionStrategy requires MessageLogPath in the OCPP module "
+                             "config_module")
+        return Path(message_log_path).parent
+
+
 def received_calls(charge_point, action):
     messages = (unpack(entry.message) for entry in charge_point.message_history.messages
                 if entry.initiator == "Chargepoint")
