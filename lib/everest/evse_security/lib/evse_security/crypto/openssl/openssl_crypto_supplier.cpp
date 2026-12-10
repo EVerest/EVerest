@@ -13,6 +13,7 @@
 #include <limits>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <openssl/bio.h>
@@ -959,6 +960,11 @@ bool base64_input_valid(const void* input, std::size_t length) {
 bool OpenSSLSupplier::base64_decode_to_bytes(const char* base64, std::size_t length,
                                              std::vector<std::uint8_t>& out_decoded) {
     if (!base64_input_valid(base64, length)) {
+        return false;
+    }
+    // EVP_DecodeUpdate takes '-' as the end of PEM data and ignores the rest, which would cut base64url input short
+    if (std::string_view{base64, length}.find('-') != std::string_view::npos) {
+        EVLOG_debug << "Base64 input contains '-'";
         return false;
     }
 

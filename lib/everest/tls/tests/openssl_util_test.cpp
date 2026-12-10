@@ -369,6 +369,15 @@ TEST(openssl, base64DecodeInvalidByteRejected) {
     EXPECT_TRUE(res.empty());
 }
 
+TEST(openssl, base64DecodeHyphenRejected) {
+    // OpenSSL ends PEM data at '-', which must not cut base64url input short
+    EXPECT_TRUE(openssl::base64_decode("QUJD-QUJD", 9).empty());
+
+    std::array<std::uint8_t, 16> buffer{};
+    std::size_t buffer_len = buffer.size();
+    EXPECT_FALSE(openssl::base64_decode("QUJD-", 5, buffer.data(), buffer_len));
+}
+
 TEST(openssl, base64DecodeEmptyInputReturnsEmpty) {
     auto res = openssl::base64_decode("", 0);
     EXPECT_TRUE(res.empty());

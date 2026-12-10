@@ -1732,6 +1732,15 @@ TEST(EvseSecurityBase64, decode) {
     EXPECT_EQ(EvseSecurity::base64_decode_to_string("not base64!"), "");
 }
 
+TEST(EvseSecurityBase64, rejects_hyphen) {
+    for (const std::string input : {"QUJD-QUJD", "QUJD-garbage!!", "QUJD-", "-QUJD", "QQ==-", "QU-JD"}) {
+        std::vector<std::uint8_t> decoded{1, 2, 3};
+        EXPECT_FALSE(CryptoSupplier::base64_decode_to_bytes(input, decoded)) << input;
+        EXPECT_EQ(decoded, (std::vector<std::uint8_t>{1, 2, 3})) << input;
+        EXPECT_EQ(EvseSecurity::base64_decode_to_string(input), "") << input;
+    }
+}
+
 TEST(EvseSecurityBase64, line_breaks) {
     for (const std::size_t size : {0, 1, 2, 47, 48, 49, 96, 3072, 3073, 100000}) {
         std::vector<std::uint8_t> bytes(size);
