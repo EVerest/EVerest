@@ -158,11 +158,15 @@ bool SmartChargingHandler::is_replacing_installed_profile(const ChargingProfile&
 
     const auto replaces_profile_in = [&](const std::map<std::int32_t, ChargingProfile>& stack_level_profiles_map,
                                          const int profiles_connector_id) {
+        // a TxDefaultProfile for connector 0 is installed on every connector
+        const bool is_installed_here =
+            profiles_connector_id == connector_id or
+            (connector_id == 0 and profile.chargingProfilePurpose == ChargingProfilePurposeType::TxDefaultProfile);
         for (const auto& [stack_level, installed_profile] : stack_level_profiles_map) {
             if (installed_profile.chargingProfileId == profile.chargingProfileId) {
                 return true;
             }
-            if (profiles_connector_id == connector_id and stack_level == profile.stackLevel and
+            if (is_installed_here and stack_level == profile.stackLevel and
                 installed_profile.chargingProfilePurpose == profile.chargingProfilePurpose) {
                 return true;
             }

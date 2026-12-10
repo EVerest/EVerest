@@ -2496,7 +2496,10 @@ void ChargePointImpl::handleRemoteStartTransactionRequest(ocpp::Call<RemoteStart
     }
 
     if (call.msg.chargingProfile) {
-        this->smart_charging_handler->add_tx_profile(call.msg.chargingProfile.value(), call.msg.connectorId.value());
+        const auto& profile = call.msg.chargingProfile.value();
+        this->smart_charging_handler->clear_all_profiles_with_filter(profile.chargingProfileId, std::nullopt,
+                                                                     std::nullopt, std::nullopt, true);
+        this->smart_charging_handler->add_tx_profile(profile, call.msg.connectorId.value());
     }
 
     response.status = RemoteStartStopStatus::Accepted;
