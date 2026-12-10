@@ -265,6 +265,11 @@ void ChargePoint::register_resume_charging_callback(const std::function<bool(std
     this->charge_point->register_resume_charging_callback(callback);
 }
 
+void ChargePoint::register_validate_remote_start_callback(
+    const std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)>& callback) {
+    this->charge_point->register_validate_remote_start_callback(callback);
+}
+
 void ChargePoint::register_provide_token_callback(
     const std::function<void(const std::string& id_token, std::vector<std::int32_t> referenced_connectors,
                              bool prevalidated)>& callback) {

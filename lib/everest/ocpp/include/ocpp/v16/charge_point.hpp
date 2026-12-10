@@ -19,6 +19,7 @@
 #include <ocpp/v16/messages/GetConfiguration.hpp>
 #include <ocpp/v16/messages/GetDiagnostics.hpp>
 #include <ocpp/v16/messages/GetLog.hpp>
+#include <ocpp/v16/messages/RemoteStartTransaction.hpp>
 #include <ocpp/v16/messages/SignedUpdateFirmware.hpp>
 #include <ocpp/v16/messages/StartTransaction.hpp>
 #include <ocpp/v16/messages/StopTransaction.hpp>
@@ -103,7 +104,8 @@ public:
                                         const std::optional<std::string>& chargebox_serialnumber,
                                         const std::optional<std::string>& firmware_version);
 
-    /// \brief Allow to update the ChargePoint's modem information which will be sent in BootNotification.req
+    /// \brief Allow to update the ChargePoint's modem information. Non-empty values will be included in any sent
+    /// BootNotification.req, while empty values or std::nullopt will be omitted.
     /// Passing `std::nullopt` keeps the current existing value, i.e. does not touch the current value at all.
     /// Passing other strings replace the corresponding current value.
     void update_modem_information(const std::optional<std::string>& iccid, const std::optional<std::string>& imsi);
@@ -487,6 +489,14 @@ public:
     void register_provide_token_callback(
         const std::function<void(const std::string& id_token, std::vector<std::int32_t> referenced_connectors,
                                  bool prevalidated)>& callback);
+
+    /// \brief registers a \p callback function that decides whether a RemoteStartTransaction.req is accepted. It is
+    /// called after the checks of the charge point have passed and before RemoteStartTransaction.conf is sent, so it
+    /// blocks the handling of further messages until it returns. On Rejected no charging profile is installed and
+    /// the provide_token_callback is not called. Without this callback such requests are accepted.
+    /// \param callback
+    void register_validate_remote_start_callback(
+        const std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)>& callback);
 
     /// \brief registers a \p callback function that can be used to stop a transaction. Ths stop_transaction_callback is
     /// called

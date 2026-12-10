@@ -159,6 +159,21 @@ cmds:
       items:
         type: object
         $ref: /ocpp#/GetVariableResult
+  remote_start_verdict:
+    description: >-
+      Accepts or rejects the remote start request that was published as
+      remote_start_validation_request. A verdict that arrives after the request was given up
+      on is not used.
+    arguments:
+      verdict:
+        description: Verdict on the remote start request
+        type: object
+        $ref: /ocpp#/RemoteStartValidationResponse
+    result:
+      description: >-
+        True if the verdict was used. False if no request with this request_id is waiting
+        for a verdict: the id is unknown, the verdict came too late or a verdict was already given.
+      type: boolean
 vars:
   ocpp_transaction_event:
     description: Emits events related to OCPP transactions
@@ -213,3 +228,18 @@ vars:
     description: A serialized OCPP message, published when callback logging is activated
     type: object
     $ref: /ocpp#/Message
+  remote_start_validation_request:
+    description: >-
+      Published for RemoteStartTransaction.req (OCPP 1.6) and RequestStartTransactionRequest
+      (OCPP 2.x) after the Charging Station's own checks have passed, if the validation of
+      remote starts is enabled. The request is rejected unless remote_start_verdict accepts it
+      in time; OCPP communication is blocked until then.
+    type: object
+    $ref: /ocpp#/RemoteStartValidationRequest
+  remote_start_result:
+    description: >-
+      Reports what the CSMS was told for a request that was published as
+      remote_start_validation_request. The result can be Rejected although the request was
+      accepted, for example when the verdict came too late.
+    type: object
+    $ref: /ocpp#/RemoteStartResult

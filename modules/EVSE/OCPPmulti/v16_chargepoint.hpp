@@ -99,6 +99,7 @@ private:
                                                                     const std::string& id_token);
     void cb_provide_token(const std::string& id_token, std::vector<std::int32_t> referenced_connectors,
                           bool prevalidated);
+    ocpp::v16::RemoteStartStopStatus cb_validate_remote_start(const ocpp::v16::RemoteStartTransactionRequest& request);
     ocpp::v16::ReservationStatus cb_reserve_now(std::int32_t reservation_id, std::int32_t ocpp_connector_id,
                                                 ocpp::DateTime expiryDate, ocpp::CiString<20> idTag,
                                                 std::optional<ocpp::CiString<20>> parent_id);

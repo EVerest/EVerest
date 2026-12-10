@@ -171,6 +171,29 @@ config:
       legacy config's SecurityProfile in that case.
     type: integer
     default: 1
+  RemoteStartValidationEnabled:
+    description: >-
+      OCPP 1.6
+      OCPP 2.0.1
+      Experimental: the key and the behavior of the validation may change without further notice.
+      If true, every remote start request of the CSMS is published as remote_start_validation_request of the ocpp
+      interface and rejected unless a module accepts it with the command remote_start_verdict within
+      RemoteStartValidationTimeoutMs.
+      If false (default), remote starts are answered without asking.
+    type: boolean
+    default: false
+  RemoteStartValidationTimeoutMs:
+    description: >-
+      OCPP 1.6
+      OCPP 2.0.1
+      Experimental: the key and its range may change without further notice.
+      Time (milliseconds) a module has to accept or reject a remote start request of the CSMS when
+      RemoteStartValidationEnabled is true. OCPP communication is blocked while a request waits for its verdict,
+      at most for this time.
+    type: integer
+    default: 500
+    minimum: 100
+    maximum: 500
   RequestCompositeScheduleDurationS:
     description: >-
       OCPP 1.6 (called PublishChargingScheduleDurationS)

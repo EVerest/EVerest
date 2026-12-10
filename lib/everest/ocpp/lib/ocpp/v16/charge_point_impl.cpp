@@ -33,6 +33,17 @@ bool is_firmware_status_end_state(const FirmwareStatusNotification status) {
            status == FirmwareStatusNotification::InstallVerificationFailed or
            status == FirmwareStatusNotification::InvalidSignature;
 }
+
+template <size_t N> std::optional<CiString<N>> omit_empty_string(std::optional<CiString<N>> value) {
+    if (value.has_value() && value->get().empty()) {
+        value.reset();
+    }
+    return value;
+}
+
+template <size_t N> std::optional<CiString<N>> omit_empty_string(CiString<N> value) {
+    return omit_empty_string(std::optional<CiString<N>>(std::move(value)));
+}
 } // namespace
 
 const auto ISO15118_PNC_VENDOR_ID = "org.openchargealliance.iso15118pnc";
@@ -513,15 +524,15 @@ void ChargePointImpl::heartbeat(bool initiated_by_trigger_message) {
 void ChargePointImpl::boot_notification(bool initiated_by_trigger_message) {
     EVLOG_debug << "Sending BootNotification";
     BootNotificationRequest req;
-    req.chargeBoxSerialNumber = this->configuration.getChargeBoxSerialNumber();
+    req.chargeBoxSerialNumber = omit_empty_string(this->configuration.getChargeBoxSerialNumber());
     req.chargePointModel = this->configuration.getChargePointModel();
-    req.chargePointSerialNumber = this->configuration.getChargePointSerialNumber();
+    req.chargePointSerialNumber = omit_empty_string(this->configuration.getChargePointSerialNumber());
     req.chargePointVendor = this->configuration.getChargePointVendor();
-    req.firmwareVersion.emplace(this->configuration.getFirmwareVersion());
-    req.iccid = this->configuration.getICCID();
-    req.imsi = this->configuration.getIMSI();
-    req.meterSerialNumber = this->configuration.getMeterSerialNumber();
-    req.meterType = this->configuration.getMeterType();
+    req.firmwareVersion = omit_empty_string(this->configuration.getFirmwareVersion());
+    req.iccid = omit_empty_string(this->configuration.getICCID());
+    req.imsi = omit_empty_string(this->configuration.getIMSI());
+    req.meterSerialNumber = omit_empty_string(this->configuration.getMeterSerialNumber());
+    req.meterType = omit_empty_string(this->configuration.getMeterType());
 
     const ocpp::Call<BootNotificationRequest> call(req);
     this->message_dispatcher->dispatch_call(call, initiated_by_trigger_message);
@@ -2460,22 +2471,32 @@ void ChargePointImpl::handleRemoteStartTransactionRequest(ocpp::Call<RemoteStart
 
     if (call.msg.chargingProfile) {
         // TODO(kai): A charging profile was provided, forward to the charger
-        if (call.msg.connectorId &&
-            call.msg.chargingProfile.value().chargingProfilePurpose == ChargingProfilePurposeType::TxProfile &&
-            this->smart_charging_handler->validate_profile(
+        if (!call.msg.connectorId or
+            call.msg.chargingProfile.value().chargingProfilePurpose != ChargingProfilePurposeType::TxProfile or
+            !this->smart_charging_handler->validate_profile(
                 call.msg.chargingProfile.value(), call.msg.connectorId.value(), true,
                 this->configuration.getChargeProfileMaxStackLevel(),
                 this->configuration.getMaxChargingProfilesInstalled(),
                 this->configuration.getChargingScheduleMaxPeriods(),
                 this->configuration.getChargingScheduleAllowedChargingRateUnitVector())) {
-            this->smart_charging_handler->add_tx_profile(call.msg.chargingProfile.value(),
-                                                         call.msg.connectorId.value());
-        } else {
             response.status = RemoteStartStopStatus::Rejected;
             const ocpp::CallResult<RemoteStartTransactionResponse> call_result(response, call.uniqueId);
             this->message_dispatcher->dispatch_call_result(call_result);
             return;
         }
+    }
+
+    if (this->validate_remote_start_callback != nullptr and
+        this->validate_remote_start_callback(call.msg) != RemoteStartStopStatus::Accepted) {
+        EVLOG_info << "RemoteStartTransactionRequest rejected by the validate_remote_start_callback";
+        response.status = RemoteStartStopStatus::Rejected;
+        const ocpp::CallResult<RemoteStartTransactionResponse> call_result(response, call.uniqueId);
+        this->message_dispatcher->dispatch_call_result(call_result);
+        return;
+    }
+
+    if (call.msg.chargingProfile) {
+        this->smart_charging_handler->add_tx_profile(call.msg.chargingProfile.value(), call.msg.connectorId.value());
     }
 
     response.status = RemoteStartStopStatus::Accepted;
@@ -5005,6 +5026,11 @@ void ChargePointImpl::register_pause_charging_callback(const std::function<bool(
 
 void ChargePointImpl::register_resume_charging_callback(const std::function<bool(std::int32_t connector)>& callback) {
     this->resume_charging_callback = callback;
+}
+
+void ChargePointImpl::register_validate_remote_start_callback(
+    const std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)>& callback) {
+    this->validate_remote_start_callback = callback;
 }
 
 void ChargePointImpl::register_provide_token_callback(
