@@ -429,11 +429,10 @@ DeleteResult EvseSecurity::delete_certificate(const CertificateHashData& certifi
 
     bool found_certificate = false;
     bool failed_to_write = false;
-    bool deleted_root_certificate = false;
+    std::vector<X509Wrapper> deleted_ca_certificates;
 
-    std::vector<X509Wrapper> deleted_roots;
-
-    // After we delete the roots, we collect them and use them in building the hierarchy to delete the leafs too
+    // Delete from CA bundles first and keep all deleted CA certificates so we can
+    // cascade delete all descendants from leaf chains.
     for (const auto& [certificate_type, ca_bundle_path] : ca_bundle_path_map) {
         try {
             X509CertificateBundle ca_bundle(ca_bundle_path, EncodingFormat::PEM);
@@ -446,10 +445,8 @@ DeleteResult EvseSecurity::delete_certificate(const CertificateHashData& certifi
                 if (!ca_bundle.export_certificates()) {
                     failed_to_write = true;
                 } else {
-                    // Append to deleted roots
-                    deleted_roots.insert(deleted_roots.end(), std::make_move_iterator(deleted.begin()),
-                                         std::make_move_iterator(deleted.end()));
-                    deleted_root_certificate = true;
+                    deleted_ca_certificates.insert(deleted_ca_certificates.end(), std::make_move_iterator(deleted.begin()),
+                                                   std::make_move_iterator(deleted.end()));
                 }
             }
         } catch (const CertificateLoadException& e) {
@@ -457,18 +454,9 @@ DeleteResult EvseSecurity::delete_certificate(const CertificateHashData& certifi
         }
     }
 
-    // We failed to write out the delete operation, early return
-    if (deleted_root_certificate) {
-        if (failed_to_write) {
-            EVLOG_error << "Could not delete CA root certificate!";
-            response.result = DeleteCertificateResult::Failed;
-            return response;
-        } // TODO(ioan): we have an early return here since we do not delete the
-        // intermediates/leafs that are issued by this root. Remove this code
-        // to also delete the leafs that are issued by this root
-        EVLOG_info << "Deleted CA root certificate successfully!";
-        response.result = DeleteCertificateResult::Accepted;
-        return response;
+    if (false == deleted_ca_certificates.empty()) {
+        EVLOG_info << "Deleted CA certificate(s) from bundle, cascading deletion to descendants in leaf chains";
+        found_certificate = true;
     }
 
     // Collect all the leaf chains
@@ -506,14 +494,13 @@ DeleteResult EvseSecurity::delete_certificate(const CertificateHashData& certifi
             throw std::runtime_error("Leaf root type load invalid, should never happen!");
         }
 
-        // If we deleted roots then those are the base, else load the root bundle that is intact
+        // If we deleted certificates in CA bundle, use those as hierarchy roots for cascade checks.
         std::vector<X509Wrapper> base_roots;
 
         try {
-            base_roots =
-                std::move(deleted_roots.empty()
-                              ? X509CertificateBundle(ca_bundle_path_map[root_load], EncodingFormat::PEM).split()
-                              : deleted_roots);
+            base_roots = std::move(deleted_ca_certificates.empty()
+                                       ? X509CertificateBundle(ca_bundle_path_map[root_load], EncodingFormat::PEM).split()
+                                       : deleted_ca_certificates);
         } catch (const CertificateLoadException& e) {
             EVLOG_warning << "Could not load base roots: " << ca_bundle_path_map[root_load];
         }
@@ -521,8 +508,24 @@ DeleteResult EvseSecurity::delete_certificate(const CertificateHashData& certifi
         X509CertificateHierarchy hierarchy =
             std::move(X509CertificateHierarchy::build_hierarchy(base_roots, leaf_bundle.split()));
 
-        // Collect all the leafs that we have to delete
-        auto leafs_to_delete = hierarchy.find_certificates_multi(certificate_hash_data, true);
+        // Collect all certificates that we have to delete from leaf bundles.
+        std::vector<X509Wrapper> leafs_to_delete;
+
+        // Direct match by requested hash (existing behavior).
+        auto direct_matches = hierarchy.find_certificates_multi(certificate_hash_data);
+        leafs_to_delete.insert(leafs_to_delete.end(), std::make_move_iterator(direct_matches.begin()),
+                               std::make_move_iterator(direct_matches.end()));
+
+        // When deleting a CA, also delete every descendant recursively.
+        for (const auto& deleted_ca : deleted_ca_certificates) {
+            auto descendants = hierarchy.collect_descendants(deleted_ca);
+
+            for (auto& descendant : descendants) {
+                if (std::find(leafs_to_delete.begin(), leafs_to_delete.end(), descendant) == leafs_to_delete.end()) {
+                    leafs_to_delete.push_back(std::move(descendant));
+                }
+            }
+        }
 
         leaf_bundle.for_each_chain([&](const fs::path& path, const std::vector<X509Wrapper>& chain) {
             // If any chain element is contained in the leafs to delete, then delete the whole chain
@@ -546,49 +549,48 @@ DeleteResult EvseSecurity::delete_certificate(const CertificateHashData& certifi
                 found_certificate = true;
                 response.leaf_certificate_type = leaf_certificate_type;
 
-                if (csms) {
-                    // Per M04.FR.06 we are not allowed to delete the CSMS (ChargingStationCertificate), we
-                    // should return 'Failed' if we try to delete one via DeleteCertificateRequest
-                    if (deleted_root_certificate) {
-                        EVLOG_error << "Root ChargingStationCertificate was deleted, however the leaf will be kept";
-                    } else {
+                // Per M04.FR.06 direct DeleteCertificateRequest must not delete ChargingStationCertificate,
+                // but if the corresponding CA was deleted, we do cascade delete for dependent leaf files.
+                const bool allow_delete_leaf_files = !csms || !deleted_ca_certificates.empty();
+                if (!allow_delete_leaf_files) {
+                    failed_to_write = true;
+                    EVLOG_error << "Error, not allowed to delete ChargingStationCertificate: "
+                                << deleted_leaf.get_common_name();
+                    continue;
+                }
+
+                // Delete the whole chain file for leafs only once since in the deletes we might have
+                // two or more certificates (subca1->subca2->leaf) that point to the same bundle file
+                if (false == deleted_full_file) {
+                    if (false == filesystem_utils::delete_file(path)) {
                         failed_to_write = true;
-                        EVLOG_error << "Error, not allowed to delete ChargingStationCertificate: "
-                                    << deleted_leaf.get_common_name();
+                        EVLOG_error << "Error removing leaf chain file: " << deleted_leaf.get_common_name();
+                    } else {
+                        deleted_full_file = true;
                     }
-                } else {
-                    // Delete the whole chain file for leafs only once since in the deletes we might have
-                    // two or more certificates (subca1->subca2->leaf) that point to the same bundle file
-                    if (false == deleted_full_file) {
-                        if (false == filesystem_utils::delete_file(path)) {
-                            failed_to_write = true;
-                            EVLOG_error << "Error removing leaf chain file: " << deleted_leaf.get_common_name();
-                        } else {
-                            deleted_full_file = true;
-                        }
+                }
+
+                // Clear certificate additional data, key and OCSP
+                if (false == failed_to_write) {
+                    // Collect keys of deleted certificates and OCSP data
+                    auto key_path = get_private_key_path_of_certificate(deleted_leaf, leaf_certificate_key,
+                                                                        this->private_key_password);
+
+                    if (key_path.has_value()) {
+                        EVLOG_info << "Deleted key of leaf certificate: " << deleted_leaf.get_common_name();
+                        filesystem_utils::delete_file(key_path.value());
                     }
 
-                    // Clear certificate additional data, key and OCSP
-                    if (false == failed_to_write) {
-                        // Collect keys of deleted certificates and OCSP data
-                        auto key_path = get_private_key_path_of_certificate(deleted_leaf, leaf_certificate_key,
-                                                                            this->private_key_password);
-
-                        if (key_path.has_value()) {
-                            EVLOG_info << "Deleted key of leaf certificate: " << deleted_leaf.get_common_name();
-                            filesystem_utils::delete_file(key_path.value());
-                        }
-
-                        // NOTE: Deletes the OCSP only of the leaf since the intermediates being used by
-                        // multiple chains can still require their OCSP data
-                        fs::path path_ocsp_hash;
-                        fs::path path_ocsp_data;
-                        if (get_oscp_data_of_certificate(deleted_leaf, certificate_hash_data, path_ocsp_hash,
-                                                         path_ocsp_data)) {
-                            EVLOG_info << "Deleted ocsp data of certificate: " << deleted_leaf.get_common_name();
-                            filesystem_utils::delete_file(path_ocsp_hash);
-                            filesystem_utils::delete_file(path_ocsp_data);
-                        }
+                    // NOTE: Deletes the OCSP only of the leaf since the intermediates being used by
+                    // multiple chains can still require their OCSP data
+                    CertificateHashData deleted_leaf_hash;
+                    fs::path path_ocsp_hash, path_ocsp_data;
+                    if (hierarchy.get_certificate_hash(deleted_leaf, deleted_leaf_hash) &&
+                        get_oscp_data_of_certificate(deleted_leaf, deleted_leaf_hash, path_ocsp_hash,
+                                                     path_ocsp_data)) {
+                        EVLOG_info << "Deleted ocsp data of certificate: " << deleted_leaf.get_common_name();
+                        filesystem_utils::delete_file(path_ocsp_hash);
+                        filesystem_utils::delete_file(path_ocsp_data);
                     }
                 }
             } // End deleted certificates for
