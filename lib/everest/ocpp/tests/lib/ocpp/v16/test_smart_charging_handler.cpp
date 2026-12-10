@@ -523,6 +523,81 @@ TEST_F(ChargepointTestFixture,
     ASSERT_TRUE(sut);
 }
 
+class ProfilesAtMaxInstalledTest : public ChargepointTestFixture {
+protected:
+    static constexpr int MAX_STACK_LEVEL = 5;
+
+    ChargingProfile create_profile(const int id, const int stack_level, const ChargingProfilePurposeType purpose) {
+        return createChargingProfile(id, stack_level, purpose, ChargingProfileKindType::Absolute,
+                                     RecurrencyKindType::Daily, createChargeSchedule(ChargingRateUnit::A));
+    }
+
+    bool is_valid_at_limit(SmartChargingHandler& handler, ChargingProfile profile, const int connector_id,
+                           const int max_profiles_installed) {
+        return handler.validate_profile(profile, connector_id, ignore_no_transaction, MAX_STACK_LEVEL,
+                                        max_profiles_installed, charging_schedule_max_periods, {ChargingRateUnit::A});
+    }
+};
+
+TEST_F(ProfilesAtMaxInstalledTest, TxProfileWithSameIdIsAccepted) {
+    std::unique_ptr<SmartChargingHandler> handler(createSmartChargingHandler(1));
+    handler->add_tx_profile(create_profile(1, 0, ChargingProfilePurposeType::TxProfile), 1);
+
+    EXPECT_TRUE(is_valid_at_limit(*handler, create_profile(1, 0, ChargingProfilePurposeType::TxProfile), 1, 1));
+}
+
+TEST_F(ProfilesAtMaxInstalledTest, ChargePointMaxProfileWithSameStackLevelIsAccepted) {
+    std::unique_ptr<SmartChargingHandler> handler(createSmartChargingHandler(1));
+    handler->add_charge_point_max_profile(create_profile(1, 0, ChargingProfilePurposeType::ChargePointMaxProfile));
+
+    EXPECT_TRUE(
+        is_valid_at_limit(*handler, create_profile(2, 0, ChargingProfilePurposeType::ChargePointMaxProfile), 0, 1));
+}
+
+TEST_F(ProfilesAtMaxInstalledTest, SameStackLevelAndPurposeOnOtherConnectorIsRejected) {
+    std::unique_ptr<SmartChargingHandler> handler(createSmartChargingHandler(2));
+    handler->add_tx_default_profile(create_profile(1, 0, ChargingProfilePurposeType::TxDefaultProfile), 1);
+
+    EXPECT_FALSE(is_valid_at_limit(*handler, create_profile(2, 0, ChargingProfilePurposeType::TxDefaultProfile), 2, 1));
+}
+
+TEST_F(ProfilesAtMaxInstalledTest, SameStackLevelWithOtherPurposeIsRejected) {
+    std::unique_ptr<SmartChargingHandler> handler(createSmartChargingHandler(1));
+    handler->add_tx_default_profile(create_profile(1, 0, ChargingProfilePurposeType::TxDefaultProfile), 1);
+
+    EXPECT_FALSE(is_valid_at_limit(*handler, create_profile(2, 0, ChargingProfilePurposeType::TxProfile), 1, 1));
+}
+
+TEST_F(ProfilesAtMaxInstalledTest, TxDefaultProfileOnConnector0WithSameStackLevelIsAccepted) {
+    std::unique_ptr<SmartChargingHandler> handler(createSmartChargingHandler(2));
+    handler->add_tx_default_profile(create_profile(1, 0, ChargingProfilePurposeType::TxDefaultProfile), 0);
+
+    EXPECT_TRUE(is_valid_at_limit(*handler, create_profile(2, 0, ChargingProfilePurposeType::TxDefaultProfile), 0, 2));
+}
+
+TEST_F(ProfilesAtMaxInstalledTest, TxDefaultProfileOnConnector0WithSameStackLevelIsAcceptedOnSingleConnector) {
+    std::unique_ptr<SmartChargingHandler> handler(createSmartChargingHandler(1));
+    handler->add_tx_default_profile(create_profile(1, 0, ChargingProfilePurposeType::TxDefaultProfile), 0);
+
+    EXPECT_TRUE(is_valid_at_limit(*handler, create_profile(2, 0, ChargingProfilePurposeType::TxDefaultProfile), 0, 1));
+}
+
+TEST_F(ProfilesAtMaxInstalledTest, TxDefaultProfileOnConnector0WithIdOfProfileOnOneConnectorIsAccepted) {
+    std::unique_ptr<SmartChargingHandler> handler(createSmartChargingHandler(2));
+    handler->add_tx_default_profile(create_profile(1, 0, ChargingProfilePurposeType::TxDefaultProfile), 1);
+    handler->add_tx_default_profile(create_profile(2, 1, ChargingProfilePurposeType::TxDefaultProfile), 2);
+
+    EXPECT_TRUE(is_valid_at_limit(*handler, create_profile(1, 0, ChargingProfilePurposeType::TxDefaultProfile), 0, 2));
+}
+
+// 3.13.1: a TxDefaultProfile for one connector replaces the one for connector 0 on that connector
+TEST_F(ProfilesAtMaxInstalledTest, TxDefaultProfileWithStackLevelOfProfileOnConnector0IsAccepted) {
+    std::unique_ptr<SmartChargingHandler> handler(createSmartChargingHandler(2));
+    handler->add_tx_default_profile(create_profile(1, 0, ChargingProfilePurposeType::TxDefaultProfile), 0);
+
+    EXPECT_TRUE(is_valid_at_limit(*handler, create_profile(2, 0, ChargingProfilePurposeType::TxDefaultProfile), 1, 2));
+}
+
 /**
  * NB07 Invalid ChargingSchedule
  *
