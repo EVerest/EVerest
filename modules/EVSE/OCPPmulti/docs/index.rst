@@ -1128,7 +1128,7 @@ above prepares a spare slot first:
   ``NetworkConfigurationPriority``.
 - A ``NetworkConfigurationPriority`` write that adds a slot without a complete
   profile, or whose URL scheme does not match its security profile (``ws://``
-  needs profile < 2, ``wss://`` needs >= 2), is rejected with
+  needs profile < 2, ``wss://`` needs profile 0 or >= 2), is rejected with
   ``InvalidNetworkConf``. Slots that are already listed are not checked
   again, so a write that only removes slots passes these checks.
 - In OCPP 2.x, a ``NetworkConfigurationPriority`` write is also rejected with

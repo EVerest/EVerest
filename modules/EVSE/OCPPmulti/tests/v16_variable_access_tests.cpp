@@ -737,6 +737,21 @@ TEST_F(V16VariableAccess, slotOutsidePrioritySwitchesUrlSchemeInEitherOrder) {
     EXPECT_EQ(priority[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::RebootRequired);
 }
 
+TEST_F(V16VariableAccess, securityProfileZeroSlotWithSecureUrlCanBeAddedToPriority) {
+    add_complete_network_slot(1, "ws://plain", "0");
+    add_complete_network_slot(2, "wss://secure", "0");
+    m_device_model.add(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority"), "1");
+    auto access = make_access();
+
+    const auto results = access.set({make_set("OCPPCommCtrlr", "NetworkConfigurationPriority", "1,2")}, "test");
+
+    ASSERT_EQ(results.size(), 1);
+    EXPECT_EQ(results[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::RebootRequired);
+    EXPECT_EQ(
+        m_device_model.entry(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority")).value,
+        "1,2");
+}
+
 TEST_F(V16VariableAccess, priorityWriteDoesNotRecheckRetainedSlots) {
     // slot 1 is already listed although it is inconsistent; slot 3 is listed but cannot be read
     add_complete_network_slot(1, "ws://plain", "2");
