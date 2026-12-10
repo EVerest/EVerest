@@ -94,7 +94,11 @@ provides:
         minimum: 1
         default: 500
       link_status_detection:
-        description: After matching.cnf, wait for link to come up before sending out d_link_ready=connected using LINK_STATUS Vendor MME Extension (Works on Qualcomm and Lumissil chips)
+        description: >-
+          After matching.cnf, wait for link to come up before sending out d_link_ready=connected,
+          and supervise the link while matched. Lumissil chips are asked for their D_LINK_STATUS
+          (vendor MME), Qualcomm chips for the other stations in their network (HomePlug AV
+          CM_NW_STATS).
         type: boolean
         default: false
       link_status_retry_ms:
