@@ -91,7 +91,9 @@ if(BUILD_TESTING)
 endif()
 
 if(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
-    add_compile_definitions(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
+    target_compile_definitions(evse_security PUBLIC
+        LIBEVSE_CRYPTO_SUPPLIER_OPENSSL
+    )
 endif()
 
 if(USING_TPM2 OR USING_CUSTOM_PROVIDER)
