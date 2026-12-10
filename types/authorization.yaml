@@ -120,6 +120,11 @@ types:
       prevalidated:
         description: Indicates that the id token is already validated by the provider
         type: boolean
+      authorized_before_plug_in:
+        description: >-
+          Set by Auth when the token was accepted before an EV was plugged in and held until a plug-in selected the
+          connector (e.g. PlugEvents on a multi-EVSE station).
+        type: boolean
       certificate:
         description: The X.509 certificated presented by EV and encoded in PEM format
         type: string

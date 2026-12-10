@@ -620,4 +620,80 @@ TEST_F(ChargePointV2Test, setVariablesEmptyComponentIsPassedThrough) {
     EXPECT_FALSE(results[0].monitor_value.has_value()); // libocpp owns monitors on the v2 path
 }
 
+TEST_F(ChargePointV2Test, transactionStartedWithTokenAuthorizedBeforePlugInReportsCablePluggedIn) {
+    make_transaction_data(ocpp::v2::TriggerReasonEnum::CablePluggedIn, ocpp::v2::ChargingStateEnum::EVConnected);
+
+    types::evse_manager::SessionEvent session_event;
+    session_event.uuid = SESSION_ID;
+    session_event.timestamp = TIMESTAMP;
+    session_event.event = types::evse_manager::SessionEventEnum::TransactionStarted;
+    session_event.connector_id = CONNECTOR_ID;
+    types::evse_manager::TransactionStarted ts;
+    ts.meter_value = meter_value_wh(0.0F);
+    ts.id_tag.id_token.value = "TAG1";
+    ts.id_tag.id_token.type = types::authorization::IdTokenType::ISO14443;
+    ts.id_tag.authorization_type = types::authorization::AuthorizationType::RFID;
+    ts.id_tag.authorized_before_plug_in = true;
+    session_event.transaction_started = ts;
+
+    EXPECT_CALL(m_callbacks, update_evcc_id_token(EVSE_ID, _));
+    EXPECT_CALL(m_callbacks, transaction_event(EVSE_ID, module::TxEvent::AUTHORIZED))
+        .WillOnce(Return(module::TxEventEffect::START_TRANSACTION));
+    EXPECT_CALL(*m_libocpp, on_transaction_started(EVSE_ID, CONNECTOR_ID, SESSION_ID, _,
+                                                   ocpp::v2::TriggerReasonEnum::CablePluggedIn, _, _, _, _, _, _));
+
+    m_chargepoint.on_event_transaction_started(EVSE_ID, CONNECTOR_ID, session_event);
+}
+
+TEST_F(ChargePointV2Test, transactionStartedWithTokenAuthorizedAfterPlugInReportsAuthorized) {
+    make_transaction_data(ocpp::v2::TriggerReasonEnum::CablePluggedIn, ocpp::v2::ChargingStateEnum::EVConnected);
+
+    types::evse_manager::SessionEvent session_event;
+    session_event.uuid = SESSION_ID;
+    session_event.timestamp = TIMESTAMP;
+    session_event.event = types::evse_manager::SessionEventEnum::TransactionStarted;
+    session_event.connector_id = CONNECTOR_ID;
+    types::evse_manager::TransactionStarted ts;
+    ts.meter_value = meter_value_wh(0.0F);
+    ts.id_tag.id_token.value = "TAG1";
+    ts.id_tag.id_token.type = types::authorization::IdTokenType::ISO14443;
+    ts.id_tag.authorization_type = types::authorization::AuthorizationType::RFID;
+    session_event.transaction_started = ts;
+
+    EXPECT_CALL(m_callbacks, update_evcc_id_token(EVSE_ID, _));
+    EXPECT_CALL(m_callbacks, transaction_event(EVSE_ID, module::TxEvent::AUTHORIZED))
+        .WillOnce(Return(module::TxEventEffect::START_TRANSACTION));
+    EXPECT_CALL(*m_libocpp, on_transaction_started(EVSE_ID, CONNECTOR_ID, SESSION_ID, _,
+                                                   ocpp::v2::TriggerReasonEnum::Authorized, _, _, _, _, _, _));
+
+    m_chargepoint.on_event_transaction_started(EVSE_ID, CONNECTOR_ID, session_event);
+}
+
+TEST_F(ChargePointV2Test, transactionStartedAfterEvConnectedStartReportsAuthorized) {
+    auto tx_data =
+        make_transaction_data(ocpp::v2::TriggerReasonEnum::CablePluggedIn, ocpp::v2::ChargingStateEnum::EVConnected);
+    tx_data->started = true;
+
+    types::evse_manager::SessionEvent session_event;
+    session_event.uuid = SESSION_ID;
+    session_event.timestamp = TIMESTAMP;
+    session_event.event = types::evse_manager::SessionEventEnum::TransactionStarted;
+    session_event.connector_id = CONNECTOR_ID;
+    types::evse_manager::TransactionStarted ts;
+    ts.meter_value = meter_value_wh(0.0F);
+    ts.id_tag.id_token.value = "TAG1";
+    ts.id_tag.id_token.type = types::authorization::IdTokenType::ISO14443;
+    ts.id_tag.authorization_type = types::authorization::AuthorizationType::RFID;
+    ts.id_tag.authorized_before_plug_in = true;
+    session_event.transaction_started = ts;
+
+    EXPECT_CALL(m_callbacks, update_evcc_id_token(EVSE_ID, _));
+    EXPECT_CALL(m_callbacks, transaction_event(EVSE_ID, module::TxEvent::AUTHORIZED))
+        .WillOnce(Return(module::TxEventEffect::NONE));
+
+    m_chargepoint.on_event_transaction_started(EVSE_ID, CONNECTOR_ID, session_event);
+
+    EXPECT_EQ(tx_data->trigger_reason, ocpp::v2::TriggerReasonEnum::Authorized);
+}
+
 } // namespace

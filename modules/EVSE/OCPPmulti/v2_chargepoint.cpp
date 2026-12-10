@@ -969,9 +969,16 @@ ChargePointV2::on_event_transaction_started(std::int32_t evse_id, std::int32_t c
                 transaction_data->group_id_token = to_ocpp_id_token(transaction_started.id_tag.parent_id_token.value());
             }
 
-            // if session started reason was Authorized, Transaction is started because of EV plug in event
-            if (transaction_data->trigger_reason == ocpp::v2::TriggerReasonEnum::Authorized or
-                transaction_data->trigger_reason == ocpp::v2::TriggerReasonEnum::RemoteStart) {
+            // If the session started on plug-in while Auth was already holding the accepted token (e.g. PlugEvents
+            // on a multi-EVSE station), plug-in was the final start condition (OCPP 2.0.1 E02/E03). Skip when the
+            // transaction was already started on EVConnected so the follow-up Updated event still reports Authorized.
+            if (not transaction_data->started and
+                transaction_data->trigger_reason == ocpp::v2::TriggerReasonEnum::CablePluggedIn and
+                transaction_started.id_tag.authorized_before_plug_in.value_or(false)) {
+                trigger_reason = ocpp::v2::TriggerReasonEnum::CablePluggedIn;
+            } else if (transaction_data->trigger_reason == ocpp::v2::TriggerReasonEnum::Authorized or
+                       transaction_data->trigger_reason == ocpp::v2::TriggerReasonEnum::RemoteStart) {
+                // if session started reason was Authorized, Transaction is started because of EV plug in event
                 trigger_reason = ocpp::v2::TriggerReasonEnum::CablePluggedIn;
                 transaction_data->charging_state = ocpp::v2::ChargingStateEnum::EVConnected;
                 m_charge_point->on_session_started(evse_id, connector_id);

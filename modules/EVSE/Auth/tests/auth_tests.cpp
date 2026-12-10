@@ -586,11 +586,23 @@ TEST_F(AuthTest, test_authorize_first) {
 
     std::vector<int32_t> connectors{1, 2};
     ProvidedIdToken provided_token = get_provided_token(VALID_TOKEN_1, connectors);
+    std::optional<ProvidedIdToken> notified_token;
+    this->auth_handler->register_notify_evse_callback(
+        [this, &notified_token](const int evse_index, const ProvidedIdToken& token,
+                                const ValidationResult& validation_result) {
+            notified_token = token;
+            if (validation_result.authorization_status == AuthorizationStatus::Accepted) {
+                this->auth_receiver->authorize(evse_index);
+            }
+        });
 
+    std::promise<void> accepted;
+    auto accepted_future = accepted.get_future();
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Processing));
     EXPECT_CALL(mock_publish_token_validation_status_callback,
-                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Accepted));
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Accepted))
+        .WillOnce([&accepted](const ProvidedIdToken&, TokenValidationStatus) { accepted.set_value(); });
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::UsedToStart));
     TokenHandlingResult result;
@@ -599,7 +611,10 @@ TEST_F(AuthTest, test_authorize_first) {
 
     SessionEvent session_event = get_session_started_event(types::evse_manager::StartSessionReason::EVConnected);
 
-    std::thread t2([this, session_event]() { this->auth_handler->handle_session_event(1, session_event); });
+    std::thread t2([this, session_event, &accepted_future]() {
+        accepted_future.wait();
+        this->auth_handler->handle_session_event(1, session_event);
+    });
 
     t1.join();
     t2.join();
@@ -607,6 +622,37 @@ TEST_F(AuthTest, test_authorize_first) {
     ASSERT_TRUE(result == TokenHandlingResult::USED_TO_START_TRANSACTION);
     ASSERT_TRUE(this->auth_receiver->get_authorization(0));
     ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+    ASSERT_TRUE(notified_token.has_value());
+    EXPECT_EQ(notified_token->authorized_before_plug_in, std::optional<bool>(true));
+}
+
+TEST_F(AuthTest, test_plugin_first_does_not_mark_authorized_before_plug_in) {
+    std::vector<int32_t> connectors{1, 2};
+    ProvidedIdToken provided_token = get_provided_token(VALID_TOKEN_1, connectors);
+    std::optional<ProvidedIdToken> notified_token;
+    this->auth_handler->register_notify_evse_callback(
+        [this, &notified_token](const int evse_index, const ProvidedIdToken& token,
+                                const ValidationResult& validation_result) {
+            notified_token = token;
+            if (validation_result.authorization_status == AuthorizationStatus::Accepted) {
+                this->auth_receiver->authorize(evse_index);
+            }
+        });
+
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Processing));
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Accepted));
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::UsedToStart));
+
+    this->auth_handler->handle_session_event(
+        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+    const auto result = this->auth_handler->on_token(provided_token);
+
+    ASSERT_EQ(result, TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(notified_token.has_value());
+    EXPECT_FALSE(notified_token->authorized_before_plug_in.value_or(false));
 }
 
 /// \brief Test if swiping the same card several times and timeout is handled correctly
