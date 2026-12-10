@@ -19,7 +19,7 @@ constexpr std::int32_t CONNECTOR = 1;
 
 class ChargePointMalformedCallTest : public ChargePointTestBase {
 protected:
-    std::unique_ptr<ChargePointImpl> make_booted_charge_point() {
+    ChargePointPtr make_booted_charge_point() {
         auto charge_point = make_charge_point();
         charge_point->start({{0, ChargePointStatus::Available}, {CONNECTOR, ChargePointStatus::Available}},
                             BootReasonEnum::PowerUp, {});

@@ -178,7 +178,6 @@ private:
     std::unique_ptr<EnhancedTransaction> transaction; // pointer to active transaction (can be nullptr)
     MeterValue meter_value;                           // represents current meter value
     std::recursive_mutex meter_value_mutex;
-    Everest::SteadyTimer sampled_meter_values_timer;
     std::shared_ptr<DatabaseHandler> database_handler;
 
     std::optional<double> trigger_metervalue_on_power_kw;
@@ -186,7 +185,6 @@ private:
     std::unique_ptr<Everest::SystemTimer> trigger_metervalue_at_time_timer;
     std::optional<double> last_triggered_metervalue_power_kw;
     std::function<void(const std::vector<MeterValue>& meter_values)> send_metervalue_function;
-    boost::asio::io_context io_context;
 
     /// \brief gets the active import energy meter value from meter_value, normalized to Wh.
     std::optional<float> get_active_import_register_meter_value();

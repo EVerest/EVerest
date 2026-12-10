@@ -45,7 +45,7 @@ protected:
     }
 
     /// \brief A charge point with an accepted BootNotification whose availability callbacks are counted from here on.
-    std::unique_ptr<ChargePointImpl> make_booted_charge_point() {
+    ChargePointPtr make_booted_charge_point() {
         auto charge_point = make_charge_point();
         charge_point->register_enable_evse_callback([this](std::int32_t) {
             this->enabled_connectors += 1;
@@ -371,7 +371,7 @@ protected:
         return ChargePointFirmwareConnectorsTestBase::response_payload_for_locked(action);
     }
 
-    std::unique_ptr<ChargePointImpl> make_booted_two_connector_charge_point() {
+    ChargePointPtr make_booted_two_connector_charge_point() {
         auto charge_point = make_charge_point();
         charge_point->register_disable_evse_callback([this](std::int32_t connector) {
             this->disabled.insert(connector);

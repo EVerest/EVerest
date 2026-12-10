@@ -1,91 +1,61 @@
-C++ timer library for the EVerest framework
-===========================================
-EVerest is aiming to enable logfile replay. All EVerest components have to utilize this library for time (and delay) related things in order to enable accelerated logfile replay speed in the future.
+# everest-timer
 
-All documentation and the issue tracking can be found in our main repository here: https://github.com/EVerest/everest
+Header-only callback timer for EVerest libraries and modules: `Everest::Timer<Clock>` in
+`include/everest/timer.hpp`, a thin wrapper around a `boost::asio` waitable timer. It is built
+as part of the EVerest tree; link `everest::timer` in CMake or depend on
+`//lib/everest/timer:libtimer` in Bazel.
 
+## Usage
 
-Prerequisites
-=============
+```cpp
+#include <everest/timer.hpp>
 
-Dependencies (Ubuntu)
----------------------------
+Everest::SteadyTimer heartbeat;
+heartbeat.interval([] { send_heartbeat(); }, std::chrono::seconds(60));
 
-On Ubuntu all other dependencies can be installed with the advanced
-packaging tool:
+Everest::SteadyTimer retry;
+retry.timeout([] { reconnect(); }, std::chrono::seconds(5));
 
-```
-  sudo apt install build-essential libboost-all-dev gcovr lcov
-```
+Everest::SystemTimer reservation_expiry;
+reservation_expiry.at([] { expire_reservation(); }, expiry_time_point);
 
-Cmake 3.14.7 (or higher)
-------------------------
-
-Visit <https://cmake.org/download/> and download the latest version of
-cmake, then install it.
-
-### Linux
-
-Download the corresponding .sh-script for your architecture (x86\_64 or
-aarch64). Move the downloaded file to ```/opt``` and make it executable.
-
-```
-  sudo mv cmake-3.*version*.sh /opt
-  sudo chmod +x cmake-3.*version*.sh
+heartbeat.stop();
 ```
 
-Run the script and press ‚y‘ twice. The script will then install cmake.
+| Member | Effect |
+|---|---|
+| `timeout(callback, duration)` | run `callback` once after `duration` |
+| `interval(callback, duration)` | run `callback` every `duration`, the first time after `duration`; a zero duration does nothing |
+| `at(callback, time_point)` | run `callback` once at `time_point` |
+| `stop()` | cancel the pending wait |
+| `is_running()` | whether a wait is armed |
 
+Each of `timeout`, `interval` and `at` also has an overload without the callback, which reuses
+the callback given before or to the constructor. Arming a timer cancels its previous wait.
+
+`SteadyTimer` and `SystemTimer` are both `Timer<date::utc_clock>`, so both follow the system
+clock: setting the system time moves their deadlines.
+
+## Threads and lifetime
+
+| Constructor | Where callbacks run |
+|---|---|
+| `Timer()`, `Timer(callback)` | a thread owned by the timer, started in the constructor and joined in the destructor |
+| `Timer(io_context*)`, `Timer(io_context*, callback)` | the thread that runs the given `boost::asio::io_context` |
+
+A timer built on an external `io_context` holds a work guard on it for its whole lifetime, so
+`io_context::run()` does not return while the timer exists.
+
+Limitations of the current implementation:
+
+- `stop()` and re-arming cancel a pending wait, but a callback whose wait already completed can
+  still run afterwards.
+- With an external `io_context`, the destructor does not wait for a running callback, and a
+  cancelled `timeout` or `interval` wait still touches the timer when its handler runs. Destroying
+  such a timer, also from inside its own callback, is a use-after-free.
+
+## Tests
+
+```bash
+cd build && ctest -R everest-timer
 ```
-  sudo ./cmake-3.*version*.sh
-```
-
-In order to use the new installed cmake version instead of the old one
-you have to create a symbolic link:
-
-```
-  sudo ln -s /opt/cmake-3.*version*/bin/* /usr/local/bin
-```
-
-To see if this whole procedure was successful, type:
-
-```
-  cmake --version
-```
-
-It should now show the fresh installed version of cmake.
-
-Build instructions
-==================
-
-Clone the repository:
-
-```
-  git clone https://github.com/EVerest/time
-```
-
-Create a folder named build and cd into it.
-Execute cmake and then make install:
-
-```
-  mkdir build && cd build
-  cmake ..
-  make install
-```
-
-To check your code with clang-tidy you can use the following cmake
-command:
-
-```
-  cmake .. -DCMAKE_CXX_CLANG_TIDY=clang-tidy && make
-```
-
-To run unit tests and generate a code coverage report you can run the
-following commands:
-
-```
-  make && make install && make gcovr_coverage
-```
-
-The coverage report will be available in the index.html file in the
-```build/gcovr_coverage``` directory.

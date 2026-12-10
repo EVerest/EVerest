@@ -32,7 +32,7 @@ constexpr std::int32_t TRANSACTION_ID = 42;
 class ChargePointMalformedCallResultTest : public ChargePointTestBase {
 protected:
     /// \brief Start a charge point and report the websocket as connected, which sends the first BootNotification.req.
-    std::unique_ptr<ChargePointImpl> make_connected_charge_point() {
+    ChargePointPtr make_connected_charge_point() {
         auto charge_point = make_charge_point();
         charge_point->start({{0, ChargePointStatus::Available}, {CONNECTOR, ChargePointStatus::Available}},
                             BootReasonEnum::PowerUp, {});
@@ -89,7 +89,7 @@ protected:
     }
 
     /// \brief Bring a charge point up to an accepted BootNotification with \p CONNECTOR available.
-    std::unique_ptr<ChargePointImpl> make_booted_charge_point() {
+    ChargePointPtr make_booted_charge_point() {
         auto charge_point = make_connected_charge_point();
         EXPECT_TRUE(wait_for_status("Available"))
             << "boot handshake did not produce the initial StatusNotification.req";

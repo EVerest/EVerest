@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
-#ifndef EVEREST_TIMER_HPP
-#define EVEREST_TIMER_HPP
+#pragma once
 
 #include <atomic>
 #include <chrono>
@@ -243,5 +242,3 @@ private:
 using SteadyTimer = Timer<date::utc_clock>;
 using SystemTimer = Timer<date::utc_clock>;
 } // namespace Everest
-
-#endif // EVEREST_TIMER_HPP
