@@ -767,16 +767,15 @@ bool ConnectivityManager::set_network_profile(const int32_t slot, const NetworkC
     // B09.FR.18: each slot's per-slot Identity / BasicAuthPassword is independent. Do not inherit
     // from the currently-active slot — when the incoming profile omits a per-slot value, reads on
     // the new slot fall back to SecurityCtrlr globals per B09.FR.16.
-    if (!this->configuration.write_network_connection_profile(slot, profile, source)) {
-        return false;
-    }
+    // A failed write restores the slot, but the cache is reloaded either way so it matches what the slot holds.
+    const bool written = this->configuration.write_network_connection_profile(slot, profile, source);
 
     try {
         cache_network_connection_profiles();
     } catch (const std::exception& e) {
         EVLOG_error << "Failed to refresh network profiles after set_network_profile: " << e.what();
     }
-    return true;
+    return written;
 }
 
 void ConnectivityManager::check_cache_for_invalid_security_profiles() {

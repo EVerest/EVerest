@@ -11,8 +11,11 @@
 #include <ocpp/v16/variable_resolver.hpp>
 #include <ocpp/v2/ocpp16_key_mappings.hpp>
 
+#include <atomic>
+#include <cstdint>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -598,6 +601,16 @@ public:
     void set_security_ctrl_security_profile(int32_t security_profile, const std::string& source) override;
 
 private:
+    static constexpr std::int32_t NO_CONNECTED_SLOT = 0;
+
+    /// \brief The slot of the last successful CSMS connection of this process. Kept while the connection is lost, as
+    /// the keys keep referring to it until the connectivity manager connects on another slot.
+    std::atomic<std::int32_t> m_connected_slot{NO_CONNECTED_SLOT};
+
+    std::optional<std::int32_t> connected_network_slot() const;
+    /// \brief The slot the OCPP 1.6 connection keys read and write: the connected slot, or before the first
+    /// connection the slot the connectivity manager dials first
+    std::int32_t active_network_slot();
     /// \brief A slot is usable for OCPP 1.6 when its NetworkConfiguration[slot].OcppVersion is unset/empty or
     /// names "OCPP16"; slots pinned to any other version are filtered out of priority and profile lookups.
     bool is_slot_usable_for_ocpp16(int32_t slot);

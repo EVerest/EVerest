@@ -217,12 +217,15 @@ previously used with OCPP 2.x, which writes back the negotiated version; OCPP 1.
 leaving the charge point unable to connect. The same fallback applies when the active slot's profile is
 incomplete; in OCPP 2.x an incomplete slot is simply skipped.
 
-The slot in use, which ``CentralSystemURI``, ``ChargePointId``, ``SecurityProfile`` and ``AuthorizationKey``
-read from, is ``OCPPCommCtrlr``/``ActiveNetworkProfile`` while that slot is listed in
-``NetworkConfigurationPriority``, usable for OCPP 1.6 and has an ``OcppCsmsUrl``. Otherwise it is the first listed
-slot that is, and only when no listed slot qualifies is it ``ActiveNetworkProfile`` itself. A slot outside the
-priority, slot ``1`` included, may therefore have an empty ``OcppCsmsUrl``. The integrity check at startup fails
-when the slot in use has no ``OcppCsmsUrl``, which means no listed slot has one.
+The slot in use, which ``CentralSystemURI``, ``ChargePointId``, ``SecurityProfile`` and ``AuthorizationKey`` read
+from and write to, is the slot of the CSMS connection once there has been one. It stays the slot in use while the
+connection is lost, until a connection on another slot. Before the first connection it is the slot dialled first: the
+first slot listed in ``NetworkConfigurationPriority`` that is usable for OCPP 1.6 and has a complete profile
+(``OcppCsmsUrl``, ``SecurityProfile``, ``OcppInterface``, ``OcppTransport`` and ``MessageTimeout``). Only when no
+listed slot qualifies is it ``OCPPCommCtrlr``/``ActiveNetworkProfile``. A slot outside the priority, slot ``1``
+included, may therefore have an empty ``OcppCsmsUrl``. Only listed slots are dialled, so the integrity check at startup
+fails unless a listed slot that is usable for OCPP 1.6 has an ``OcppCsmsUrl``, a ``SecurityProfile`` and an
+``Identity`` or a ``SecurityCtrlr``/``Identity`` to fall back on.
 
 With ``DelegateNetworkConfigurationToSystem`` set to ``true``, the ``interface_address`` returned by the ``system`` provider's
 **configure_network** *replaces* the static ``Internal``/``IFace`` configuration key when binding the websocket -

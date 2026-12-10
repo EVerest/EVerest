@@ -10,6 +10,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include <device_model_test_helper.hpp>
@@ -77,6 +78,9 @@ public:
             this->on_set(component, variable, value);
         }
         --this->calls_running;
+        if (this->rejected_variables.count(variable.name.get()) != 0) {
+            return SetVariableStatusEnum::Rejected;
+        }
         return this->result;
     }
 
@@ -90,6 +94,8 @@ public:
     }
 
     SetVariableStatusEnum result = SetVariableStatusEnum::Accepted;
+    /// \brief Variables whose writes are rejected whatever \p result is
+    std::set<std::string> rejected_variables;
     std::chrono::milliseconds delay{0};
     std::atomic<int> calls_running{0};
     bool reports_values{false};
@@ -493,6 +499,74 @@ TEST_F(DeviceModelRegistryTest, network_profile_write_to_a_registered_slot_reach
     provider->result = SetVariableStatusEnum::Accepted;
     EXPECT_TRUE(dm->write_network_connection_profile(7, profile, "internal"));
     EXPECT_EQ(get(slot, make_variable("OcppCsmsUrl")), "ws://csms.example/ocpp");
+}
+
+namespace {
+
+RegisteredComponent make_registered_slot(const Component& slot) {
+    return RegisteredComponent{
+        slot,
+        {make_registered_variable("OcppCsmsUrl", "ws://registered.example/ocpp", MutabilityEnum::ReadOnly,
+                                  DataEnum::string),
+         make_registered_variable("SecurityProfile", "1", MutabilityEnum::ReadOnly),
+         make_registered_variable("OcppInterface", "Wired0", MutabilityEnum::ReadOnly, DataEnum::string),
+         make_registered_variable("OcppTransport", "JSON", MutabilityEnum::ReadOnly, DataEnum::string),
+         make_registered_variable("MessageTimeout", "30", MutabilityEnum::ReadOnly),
+         make_registered_variable("Identity", "CP-OLD", MutabilityEnum::ReadOnly, DataEnum::string),
+         make_registered_variable("OcppVersion", "OCPP16", MutabilityEnum::ReadOnly, DataEnum::string)}};
+}
+
+NetworkConnectionProfile make_csms_profile() {
+    NetworkConnectionProfile profile;
+    profile.ocppCsmsUrl = "ws://csms.example/ocpp";
+    profile.securityProfile = 2;
+    profile.ocppInterface = OCPPInterfaceEnum::Wired0;
+    profile.ocppTransport = OCPPTransportEnum::JSON;
+    profile.messageTimeout = 30;
+    return profile;
+}
+
+} // namespace
+
+TEST_F(DeviceModelRegistryTest, network_profile_write_rejected_midway_restores_the_written_fields) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    ASSERT_TRUE(dm->register_components(OWNER, {make_registered_slot(slot)}, provider).rejected.empty());
+    provider->rejected_variables = {"SecurityProfile"};
+
+    EXPECT_FALSE(dm->write_network_connection_profile(7, make_csms_profile(), "internal"));
+
+    EXPECT_EQ(get(slot, make_variable("OcppCsmsUrl")), "ws://registered.example/ocpp");
+    EXPECT_EQ(get(slot, make_variable("SecurityProfile")), "1");
+}
+
+TEST_F(DeviceModelRegistryTest, network_profile_write_fails_when_the_owner_rejects_the_identity) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    ASSERT_TRUE(dm->register_components(OWNER, {make_registered_slot(slot)}, provider).rejected.empty());
+    provider->rejected_variables = {"Identity"};
+    auto profile = make_csms_profile();
+    profile.identity = "CP-NEW";
+
+    EXPECT_FALSE(dm->write_network_connection_profile(7, profile, "internal"));
+
+    EXPECT_EQ(get(slot, make_variable("Identity")), "CP-OLD");
+    EXPECT_EQ(get(slot, make_variable("OcppCsmsUrl")), "ws://registered.example/ocpp");
+    EXPECT_EQ(get(slot, make_variable("SecurityProfile")), "1");
+}
+
+TEST_F(DeviceModelRegistryTest, negotiated_ocpp_version_reaches_the_owner_of_a_read_only_slot_variable) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    ASSERT_TRUE(dm->register_components(OWNER, {make_registered_slot(slot)}, provider).rejected.empty());
+
+    dm->set_per_slot_ocpp_version(7, "OCPP201", "internal");
+
+    EXPECT_EQ(provider->received(), std::vector<std::string>{"OCPP201"});
+    EXPECT_EQ(get(slot, make_variable("OcppVersion")), "OCPP201");
 }
 
 TEST_F(DeviceModelRegistryTest, security_ctrlr_identity_can_be_registered_and_is_kept) {

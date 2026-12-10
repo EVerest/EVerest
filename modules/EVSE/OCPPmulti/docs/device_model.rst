@@ -333,10 +333,14 @@ An owner may register ``SecurityCtrlr`` / ``Identity`` and the variables of ``Ne
 needs ``OcppCsmsUrl``, ``SecurityProfile``, ``OcppInterface``, ``OcppTransport`` and ``MessageTimeout`` to be a
 usable profile. Owning them changes what libocpp does:
 
-- SetNetworkProfile.req, a SetVariables.req to a slot, and in OCPP 1.6 a ChangeConfiguration.req of
-  ``SecurityProfile`` or ``AuthorizationKey`` are forwarded to the owner, also for a ``ReadOnly`` variable. A
-  rejection is answered ``Failed`` to SetNetworkProfile.req and ``Rejected`` otherwise. Variables written before
-  the rejected one stay written.
+- SetNetworkProfile.req and, in OCPP 1.6, a ChangeConfiguration.req of ``SecurityProfile`` or ``AuthorizationKey``
+  are forwarded to the owner, also for a ``ReadOnly`` variable. A SetVariables.req to a slot is forwarded only for a
+  ``ReadWrite`` variable and is answered ``Rejected`` for a ``ReadOnly`` one without reaching the owner.
+- When the owner rejects a variable of SetNetworkProfile.req, the request is answered ``Failed`` and libocpp
+  restores the slot variables it had already written. This holds for ``OcppCsmsUrl``, ``SecurityProfile``,
+  ``OcppInterface``, ``OcppTransport``, ``MessageTimeout`` and an ``Identity`` or ``BasicAuthPassword`` the request
+  carries. The APN and VPN variables are written best effort: a rejection is logged and the request still succeeds.
+  A rejected ChangeConfiguration.req is answered ``Rejected``.
 - libocpp does not copy the Identity of the slot it connects with into an owned ``SecurityCtrlr`` / ``Identity``.
 - libocpp cannot clear an owned variable, so the owner of a slot's ``Identity`` or ``BasicAuthPassword`` clears
   the active slot's value itself when the CSMS changes the ``SecurityCtrlr`` one (B09.FR.26/27).

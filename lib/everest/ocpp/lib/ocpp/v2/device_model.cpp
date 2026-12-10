@@ -975,9 +975,7 @@ void DeviceModel::remove_monitors_and_values_of_dropped_variables(
     }
     const auto reason = "owner " + owner + " no longer registers the variable";
     this->monitors.remove_if(
-        [&dropped](const StoredMonitor& stored) {
-            return dropped.count({stored.component, stored.variable}) != 0;
-        },
+        [&dropped](const StoredMonitor& stored) { return dropped.count({stored.component, stored.variable}) != 0; },
         reason);
     for (const auto& [component, variable] : dropped) {
         this->stored_values.remove_of_variable(component, variable, reason);
@@ -1656,7 +1654,11 @@ void DeviceModel::set_per_slot_ocpp_version(int32_t slot, const std::string& ver
     const auto nc_cv = NetworkConfigurationComponentVariables::get_component_variable(
         slot, NetworkConfigurationComponentVariables::OcppVersion);
     if (nc_cv.variable.has_value()) {
-        set_value(nc_cv.component, nc_cv.variable.value(), AttributeEnum::Actual, version, source);
+        const auto result =
+            set_value(nc_cv.component, nc_cv.variable.value(), AttributeEnum::Actual, version, source, true);
+        if (result != SetVariableStatusEnum::Accepted) {
+            EVLOG_warning << "Could not store OcppVersion " << version << " for NetworkConfiguration slot " << slot;
+        }
     }
 }
 

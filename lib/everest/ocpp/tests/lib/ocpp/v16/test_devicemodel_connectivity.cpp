@@ -630,6 +630,53 @@ TEST_F(DeviceModelConnectivityTest, IntegrityFailsWhenNoSlotHasUrl) {
     EXPECT_THROW(config->check_integrity(config->getNumberOfConnectors()), std::runtime_error);
 }
 
+// The connectivity manager dials only listed slots, so a complete ActiveNetworkProfile slot outside the priority
+// cannot make up for a priority without a usable slot.
+TEST_F(DeviceModelConnectivityTest, IntegrityFailsWhenOnlyAnUnlistedActiveSlotIsComplete) {
+    write_slot_profile(2, make_slot_profile("ws://slot2.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
+    clear_actual_value(NC::get_component_variable(1, NC::OcppCsmsUrl));
+    set_priority("1");
+    ASSERT_EQ(dm->set_read_only_value(CC::ActiveNetworkProfile.component, CC::ActiveNetworkProfile.variable.value(),
+                                      AttributeEnum::Actual, "2", "test"),
+              SetVariableStatusEnum::Accepted);
+
+    EXPECT_THROW(config->check_integrity(config->getNumberOfConnectors()), std::runtime_error);
+}
+
+// Before the first connection the keys follow the slot that is dialled first, not the persisted ActiveNetworkProfile.
+TEST_F(DeviceModelConnectivityTest, ActiveSlotIsTheFirstConnectablePrioritySlotBeforeAnyConnection) {
+    write_slot_profile(1, make_slot_profile("ws://slot1.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
+    write_slot_profile(2, make_slot_profile("ws://slot2.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
+    set_priority("2,1");
+    ASSERT_EQ(dm->get_value<int>(CC::ActiveNetworkProfile), 1) << "fixture precondition: shipped default";
+
+    EXPECT_EQ(config->getCentralSystemURI(), "ws://slot2.example.com/ocpp");
+}
+
+// While connected, the keys stay on the connected slot even when another slot would be dialled first now.
+TEST_F(DeviceModelConnectivityTest, ActiveSlotStaysOnTheConnectedSlotAfterItsUrlIsEmptied) {
+    write_slot_profile(1, make_slot_profile("ws://slot1.example.com/ocpp", 3, OCPPInterfaceEnum::Wired0));
+    write_slot_profile(2, make_slot_profile("ws://slot2.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
+    set_priority("1,2");
+    config->set_active_network_profile_slot(1, "test");
+
+    clear_actual_value(NC::get_component_variable(1, NC::OcppCsmsUrl));
+
+    EXPECT_EQ(config->getSecurityProfile(), 3);
+}
+
+// A listed slot with a URL but an incomplete profile is never dialled, so the keys skip it.
+TEST_F(DeviceModelConnectivityTest, ActiveSlotSkipsPrioritySlotWithIncompleteProfile) {
+    write_slot_profile(1, make_slot_profile("ws://slot1.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
+    write_slot_profile(2, make_slot_profile("ws://slot2.example.com/ocpp", 2, OCPPInterfaceEnum::Wired0));
+    clear_actual_value(NC::get_component_variable(1, NC::SecurityProfile));
+    set_priority("1,2");
+
+    EXPECT_NO_THROW(config->check_integrity(config->getNumberOfConnectors()));
+    EXPECT_EQ(config->getCentralSystemURI(), "ws://slot2.example.com/ocpp");
+    EXPECT_EQ(config->getSecurityProfile(), 2);
+}
+
 // ---------------------------------------------------------------------------
 // set_active_network_profile_slot(slot)
 // ---------------------------------------------------------------------------

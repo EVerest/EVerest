@@ -170,7 +170,7 @@ TEST_F(NetworkConfigSyncTest, WriteAndReadBasicProfileRoundtrip) {
 TEST_F(NetworkConfigSyncTest, WriteAndReadProfileWithIdentityRoundtrip) {
     auto original = make_basic_profile();
     original.identity = "per_slot_identity";
-    original.basicAuthPassword = "secret";
+    original.basicAuthPassword = "per_slot_password_0123";
     ASSERT_TRUE(NetworkConfigurationComponentVariables::write_profile_to_device_model(*dm, 1, original, "test"));
 
     auto result = NetworkConfigurationComponentVariables::read_profile_from_device_model(*dm, 1);

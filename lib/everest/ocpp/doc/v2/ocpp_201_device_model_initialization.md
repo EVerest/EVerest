@@ -178,11 +178,15 @@ the `AvailabilityState` of the charging station, the EVSEs and the connectors, `
 example by leaving out `LocalAuthListCtrlr`, leaves out what libocpp maintains in it.
 
 `SecurityCtrlr.Identity` and the variables of `NetworkConfiguration` slots may be registered. libocpp writes slot
-variables with `set_value` and `allow_read_only_update`, so `SetNetworkProfile` and the OCPP 1.6 connection keys reach
-the owner's `VariableValueProvider` even for a `ReadOnly` attribute, and a rejection fails the write. Writes through
-`set_read_only_value`, such as `set_security_ctrl_identity`, and `clear_value` are rejected for a registered variable,
-so libocpp leaves an owned `SecurityCtrlr.Identity` as the owner reported it and cannot clear an owned slot
-`Identity` or `BasicAuthPassword` (B09.FR.26/27).
+variables with `set_value` and `allow_read_only_update`, so `SetNetworkProfile`, the OCPP 1.6 connection keys and the
+negotiated `OcppVersion` reach the owner's `VariableValueProvider` even for a `ReadOnly` attribute. A CSMS
+`SetVariables` to a slot reaches the owner only for a `ReadWrite` attribute. `write_profile_to_device_model` fails when
+the owner rejects `OcppCsmsUrl`, `SecurityProfile`, `OcppInterface`, `OcppTransport`, `MessageTimeout`, or an
+`Identity` or `BasicAuthPassword` the profile carries, and then restores the variables it had written. The APN and VPN
+variables and `OcppVersion` are written best effort: a rejection is logged and the rest of the profile is kept.
+Writes through `set_read_only_value`, such as `set_security_ctrl_identity`, and `clear_value` are rejected for a
+registered variable, so libocpp leaves an owned `SecurityCtrlr.Identity` as the owner reported it and cannot clear an
+owned slot `Identity` or `BasicAuthPassword` (B09.FR.26/27).
 
 libocpp itself registers the `AvailabilityState` of the charging station, the EVSEs and the connectors under
 `OCPP_STACK` where the component config does not define it: the number of EVSEs and connectors is only known at runtime,
