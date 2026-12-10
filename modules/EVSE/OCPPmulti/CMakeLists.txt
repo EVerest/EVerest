@@ -40,6 +40,7 @@ target_sources(${MODULE_NAME}
 target_link_libraries(${MODULE_NAME}
     PRIVATE
     everest::external_energy_limits
+    everest::helpers
     everest::ocpp
     everest::ocpp_conversions
     everest::ocpp_evse_security

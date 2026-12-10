@@ -9,6 +9,7 @@
 
 #include <everest/conversions/ocpp/ocpp_conversions.hpp>
 #include <everest/external_energy_limits/external_energy_limits.hpp>
+#include <everest/helpers/helpers.hpp>
 #include <everest/ocpp_module_common/conversions.hpp>
 #include <everest/ocpp_module_common/custom_error_mapping_validation.hpp>
 #include <everest/ocpp_module_common/external_limits.hpp>
@@ -16,9 +17,6 @@
 #include <ocpp/v2/component_state_manager.hpp>
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <utils/exceptions.hpp>
-
-#include <boost/uuid/uuid_generators.hpp>
-#include <boost/uuid/uuid_io.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -1602,8 +1600,7 @@ GenericOcpp::RemoteStartVerdict GenericOcpp::cb_validate_remote_start(const Remo
     const auto timeout_ms = mv_config.getRemoteStartValidationTimeoutMs();
 
     types::ocpp::RemoteStartValidationRequest validation_request;
-    static thread_local boost::uuids::random_generator uuid_create;
-    validation_request.request_id = boost::uuids::to_string(uuid_create());
+    validation_request.request_id = everest::helpers::get_uuid();
     switch (mv_ocpp_protocol_version.load()) {
     case ocpp::OcppProtocolVersion::v16:
         validation_request.ocpp_version = types::ocpp::OcppProtocolVersion::v16;
