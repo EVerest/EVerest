@@ -408,7 +408,7 @@ TEST(openssl, pemToPrivateKey) {
     ASSERT_TRUE(pkey);
 
     openssl::sha_256_digest_t digest;
-    EXPECT_TRUE(openssl::sha_256(&sign_test[0], openssl::sha_256_digest_size, digest));
+    EXPECT_TRUE(openssl::sha_256(&sign_test[0], sizeof(sign_test), digest));
     std::array<std::uint8_t, 256> sig_der{};
     std::size_t sig_der_len{sig_der.size()};
     EXPECT_TRUE(openssl::sign(pkey.get(), sig_der.data(), sig_der_len, digest.data(), digest.size()));
@@ -428,7 +428,7 @@ TEST(openssl, signVerify) {
     std::array<std::uint8_t, 256> sig_der{};
     std::size_t sig_der_len{sig_der.size()};
     openssl::sha_256_digest_t digest;
-    EXPECT_TRUE(openssl::sha_256(&sign_test[0], openssl::sha_256_digest_size, digest));
+    EXPECT_TRUE(openssl::sha_256(&sign_test[0], sizeof(sign_test), digest));
 
     EXPECT_TRUE(openssl::sign(pkey.get(), sig_der.data(), sig_der_len, digest.data(), digest.size()));
     // std::cout << "signature size: " << sig_der_len << std::endl;
@@ -451,7 +451,7 @@ TEST(opensslTpm, signVerify) {
         openssl::sha_256_digest_t digest;
         evse_security::OpenSSLProvider provider;
         provider.set_global_mode(evse_security::OpenSSLProvider::mode_t::custom_provider);
-        EXPECT_TRUE(openssl::sha_256(&sign_test[0], openssl::sha_256_digest_size, digest));
+        EXPECT_TRUE(openssl::sha_256(&sign_test[0], sizeof(sign_test), digest));
 
         EXPECT_TRUE(openssl::sign(pkey.get(), sig_der.data(), sig_der_len, digest.data(), digest.size()));
         // std::cout << "signature size: " << sig_der_len << std::endl;
@@ -472,7 +472,7 @@ TEST(openssl, signVerifyBn) {
     openssl::bn_t s;
 
     openssl::sha_256_digest_t digest;
-    EXPECT_TRUE(openssl::sha_256(&sign_test[0], openssl::sha_256_digest_size, digest));
+    EXPECT_TRUE(openssl::sha_256(&sign_test[0], sizeof(sign_test), digest));
 
     EXPECT_TRUE(openssl::sign(pkey.get(), r, s, digest));
     // std::cout << "signature size: " << sig_der_len << std::endl;
@@ -486,7 +486,7 @@ TEST(openssl, signVerifyMix) {
     std::array<std::uint8_t, 80> sig_der;
     std::size_t sig_der_len{sig_der.size()};
     openssl::sha_256_digest_t digest;
-    EXPECT_TRUE(openssl::sha_256(&sign_test[0], openssl::sha_256_digest_size, digest));
+    EXPECT_TRUE(openssl::sha_256(&sign_test[0], sizeof(sign_test), digest));
 
     EXPECT_TRUE(openssl::sign(pkey.get(), sig_der.data(), sig_der_len, digest.data(), digest.size()));
 
@@ -505,7 +505,7 @@ TEST(openssl, signVerifyFail) {
     std::array<std::uint8_t, 256> sig_der;
     std::size_t sig_der_len{sig_der.size()};
     openssl::sha_256_digest_t digest;
-    EXPECT_TRUE(openssl::sha_256(&sign_test[0], openssl::sha_256_digest_size, digest));
+    EXPECT_TRUE(openssl::sha_256(&sign_test[0], sizeof(sign_test), digest));
 
     EXPECT_TRUE(openssl::sign(pkey.get(), sig_der.data(), sig_der_len, digest.data(), digest.size()));
     // std::cout << "signature size: " << sig_der_len << std::endl;
