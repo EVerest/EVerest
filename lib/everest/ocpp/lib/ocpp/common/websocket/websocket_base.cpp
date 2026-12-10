@@ -3,8 +3,8 @@
 #include <random>
 
 #include <everest/logging.hpp>
+#include <evse_security/evse_security.hpp>
 #include <ocpp/common/websocket/websocket_base.hpp>
-#include <websocketpp_utils/base64.hpp>
 namespace ocpp {
 
 bool should_attempt_reconnect(int attempts_made, int max_connection_attempts) {
@@ -162,8 +162,8 @@ std::optional<std::string> WebsocketBase::getAuthorizationHeader() {
         const std::string plain_auth_header =
             this->connection_options.csms_uri.get_chargepoint_id() + ":" + authorization_key.value();
 
-        // TODO (ioan): replace with libevse-security usage
-        auth_header.emplace(std::string("Basic ") + ocpp::base64_encode(plain_auth_header));
+        auth_header.emplace(std::string("Basic ") + evse_security::EvseSecurity::base64_encode_from_string(
+                                                        plain_auth_header, evse_security::Base64LineBreaks::None));
     }
 
     return auth_header;
