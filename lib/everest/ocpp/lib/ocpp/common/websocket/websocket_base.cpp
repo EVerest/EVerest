@@ -8,11 +8,20 @@
 namespace ocpp {
 
 namespace {
-void warn_if_authorization_key_short(const std::optional<std::string>& authorization_key) {
+std::optional<std::string> basic_auth_key(const WebsocketConnectionOptions& options) {
+    if (options.security_profile == security::SecurityProfile::UNSECURED_TRANSPORT_WITH_BASIC_AUTHENTICATION or
+        options.security_profile == security::SecurityProfile::TLS_WITH_BASIC_AUTHENTICATION) {
+        return options.authorization_key;
+    }
+    return std::nullopt;
+}
+
+void warn_if_new_basic_auth_key_short(const std::optional<std::string>& previous_key,
+                                      const WebsocketConnectionOptions& options) {
     constexpr std::size_t min_recommended_length = 16;
-    if (authorization_key.has_value() and authorization_key->length() < min_recommended_length) {
-        EVLOG_warning << "AuthorizationKey with only " << authorization_key->length()
-                      << " characters has been configured";
+    const auto key = basic_auth_key(options);
+    if (key.has_value() and key != previous_key and key->length() < min_recommended_length) {
+        EVLOG_warning << "AuthorizationKey with only " << key->length() << " characters has been configured";
     }
 }
 } // namespace
@@ -71,8 +80,9 @@ WebsocketBase::~WebsocketBase() {
 }
 
 void WebsocketBase::set_connection_options_base(const WebsocketConnectionOptions& connection_options) {
-    warn_if_authorization_key_short(connection_options.authorization_key);
+    const auto previous_key = basic_auth_key(this->connection_options);
     this->connection_options = connection_options;
+    warn_if_new_basic_auth_key_short(previous_key, this->connection_options);
 }
 
 void WebsocketBase::register_connected_callback(const std::function<void(OcppProtocolVersion protocol)>& callback) {
@@ -252,8 +262,9 @@ void WebsocketBase::set_websocket_ping_interval(std::int32_t ping_interval_s, st
 }
 
 void WebsocketBase::set_authorization_key(const std::string& authorization_key) {
-    warn_if_authorization_key_short(authorization_key);
+    const auto previous_key = basic_auth_key(this->connection_options);
     this->connection_options.authorization_key = authorization_key;
+    warn_if_new_basic_auth_key_short(previous_key, this->connection_options);
 }
 
 void WebsocketBase::on_pong_timeout(std::string msg) {
