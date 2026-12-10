@@ -18,6 +18,7 @@ target_sources(${TEST_TARGET_NAME} PRIVATE
     BspCapabilitiesStoreTest.cpp
     ConnectorLockConfirmationTest.cpp
     CpStateFrameEmitterTest.cpp
+    D20AcTargetTest.cpp
     EnergyTransferModesTest.cpp
     EventQueueTest.cpp
     ErrorHandlingTest.cpp
