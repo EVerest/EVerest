@@ -2,6 +2,8 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 #include <iso15118/ev/d2/state/payment_service_selection.hpp>
 
+#include <algorithm>
+
 #include <iso15118/detail/helper.hpp>
 #include <iso15118/ev/d2/state/authorization.hpp>
 #include <iso15118/ev/d2/state/certificate_installation.hpp>
@@ -28,50 +30,58 @@ message_2::PaymentServiceSelectionRequest create_request(uint16_t charge_service
 
 } // namespace payment_service_selection
 
+std::optional<config::Payment> select_payment(const std::vector<config::Payment>& preferred,
+                                              const message_2::datatypes::PaymentOptionList& offered,
+                                              const ContractAvailability& contract) {
+    const bool usable_contract =
+        (contract.secure_transport || contract.allow_insecure_pnc) && (contract.has_contract || contract.can_install);
+    for (auto payment : preferred) {
+        if ((payment == config::Payment::ExternalPayment || usable_contract) &&
+            std::find(offered.begin(), offered.end(), payment) != offered.end()) {
+            return payment;
+        }
+    }
+    return std::nullopt;
+}
+
 namespace {
 
-// enforce_contract selects Contract regardless of the SECC offer ([V2G2-465] robustness test).
-// Neither it nor prefer_contract puts a contract on a plaintext link: PaymentDetailsReq would carry
-// the contract chain and the eMAID in clear, and AuthorizationReq a signature over a peer-chosen
-// challenge. allow_insecure_pnc is how that deviation is accepted deliberately.
-bool use_contract(const Context& ctx) {
-    const auto& pnc = ctx.params().pnc;
-    const bool wants = pnc.enforce_contract or (pnc.prefer_contract and ctx.evse_info.contract_offered);
-    if (not wants) {
-        return false;
-    }
-    if (ctx.params().secure_transport or pnc.allow_insecure_pnc) {
-        return true;
-    }
-    logf_warning("Plug & Charge requested on a plaintext session; selecting ExternalPayment "
-                 "(set allow_insecure_pnc to deviate from the standard)");
-    return false;
+bool has_contract(const PnCConfig& pnc) {
+    return pnc.contract && !pnc.contract->cert_der.empty() && !pnc.contract->key_pem.empty() &&
+           !pnc.contract->emaid.empty();
 }
 
-bool needs_certificate_service(const Context& ctx) {
-    return use_contract(ctx) and ctx.params().pnc.needs_cert_install() and ctx.evse_info.certificate_service_offered;
+ContractAvailability contract_availability(const Context& ctx, bool installation_offered) {
+    const auto& params = ctx.params();
+    const auto& pnc = params.pnc;
+    return {params.secure_transport, pnc.allow_insecure_pnc, has_contract(pnc),
+            installation_offered && !pnc.oem_prov_cert_der.empty() && !pnc.oem_prov_key_pem.empty(),
+            pnc.force_cert_install};
 }
 
-bool install_cert(const Context& ctx) {
-    return needs_certificate_service(ctx) and ctx.evse_info.certificate_installation_offered;
-}
-
-// Why the EV is left with ExternalPayment although the SECC offered only Contract.
-const char* no_external_payment_reason(const Context& ctx) {
-    const auto& pnc = ctx.params().pnc;
-    if (not pnc.enforce_contract and not pnc.prefer_contract) {
-        return "Contract is the only offer but Plug and Charge is not enabled";
+std::optional<config::Payment> select_payment(const Context& ctx, const ContractAvailability& availability) {
+    const auto& params = ctx.params();
+    const auto& pnc = params.pnc;
+    const auto& offered = ctx.evse_info.payment_options;
+    const bool contract_transport = availability.secure_transport || availability.allow_insecure_pnc;
+    if (params.test_contract_on_eim_offer && offered.size() == 1 &&
+        offered.front() == config::Payment::ExternalPayment) {
+        if (contract_transport)
+            return config::Payment::Contract;
+        logf_warning("unoffered_payment needs TLS or allow_insecure_pnc");
     }
-    if (not ctx.params().secure_transport and not pnc.allow_insecure_pnc) {
-        return "Contract is the only offer but the session is plaintext and allow_insecure_pnc is off";
+    if (pnc.enforce_contract && contract_transport) {
+        return config::Payment::Contract;
     }
-    return "No usable contract certificate and no ExternalPayment offer";
+    return select_payment(params.preferences.payment, ctx.evse_info.payment_options, availability);
 }
 
 } // namespace
 
 BasePointerType to_service_detail_or_payment_selection(Context& ctx) {
-    if (needs_certificate_service(ctx)) {
+    ctx.feedback.selection_phase(config::Phase::Payment2);
+    const auto availability = contract_availability(ctx, ctx.evse_info.certificate_service_offered);
+    if (availability.requires_installation() && select_payment(ctx, availability) == config::Payment::Contract) {
         message_2::ServiceDetailRequest req{};
         req.service_id = dt::CERTIFICATE_SERVICE_ID;
         ctx.send_request(req);
@@ -81,25 +91,18 @@ BasePointerType to_service_detail_or_payment_selection(Context& ctx) {
 }
 
 BasePointerType to_payment_service_selection(Context& ctx) {
-    bool contract = use_contract(ctx);
-    const auto& cfg = ctx.params().pnc;
-    // Contract without a certificate to install and without a pre-installed one has nothing to
-    // authenticate with; enforce_contract keeps the [V2G2-465] robustness case selectable.
-    if (contract and not cfg.enforce_contract and not install_cert(ctx) and not cfg.contract.has_value()) {
-        logf_warning("Contract selected without an installable or pre-installed contract certificate; "
-                     "falling back to ExternalPayment");
-        contract = false;
-    }
-    // [V2G2-465] the selected option must be one the SECC offered.
-    if (not contract and not ctx.evse_info.eim_offered) {
-        logf_error("%s; stopping the session", no_external_payment_reason(ctx));
+    const auto availability = contract_availability(ctx, ctx.evse_info.certificate_installation_offered);
+    const auto option = select_payment(ctx, availability);
+    if (!option) {
+        ctx.feedback.no_match({config::Mismatch::NoCommonPayment, ProtocolId::ISO15118_2});
+        logf_error("No common usable payment option; stopping the session");
         return to_session_stop(ctx, session::StopReason::EvStop);
     }
-    ctx.pnc.contract_selected = contract;
-    const auto option = contract ? dt::PaymentOption::Contract : dt::PaymentOption::ExternalPayment;
+    ctx.pnc.contract_selected = option == config::Payment::Contract;
+    const bool install = ctx.pnc.contract_selected && availability.requires_installation();
     ctx.send_request(
-        payment_service_selection::create_request(ctx.evse_info.selected_charge_service_id, option, install_cert(ctx)));
-    return ctx.create_state<PaymentServiceSelection>();
+        payment_service_selection::create_request(ctx.evse_info.selected_charge_service_id, *option, install));
+    return ctx.create_state<PaymentServiceSelection>(install);
 }
 
 void PaymentServiceSelection::enter() {
@@ -116,6 +119,12 @@ Result PaymentServiceSelection::feed(Event ev) {
         return Result::stopping();
     }
 
+    const auto service = is_dc_mode(m_ctx.params().energy_transfer_mode) ? config::Service::DC : config::Service::AC;
+    const auto payment = m_ctx.pnc.contract_selected ? config::Payment::Contract : config::Payment::ExternalPayment;
+    config::Selection selection{ProtocolId::ISO15118_2, service, payment};
+    if (service == config::Service::AC)
+        selection.ac_phases = m_ctx.params().energy_transfer_mode == config::TransferMode::AC_single_phase_core ? 1 : 3;
+    m_ctx.feedback.selected(selection);
     if (auto stop = stop_before_start(m_ctx)) {
         return std::move(*stop);
     }
@@ -124,7 +133,7 @@ Result PaymentServiceSelection::feed(Event ev) {
         return to_authorization(m_ctx);
     }
 
-    if (install_cert(m_ctx)) {
+    if (m_install) {
         return to_certificate_installation(m_ctx);
     }
 

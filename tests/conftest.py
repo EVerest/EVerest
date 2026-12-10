@@ -26,12 +26,16 @@ def pytest_addoption(parser):
         help="With --network-isolation, run at most N ISO 15118 tests at the same time; "
              "default: no limit.",
     )
+    parser.addoption("--run-timing", action="store_true", default=False, help="run tests marked timing")
 
 
 def pytest_configure(config):
     NetworkIsolationPlugin.register(config)
 
     everest_prefix = config.getoption('--everest-prefix')
+    installed_manifest = Path(everest_prefix).resolve() / 'libexec/everest/modules/EvController/manifest.yaml'
+    source_manifest = Path(__file__).resolve().parents[1] / 'modules/EV/EvController/manifest.yaml'
+    pytest.ev_controller_manifest = installed_manifest if installed_manifest.is_file() else source_manifest
     everest_config_path = Path(everest_prefix) / 'etc/everest'
     if not everest_config_path.exists():
         return
@@ -47,6 +51,15 @@ def pytest_configure(config):
             continue
         pytest.everest_configs['params'].append(config_path)
         pytest.everest_configs['ids'].append(config_id)
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--run-timing"):
+        return
+    skip = pytest.mark.skip(reason="timing sensitive; pass --run-timing to run")
+    for item in items:
+        if "timing" in item.keywords:
+            item.add_marker(skip)
+
 
 @pytest.fixture
 def started_test_controller(test_controller):

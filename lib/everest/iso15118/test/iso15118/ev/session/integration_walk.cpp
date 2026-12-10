@@ -335,7 +335,22 @@ void walk_stop_to_finish(SessionFixture& fx, const message_20::datatypes::Sessio
     REQUIRE(run_reactor_until(
         fx.reactor, [&]() { return fx.session.is_finished(); }, 1s));
     REQUIRE(fx.session.is_finished());
+    REQUIRE(fx.power_delivery_start_count == 0);
     REQUIRE_FALSE(fx.timed_out);
+}
+
+void walk_ac_power_delivery_start(SessionFixture& fx, const message_20::datatypes::SessionId& sid) {
+    auto schedule_res = ok_res<message_20::ScheduleExchangeResponse>(sid);
+    schedule_res.processing = Processing::Finished;
+    fx.defer_send_completion = true;
+    const auto req = inject_then_expect<message_20::PowerDeliveryRequest>(
+        fx, "ScheduleExchange -> PowerDelivery(Start)", schedule_res, PT::Part20Main);
+    REQUIRE(req.header.session_id == sid);
+    REQUIRE(req.charge_progress == message_20::datatypes::Progress::Start);
+    REQUIRE(fx.power_delivery_start_count == 0);
+    fx.session.on_request_sent();
+    fx.defer_send_completion = false;
+    REQUIRE(fx.power_delivery_start_count == 1);
 }
 
 // Walk an AC-configured ev::session::Session from start() through the first AC_ChargeLoopRequest,
@@ -436,14 +451,7 @@ message_20::datatypes::SessionId walk_to_ac_charge_loop(SessionFixture& fx) {
     // ScheduleExchangeResponse(OK, Finished) -> PowerDeliveryRequest(Start); fires ev_power_ready.
     // The Start progress (not a DC_CableCheckRequest) is the AC routing assertion.
     REQUIRE_FALSE(fx.ev_power_ready);
-    auto schedule_res = ok_res<message_20::ScheduleExchangeResponse>(sid);
-    schedule_res.processing = Processing::Finished;
-    {
-        const auto req = inject_then_expect<message_20::PowerDeliveryRequest>(
-            fx, "ScheduleExchange -> PowerDelivery(Start)", schedule_res, PT::Part20Main);
-        REQUIRE(req.header.session_id == sid);
-        REQUIRE(req.charge_progress == message_20::datatypes::Progress::Start);
-    }
+    walk_ac_power_delivery_start(fx, sid);
     REQUIRE(fx.ev_power_ready);
 
     // PowerDeliveryResponse(OK) -> AC_ChargeLoopRequest (Dynamic control mode). No target
@@ -481,6 +489,7 @@ void walk_ac_stop_to_finish(SessionFixture& fx, const message_20::datatypes::Ses
     REQUIRE(run_reactor_until(
         fx.reactor, [&]() { return fx.session.is_finished(); }, 1s));
     REQUIRE(fx.session.is_finished());
+    REQUIRE(fx.power_delivery_start_count == 1);
     REQUIRE_FALSE(fx.timed_out);
 }
 
@@ -598,13 +607,7 @@ message_20::datatypes::SessionId walk_to_ac_der_iec_charge_loop(SessionFixture& 
     // ScheduleExchangeResponse(OK, Finished) -> PowerDeliveryRequest(Start); fires ev_power_ready.
     // The Start progress (not a DC_CableCheckRequest) is the DER-as-AC routing assertion.
     REQUIRE_FALSE(fx.ev_power_ready);
-    auto schedule_res = ok_res<message_20::ScheduleExchangeResponse>(sid);
-    schedule_res.processing = Processing::Finished;
-    {
-        const auto req = inject_then_expect<message_20::PowerDeliveryRequest>(
-            fx, "ScheduleExchange -> PowerDelivery(Start)", schedule_res, PT::Part20Main);
-        REQUIRE(req.charge_progress == message_20::datatypes::Progress::Start);
-    }
+    walk_ac_power_delivery_start(fx, sid);
     REQUIRE(fx.ev_power_ready);
 
     // PowerDeliveryResponse(OK) -> DER_AC_ChargeLoopRequest (Dynamic DER control mode).
@@ -756,13 +759,7 @@ message_20::datatypes::SessionId walk_to_ac_bpt_charge_loop(SessionFixture& fx) 
 
     // ScheduleExchangeResponse(OK, Finished) -> PowerDeliveryRequest(Start); the Start
     // progress (not a DC_CableCheckRequest) is the AC routing assertion.
-    auto schedule_res = ok_res<message_20::ScheduleExchangeResponse>(sid);
-    schedule_res.processing = Processing::Finished;
-    {
-        const auto req = inject_then_expect<message_20::PowerDeliveryRequest>(
-            fx, "ScheduleExchange -> PowerDelivery(Start)", schedule_res, PT::Part20Main);
-        REQUIRE(req.charge_progress == message_20::datatypes::Progress::Start);
-    }
+    walk_ac_power_delivery_start(fx, sid);
 
     // PowerDeliveryResponse(OK) -> AC_ChargeLoopRequest carrying the BPT Dynamic control mode.
     auto power_delivery_res = ok_res<message_20::PowerDeliveryResponse>(sid);
@@ -1089,13 +1086,7 @@ message_20::datatypes::SessionId walk_to_ac_der_sae_charge_loop(SessionFixture& 
     REQUIRE(fx.sae_cpd_problems == std::vector<ev::d20::der::DerControlProblems>{unsupported, unsupported});
     REQUIRE(fx.sae_enabled_modes == std::vector<std::uint32_t>{SAE_VOLT_VAR_BIT, SAE_VOLT_VAR_BIT});
 
-    auto schedule_res = ok_res<message_20::ScheduleExchangeResponse>(sid);
-    schedule_res.processing = Processing::Finished;
-    {
-        const auto req = inject_then_expect<message_20::PowerDeliveryRequest>(
-            fx, "ScheduleExchange -> PowerDelivery(Start)", schedule_res, PT::Part20Main);
-        REQUIRE(req.charge_progress == message_20::datatypes::Progress::Start);
-    }
+    walk_ac_power_delivery_start(fx, sid);
 
     {
         const auto req = inject_then_expect<message_20::DER_SAE_AC_ChargeLoopRequest>(
@@ -1554,20 +1545,24 @@ SCENARIO("ISO15118-20 EV Session stops cleanly when the only AC_DER_IEC set dema
 
         WHEN("the ServiceDetailResponse offers only a set demanding VoltWattMode") {
             const auto sid = walk_to_service_detail(fx, message_20::datatypes::ServiceCategory::AC_DER_IEC);
-            const auto before = fx.captured.size();
 
             auto detail_res = ok_res<message_20::ServiceDetailResponse>(sid);
             detail_res.service = message_20::to_underlying_value(message_20::datatypes::ServiceCategory::AC_DER_IEC);
             detail_res.service_parameter_list = {
                 make_der_param_set(10, ControlMode::Dynamic, der_mask({iso15118::iec::DERControlName::VoltWattMode}))};
-            fx.session.on_bytes_received(frame_payload(PT::Part20Main, serialize_msg(detail_res)));
 
             THEN("the session finishes without emitting a ServiceSelectionRequest and without timing out") {
+                const auto stop = inject_then_expect<message_20::SessionStopRequest>(fx, "unsupported DER function",
+                                                                                     detail_res, PT::Part20Main);
+                REQUIRE(stop.charging_session == message_20::datatypes::ChargingSession::Terminate);
+                REQUIRE(fx.mismatches.size() == 1);
+                REQUIRE(fx.mismatches.front().reason == ev::config::Mismatch::NoCommonService);
+                fx.session.on_bytes_received(
+                    frame_payload(PT::Part20Main, serialize_msg(ok_res<message_20::SessionStopResponse>(sid))));
                 REQUIRE(run_reactor_until(
                     fx.reactor, [&]() { return fx.session.is_finished(); }, 1s));
                 REQUIRE(fx.session.is_finished());
                 REQUIRE_FALSE(fx.timed_out);
-                REQUIRE(fx.captured.size() == before);
             }
         }
     }

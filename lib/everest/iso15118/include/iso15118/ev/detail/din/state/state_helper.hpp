@@ -15,7 +15,8 @@ namespace dt = message_din::datatypes;
 inline dt::DcEvStatus make_dc_ev_status(const params::DcChargeParams& params, bool ev_ready) {
     dt::DcEvStatus status;
     status.ev_ready = ev_ready;
-    status.ev_error_code = dt::DcEvErrorCode::NO_ERROR;
+    status.ev_error_code =
+        params.connector_lock_fault ? dt::DcEvErrorCode::FAILED_ChargerConnectorLockFault : dt::DcEvErrorCode::NO_ERROR;
     status.ev_ress_soc = static_cast<int8_t>(params.present_soc);
     return status;
 }

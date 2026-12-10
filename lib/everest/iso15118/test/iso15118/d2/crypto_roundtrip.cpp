@@ -762,27 +762,27 @@ SCENARIO("EV CertificateInstallation advertises the configured root with its com
 
     ev::params::EvSessionParams params;
     params.secure_transport = true;
-    params.pnc.prefer_contract = true;
+    params.preferences.payment = {ev::config::Payment::Contract, ev::config::Payment::ExternalPayment};
     params.v2g_root_cert_path = path;
     params.pnc.oem_prov_key_pem = oem_key_pem;
     params.pnc.oem_prov_cert_der = cert_der(root.get());
     const auto seed_installation = [](D2StateHelper& helper) {
         auto& ctx = helper.get_context();
-        ctx.evse_info.contract_offered = true;
+        ctx.evse_info.payment_options = {ev::config::Payment::Contract};
         ctx.evse_info.certificate_service_offered = true;
         ctx.evse_info.certificate_installation_offered = true;
         ctx.pnc.contract_selected = true;
     };
     const auto selection_ok = d2_ok<message_2::PaymentServiceSelectionResponse>();
     if (not usable_root) {
-        auto pred = D2Predecessor::make<ev::d2::state::PaymentServiceSelection>(params, false, seed_installation);
+        auto pred = D2Predecessor::make<ev::d2::state::PaymentServiceSelection>(params, false, seed_installation, true);
         pred.stops_without_request(selection_ok);
         return;
     }
     D2StateHelper helper{{}, params};
     helper.get_context().set_session_id(D2_SESSION_ID);
     seed_installation(helper);
-    auto installation = d2_successor_of<ev::d2::state::PaymentServiceSelection>(helper, selection_ok);
+    auto installation = d2_successor_of<ev::d2::state::PaymentServiceSelection>(helper, selection_ok, true);
     REQUIRE(installation->get_id() == ev::d2::StateID::CertificateInstallation);
     auto& exchange = helper.get_message_exchange();
     const auto request = exchange.take_request();

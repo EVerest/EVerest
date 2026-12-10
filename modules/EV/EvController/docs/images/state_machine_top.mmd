@@ -1,0 +1,27 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    [*] --> Disabled
+    Disabled --> Unplugged : enable without pilot
+    Disabled --> Plugged : enable with pilot
+    Unplugged --> Plugged : first A, B or C
+    Plugged --> SlacMatching : eligible HLC offer, positive SLAC timeout
+    Plugged --> AcBasic : basic AC selected on nominal PWM
+    Plugged --> NoCommonMode : exhausted offer
+    SlacMatching --> V2GNegotiating : matched
+    SlacMatching --> AcBasic : matching failed, basic AC available
+    SlacMatching --> NoCommonMode : matching failed, no basic AC
+    V2GNegotiating --> AcBasic : mismatch, basic AC available at session end
+    V2GNegotiating --> NoCommonMode : mismatch, no basic AC at session end
+    AcBasic --> Charging : nominal PWM and lock permits power
+    V2GNegotiating --> Charging : AC start sent or DC power on, lock permits power
+    Charging --> Stopping : stop during live ISO session
+    Charging --> Done : basic AC stop
+    Stopping --> Done : EV stop finishes
+    Stopping --> Plugged : charger stop finishes / reset SLAC
+    Charging --> Plugged : unexpected session end in transfer / reset SLAC
+    note right of Charging
+        Charging includes transfer, PWM pause, EV pause,
+        charger pause and BCB toggling. See the pause and resume views.
+        See the fault view for disconnect, disable and pilot faults.
+    end note

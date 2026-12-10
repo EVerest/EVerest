@@ -2,6 +2,7 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 #pragma once
 
+#include <string>
 #include <variant>
 
 namespace iso15118::ev::d20 {
@@ -42,6 +43,13 @@ struct CpState {
     bool c_or_d{false};
 };
 
-using ControlEvent = std::variant<StopCharging, PauseCharging, CpState>;
+struct AcPowerPermission {
+    bool permitted;
+};
+struct ConnectorLockFault {
+    std::string code;
+    std::string explanation;
+};
+using ControlEvent = std::variant<StopCharging, PauseCharging, CpState, AcPowerPermission, ConnectorLockFault>;
 
 } // namespace iso15118::ev::d20

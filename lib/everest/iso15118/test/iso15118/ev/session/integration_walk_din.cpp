@@ -13,6 +13,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <chrono>
@@ -133,10 +134,11 @@ std::unique_ptr<SessionFixture> make_fixture(bool has_cp_state_feedback = false,
                                              std::optional<ProtocolId> resume = std::nullopt,
                                              std::optional<dt::SessionId> resumed_session_id = std::nullopt,
                                              ev::config::WeldingDetectionConfig welding = {},
-                                             ev::session::SessionTiming timing = {5ms, 1000ms}) {
+                                             ev::session::SessionTiming timing = {5ms, 1000ms},
+                                             ev::params::EvSessionParams params = walk_params()) {
     ev::session::SapOfferInput input;
-    input.supported_protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121};
-    input.energy_service = message_20::datatypes::ServiceCategory::DC;
+    input.preferences.protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121};
+    input.preferences.services = {message_20::datatypes::ServiceCategory::DC};
     input.resume_protocol = resume;
     const auto offer = build_sap_offer(input);
 
@@ -153,9 +155,9 @@ std::unique_ptr<SessionFixture> make_fixture(bool has_cp_state_feedback = false,
     }
     options.welding_detection = welding;
 
-    return std::make_unique<SessionFixture>("EVTESTID01", timing, walk_dc_params(), advertised,
-                                            message_20::datatypes::ServiceCategory::DC, ev::params::AcChargeParams{},
-                                            default_der_control_functions(), true, std::move(options), walk_params());
+    return std::make_unique<SessionFixture>(
+        "EVTESTID01", timing, walk_dc_params(), advertised, message_20::datatypes::ServiceCategory::DC,
+        ev::params::AcChargeParams{}, default_der_control_functions(), true, std::move(options), std::move(params));
 }
 
 // start() -> SupportedAppProtocolRequest -> (SECC picks @p schema_id) -> DIN SessionSetupRequest.
@@ -376,6 +378,7 @@ SCENARIO("DIN SPEC 70121 EV Session walks a DC session to a graceful stop") {
                 REQUIRE_FALSE(req.ready_to_charge_state);
 
                 walk_stop_to_finish(*fx);
+                REQUIRE(fx->power_delivery_start_count == 0);
 
                 REQUIRE(fx->session.is_finished());
                 REQUIRE_FALSE(fx->session.is_paused());
@@ -577,4 +580,159 @@ SCENARIO("DIN 70121 EV welding timeout reports failure and terminates a pending 
     REQUIRE(fx->session.is_finished());
     REQUIRE_FALSE(fx->session.is_paused());
     REQUIRE(fx->signals.back() == ev::feedback::Signal::DLINK_TERMINATE);
+}
+
+TEST_CASE("din_accepts_dc_combo_with_external_payment") {
+    using Mode = dt::EnergyTransferMode;
+    auto params = walk_params();
+    auto& preferences = params.preferences;
+    preferences.transfer_modes = {Mode::AC_single_phase_core, Mode::DC_extended, Mode::DC_core};
+    auto offer = service_discovery_res();
+    offer.charge_service.service_tag.service_id = 7;
+    offer.charge_service.energy_transfer_type = dt::SupportedEnergyTransferMode::AC_single_DC_core;
+    std::optional<ev::config::Mismatch> mismatch;
+    SECTION("DC core inside a combo offer") {
+    }
+    SECTION("AC only") {
+        offer.charge_service.energy_transfer_type = dt::SupportedEnergyTransferMode::AC_single_phase_core;
+        mismatch = ev::config::Mismatch::NoCommonService;
+    }
+    SECTION("Contract only") {
+        preferences.payment = {ev::config::Payment::Contract};
+        mismatch = ev::config::Mismatch::NoCommonPayment;
+    }
+    auto fx = make_fixture(false, {}, {}, {}, {1ms, 500ms}, params);
+    walk_sap(*fx, 3, 3);
+    step<message_din::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
+    if (mismatch) {
+        step<message_din::SessionStopRequest>(*fx, "no common offer", offer);
+        REQUIRE(fx->mismatches.size() == 1);
+        REQUIRE(fx->mismatches.front().reason == *mismatch);
+        REQUIRE(fx->mismatches.front().negotiated_protocol == ProtocolId::DIN70121);
+    } else {
+        const auto selection = step<message_din::ServicePaymentSelectionRequest>(*fx, "discovery", offer);
+        REQUIRE(selection.selected_payment_option == dt::PaymentOption::ExternalPayment);
+        REQUIRE(selection.selected_service_list.front().service_id == 7);
+        REQUIRE(fx->selections.empty());
+        step<message_din::ContractAuthenticationRequest>(*fx, "payment",
+                                                         ok_din<message_din::ServicePaymentSelectionResponse>());
+        REQUIRE(fx->selections.size() == 1);
+        REQUIRE(fx->selections.front().protocol == ProtocolId::DIN70121);
+        REQUIRE(fx->selections.front().service == ev::config::Service::DC);
+        REQUIRE(fx->selections.front().payment == ev::config::Payment::ExternalPayment);
+        const auto cpd = step<message_din::ChargeParameterDiscoveryRequest>(
+            *fx, "authorization", contract_authentication_res(dt::EvseProcessing::Finished));
+        REQUIRE(cpd.ev_requested_energy_transfer_type == Mode::DC_core);
+    }
+}
+
+// SessionStopReq has no DC_EVStatus, so only a CableCheckReq can report the lock fault.
+TEST_CASE("din_lock_fault_report") {
+    const bool in_cable_check = GENERATE(false, true);
+    const bool cable_check_waits_for_cp = GENERATE(false, true);
+    CAPTURE(in_cable_check, cable_check_waits_for_cp);
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = in_cable_check;
+    auto fx = make_fixture(cable_check_waits_for_cp, {}, {}, {}, {5ms, 1000ms}, params);
+    walk_sap(*fx, 3, 3);
+    walk_to_charge_parameter_discovery(*fx);
+    const auto before = fx->captured.size();
+    if (cable_check_waits_for_cp) {
+        fx->session.on_bytes_received(frame_payload(PT::SAP, serialize_din(cpd_res())));
+        REQUIRE(run_reactor_until(
+            fx->reactor, [&]() { return fx->ev_power_ready; }, 1s));
+        REQUIRE(fx->captured.size() == before);
+    }
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    if (not cable_check_waits_for_cp) {
+        fx->session.on_bytes_received(frame_payload(PT::SAP, serialize_din(cpd_res())));
+    }
+    REQUIRE(run_reactor_until(
+        fx->reactor, [&]() { return fx->captured.size() > before; }, 1s));
+    const auto first = decode_din(fx->captured.back());
+    if (not in_cable_check) {
+        CHECK(first.get_if<message_din::SessionStopRequest>() != nullptr);
+        return;
+    }
+    const auto* req = first.get_if<message_din::CableCheckRequest>();
+    REQUIRE(req != nullptr);
+    CHECK_FALSE(req->dc_ev_status.ev_ready);
+    CHECK(req->dc_ev_status.ev_error_code == dt::DcEvErrorCode::FAILED_ChargerConnectorLockFault);
+    auto res = cable_check_res(dt::EvseProcessing::Finished);
+    SECTION("the SECC answers FAILED") {
+        res.response_code = dt::ResponseCode::FAILED;
+        fx->session.on_bytes_received(frame_payload(PT::SAP, serialize_din(res)));
+        REQUIRE(run_reactor_until(
+            fx->reactor, [&]() { return fx->session.is_finished(); }, 1s));
+        CHECK(fx->captured.size() == before + 1);
+    }
+    SECTION("the SECC answers OK") {
+        step<message_din::SessionStopRequest>(*fx, "CableCheck -> SessionStop", res);
+    }
+    // [V2G-DC-886] [V2G-DC-898]: the SECC may answer Ongoing, so the EV keeps sending CableCheckReq.
+    SECTION("the SECC answers Ongoing") {
+        const auto again = step<message_din::CableCheckRequest>(*fx, "CableCheck Ongoing",
+                                                                cable_check_res(dt::EvseProcessing::Ongoing));
+        CHECK_FALSE(again.dc_ev_status.ev_ready);
+        CHECK(again.dc_ev_status.ev_error_code == dt::DcEvErrorCode::FAILED_ChargerConnectorLockFault);
+    }
+}
+
+TEST_CASE("din_lock_fault_after_an_answered_cable_check") {
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = true;
+    auto fx = make_fixture(false, {}, {}, {}, {5ms, 1000ms}, params);
+    walk_sap(*fx, 3, 3);
+    walk_to_charge_parameter_discovery(*fx);
+    step<message_din::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", cpd_res());
+    step<message_din::CableCheckRequest>(*fx, "CableCheck Ongoing", cable_check_res(dt::EvseProcessing::Ongoing));
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    // [V2G-DC-455]: after Finished the SECC waits for PreChargeReq or SessionStopReq.
+    SECTION("the answer is Finished") {
+        step<message_din::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
+                                              cable_check_res(dt::EvseProcessing::Finished));
+    }
+    SECTION("the answer is Ongoing") {
+        const auto req = step<message_din::CableCheckRequest>(*fx, "answer to the request sent before the fault",
+                                                              cable_check_res(dt::EvseProcessing::Ongoing));
+        CHECK_FALSE(req.dc_ev_status.ev_ready);
+        CHECK(req.dc_ev_status.ev_error_code == dt::DcEvErrorCode::FAILED_ChargerConnectorLockFault);
+        step<message_din::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
+                                              cable_check_res(dt::EvseProcessing::Finished));
+    }
+}
+
+// [V2G-DC-899]: the EVCC honors an EVSE shutdown in an Ongoing answer, also while it holds a stop for the lock fault.
+TEST_CASE("din_shutdown_ends_a_held_lock_fault") {
+    const auto status = GENERATE(dt::DcEvseStatusCode::EVSE_Shutdown, dt::DcEvseStatusCode::EVSE_EmergencyShutdown);
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = true;
+    auto fx = make_fixture(false, {}, {}, {}, {5ms, 1000ms}, params);
+    walk_sap(*fx, 3, 3);
+    walk_to_charge_parameter_discovery(*fx);
+    step<message_din::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", cpd_res());
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    auto res = cable_check_res(dt::EvseProcessing::Ongoing);
+    res.dc_evse_status.evse_status_code = status;
+    step<message_din::SessionStopRequest>(*fx, "shutdown in the answer to the request sent before the fault", res);
+}
+
+TEST_CASE("din_lock_fault_in_pre_charge_is_not_held") {
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = true;
+    auto fx = make_fixture(false, {}, {}, {}, {5ms, 1000ms}, params);
+    walk_sap(*fx, 3, 3);
+    walk_to_charge_parameter_discovery(*fx);
+    step<message_din::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", cpd_res());
+    step<message_din::PreChargeRequest>(*fx, "CableCheck -> PreCharge", cable_check_res(dt::EvseProcessing::Finished));
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    step<message_din::SessionStopRequest>(*fx, "PreCharge -> SessionStop", pre_charge_res());
 }

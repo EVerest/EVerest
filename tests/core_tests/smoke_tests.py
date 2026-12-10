@@ -3,12 +3,14 @@
 # Copyright Pionix GmbH and Contributors to EVerest
 
 import pytest
+from functools import partial
 import asyncio
 from datetime import datetime, timezone
 from unittest.mock import Mock
 from copy import deepcopy
 from typing import Dict, Optional
 
+from evctl_config_adjustment import update_car
 from everest.testing.core_utils.common import Requirement
 from everest.testing.core_utils.fixtures import *
 from everest.testing.core_utils.controller.test_controller_interface import (
@@ -69,20 +71,20 @@ class DcConfigAdjustmentStrategy(EverestConfigAdjustmentStrategy):
     Adjustment strategy to disable DIN SPEC 70121 module
     """
 
-    def __init__(self, zero_power_ignore_pause: bool = False, hlc_charge_loop_without_energy_timeout_s: int = 300, ev_d20_only = False, payment_enable_contract = True, force_payment_option = False, fail_cable_check=False, cable_check_measurements: int = 1, meter_min_import_current_A: float = 0, fuse_limit_A: float = None):
+    def __init__(self, zero_power_ignore_pause: bool = False, hlc_charge_loop_without_energy_timeout_s: int = 300, ev_d20_only = False, payment_enable_contract = True, protocol_fault="off", fail_cable_check=False, cable_check_measurements: int = 1, meter_min_import_current_A: float = 0, fuse_limit_A: float = None, dc_ramp_ampere_per_second: int = None):
         self.zero_power_ignore_pause = zero_power_ignore_pause
         self.hlc_charge_loop_without_energy_timeout_s = hlc_charge_loop_without_energy_timeout_s
         self.ev_d20_only = ev_d20_only
         self.payment_enable_contract = payment_enable_contract
-        self.force_payment_option = force_payment_option
+        self.protocol_fault = protocol_fault
         self.fail_cable_check = fail_cable_check
         self.cable_check_measurements = cable_check_measurements
         self.meter_min_import_current_A = meter_min_import_current_A
         self.fuse_limit_A = fuse_limit_A
+        self.dc_ramp_ampere_per_second = dc_ramp_ampere_per_second
 
     def adjust_everest_configuration(self, everest_config: Dict):
         adjusted_config = deepcopy(everest_config)
-        adjusted_config["active_modules"]["iso15118_car"]["config_module"]["supported_protocols"] = "ISO15118_20" if self.ev_d20_only else "ISO15118_2"
         adjusted_config["active_modules"]["evse_manager"]["config_module"]["hack_allow_bpt_with_iso2"] = False
         adjusted_config["active_modules"]["powersupply_dc"]["config_implementation"] = {
             "main": {"min_current": 0},
@@ -90,17 +92,21 @@ class DcConfigAdjustmentStrategy(EverestConfigAdjustmentStrategy):
         }
         adjusted_config["active_modules"]["evse_manager"]["config_module"]["zero_power_ignore_pause"] = self.zero_power_ignore_pause
         adjusted_config["active_modules"]["evse_manager"]["config_module"]["hlc_charge_loop_without_energy_timeout_s"] = self.hlc_charge_loop_without_energy_timeout_s
-        # Ev15118 has no ISO 15118-20 Plug and Charge, so the SECC offers a -20 only EV EIM alone
+        # The EV has no ISO 15118-20 Plug and Charge, so the SECC offers a -20 only EV EIM alone
         adjusted_config["active_modules"]["evse_manager"]["config_module"]["payment_enable_contract"] = self.payment_enable_contract and not self.ev_d20_only
-        adjusted_config["active_modules"]["ev_manager"]["config_module"]["force_payment_option"] = self.force_payment_option
-        if self.force_payment_option:
-            # Ev15118 offers Contract only over TLS
-            adjusted_config["active_modules"]["iso15118_car"]["config_module"]["tls"] = "prefer"
-            adjusted_config["active_modules"]["iso15118_car"]["config_module"]["tls_version"] = "1.2"
+        if self.protocol_fault != "off":
+            update_car(adjusted_config["active_modules"]["ev_manager"]["config_module"],
+                       protocols=["ISO15118_2"], behaviors={"protocol_fault": self.protocol_fault})
+        if self.protocol_fault == "unoffered_payment":
+            # The EV offers Contract only over TLS
+            adjusted_config["active_modules"]["ev_manager"]["config_module"]["tls"] = "prefer"
+            adjusted_config["active_modules"]["ev_manager"]["config_module"]["tls_version"] = "1.2"
         adjusted_config["active_modules"]["imd"]["config_implementation"]["main"]["resistance_F_Ohm"] = 0 if self.fail_cable_check else 900000
         adjusted_config["active_modules"]["evse_manager"]["config_module"]["cable_check_wait_number_of_imd_measurements"] = self.cable_check_measurements
         if self.fuse_limit_A is not None:
             adjusted_config["active_modules"]["grid_connection_point"]["config_module"]["fuse_limit_A"] = self.fuse_limit_A
+        if self.dc_ramp_ampere_per_second is not None:
+            adjusted_config["active_modules"]["evse_manager"]["config_module"]["dc_ramp_ampere_per_second"] = self.dc_ramp_ampere_per_second
         return adjusted_config
 
 
@@ -148,7 +154,7 @@ class D20TlsConfigAdjustmentStrategy(EverestConfigAdjustmentStrategy):
 
     def adjust_everest_configuration(self, everest_config: Dict):
         adjusted_config = deepcopy(everest_config)
-        ev = adjusted_config["active_modules"]["iso15118_car"]["config_module"]
+        ev = adjusted_config["active_modules"]["ev_manager"]["config_module"]
         secc = adjusted_config["active_modules"]["iso15118_charger"]["config_module"]
 
         ev["tls"] = "require"
@@ -171,7 +177,7 @@ class D20ScheduledModeAdjustmentStrategy(EverestConfigAdjustmentStrategy):
     def adjust_everest_configuration(self, everest_config: Dict):
         adjusted_config = deepcopy(everest_config)
         adjusted_config["active_modules"]["iso15118_charger"]["config_module"]["supported_scheduled_mode"] = True
-        adjusted_config["active_modules"]["iso15118_car"]["config_module"]["control_mode"] = "Scheduled"
+        update_car(adjusted_config["active_modules"]["ev_manager"]["config_module"], session={"control_mode": "Scheduled"})
         return adjusted_config
 
 
@@ -183,10 +189,10 @@ class TlsVersionAutoAdjustmentStrategy(EverestConfigAdjustmentStrategy):
 
     def adjust_everest_configuration(self, everest_config: Dict):
         adjusted_config = deepcopy(everest_config)
-        ev = adjusted_config["active_modules"]["iso15118_car"]["config_module"]
+        ev = adjusted_config["active_modules"]["ev_manager"]["config_module"]
         ev["tls"] = "require"
         ev["tls_version"] = "auto"
-        ev["supported_protocols"] = "ISO15118_20,ISO15118_2"
+        update_car(ev, protocols=["ISO15118_20", "ISO15118_2"], services=["DC"], payment=["EIM"])
         return adjusted_config
 
 
@@ -544,9 +550,10 @@ NO_ENERGY_SESSION_START_SEQUENCE = [
 SESSION_END_EVENTS = ["TransactionFinished", "SessionFinished"]
 
 
-async def run_basic_session(test_controller: TestController, session_event_mock, powermeter_mock, plug_in_method: str, finish_with_plug_out=True):
+async def run_basic_session(test_controller: TestController, session_event_mock, powermeter_mock, plug_in_method: str, finish_with_plug_out=True, iso15118_20=False):
     """Run a complete basic charging session and verify events."""
-    getattr(test_controller, plug_in_method)()
+    kwargs = {"payment_type": "eim", "iso15118_20": iso15118_20} if plug_in_method in ("plug_in_ac_iso", "plug_in_dc_iso") else {}
+    getattr(test_controller, plug_in_method)(**kwargs)
     await wait_for_session_events(session_event_mock, BASIC_SESSION_START_SEQUENCE)
 
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=5, timeout=30)
@@ -591,12 +598,12 @@ async def wait_for_hlc_session_failed_with_reason(mock, expected_reason, timeout
 
 
 def assert_d20_dc_session_rejoined(v2g_messages_mock):
-    """Assert the EV's v2g_messages since the mock was reset show a re-joined ISO 15118-20 DC session.
+    """Assert the SECC's v2g_messages since the mock was reset show a re-joined ISO 15118-20 DC session.
 
-    The EV publishes the id of every response it receives. After OK_OldSessionJoined it continues
-    at DC_ChargeParameterDiscovery; a new session would go on with AuthorizationSetup instead.
+    The SECC publishes the id of every message it receives and sends. After OK_OldSessionJoined the
+    EV continues at DC_ChargeParameterDiscovery; a new session would go on with AuthorizationSetup.
     """
-    ids = [call[0][0]["id"] for call in v2g_messages_mock.call_args_list]
+    ids = [call[0][0]["id"] for call in v2g_messages_mock.call_args_list if call[0][0]["id"].endswith("Res")]
     assert "SessionSetupRes" in ids, f"No SessionSetupRes in v2g_messages: {ids}"
     assert "AuthorizationSetupRes" not in ids, f"The resumed session was set up anew: {ids}"
     assert ids[ids.index("SessionSetupRes") + 1] == "DcChargeParameterDiscoveryRes", ids
@@ -691,7 +698,7 @@ async def test_iso15118_dc_session(
     selected_protocol_mock = Mock()
     probe_module.subscribe_variable("charger", "selected_protocol", selected_protocol_mock)
 
-    await run_basic_session(test_controller, session_event_mock, powermeter_mock, "plug_in_dc_iso")
+    await run_basic_session(test_controller, session_event_mock, powermeter_mock, "plug_in_dc_iso", iso15118_20=iso15118_version == "iso15118_dc_d20")
 
     expected_protocol = "ISO15118-2-2013" if iso15118_version == "iso15118_dc_d2" else "ISO15118-20:DC"
     assert selected_protocol_mock.call_args[0][0] == expected_protocol
@@ -739,7 +746,7 @@ async def test_iso15118_20_dc_session_over_tls(
         test_controller, everest_core
     )
 
-    await run_basic_session(test_controller, session_event_mock, powermeter_mock, "plug_in_dc_iso")
+    await run_basic_session(test_controller, session_event_mock, powermeter_mock, "plug_in_dc_iso", iso15118_20=True)
 
 
 async def run_tls_version_auto_session(
@@ -751,7 +758,7 @@ async def run_tls_version_auto_session(
     selected_protocol_mock = Mock()
     probe_module.subscribe_variable("charger", "selected_protocol", selected_protocol_mock)
 
-    await run_basic_session(test_controller, session_event_mock, powermeter_mock, "plug_in_dc_iso")
+    await run_basic_session(test_controller, session_event_mock, powermeter_mock, "plug_in_default_car")
 
     assert selected_protocol_mock.call_args[0][0] == expected_protocol
 
@@ -823,7 +830,7 @@ async def test_iso15118_dc_target_below_offered_minimum_delivers_zero(
     offered minimum (power meter minimum) delivers 0 A, IEC 61851-23 CC.5.5.7."""
     _, session_event_mock, powermeter_mock, _ = await setup_session_mocks(test_controller, everest_core)
 
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_dc_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_dc_iso, payment_type="eim"))
     await asyncio.sleep(2)
     energy_start_wh = await _wait_for_energy_wh(powermeter_mock)
     await asyncio.sleep(10)
@@ -835,6 +842,35 @@ async def test_iso15118_dc_target_below_offered_minimum_delivers_zero(
         assert energy_delivered_wh < 0.5
 
     await end_session(test_controller, session_event_mock)
+
+
+@pytest.mark.asyncio
+@pytest.mark.xdist_group(name="ISO15118")
+@pytest.mark.probe_module(
+    connections={
+        "evse_manager": [Requirement("evse_manager", "evse")],
+        "charger": [Requirement("iso15118_charger", "charger")],
+    }
+)
+@pytest.mark.everest_core_config("config-sil-dc.yaml")
+@pytest.mark.everest_config_adaptions(DcConfigAdjustmentStrategy())
+async def test_iso15118_plug_out_ends_with_session_stop(
+    test_controller: TestController, everest_core: EverestCore
+):
+    """Unplugging ends the active ISO 15118-2 session with SessionStop."""
+    probe_module, session_event_mock, powermeter_mock, _ = await setup_session_mocks(
+        test_controller, everest_core
+    )
+    v2g_messages_mock = Mock()
+    probe_module.subscribe_variable("charger", "v2g_messages", v2g_messages_mock)
+
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_dc_iso, payment_type="eim"))
+    await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
+    v2g_messages_mock.reset_mock()
+    test_controller.plug_out()
+    await wait_for_session_events(session_event_mock, ["TransactionFinished", "SessionFinished"])
+    message_ids = [call.args[0]["id"] for call in v2g_messages_mock.call_args_list]
+    assert "SessionStopReq" in message_ids, f"No SessionStopReq in v2g_messages: {message_ids}"
 
 
 @pytest.mark.asyncio
@@ -851,7 +887,7 @@ async def test_iso15118_dc_session_stop_by_evse(
         test_controller, everest_core
     )
 
-    await run_basic_session(test_controller, session_event_mock, powermeter_mock, "plug_in_dc_iso", finish_with_plug_out=False)
+    await run_basic_session(test_controller, session_event_mock, powermeter_mock, "plug_in_dc_iso", finish_with_plug_out=False, iso15118_20=iso15118_version == "iso15118_dc_d20")
 
     await probe_module.call_command(
         "evse_manager",
@@ -896,7 +932,7 @@ async def test_iso15118_dc_session_error_before_session(
 
     await asyncio.sleep(1) # Give EvseManager some time to process error
 
-    test_controller.plug_in_dc_iso()
+    test_controller.plug_in_dc_iso(payment_type="eim", iso15118_20=iso15118_version == "iso15118_dc_d20")
 
     await assert_no_events(session_event_mock, ["SessionStarted"], wait_time=10)
     assert (
@@ -997,7 +1033,7 @@ async def test_iso15118_ac_session_no_energy_before_session(
 
     await set_external_limits(probe_module, "gcp", 0, 0)
     # even with no energy we go should go to Chargeloop
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_ac_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_ac_iso, payment_type="eim"))
     # allow a few Wh to allow ISO module to communicate the limit
     await assert_energy_below(powermeter_mock, energy_threshold_wh=10, timeout=10)
     await assert_power_below(powermeter_mock, power_threshold_w=10, timeout=2)
@@ -1029,7 +1065,7 @@ async def test_iso15118_dc_session_no_energy_before_session(
     )
 
     await set_external_limits(probe_module, "gcp", 0, 0)
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_dc_iso, start_sequence=NO_ENERGY_SESSION_START_SEQUENCE)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_dc_iso, payment_type="eim"), start_sequence=NO_ENERGY_SESSION_START_SEQUENCE)
     
     # current_demand_started
     # start_pre_charge
@@ -1066,7 +1102,7 @@ async def test_iso15118_dc_session_no_energy_before_session_no_pause(
 
     await set_external_limits(probe_module, "gcp", 0, 0)
     # even with no energy we go should go to Chargeloop
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_dc_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_dc_iso, payment_type="eim", iso15118_20=iso15118_version == "iso15118_dc_d20"))
     # Allow 5Wh for cable check
     await assert_energy_below(powermeter_mock, energy_threshold_wh=5, timeout=15)
     await set_external_limits(probe_module, "gcp", 10000, 10000)
@@ -1121,7 +1157,7 @@ async def test_iso15118_ac_session_no_energy_during_session(
         test_controller, everest_core
     )
     
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_ac_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_ac_iso, payment_type="eim"))
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
     await set_external_limits(probe_module, "gcp", 0, 0)
     await assert_no_events(session_event_mock, ["ChargingStarted"], wait_time=5)
@@ -1149,7 +1185,7 @@ async def test_iso15118_ac_session_no_energy_during_session_timeout_triggers(
         test_controller, everest_core
     )
     
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_ac_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_ac_iso, payment_type="eim"))
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
     await set_external_limits(probe_module, "gcp", 0, 0)
     await assert_power_below(powermeter_mock, power_threshold_w=10, timeout=5)
@@ -1162,7 +1198,7 @@ async def test_iso15118_ac_session_no_energy_during_session_timeout_triggers(
         "gcp": [Requirement("grid_connection_point", "external_limits")],
     }
 )
-@pytest.mark.parametrize("iso15118_version", iso15118_version_params(hlc_charge_loop_without_energy_timeout_s=30))
+@pytest.mark.parametrize("iso15118_version", iso15118_version_params(hlc_charge_loop_without_energy_timeout_s=30, dc_ramp_ampere_per_second=20000))
 @pytest.mark.xdist_group(name="ISO15118")
 async def test_iso15118_dc_session_no_energy_during_session(
     iso15118_version,test_controller: TestController, everest_core: EverestCore
@@ -1172,7 +1208,7 @@ async def test_iso15118_dc_session_no_energy_during_session(
         test_controller, everest_core
     )
     
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_dc_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_dc_iso, payment_type="eim", iso15118_20=iso15118_version == "iso15118_dc_d20"))
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
     await set_external_limits(probe_module, "gcp", 0, 0)
     await assert_energy_below(powermeter_mock, energy_threshold_wh=30, timeout=5)
@@ -1198,7 +1234,7 @@ async def test_iso15118_dc_session_no_energy_during_session_timeout_triggers(
         test_controller, everest_core
     )
     
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_dc_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_dc_iso, payment_type="eim", iso15118_20=iso15118_version == "iso15118_dc_d20"))
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
     await set_external_limits(probe_module, "gcp", 0, 0)
     await assert_power_below(powermeter_mock, power_threshold_w=10, timeout=10)
@@ -1242,7 +1278,6 @@ async def test_pwm_ac_session_paused_by_ev(
 @pytest.mark.xdist_group(name="ISO15118")
 @pytest.mark.everest_config_adaptions(AcConfigAdjustmentStrategy())
 @pytest.mark.everest_core_config("config-sil.yaml")
-@pytest.mark.skip("Currently fails because EV simulator session resuming is not stable yet")
 async def test_iso15118_ac_session_paused_by_ev(
     test_controller: TestController, everest_core: EverestCore
 ):
@@ -1254,7 +1289,7 @@ async def test_iso15118_ac_session_paused_by_ev(
         test_controller, everest_core
     )
 
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_ac_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_ac_iso, payment_type="eim"))
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
     test_controller.pause_iso_session()
     await wait_for_session_events(session_event_mock, ["ChargingPausedEV"])
@@ -1275,7 +1310,6 @@ async def test_iso15118_ac_session_paused_by_ev(
 @pytest.mark.xdist_group(name="ISO15118")
 @pytest.mark.everest_core_config("config-sil-dc.yaml")
 @pytest.mark.everest_config_adaptions(DcConfigAdjustmentStrategy())
-@pytest.mark.flaky(reruns=1)
 async def test_iso15118_dc_session_paused_by_ev(
     test_controller: TestController, everest_core: EverestCore
 ):
@@ -1287,7 +1321,7 @@ async def test_iso15118_dc_session_paused_by_ev(
         test_controller, everest_core
     )
 
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_dc_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_dc_iso, payment_type="eim"))
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
     test_controller.pause_iso_session()
     await wait_for_session_events(session_event_mock, ["ChargingPausedEV"])
@@ -1302,7 +1336,7 @@ async def test_iso15118_dc_session_paused_by_ev(
 @pytest.mark.probe_module(
     connections={
         "evse_manager": [Requirement("evse_manager", "evse")],
-        "ev": [Requirement("iso15118_car", "ev")],
+        "charger": [Requirement("iso15118_charger", "charger")],
     }
 )
 @pytest.mark.xdist_group(name="ISO15118")
@@ -1326,9 +1360,9 @@ async def test_iso15118_20_dc_session_paused_by_ev(
         test_controller, everest_core
     )
     v2g_messages_mock = Mock()
-    probe_module.subscribe_variable("ev", "v2g_messages", v2g_messages_mock)
+    probe_module.subscribe_variable("charger", "v2g_messages", v2g_messages_mock)
 
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_dc_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_dc_iso, payment_type="eim", iso15118_20=True))
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
     test_controller.pause_iso_session()
     await wait_for_session_events(session_event_mock, ["ChargingPausedEV"])
@@ -1345,7 +1379,7 @@ async def test_iso15118_20_dc_session_paused_by_ev(
 @pytest.mark.probe_module(
     connections={
         "evse_manager": [Requirement("evse_manager", "evse")],
-        "ev": [Requirement("iso15118_car", "ev")],
+        "charger": [Requirement("iso15118_charger", "charger")],
     }
 )
 @pytest.mark.xdist_group(name="ISO15118")
@@ -1366,9 +1400,9 @@ async def test_iso15118_20_dc_session_paused_by_evse(
         test_controller, everest_core
     )
     v2g_messages_mock = Mock()
-    probe_module.subscribe_variable("ev", "v2g_messages", v2g_messages_mock)
+    probe_module.subscribe_variable("charger", "v2g_messages", v2g_messages_mock)
 
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_dc_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_dc_iso, payment_type="eim", iso15118_20=True))
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
     await probe_module.call_command(
         "evse_manager",
@@ -1474,7 +1508,7 @@ async def test_iso15118_ac_session_paused_by_evse(
     )
     slac_state_mock = Mock()
     probe_module.subscribe_variable("slac", "state", slac_state_mock)
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_ac_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_ac_iso, payment_type="eim"))
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
     slac_state_mock.reset_mock()
     await probe_module.call_command(
@@ -1521,7 +1555,7 @@ async def test_iso15118_dc_session_paused_by_evse(
     slac_state_mock = Mock()
     probe_module.subscribe_variable("slac", "state", slac_state_mock)
 
-    await start_session(test_controller, session_event_mock, test_controller.plug_in_dc_iso)
+    await start_session(test_controller, session_event_mock, partial(test_controller.plug_in_dc_iso, payment_type="eim"))
     await assert_energy_exceeds(powermeter_mock, energy_threshold_wh=10, timeout=15)
     slac_state_mock.reset_mock()
     await probe_module.call_command(
@@ -1563,7 +1597,7 @@ async def test_iso15118_protocol_negotiation_failed(
         test_controller, everest_core
     )
 
-    test_controller.plug_in_dc_iso()
+    test_controller.plug_in_dc_iso(payment_type="eim", iso15118_20=True)
 
     await wait_for_hlc_session_failed_with_reason(hlc_session_failed_mock, "ProtocolNegotiationFailed")
     test_controller.plug_out()
@@ -1586,7 +1620,7 @@ async def test_iso15118_tls_handshake_failed_ev_reason(
         test_controller, everest_core
     )
 
-    test_controller.plug_in_dc_iso()
+    test_controller.plug_in_dc_iso(payment_type="eim")
 
     await wait_for_hlc_session_failed_with_reason(hlc_session_failed_mock, "FailedTLSHandshake")
     test_controller.plug_out()
@@ -1598,7 +1632,7 @@ async def test_iso15118_tls_handshake_failed_ev_reason(
     connections={"evse_manager": [Requirement("evse_manager", "evse")]}
 )
 @pytest.mark.everest_core_config("config-sil-dc.yaml")
-@pytest.mark.everest_config_adaptions(DcConfigAdjustmentStrategy())
+@pytest.mark.everest_config_adaptions(DcConfigAdjustmentStrategy(protocol_fault="unoffered_energy_service"))
 async def test_iso15118_dc_charging_parameters_not_accepted_ac_ev(
     test_controller: TestController, everest_core: EverestCore
 ):
@@ -1610,9 +1644,9 @@ async def test_iso15118_dc_charging_parameters_not_accepted_ac_ev(
         test_controller, everest_core
     )
 
-    # Simulate an AC-only EV on a DC charger: service selection will fail because the EVSE
-    # only offers DC services but the EV requests AC.
-    test_controller.plug_in_ac_iso()
+    # Simulate an AC-only EV on a DC charger: the EVSE rejects the AC energy transfer mode at
+    # ChargeParameterDiscoveryRes with FAILED_WrongEnergyTransferMode [V2G2-476].
+    test_controller.plug_in_ac_iso(payment_type="eim")
 
     await wait_for_hlc_session_failed_with_reason(hlc_session_failed_mock, "ChargingParametersNotAccepted")
     test_controller.plug_out()
@@ -1624,14 +1658,14 @@ async def test_iso15118_dc_charging_parameters_not_accepted_ac_ev(
     connections={"evse_manager": [Requirement("evse_manager", "evse")]}
 )
 @pytest.mark.everest_core_config("config-sil-dc.yaml")
-@pytest.mark.everest_config_adaptions(DcConfigAdjustmentStrategy(force_payment_option=True, payment_enable_contract=False))
+@pytest.mark.everest_config_adaptions(DcConfigAdjustmentStrategy(
+    protocol_fault="unoffered_payment", payment_enable_contract=False))
 async def test_iso15118_pnc_only_ev_authorization_failed(
     test_controller: TestController, everest_core: EverestCore
 ):
     """
     Test that a PnC-only EV connecting to an EIM-only DC EVSE results in AuthorizationFailed.
-    The EVSE has contract payment disabled while the EV enforces contract (PnC) payment via
-    force_payment_option.
+    The fixture submits a Contract request despite the EIM-only offer.
     """
     _, _, _, hlc_session_failed_mock = await setup_session_mocks(
         test_controller, everest_core
@@ -1685,7 +1719,7 @@ async def test_iso15118_dc_session_stop_during_authorization_reports_authorizati
     require_auth_eim_mock = Mock()
     probe_module.subscribe_variable("charger", "require_auth_eim", require_auth_eim_mock)
 
-    test_controller.plug_in_dc_iso()
+    test_controller.plug_in_dc_iso(payment_type="eim", iso15118_20=hlc_stack == "evse15118d20_iso20")
     await wait_for_mock_called(require_auth_eim_mock)
     # Let the EV repeat its authorization request, so the SessionStopReq follows one.
     await asyncio.sleep(1)
@@ -1711,7 +1745,7 @@ async def test_iso15118_dc_session_stopped_by_ev_reports_no_hlc_session_failure(
     )
 
     await run_basic_session(
-        test_controller, session_event_mock, powermeter_mock, "plug_in_dc_iso", finish_with_plug_out=False
+        test_controller, session_event_mock, powermeter_mock, "plug_in_dc_iso", finish_with_plug_out=False, iso15118_20=hlc_stack == "evse15118d20_iso20"
     )
     test_controller.plug_out_iso()
     await wait_for_session_events(session_event_mock, SESSION_END_EVENTS)
@@ -1741,7 +1775,7 @@ async def test_iso15118_dc_cable_check_failed(
 
     # Simulate an EV that enforces PnC (contract) payment against an EIM-only charger.
     # iso_start_v2g_session with 2 args: energy_mode + payment_option.
-    test_controller.plug_in_dc_iso()
+    test_controller.plug_in_dc_iso(payment_type="eim")
 
     await wait_for_hlc_session_failed_with_reason(hlc_session_failed_mock, "EnergyTransferSetupFailed")
 
@@ -1791,7 +1825,7 @@ async def test_iso15118_dc_stop_transaction_during_cable_check(
     await asyncio.sleep(3)
     imd_measurement_mock.reset_mock()
 
-    test_controller.plug_in_dc_iso()
+    test_controller.plug_in_dc_iso(payment_type="eim")
 
     # Wait until the EVSE starts preparing for charging (DC: CableCheck, PreCharge, PowerDelivery)
     await wait_for_session_events(session_event_mock, NO_ENERGY_SESSION_START_SEQUENCE)

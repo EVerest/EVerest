@@ -43,7 +43,9 @@ message_2::ServiceDetailResponse detail(int16_t parameter_set_id) {
 ev::params::EvSessionParams installation_params() {
     ev::params::EvSessionParams params;
     params.secure_transport = true;
-    params.pnc.prefer_contract = true;
+    params.preferences.payment = {ev::config::Payment::Contract, ev::config::Payment::ExternalPayment};
+    params.pnc.oem_prov_cert_der = {0x30};
+    params.pnc.oem_prov_key_pem = "key";
     return params;
 }
 } // namespace
