@@ -593,7 +593,11 @@ A stop from either side outranks a pause: when the charger terminates while a pa
 is pending, or ``stop_charging`` arrives before the paused ``SessionStop`` is sent,
 the session terminates and nothing is kept for a resume.
 In ISO 15118-20 a pause requested before ``PowerDelivery(Start)`` terminates the
-session as well [V2G20-2644].
+session as well [V2G20-2644]. In ISO 15118-2 a stop or pause before
+``PowerDelivery(Start)`` sends no SessionStop: the session ends and the connection
+closes [V2G2-728], and a pause is still kept for a resume. After PreCharge or a
+finished AC ChargeParameterDiscovery it sends ``PowerDelivery(Stop)`` and then
+SessionStop instead. DIN SPEC 70121 sends SessionStop on these paths.
 ``cp_state_changed`` is latched and replayed to every new controller, and the
 first report switches the CP-dependent checks (the DC cable check) on. E or F
 during a session terminates it without SessionStop, as ``abort_charging`` does

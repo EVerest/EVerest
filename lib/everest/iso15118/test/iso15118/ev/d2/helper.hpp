@@ -360,6 +360,13 @@ void check_rejection_paths(const ev::feedback::Callbacks& callbacks, ev::d2::Sta
     }
 }
 
+// Before PowerDeliveryReq(Start) a stop sends nothing and ends the session with an error [V2G2-728].
+template <typename Primed, typename FeedResult> void require_error_stop(Primed& primed, const FeedResult& result) {
+    REQUIRE(result.output == ev::d2::Disposition::Stopping);
+    REQUIRE(primed.ctx.is_session_stopped());
+    REQUIRE(primed.take_requests().empty());
+}
+
 // What the graceful stop walk ended in: the reason SessionStopReq carried, and whether the
 // acknowledged SessionStop left the session joinable.
 struct StopWalk {

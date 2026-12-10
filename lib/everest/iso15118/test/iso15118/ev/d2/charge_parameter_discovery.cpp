@@ -14,6 +14,7 @@
 #include <iso15118/message_2/authorization.hpp>
 #include <iso15118/message_2/cable_check.hpp>
 #include <iso15118/message_2/charge_parameter_discovery.hpp>
+#include <iso15118/message_2/power_delivery.hpp>
 #include <iso15118/message_2/session_stop.hpp>
 
 using namespace iso15118;
@@ -122,16 +123,15 @@ SCENARIO("ISO15118-2 EV ChargeParameterDiscovery resends on Ongoing") {
     REQUIRE(primed.take_requests().get<message_2::ChargeParameterDiscoveryRequest>().has_value());
 }
 
-SCENARIO("ISO15118-2 EV ChargeParameterDiscovery leaves an Ongoing poll on a latched stop request") {
+SCENARIO("ISO15118-2 EV ChargeParameterDiscovery closes an Ongoing poll on a latched stop request") {
+    const bool dc = GENERATE(true, false);
     const ev::feedback::Callbacks callbacks{};
-    PrimedState<ev::d2::state::ChargeParameterDiscovery> primed{callbacks, d2_no_seed};
+    PrimedState<ev::d2::state::ChargeParameterDiscovery> primed{
+        callbacks, dc ? ev::params::EvSessionParams{} : ac_params(), false, d2_no_seed};
 
     primed.ctx.set_stop_charging_requested(true);
-    primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Ongoing, false));
-    REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).transitioned() == true);
-
-    REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
-    REQUIRE(primed.take_requests().get<message_2::SessionStopRequest>().has_value());
+    primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Ongoing, false, dc));
+    require_error_stop(primed, primed.feed(ev::d2::Event::V2GTP_MESSAGE));
 }
 
 SCENARIO("ISO15118-2 EV ChargeParameterDiscovery transitions to CableCheck on DC Finished") {
@@ -364,13 +364,22 @@ SCENARIO("ISO 15118-2 AC holds Start until the inlet permits power", "[state_mac
     primed.helper.latch(ev::d20::AcPowerPermission{false});
     primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Finished, true, false));
     REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).output == ev::d2::Disposition::Waiting);
-    primed.helper.latch(ev::d20::AcPowerPermission{true});
-    primed.feed(ev::d2::Event::CONTROL_MESSAGE);
+    SECTION("a stop while Start waits for permission sends PowerDelivery(Stop)") {
+        primed.ctx.set_stop_charging_requested(true);
+        primed.feed(ev::d2::Event::CONTROL_MESSAGE);
+    }
+    SECTION("a stop before the permitted Start is written replaces it with PowerDelivery(Stop)") {
+        primed.helper.latch(ev::d20::AcPowerPermission{true});
+        primed.feed(ev::d2::Event::CONTROL_MESSAGE);
+        CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::PowerDelivery);
+        REQUIRE(primed.ctx.has_request());
+        primed.ctx.set_stop_charging_requested(true);
+        primed.feed(ev::d2::Event::CONTROL_MESSAGE);
+    }
     CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::PowerDelivery);
-    REQUIRE(primed.ctx.has_request());
-    primed.ctx.set_stop_charging_requested(true);
-    primed.feed(ev::d2::Event::CONTROL_MESSAGE);
-    CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
+    const auto requests = primed.take_requests();
+    REQUIRE(requests.types() == std::vector<message_2::Type>{message_2::Type::PowerDeliveryReq});
+    CHECK(requests.get<message_2::PowerDeliveryRequest>()->charge_progress == dt::ChargeProgress::Stop);
 }
 
 SCENARIO("ISO 15118-2 sends a reported lock failure in DC_EVStatus") {
@@ -385,11 +394,21 @@ SCENARIO("ISO 15118-2 sends a reported lock failure in DC_EVStatus") {
           shared_datatypes::DcEvErrorCode::FAILED_ChargerConnectorLockFault);
 }
 
-SCENARIO("ISO15118-2 EV ChargeParameterDiscovery honors charger StopCharging before another request") {
-    const auto processing = GENERATE(dt::EVSEProcessing::Ongoing, dt::EVSEProcessing::Finished);
-    const auto dc = GENERATE(false, true);
+SCENARIO("ISO15118-2 EV ChargeParameterDiscovery closes on a charger stop") {
     const auto ev_stop = GENERATE(false, true);
     const auto ev_pause = GENERATE(false, true);
+    // AC CPD Finished takes PowerDelivery(Stop) instead.
+    const auto [dc, processing, notification, status] =
+        GENERATE(std::tuple{false, dt::EVSEProcessing::Ongoing, dt::EVSENotification::StopCharging,
+                            dt::DC_EVSEStatusCode::EVSE_Ready},
+                 std::tuple{true, dt::EVSEProcessing::Ongoing, dt::EVSENotification::StopCharging,
+                            dt::DC_EVSEStatusCode::EVSE_Ready},
+                 std::tuple{true, dt::EVSEProcessing::Finished, dt::EVSENotification::StopCharging,
+                            dt::DC_EVSEStatusCode::EVSE_Ready},
+                 std::tuple{true, dt::EVSEProcessing::Finished, dt::EVSENotification::None,
+                            dt::DC_EVSEStatusCode::EVSE_Shutdown},
+                 std::tuple{true, dt::EVSEProcessing::Ongoing, dt::EVSENotification::None,
+                            dt::DC_EVSEStatusCode::EVSE_EmergencyShutdown});
     int stops = 0;
     bool power_ready = false;
     ev::feedback::Callbacks callbacks{};
@@ -401,37 +420,69 @@ SCENARIO("ISO15118-2 EV ChargeParameterDiscovery honors charger StopCharging bef
     primed.ctx.set_pause_charging_requested(ev_pause);
     auto res = make_response(d2_header(), dt::ResponseCode::OK, processing, true, dc);
     if (dc) {
-        res.dc_evse_charge_parameter->dc_evse_status.notification = dt::EVSENotification::StopCharging;
+        res.dc_evse_charge_parameter->dc_evse_status.notification = notification;
+        res.dc_evse_charge_parameter->dc_evse_status.status_code = status;
     } else {
-        res.ac_evse_charge_parameter->ac_evse_status.notification = dt::EVSENotification::StopCharging;
+        res.ac_evse_charge_parameter->ac_evse_status.notification = notification;
     }
 
     primed.handle_response(res);
-    const auto result = primed.feed(ev::d2::Event::V2GTP_MESSAGE);
-
-    CHECK(result.output == ev::d2::Disposition::Transitioning);
-    CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
+    require_error_stop(primed, primed.feed(ev::d2::Event::V2GTP_MESSAGE));
     CHECK(stops == 1);
     CHECK_FALSE(power_ready);
-    const auto request = primed.take_requests().get<message_2::SessionStopRequest>();
-    REQUIRE(request.has_value());
-    CHECK(request->charging_session == dt::ChargingSession::Terminate);
+    CHECK_FALSE(primed.ctx.is_session_paused());
 }
 
-SCENARIO("ISO15118-2 EV ChargeParameterDiscovery reads StopCharging from its own mode's block") {
+// Without a usable SAScheduleList no PowerDeliveryReq can name a tuple [V2G2-773], so the charger stop closes.
+SCENARIO("ISO15118-2 EV AC ChargeParameterDiscovery closes on a charger stop Finished without a schedule") {
+    int stops = 0;
     ev::feedback::Callbacks callbacks{};
+    callbacks.stop_from_charger = [&stops]() { ++stops; };
     PrimedState<ev::d2::state::ChargeParameterDiscovery> primed{callbacks, ac_params(), false, d2_no_seed};
-    auto res = make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Finished, true, false);
+    auto res = make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Finished, false, false);
     res.ac_evse_charge_parameter->ac_evse_status.notification = dt::EVSENotification::StopCharging;
-    res.dc_evse_charge_parameter.emplace();
 
     primed.handle_response(res);
-    primed.feed(ev::d2::Event::V2GTP_MESSAGE);
+    require_error_stop(primed, primed.feed(ev::d2::Event::V2GTP_MESSAGE));
+    CHECK(stops == 1);
+}
 
-    CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
-    const auto request = primed.take_requests().get<message_2::SessionStopRequest>();
-    REQUIRE(request.has_value());
-    CHECK(request->charging_session == dt::ChargingSession::Terminate);
+// [V2G2-573]: after a Finished ChargeParameterDiscoveryRes the SECC takes only PowerDeliveryReq.
+SCENARIO("ISO15118-2 EV AC ChargeParameterDiscovery stops through PowerDelivery once Finished") {
+    const auto [charger, ev_pause, expected] = GENERATE(
+        std::tuple{true, false, dt::ChargingSession::Terminate}, std::tuple{true, true, dt::ChargingSession::Terminate},
+        std::tuple{false, false, dt::ChargingSession::Terminate}, std::tuple{false, true, dt::ChargingSession::Pause});
+    int stops = 0;
+    bool power_ready = false;
+    ev::feedback::Callbacks callbacks{};
+    callbacks.stop_from_charger = [&stops]() { ++stops; };
+    callbacks.ev_power_ready = [&power_ready]() { power_ready = true; };
+    PrimedState<ev::d2::state::ChargeParameterDiscovery> primed{callbacks, ac_params(), false, d2_no_seed};
+    primed.ctx.set_stop_charging_requested(not charger and not ev_pause);
+    primed.ctx.set_pause_charging_requested(ev_pause);
+    auto res = make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Finished, true, false);
+    if (charger) {
+        res.ac_evse_charge_parameter->ac_evse_status.notification = dt::EVSENotification::StopCharging;
+    }
+    // A DC block in an AC session is not read.
+    res.dc_evse_charge_parameter.emplace().dc_evse_status.status_code = dt::DC_EVSEStatusCode::EVSE_Shutdown;
+
+    primed.handle_response(res);
+    REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).output == ev::d2::Disposition::Transitioning);
+    REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::PowerDelivery);
+    const auto power_delivery = primed.take_requests().get<message_2::PowerDeliveryRequest>();
+    REQUIRE(power_delivery.has_value());
+    CHECK(power_delivery->charge_progress == dt::ChargeProgress::Stop);
+    CHECK(power_delivery->sa_schedule_tuple_id == 7);
+    CHECK(stops == (charger ? 1 : 0));
+    CHECK_FALSE(power_ready);
+
+    primed.handle_response(d2_ok<message_2::PowerDeliveryResponse>());
+    primed.feed(ev::d2::Event::V2GTP_MESSAGE);
+    REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
+    const auto session_stop = primed.take_requests().get<message_2::SessionStopRequest>();
+    REQUIRE(session_stop.has_value());
+    CHECK(session_stop->charging_session == expected);
 }
 
 SCENARIO("ISO15118-2 EV ChargeParameterDiscovery ignores StopCharging in a DC session's stray AC block") {

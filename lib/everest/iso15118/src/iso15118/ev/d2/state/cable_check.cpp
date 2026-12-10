@@ -25,9 +25,6 @@ Result handle_response(const message_2::CableCheckResponse& res) {
     if (not result.finished) {
         return result;
     }
-    const auto status = res.dc_evse_status.status_code;
-    result.evse_shutdown =
-        (status == dt::DC_EVSEStatusCode::EVSE_Shutdown or status == dt::DC_EVSEStatusCode::EVSE_EmergencyShutdown);
     // Valid and Warning are accepted; Invalid, Fault, No_IMD and an absent element are not.
     result.isolation_ok = res.dc_evse_status.isolation_status.has_value() and
                           (res.dc_evse_status.isolation_status.value() == dt::IsolationLevel::Valid or
@@ -100,17 +97,11 @@ Result CableCheck::feed(Event ev) {
         return Result::stopping();
     }
 
-    const auto result = cable_check::handle_response(*res);
-
-    if (result.evse_shutdown) {
-        logf_error("CableCheck finished with the EVSE shutting down; stopping the session");
-        m_ctx.stop_session();
-        return Result::stopping();
-    }
-
-    if (auto stop = charger_stop_before_start(m_ctx, res->dc_evse_status.notification)) {
+    if (auto stop = charger_stop_before_start(m_ctx, evse_requests_stop(res->dc_evse_status))) {
         return std::move(*stop);
     }
+
+    const auto result = cable_check::handle_response(*res);
 
     if (not result.finished) {
         lock_fault_sent = send(m_ctx);
