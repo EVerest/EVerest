@@ -271,6 +271,11 @@ std::queue<CPEvent> IECStateMachine::state_machine(std::optional<RawCPState> con
                 ev_simplified_mode = true;
             } else if (last_cp_state == RawCPState::B) {
                 events.push(CPEvent::CarRequestedPower);
+            } else if (car_plugged_in && (last_cp_state == RawCPState::E || last_cp_state == RawCPState::F)) {
+                // IEC 61851-1 A.3 allows a transition from E or F to any other state. An EV that kept S2 closed
+                // through E/F (e.g. T_step_EF wake-up) returns directly to state C and requests power just like
+                // after B->C (Table A.6 sequence 4).
+                events.push(CPEvent::CarRequestedPower);
             }
 
             if (!pwm_running && last_pwm_running) { // X2->C1

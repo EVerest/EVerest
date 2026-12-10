@@ -2616,3 +2616,17 @@ TEST_F(ChargerTransactionStopTest, UnplugStopsTheTransactionDespiteTheHold) {
     EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
     EXPECT_EQ(charger->current_state(), Charger::EvseState::Idle);
 }
+
+TEST_F(ChargerMinX1Test, CarRequestedPowerAndStopTrackedDuringTStepEfAndX1) {
+    auto& ctx = charger->get_shared_context();
+    for (const auto state : {Charger::EvseState::T_step_EF, Charger::EvseState::T_step_X1}) {
+        ctx.iec_allow_close_contactor = false;
+        charger->current_state(state);
+
+        charger->process_event(CPEvent::CarRequestedPower);
+        EXPECT_TRUE(ctx.iec_allow_close_contactor);
+
+        charger->process_event(CPEvent::CarRequestedStopPower);
+        EXPECT_FALSE(ctx.iec_allow_close_contactor);
+    }
+}
