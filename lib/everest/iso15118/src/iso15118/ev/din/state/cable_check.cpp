@@ -18,16 +18,6 @@ message_din::CableCheckRequest create_request(const dt::DcEvStatus& dc_ev_status
     return req;
 }
 
-Result handle_response(const message_din::CableCheckResponse& res) {
-    Result result;
-    result.finished = (res.evse_processing == dt::EvseProcessing::Finished);
-
-    const auto status = res.dc_evse_status.evse_status_code;
-    result.evse_shutdown =
-        (status == dt::DcEvseStatusCode::EVSE_Shutdown or status == dt::DcEvseStatusCode::EVSE_EmergencyShutdown);
-    return result;
-}
-
 } // namespace cable_check
 
 namespace {
@@ -93,28 +83,28 @@ Result CableCheck::feed(Event ev) {
         return Result::stopping();
     }
 
-    // [V2G-DC-899]: an EVSE shutdown ends CableCheck, also while the lock fault holds the EV stop.
-    const auto result = cable_check::handle_response(*res);
-    if (result.evse_shutdown) {
-        logf_error("CableCheck finished with an EVSE (emergency) shutdown, stopping the session");
-        return to_session_stop(m_ctx, session::StopReason::EvseTerminate);
-    }
+    const bool finished = res->evse_processing == dt::EvseProcessing::Finished;
 
     // [V2G-DC-886] [V2G-DC-898]: an Ongoing answer keeps the isolation test running, so a reported lock fault is
     // sent again until the SECC ends the session or finishes the test.
-    if (not result.finished and m_ctx.lock_fault_hold_ended() and m_ctx.get_dc_params().connector_lock_fault) {
+    if (not finished and m_ctx.lock_fault_hold_ended() and m_ctx.get_dc_params().connector_lock_fault and
+        not evse_requests_stop(res->dc_evse_status)) {
         lock_fault_sent = send(m_ctx);
         return Result::awaiting();
     }
 
-    if (result.finished) {
+    if (finished) {
         m_ctx.end_lock_fault_hold();
     }
-    if (auto stop = stop_before_start(m_ctx)) {
+    // Checked in any EVSEProcessing state. [V2G-DC-893]/[V2G-DC-894] (Finished) and [V2G-DC-899]/[V2G-DC-900]
+    // (Ongoing): the EVCC disregards EVSEIsolationStatus and every EVSEStatusCode except EVSE_Shutdown and
+    // EVSE_EmergencyShutdown. [V2G-DC-650]: an EVSE stop ends CableCheck, also while the lock fault holds the EV
+    // stop.
+    if (auto stop = stop_before_start(m_ctx, "CableCheck", res->dc_evse_status)) {
         return std::move(*stop);
     }
 
-    if (result.finished) {
+    if (finished) {
         return to_pre_charge(m_ctx);
     }
 
