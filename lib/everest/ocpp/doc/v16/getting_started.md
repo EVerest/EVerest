@@ -12,6 +12,8 @@ The implementation must call **event handlers** of libocpp so that the library c
 
 Your reference within libocpp to interact is a single instance to the class ocpp::v16::ChargePoint ([ChargePoint](include/ocpp/v16/charge_point.hpp)) defined in `ocpp/v16/charge_point.hpp` for OCPP 1.6.
 
+Optional string fields in the OCPP 1.6 BootNotification are omitted when their configured values are empty or absent.
+
 ### Overview of the required callbacks and events and what libocpp expects to happen
 
 The following section will give you a high level overview of how to integrate libocpp with your application. Please use the [Doxygen Documentation](#building-the-doxygen-documentation) as an additional source for the ChargePoint API.

@@ -33,6 +33,17 @@ bool is_firmware_status_end_state(const FirmwareStatusNotification status) {
            status == FirmwareStatusNotification::InstallVerificationFailed or
            status == FirmwareStatusNotification::InvalidSignature;
 }
+
+template <size_t N> std::optional<CiString<N>> omit_empty_string(std::optional<CiString<N>> value) {
+    if (value.has_value() && value->get().empty()) {
+        value.reset();
+    }
+    return value;
+}
+
+template <size_t N> std::optional<CiString<N>> omit_empty_string(CiString<N> value) {
+    return omit_empty_string(std::optional<CiString<N>>(std::move(value)));
+}
 } // namespace
 
 const auto ISO15118_PNC_VENDOR_ID = "org.openchargealliance.iso15118pnc";
@@ -513,15 +524,15 @@ void ChargePointImpl::heartbeat(bool initiated_by_trigger_message) {
 void ChargePointImpl::boot_notification(bool initiated_by_trigger_message) {
     EVLOG_debug << "Sending BootNotification";
     BootNotificationRequest req;
-    req.chargeBoxSerialNumber = this->configuration.getChargeBoxSerialNumber();
+    req.chargeBoxSerialNumber = omit_empty_string(this->configuration.getChargeBoxSerialNumber());
     req.chargePointModel = this->configuration.getChargePointModel();
-    req.chargePointSerialNumber = this->configuration.getChargePointSerialNumber();
+    req.chargePointSerialNumber = omit_empty_string(this->configuration.getChargePointSerialNumber());
     req.chargePointVendor = this->configuration.getChargePointVendor();
-    req.firmwareVersion.emplace(this->configuration.getFirmwareVersion());
-    req.iccid = this->configuration.getICCID();
-    req.imsi = this->configuration.getIMSI();
-    req.meterSerialNumber = this->configuration.getMeterSerialNumber();
-    req.meterType = this->configuration.getMeterType();
+    req.firmwareVersion = omit_empty_string(this->configuration.getFirmwareVersion());
+    req.iccid = omit_empty_string(this->configuration.getICCID());
+    req.imsi = omit_empty_string(this->configuration.getIMSI());
+    req.meterSerialNumber = omit_empty_string(this->configuration.getMeterSerialNumber());
+    req.meterType = omit_empty_string(this->configuration.getMeterType());
 
     const ocpp::Call<BootNotificationRequest> call(req);
     this->message_dispatcher->dispatch_call(call, initiated_by_trigger_message);
