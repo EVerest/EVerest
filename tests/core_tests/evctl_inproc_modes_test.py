@@ -13,8 +13,11 @@ SessionStopReq that it ended the session cleanly.
 """
 
 import asyncio
+import ctypes
+import json
 import logging
 import re
+from pathlib import Path
 from time import monotonic_ns
 from unittest.mock import Mock
 
@@ -136,6 +139,88 @@ async def cp_change(caplog, pilot, progress, before, after):
     assert [state for state, stamp in cp if stamp < written][-1] == before
     assert seen, f"no CP {after} after the {progress} write"
     return (seen[0] - written) / 1_000_000
+
+
+DC_SUPPLY_PROBE = {**PROBE_CONNECTIONS, "dc_supply": [Requirement("powersupply_dc", "main")]}
+
+# Tolerances as (percent of the simulator value, absolute floor).
+DC_PRESENT_TOLERANCES = {"voltage_V": (2.0, 5.0), "current_A": (2.0, 1.0)}
+SAMPLE_MAX_AGE_NS = 1_000_000_000
+# The charger forwards a new simulator value after the simulator published it, so a response this
+# soon after a sample may still report the sample before it.
+SAMPLE_TRANSITION_NS = 500_000_000
+MIN_CHECKED_RESPONSES = 10
+
+
+def decode_iso2_frame(library, frame_hex):
+    """The JSON body of one ISO 15118-2 V2GTP frame from v2g_messages, decoded by libcbv2g_json_wrapper."""
+    exi = bytes.fromhex(frame_hex)[8:]
+    out = ctypes.create_string_buffer(65536)
+    result = library.cbv2g_decode(exi, len(exi), b"urn:iso:15118:2:2013:MsgDef", out, len(out))
+    assert result == 0, f"cbv2g_decode failed with {result}"
+    return json.loads(out.value)["V2G_Message"]["Body"]
+
+
+def physical(value):
+    return value["Value"] * 10 ** value["Multiplier"]
+
+
+def present_value_mismatches(responses, samples, tolerances):
+    """Every response that reports a value off the simulator's.
+
+    responses and samples are (monotonic ns, {field: value}) in arrival order. A response is compared
+    with the latest sample at or before it, at most SAMPLE_MAX_AGE_NS old; while that sample is younger
+    than SAMPLE_TRANSITION_NS the response may report the sample before it instead.
+    """
+
+    def matches(reported, sample):
+        return all(
+            abs(reported[field] - sample[field]) <= max(abs(sample[field]) * pct / 100, absolute)
+            for field, (pct, absolute) in tolerances.items()
+        )
+
+    mismatches = []
+    for at, reported in responses:
+        before = [sample for sample in samples if sample[0] <= at]
+        if not before or at - before[-1][0] > SAMPLE_MAX_AGE_NS:
+            mismatches.append(f"{reported}: no simulator sample in the second before it")
+        elif not matches(reported, before[-1][1]) and not (
+            len(before) > 1 and at - before[-1][0] < SAMPLE_TRANSITION_NS and matches(reported, before[-2][1])
+        ):
+            mismatches.append(f"{reported}: simulator {before[-1][1]}")
+    return mismatches
+
+
+@inproc("config-sil-dc.yaml", probe=DC_SUPPLY_PROBE)
+async def test_evctl_inproc_iso15118_2_dc_present_values(
+    evctl_test_controller, everest_core: EverestCore, request
+):
+    """Every CurrentDemandRes reports the DC supply simulator's voltage and current."""
+    session = Session(everest_core, evctl_test_controller)
+    supply, frames = [], []
+    session.probe.subscribe_variable(
+        "dc_supply", "voltage_current",
+        lambda value: supply.append(
+            (monotonic_ns(), {"voltage_V": value["voltage_V"], "current_A": value["current_A"]})
+        ),
+    )
+    session.probe.subscribe_variable(
+        "charger", "v2g_messages", lambda message: frames.append((monotonic_ns(), message))
+    )
+    await session.start(["ISO15118_2"], "DC")
+    await session.expect_protocol(ISO2_PROTOCOL)
+    await wait_for_v2g_message(session.messages, "CurrentDemandRes", timeout=30, min_count=MIN_CHECKED_RESPONSES)
+    await session.stop()
+    prefix = Path(request.config.getoption("--everest-prefix")).resolve()
+    library = ctypes.CDLL(str(prefix / "lib" / "libcbv2g_json_wrapper.so"))
+    responses = []
+    for at, message in frames:
+        if message["id"] == "CurrentDemandRes":
+            body = decode_iso2_frame(library, message["exi"])["CurrentDemandRes"]
+            voltage, current = physical(body["EVSEPresentVoltage"]), physical(body["EVSEPresentCurrent"])
+            responses.append((at, {"voltage_V": voltage, "current_A": current}))
+    assert len(responses) >= MIN_CHECKED_RESPONSES
+    assert present_value_mismatches(responses, supply, DC_PRESENT_TOLERANCES) == []
 
 
 @inproc("config-sil-ac-d20-plaintext.yaml", probe=AC_TIMING_PROBE)
