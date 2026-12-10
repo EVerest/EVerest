@@ -700,16 +700,17 @@ DER certificate_to_der(const x509_st* cert) {
 
 verify_result_t verify_certificate(const X509* cert, const certificate_list& trust_anchors,
                                    const certificate_list& untrusted) {
+    if (trust_anchors.empty()) {
+        log_error("No trust anchors provided");
+        return verify_result_t::NoCertificateAvailable;
+    }
+
     verify_result_t result = verify_result_t::Verified;
     auto* store_ctx = X509_STORE_CTX_new();
     auto* ta_store = X509_STORE_new();
     auto* chain = sk_X509_new_null();
     X509* target{nullptr};
 
-    if (trust_anchors.empty()) {
-        log_error("No trust anchors provided");
-        return verify_result_t::NoCertificateAvailable;
-    }
     if (store_ctx == nullptr) {
         log_error("X509_STORE_CTX_new");
         result = verify_result_t::OtherError;
