@@ -39,6 +39,7 @@ struct FilePaths {
 
     DirectoryPaths directories;
     LinkPaths links;
+    fs::path cert_profiles_dir;
 };
 
 struct CertificateQueryParams {
@@ -94,18 +95,23 @@ public:
     /// 'DEFAULT_CSR_EXPIRY'
     /// @param garbage_collect_time optional garbage collect time. How often we will delete expired CSRs and
     /// certificates. Defaults to 'DEFAULT_GARBAGE_COLLECT_TIME'
+    /// @param certificate_check_mode optional certificate profile check mode. 'Off' skips the check, 'Warn' logs
+    /// violations but still installs, 'Enforce' also rejects installation of non-compliant certificates. Defaults to
+    /// 'CertificateCheckMode::Off'
     EvseSecurity(const FilePaths& file_paths, const std::optional<std::string>& private_key_password = std::nullopt,
                  const std::optional<std::uintmax_t>& max_fs_usage_bytes = std::nullopt,
                  const std::optional<std::uintmax_t>& max_fs_certificate_store_entries = std::nullopt,
                  const std::optional<std::chrono::seconds>& csr_expiry = std::nullopt,
-                 const std::optional<std::chrono::seconds>& garbage_collect_time = std::nullopt);
+                 const std::optional<std::chrono::seconds>& garbage_collect_time = std::nullopt,
+                 CertificateCheckMode certificate_check_mode = CertificateCheckMode::Off);
 
     /// @brief Destructor
     ~EvseSecurity();
 
     /// @brief Installs the given \p certificate within the specified CA bundle file or directory if directories are
-    /// used. If the certificate already exists it will only be updated. Certificates that are not CA certificates
-    /// and CA certificates whose issuer is not in the bundle are rejected
+    /// used. If the certificate already exists it will only be updated. Certificates that are not CA certificates,
+    /// CA certificates whose issuer is not in the bundle, and — when certificate profile checking is enabled in
+    /// Enforce mode — CA certificates that violate their YAML profile are rejected
     /// @param certificate PEM formatted CA certificate
     /// @param certificate_type specifies the CA certificate type
     /// @return result of the operation
@@ -138,9 +144,11 @@ public:
                                                    const std::vector<LeafCertificateType>& certificate_types);
 
     /// @brief Verifies the given \p certificate_chain for the given \p certificate_type against the respective CA
-    /// certificates for the leaf and if valid installs the certificate on the filesystem. Before installing on the
-    /// filesystem, this function checks if a private key is present for the given certificate on the filesystem. Two
-    /// files are installed, one containing the single leaf (presuming it is the first in the chain) and also the full
+    /// certificates for the leaf and if valid installs the certificate on the filesystem. When certificate profile
+    /// checking is enabled (Warn or Enforce), the leaf is then checked against the YAML profile matched by its
+    /// certificate type; in Enforce mode, profile violations reject the install. Before installing on the filesystem,
+    /// this function checks if a private key is present for the given certificate on the filesystem. Two files are
+    /// installed, one containing the single leaf (presuming it is the first in the chain) and also the full
     /// certificate chain. The \ref get_key_pair function will return a path to both files if they exist, the one
     /// containing the single leaf, and the file containing the leaf including the SUBCAs if present
     /// @param certificate_chain PEM formatted certificate or certificate chain
@@ -148,6 +156,11 @@ public:
     /// @return result of the operation
     InstallCertificateResult update_leaf_certificate(const std::string& certificate_chain,
                                                      LeafCertificateType certificate_type);
+
+    /// @brief Scans every installed CA and leaf certificate against its profile and logs the findings.
+    /// Never refuses to start: Enforce is an install-time policy, not a startup one. No-op when
+    /// certificate_check_mode is 'Off'.
+    void scan_certificates_for_profile_compliance();
 
     /// @brief Retrieves all certificates installed on the filesystem applying the \p certificate_type filter.
     /// In the case of the 'V2GCertificateChain', it will return all valid leafs chains, with the newest being
@@ -347,6 +360,9 @@ private:
     bool is_filesystem_full();
 
     static std::mutex security_mutex;
+
+    // Certificate profile check mode: Off, Warn, or Enforce
+    CertificateCheckMode certificate_check_mode = CertificateCheckMode::Off;
 
     // why not reusing the FilePaths here directly (storage duplication)
     std::map<CaCertificateType, fs::path> ca_bundle_path_map;

@@ -33,6 +33,8 @@ struct Conf {
     int max_fs_certificate_store_entries;
     int csr_expiry_s;
     int garbage_collect_time_s;
+    std::string cert_profiles_dir;
+    std::string cert_profiles_mode;
 };
 
 class EvseSecurity : public Everest::ModuleBase {
