@@ -101,6 +101,14 @@ enum class GetCertificateSignRequestStatus {
     GenerationError,      ///< Any other error when creating the CSR
 };
 
+enum class CertificateCheckMode {
+    Off,
+    Warn,
+    Enforce
+};
+
+std::optional<CertificateCheckMode> parse_certificate_check_mode(std::string_view mode);
+
 inline bool str_cast_insensitive_cmp(const std::string& a, const std::string& b) {
     if (a.size() != b.size()) {
         return false;

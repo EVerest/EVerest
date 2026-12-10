@@ -31,9 +31,21 @@ void evse_securityImpl::init() {
     const std::chrono::seconds csr_expiry(this->mod->config.csr_expiry_s);
     const std::chrono::seconds garbage_collect_time(this->mod->config.garbage_collect_time_s);
 
+    // Parse the certificate profile check mode from the manifest-provided string.
+    // The manifest enum should make this always succeed; the fallback is defense in depth
+    // for deployments that bypass schema validation.
+    const auto cert_profiles_mode_opt =
+        evse_security::parse_certificate_check_mode(this->mod->config.cert_profiles_mode);
+    if (!cert_profiles_mode_opt.has_value()) {
+        EVLOG_warning << "Invalid cert_profiles_mode '" << this->mod->config.cert_profiles_mode
+                      << "', falling back to Off. Valid values: Off, Warn, Enforce";
+    }
+    const auto cert_profiles_mode =
+        cert_profiles_mode_opt.value_or(evse_security::CertificateCheckMode::Off);
+
     this->evse_security = std::make_unique<evse_security::EvseSecurity>(
         file_paths, private_key_password, max_fs_usage_bytes, max_fs_certificate_store_entries, csr_expiry,
-        garbage_collect_time,this->mod->config.enforce_cert_profiles);
+        garbage_collect_time, cert_profiles_mode);
 }
 
 void evse_securityImpl::ready() {

@@ -101,8 +101,8 @@ class EvseSecurityTests : public ::testing::Test {
 protected:
     std::unique_ptr<EvseSecurity> evse_security;
 
-    virtual bool enforce_cert_profiles() const {
-        return false;
+    virtual CertificateCheckMode certificate_check_mode() const {
+        return CertificateCheckMode::Off;
     }
 
     void SetUp() override {
@@ -125,7 +125,7 @@ protected:
         file_paths.directories.secc_leaf_key_directory = fs::path("certs/client/cso/");
 
         this->evse_security = std::make_unique<EvseSecurity>(file_paths, "123456", std::nullopt, std::nullopt,
-                                                             std::nullopt, std::nullopt, enforce_cert_profiles());
+                                                    std::nullopt, std::nullopt, certificate_check_mode());
     }
 
     void TearDown() override {
@@ -166,8 +166,8 @@ protected:
         set_certificate_profiles_dir(EVSE_SECURITY_TEST_PROFILES_DIR);
     }
 
-    bool enforce_cert_profiles() const override {
-        return true;
+    CertificateCheckMode certificate_check_mode() const override {
+        return CertificateCheckMode::Enforce;
     }
 };
 

@@ -34,7 +34,7 @@ struct Conf {
     int csr_expiry_s;
     int garbage_collect_time_s;
     std::string cert_profiles_dir;
-    bool enforce_cert_profiles;
+    std::string cert_profiles_mode;
 };
 
 class EvseSecurity : public Everest::ModuleBase {

@@ -100,7 +100,7 @@ public:
                  const std::optional<std::uintmax_t>& max_fs_certificate_store_entries = std::nullopt,
                  const std::optional<std::chrono::seconds>& csr_expiry = std::nullopt,
                  const std::optional<std::chrono::seconds>& garbage_collect_time = std::nullopt,
-                 bool enforce_cert_profiles = false);
+                 CertificateCheckMode certificate_check_mode = CertificateCheckMode::Off);
 
     /// @brief Destructor
     ~EvseSecurity();
@@ -349,6 +349,8 @@ private:
     bool is_filesystem_full();
 
     static std::mutex security_mutex;
+
+    CertificateCheckMode certificate_check_mode = CertificateCheckMode::Off;
 
     // why not reusing the FilePaths here directly (storage duplication)
     std::map<CaCertificateType, fs::path> ca_bundle_path_map;

@@ -322,7 +322,7 @@ EvseSecurity::EvseSecurity(const FilePaths& file_paths, const std::optional<std:
                            const std::optional<std::uintmax_t>& max_fs_certificate_store_entries,
                            const std::optional<std::chrono::seconds>& csr_expiry,
                            const std::optional<std::chrono::seconds>& garbage_collect_time,
-                           bool enforce_cert_profiles) :
+                           CertificateCheckMode certificate_check_mode) :
     private_key_password(private_key_password),
     directories(file_paths.directories),
     links(file_paths.links),
@@ -330,7 +330,7 @@ EvseSecurity::EvseSecurity(const FilePaths& file_paths, const std::optional<std:
     max_fs_certificate_store_entries(max_fs_certificate_store_entries.value_or(DEFAULT_MAX_CERTIFICATE_ENTRIES)),
     csr_expiry(csr_expiry.value_or(DEFAULT_CSR_EXPIRY)),
     garbage_collect_time(garbage_collect_time.value_or(DEFAULT_GARBAGE_COLLECT_TIME)),
-    enforce_cert_profiles(enforce_cert_profiles) {
+    certificate_check_mode(certificate_check_mode) {
     static_assert(sizeof(std::uint8_t) == 1, "uint8_t not equal to 1 byte!");
 
     const std::vector<fs::path> dirs = {
