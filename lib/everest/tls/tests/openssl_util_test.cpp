@@ -809,6 +809,17 @@ TEST(certificate, verifyFailWrongChain) {
     EXPECT_NE(::openssl::verify_certificate(client[0].get(), root, chain), openssl::verify_result_t::Verified);
 }
 
+TEST(certificate, verifyFailNoTrustAnchors) {
+    auto client = ::openssl::load_certificates("client_cert.pem");
+    auto chain = ::openssl::load_certificates("client_chain.pem");
+
+    ASSERT_EQ(client.size(), 1);
+    EXPECT_GT(chain.size(), 0);
+
+    EXPECT_EQ(::openssl::verify_certificate(client[0].get(), {}, chain),
+              openssl::verify_result_t::NoCertificateAvailable);
+}
+
 TEST(certificate, subjectName) {
     auto chain = ::openssl::load_certificates("client_chain.pem");
     EXPECT_GT(chain.size(), 0);
