@@ -397,6 +397,8 @@ void MemoryStorage::add_supported_measureands_values_list(ocpp::v2::ReportData& 
     const auto supported = get_v16(ocpp::v16::keys::valid_keys::SupportedMeasurands);
     if (supported) {
         ocpp::v2::VariableCharacteristics vc;
+        vc.dataType = ocpp::v2::DataEnum::MemberList;
+        vc.supportsMonitoring = false;
         vc.valuesList = supported.value();
         data.variableCharacteristics = std::move(vc);
     }
