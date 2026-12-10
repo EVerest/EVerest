@@ -149,8 +149,9 @@ value as text, as the raising module would print it (e.g. `"85.3 degC"`).
 
 An error is published on its topic when it is raised, when it is cleared, with a `state` other than `Active`, and
 when it is updated while active. An update carries the `uuid` of the active error, `state` `Active` and the updated
-`message`, `description`, `vendor_id`, `trigger_value` and `caused_by`; the `msg_type` of the message is
-`UpdateError`.
+`message`, `description`, `vendor_id`, `trigger_value` and `caused_by`. All three are published with the `msg_type`
+`ErrorStateUpdate`; a subscriber tells them apart by the `state` of the error and by whether an error with that
+`uuid` is already active.
 
 ## 5. Configuration
 

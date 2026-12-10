@@ -397,9 +397,7 @@ void MessageHandler::handle_operation_message(const std::string& topic, const js
     case MqttMessageType::ExternalMQTT:
         handle_external_mqtt_message(topic, data);
         break;
-    case MqttMessageType::RaiseError:
-    case MqttMessageType::ClearError:
-    case MqttMessageType::UpdateError:
+    case MqttMessageType::ErrorStateUpdate:
         handle_error_message(topic, data);
         break;
     case MqttMessageType::ConfigurationRequest:

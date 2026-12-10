@@ -265,19 +265,9 @@ private:
     static bool check_arg(ArgumentType arg_types, nlohmann::json manifest_arg);
 
     ///
-    /// \brief Publishes the given \p error as a cleared error
+    /// \brief Publishes the given \p error on its topic: raised, cleared or, when it is already active, updated
     ///
-    void publish_cleared_error(const std::string& impl_id, const error::Error& error);
-
-    ///
-    /// \brief Publishes the given \p error as a raised error
-    ///
-    void publish_raised_error(const std::string& impl_id, const error::Error& error);
-
-    ///
-    /// \brief Publishes the active \p error again, with the attributes it was updated with
-    ///
-    void publish_updated_error(const std::string& impl_id, const error::Error& error);
+    void publish_error(const std::string& impl_id, const error::Error& error);
 
     ///
     /// \brief Subscribes to an error of another module indentified by the given \p req and error type

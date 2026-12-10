@@ -87,9 +87,7 @@ enum class MqttMessageType {
     Cmd,                   ///< Command message
     CmdResult,             ///< Command result message
     ExternalMQTT,          ///< External MQTT message
-    RaiseError,            ///< Raise error message
-    ClearError,            ///< Clear error message
-    UpdateError,           ///< Update of an active error
+    ErrorStateUpdate,      ///< Error raised, cleared or updated; the error object tells which
     ConfigurationRequest,  ///< Configuration request (get or set)
     ConfigurationResponse, ///< Configuration response
     Telemetry,             ///< Telemetry message
