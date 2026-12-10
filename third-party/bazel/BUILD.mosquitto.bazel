@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # stripped down version of the 2.1.2 recipe in the bazel-central-registry
 # by UebelAndre, licensed Apache-2.0 https://github.com/bazelbuild/bazel-central-registry/blob/4c39e836b6db6c1f83f27e3c79a8a9f03fb1b292/modules/mosquitto/2.1.2/overlay/BUILD.bazel
-# adapted to mosquitto 2.0.22
+# adapted to mosquitto 2.0.23
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
@@ -21,7 +21,7 @@ COMMON_COPTS = select({
 
 COMMON_DEFINES = [
     "CMAKE",
-    'VERSION=\\"2.0.22\\"',
+    'VERSION=\\"2.0.23\\"',
     "OPENSSL_API_COMPAT=0x10100000L",
 ] + select({
     "//conditions:default": [
