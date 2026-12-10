@@ -210,6 +210,15 @@ void Charger::run_state_machine() {
             shared_context.switch_3ph1ph_threephase_ongoing = false;
         }
 
+        // [V2G3-M07-27] bounds the wait for the link after one wake-up. The wait goes on through ChargingPausedEVSE,
+        // which a C->B edge of the EV in PrepareCharging passes through. Every other state ends it, also basic
+        // charging at nominal PWM, which is not interrupted for the E/F step (as in [V2G3-M07-12]): a deadline left
+        // armed would fire on a later entry into PrepareCharging.
+        if (shared_context.current_state not_eq EvseState::PrepareCharging and
+            shared_context.current_state not_eq EvseState::ChargingPausedEVSE) {
+            internal_context.wakeup_link_deadline.reset();
+        }
+
         // The X1 timer armed by notify_session_stop_res_sent() expired: switch the oscillator off now,
         // whatever state we are in. The timer is anchored at the SessionStopRes send, not at the
         // EV's TCP close. One-shot: always disarm, even if the PWM is already off (e.g. dlink_*

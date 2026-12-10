@@ -1073,6 +1073,45 @@ TEST_F(ChargerWakeupLinkTest, NoLinkAfterWakeupAtNominalPwmStillRunsTheEfStep) {
     EXPECT_EQ(slac_resets, 1) << "the E/F step lets a new matching process start";
 }
 
+TEST_F(ChargerWakeupLinkTest, LeavingPrepareChargingDisarmsTheWatchdog) {
+    setup_ev_pause(/*link_established=*/false);
+    charger->get_hlc_use_5percent_current_session() = false;
+    wake_up();
+    ASSERT_TRUE(charger->get_internal_context().wakeup_link_deadline.has_value());
+
+    // The EV charges basic at nominal PWM without a PLC link, past T_conn_max_comm.
+    charger->get_shared_context().current_state = Charger::EvseState::Charging;
+    charger->get_internal_context().wakeup_link_deadline =
+        std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_internal_context().wakeup_link_deadline.has_value());
+
+    // A later PrepareCharging, e.g. after an EVSE pause, follows no wake-up: no E/F step.
+    charger->get_shared_context().current_state = Charger::EvseState::PrepareCharging;
+    charger->run_state_machine();
+    EXPECT_NE(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
+// An EV that toggles B->C->B once more while it waits for the link passes through ChargingPausedEVSE.
+TEST_F(ChargerWakeupLinkTest, SecondToggleWithoutLinkKeepsTheWatchdog) {
+    setup_ev_pause(/*link_established=*/false);
+    // The socket caps at the cable rating, which is unset in this fixture.
+    charger->get_shared_context().max_current_cable = 32.0f;
+    charger->set_max_current(16.0f, std::chrono::steady_clock::now() + std::chrono::hours(1));
+    wake_up();
+
+    charger->process_event(CPEvent::CarRequestedPower);
+    charger->process_event(CPEvent::CarRequestedStopPower);
+    for (int i = 0; i < 5 and charger->current_state() != Charger::EvseState::PrepareCharging; ++i) {
+        charger->run_state_machine();
+    }
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_TRUE(charger->get_internal_context().wakeup_link_deadline.has_value());
+
+    expire_watchdog();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
 TEST_F(ChargerWakeupLinkTest, LinkAfterWakeupDisarmsTheWatchdog) {
     setup_ev_pause(/*link_established=*/true);
     wake_up();
