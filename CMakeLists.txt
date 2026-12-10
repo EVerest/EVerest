@@ -6,6 +6,11 @@ project(everest-core
 	LANGUAGES CXX C
 )
 
+# CMake creates this cache entry empty unless -D or the environment variable of the same name sets it
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND "$CACHE{CMAKE_EXPORT_COMPILE_COMMANDS}" STREQUAL "")
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Write compile_commands.json, used by clang-tidy and clangd" FORCE)
+endif()
+
 find_package(everest-cmake 0.9
     COMPONENTS bundling
     PATHS ../everest-cmake

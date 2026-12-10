@@ -76,8 +76,10 @@ heavy ones with `-DEVEREST_EXCLUDE_MODULES="EvseSlac;Evse15118D20"`, quoting the
 list. `cmake -LH build` lists all options; the one easiest to miss is
 `EVEREST_ENABLE_COVERAGE`, OFF.
 
-The root `.clang-tidy` applies to the whole tree. Check selected files against the
-compile database with `run-clang-tidy -p build <file regex>`; CMake's own
+The root `.clang-tidy` applies to the whole tree. Configure writes the compile database
+`build/compile_commands.json` unless `CMAKE_EXPORT_COMPILE_COMMANDS` is set OFF, by `-D`
+or by the environment variable of that name. Check selected files against it with
+`run-clang-tidy -p build <file regex>` from the repository root; CMake's own
 `-DCMAKE_CXX_CLANG_TIDY=clang-tidy` checks every compiled file, dependencies included.
 
 Rust modules (`modules/**/Rs*`) build only with `-DEVEREST_ENABLE_RS_SUPPORT=ON`. CMake

@@ -13,6 +13,7 @@ Checks: >
     -bugprone-throwing-static-initialization,
     -cert-err58-cpp,
     -cert-err60-cpp,
+    -bugprone-exception-copy-constructor-throws,
     -concurrency-mt-unsafe,
     -cppcoreguidelines-avoid-const-or-ref-data-members,
     -cppcoreguidelines-avoid-do-while,
@@ -51,6 +52,8 @@ Checks: >
     -readability-use-std-min-max
 # In-tree sources only, so dependency and build/generated headers stay quiet.
 # ExcludeHeaderFilterRegex would be simpler, but clang-tidy 18 and older reject the whole file over it.
+# The regex sees absolute paths, so a checkout below a directory named tests, applications or
+# lib/everest lets dependency headers through.
 HeaderFilterRegex: '.*/(lib/everest|modules/[^/]+/[^/]+|applications|tests)/.*'
 FormatStyle: file
 CheckOptions:
