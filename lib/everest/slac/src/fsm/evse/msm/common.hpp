@@ -34,7 +34,7 @@ namespace everest::lib::slac::msm {
 
 // States
 // A timeout state whose duration is read from one EvseSlacConfig field on entry.
-template <std::chrono::milliseconds fsm::evse::EvseSlacConfig::* Field> struct config_timeout_state : timeout_state {
+template <std::chrono::milliseconds fsm::evse::EvseSlacConfig::*Field> struct config_timeout_state : timeout_state {
     template <class Event, class Fsm> void on_entry(Event const& e, Fsm& fsm) {
         timeout_state::duration = fsm.ctx->slac_config.*Field;
         timeout_state::on_entry(e, fsm);
