@@ -649,6 +649,7 @@ TEST_F(EvseSessionRecorderStrictTest, unrelated_session_events_do_not_touch_the_
         SessionEventEnum::ChargingStarted,  SessionEventEnum::ChargingPausedEV, SessionEventEnum::ChargingPausedEVSE,
         SessionEventEnum::StoppingCharging, SessionEventEnum::ChargingFinished, SessionEventEnum::ReservationStart,
         SessionEventEnum::ReservationEnd,   SessionEventEnum::PluginTimeout,    SessionEventEnum::SwitchingPhases,
+        SessionEventEnum::CableInserted,    SessionEventEnum::CableRemoved,
     };
 
     // The StrictMock store fails the test if any of them reaches it

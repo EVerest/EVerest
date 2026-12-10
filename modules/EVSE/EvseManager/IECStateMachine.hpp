@@ -113,6 +113,9 @@ public:
     sigslot::signal<CPEvent> signal_event;
     sigslot::signal<> signal_lock;
     sigslot::signal<> signal_unlock;
+    // Cable plugged into / removed from the EVSE socket, detected through PP. Never emitted with a fixed cable.
+    sigslot::signal<> signal_cable_inserted;
+    sigslot::signal<> signal_cable_removed;
     // Raw measured CP state (A-F) as reported by the BSP, emitted on every change BEFORE the
     // derived CPEvents of the same measurement: downstream consumers (HLC stack) must e.g. learn
     // state A before a signal_event handler triggers the SLAC teardown.

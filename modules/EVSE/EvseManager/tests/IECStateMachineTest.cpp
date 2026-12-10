@@ -8,8 +8,10 @@
 #include <chrono>
 #include <gtest/gtest.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -870,6 +872,90 @@ TEST_F(ConnectorLockTest, captive_runtime_toggle) {
 
     sm->set_keep_cable_locked(false);
     EXPECT_GT(unlock_count, 0) << "disabling captive mode at runtime should fall back to CP-state logic";
+}
+
+// ---------------------------------------------------------------------------
+// Tests for cable presence signals
+//
+// signal_cable_inserted / signal_cable_removed fire only on a PP edge between
+// "no plug" and "plug present", independent of the CP state.
+
+struct CablePresenceTest : public testing::Test {
+    BspStub bsp;
+    std::unique_ptr<evse_board_supportIntf> bsp_if{std::make_unique<module::stub::evse_board_supportIntfStub>(bsp)};
+    module::IECStateMachine sm{bsp_if, true, false, false, 0};
+    std::vector<std::string> signals;
+    std::vector<std::optional<double>> pp_seen_in_handler;
+
+    CablePresenceTest() {
+        sm.signal_cable_inserted.connect([this]() {
+            signals.push_back("inserted");
+            pp_seen_in_handler.push_back(sm.read_pp_ampacity());
+        });
+        sm.signal_cable_removed.connect([this]() {
+            signals.push_back("removed");
+            pp_seen_in_handler.push_back(sm.read_pp_ampacity());
+        });
+    }
+
+    void set_pp(Ampacity ampacity) {
+        sm.set_pp_ampacity(types::board_support_common::ProximityPilot{ampacity});
+    }
+};
+
+TEST_F(CablePresenceTest, insertion_and_removal_signal_once_each) {
+    set_pp(Ampacity::A_32);
+    set_pp(Ampacity::None);
+
+    EXPECT_EQ(signals, (std::vector<std::string>{"inserted", "removed"}));
+}
+
+TEST_F(CablePresenceTest, handler_sees_updated_pp_ampacity) {
+    set_pp(Ampacity::A_20);
+    set_pp(Ampacity::None);
+
+    EXPECT_EQ(pp_seen_in_handler, (std::vector<std::optional<double>>{20., std::nullopt}));
+}
+
+TEST_F(CablePresenceTest, repeated_or_changed_ampacity_while_present_does_not_resignal) {
+    set_pp(Ampacity::A_32);
+    set_pp(Ampacity::A_32);
+    set_pp(Ampacity::A_20);
+
+    EXPECT_EQ(signals, std::vector<std::string>{"inserted"});
+}
+
+TEST_F(CablePresenceTest, no_plug_on_empty_socket_does_not_signal) {
+    set_pp(Ampacity::None);
+    set_pp(Ampacity::None);
+
+    EXPECT_TRUE(signals.empty());
+}
+
+TEST_F(CablePresenceTest, reinsertion_signals_again) {
+    set_pp(Ampacity::A_32);
+    set_pp(Ampacity::None);
+    set_pp(Ampacity::A_13);
+
+    EXPECT_EQ(signals, (std::vector<std::string>{"inserted", "removed", "inserted"}));
+}
+
+TEST_F(CablePresenceTest, cp_state_changes_do_not_signal) {
+    sm.enable(true);
+    bsp.raise_event(Event::A);
+    bsp.raise_event(Event::B);
+    bsp.raise_event(Event::C);
+    bsp.raise_event(Event::A);
+
+    EXPECT_TRUE(signals.empty());
+}
+
+TEST_F(CablePresenceTest, no_signals_in_captive_mode) {
+    sm.set_keep_cable_locked(true);
+    set_pp(Ampacity::A_32);
+    set_pp(Ampacity::None);
+
+    EXPECT_TRUE(signals.empty());
 }
 
 // ---------------------------------------------------------------------------

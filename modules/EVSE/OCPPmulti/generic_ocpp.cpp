@@ -2645,6 +2645,8 @@ void GenericOcpp::process_session_event(std::int32_t evse_id, const types::evse_
         case types::evse_manager::SessionEventEnum::ChargingFinished:
         case types::evse_manager::SessionEventEnum::PrepareCharging:
         case types::evse_manager::SessionEventEnum::StoppingCharging:
+        case types::evse_manager::SessionEventEnum::CableInserted:
+        case types::evse_manager::SessionEventEnum::CableRemoved:
             break;
         }
 

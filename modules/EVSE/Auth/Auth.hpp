@@ -60,6 +60,7 @@ namespace module {
 
 struct Conf {
     std::string selection_algorithm;
+    std::string selection_triggers;
     int connection_timeout;
     std::string master_pass_group_id;
     bool prioritize_authorization_over_stopping_transaction;
