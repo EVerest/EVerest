@@ -975,18 +975,19 @@ bool OpenSSLSupplier::base64_decode_to_bytes(const char* base64, std::size_t len
     }
     EVP_DecodeInit(context.get());
 
+    // Invalid input usually comes from a peer and the callers report the failure, so it is only logged for debugging
     std::vector<std::uint8_t> decoded(EVP_DECODE_LENGTH(length));
     int update_length = 0;
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
     if (EVP_DecodeUpdate(context.get(), decoded.data(), &update_length, reinterpret_cast<const unsigned char*>(base64),
                          static_cast<int>(length)) < 0) {
-        EVLOG_error << "Error during EVP_DecodeUpdate";
+        EVLOG_debug << "EVP_DecodeUpdate rejected the base64 input";
         return false;
     }
 
     int final_length = 0;
     if (EVP_DecodeFinal(context.get(), std::next(decoded.data(), update_length), &final_length) < 0) {
-        EVLOG_error << "Error during EVP_DecodeFinal";
+        EVLOG_debug << "EVP_DecodeFinal rejected the base64 input";
         return false;
     }
 
