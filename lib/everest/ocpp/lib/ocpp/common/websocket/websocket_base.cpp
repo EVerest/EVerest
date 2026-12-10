@@ -7,6 +7,16 @@
 #include <ocpp/common/websocket/websocket_base.hpp>
 namespace ocpp {
 
+namespace {
+void warn_if_authorization_key_short(const std::optional<std::string>& authorization_key) {
+    constexpr std::size_t min_recommended_length = 16;
+    if (authorization_key.has_value() and authorization_key->length() < min_recommended_length) {
+        EVLOG_warning << "AuthorizationKey with only " << authorization_key->length()
+                      << " characters has been configured";
+    }
+}
+} // namespace
+
 bool should_attempt_reconnect(int attempts_made, int max_connection_attempts) {
     // -1 indicates to always attempt to reconnect
     return max_connection_attempts == -1 or attempts_made < max_connection_attempts;
@@ -48,15 +58,7 @@ WebsocketBase::WebsocketBase() :
     reconnect_backoff_ms(0),
     shutting_down(false),
     reconnect_suppressed(false) {
-
-    set_connection_options_base(connection_options);
-
     this->ping_timer = std::make_unique<Everest::SteadyTimer>();
-    const auto auth_key = connection_options.authorization_key;
-    if (auth_key.has_value() and auth_key.value().length() < 16) {
-        EVLOG_warning << "AuthorizationKey with only " << auth_key.value().length()
-                      << " characters has been configured";
-    }
 }
 
 WebsocketBase::~WebsocketBase() {
@@ -69,6 +71,7 @@ WebsocketBase::~WebsocketBase() {
 }
 
 void WebsocketBase::set_connection_options_base(const WebsocketConnectionOptions& connection_options) {
+    warn_if_authorization_key_short(connection_options.authorization_key);
     this->connection_options = connection_options;
 }
 
@@ -249,6 +252,7 @@ void WebsocketBase::set_websocket_ping_interval(std::int32_t ping_interval_s, st
 }
 
 void WebsocketBase::set_authorization_key(const std::string& authorization_key) {
+    warn_if_authorization_key_short(authorization_key);
     this->connection_options.authorization_key = authorization_key;
 }
 
