@@ -299,6 +299,9 @@ struct GenericChargePointInterface {
     virtual ocpp::v2::ChangeAvailabilityResponse
     on_change_availability(const ocpp::v2::ChangeAvailabilityRequest& request) = 0;
     virtual void on_enabled(std::int32_t evse_id, std::int32_t connector_id) = 0;
+    /// \brief Send the informational notification \p request describes, unless it addresses an EVSE or connector
+    /// that does not exist. \p event_id identifies it in OCPP 2.x
+    virtual void on_notify_info(const types::ocpp::NotifyInfoRequest& request, std::int32_t event_id) = 0;
     virtual void on_ev_charging_needs(const ocpp::v2::NotifyEVChargingNeedsRequest& request) = 0;
     /// \brief Report the limits offered to the EV, the source of the Current.Offered and Power.Offered measurands
     virtual void on_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) = 0;

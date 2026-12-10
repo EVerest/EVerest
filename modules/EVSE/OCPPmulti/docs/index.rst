@@ -740,6 +740,106 @@ scanned for placeholders again. The character limits of the OCPP fields, 255 for
 For example, ``"tech_info": "${severity} ${type} on EVSE ${evse}: ${message}"`` is reported as
 ``High evse_board_support/MREC3HighTemperature on EVSE 1: Temperature above limit``.
 
+.. _handwritten_ocppmulti_informational-notifications:
+
+Informational notifications
+===========================
+
+.. warning::
+
+   The ``notify_info`` operation of the ``ocpp_consumer_API`` module is currently **experimental**: its payload and
+   the messages it sends may change without further notice (see :ref:`project-experimental-components`).
+
+The ``notify_info`` command of the :ref:`ocpp <everest_interfaces_ocpp>` interface sends a free text to the CSMS
+without raising an error. The notification is sent once: it changes neither the reported status nor the active
+errors, and later messages do not repeat the text. The same command is available to applications outside EVerest as
+``notify_info`` of the ``ocpp_consumer_API`` module.
+
+.. note::
+
+   A notification has no state: nothing clears it, EVerest does not record it and no other module reacts to it. The
+   CSMS receives the same messages as for an error, so the caller is responsible for content that does not contradict
+   the errors EVerest reports. Report a condition that is raised and later cleared as an error instead, see
+   :ref:`error reporting <handwritten_ocppmulti_error-reporting>`.
+
+The request addresses the whole charging station, one EVSE or one connector:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Request
+     - OCPP 1.6 connector
+     - OCPP 2.x component
+   * - neither ``evse_id`` nor ``connector_id``
+     - 0
+     - **ChargingStation**
+   * - ``evse_id``
+     - the id of the EVSE
+     - **EVSE**
+   * - ``evse_id`` and ``connector_id``
+     - the id of the EVSE
+     - **Connector**
+
+OCPP 1.6 has no level below the connector: what EVerest and OCPP 2.x call an EVSE is an OCPP 1.6 connector, so the
+``connector_id`` of a request only has to exist.
+
+The command returns nothing and the notification is not confirmed. A request that addresses an EVSE or connector that
+does not exist is ignored with a warning in the log. Neither message is part of a transaction, so the notification is
+dropped in these situations:
+
+* The module has not finished its startup.
+* The charging station is offline.
+* The CSMS has not yet accepted the charging station, that is from the start of the module until the
+  **BootNotification.conf** with status ``Accepted`` arrives.
+
+With ``QueueAllMessages`` set, the notification is queued in the latter two situations and sent once the charging station is
+online and accepted. For OCPP 2.x, ``QueueNotifyEventMessages`` queues a notification raised before the CSMS has
+accepted the charging station, but not one raised while offline afterwards. An application that depends on the
+notification should wait for the ``connection_status`` and ``boot_notification_response`` variables of the interface
+before it calls the command.
+
+OCPP 1.6
+^^^^^^^^
+
+The text is sent as ``info`` of a **StatusNotification.req**, truncated to 50 characters. ``status`` is the current
+status of the connector, and ``errorCode``, ``vendorId`` and ``vendorErrorCode`` are those of its latest active error,
+or ``NoError`` without one. The message is sent immediately, independent of ``MinimumStatusDuration``: while a status
+change is held back for that duration, the informational notification already reports the status it leads to.
+
+OCPP 2.x
+^^^^^^^^
+
+The text is sent as ``techInfo`` of a **NotifyEvent.req**, truncated to 500 characters. ``eventNotificationType`` is
+always **HardWiredNotification**, as no monitor of the device model triggers the event. The request can set
+``techCode`` (``tech_code``) and replace these defaults:
+
+* ``trigger`` is **Delta** (``trigger``).
+* The variable is named **Info** (``variable``). The device model does not contain this variable, as the text is not
+  kept; name a variable the CSMS knows if it requires one.
+* ``actualValue`` repeats the text (``actual_value``).
+* The component is named after what the request addresses, see the table above (``component_name``). A component
+  named in the request is located at the addressed charging station, EVSE or connector.
+* The component has no instance (``component_instance``).
+
+The event is only sent: a component, variable or value named in the request is neither checked against the device
+model nor written to it. For example, this request reports the variable **Problem** of the component
+**SurgeProtectionDevice** of EVSE 1 as ``False``, with the text as ``techInfo``:
+
+.. code-block:: json
+
+   {
+     "info": "SPD nearing end-of-life, replacement recommended",
+     "evse_id": 1,
+     "component_name": "SurgeProtectionDevice",
+     "variable": { "name": "Problem" },
+     "actual_value": "False",
+     "trigger": "Alerting"
+   }
+
+In contrast to :ref:`error reporting <handwritten_ocppmulti_error-reporting>`, which reports an error of a connector
+for the component **EVSE** with a ``connectorId``, a notification for a connector is by default reported for the
+component **Connector**.
+
 .. _handwritten_ocppmulti_suspend-reason-reporting:
 
 Suspend reason reporting in OCPP 1.6

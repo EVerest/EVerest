@@ -855,6 +855,18 @@ ocpp::v2::AttributeEnum to_ocpp_attribute_enum(const types::ocpp::AttributeEnum 
     throw std::out_of_range("Could not convert AttributeEnum");
 }
 
+ocpp::v2::EventTriggerEnum to_ocpp_event_trigger_enum(const types::ocpp::EventTriggerEnum trigger) {
+    switch (trigger) {
+    case types::ocpp::EventTriggerEnum::Alerting:
+        return ocpp::v2::EventTriggerEnum::Alerting;
+    case types::ocpp::EventTriggerEnum::Delta:
+        return ocpp::v2::EventTriggerEnum::Delta;
+    case types::ocpp::EventTriggerEnum::Periodic:
+        return ocpp::v2::EventTriggerEnum::Periodic;
+    }
+    throw std::out_of_range("Could not convert EventTriggerEnum");
+}
+
 ocpp::v2::Get15118EVCertificateRequest
 to_ocpp_get_15118_certificate_request(const types::iso15118::RequestExiStreamSchema& request) {
     ocpp::v2::Get15118EVCertificateRequest _request;

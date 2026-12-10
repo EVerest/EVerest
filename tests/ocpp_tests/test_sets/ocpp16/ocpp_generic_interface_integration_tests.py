@@ -392,6 +392,51 @@ class TestOCPP16GenericInterfaceIntegration:
         assert res is False
         assert csms_connection.is_connected
 
+    async def test_command_notify_info(self, _env):
+        status_notification = _env.csms_mock.on_status_notification
+
+        def _notification_with(info):
+            return next(
+                (
+                    call.kwargs
+                    for call in status_notification.mock_calls
+                    if call.kwargs.get("info") == info
+                ),
+                None,
+            )
+
+        async def _wait_for_notification_with(info):
+            async def _await_notification():
+                while _notification_with(info) is None:
+                    await asyncio.sleep(0.1)
+
+            await asyncio.wait_for(_await_notification(), timeout=10)
+            return _notification_with(info)
+
+        await _env.probe_module.call_command(
+            "ocpp",
+            "notify_info",
+            {"request": {"info": "integration_test_evse_info", "evse_id": 1}},
+        )
+        notification = await _wait_for_notification_with("integration_test_evse_info")
+        assert notification["connector_id"] == 1
+        assert notification["status"] == "Available"
+        assert notification["error_code"] == "NoError"
+
+        # a request for an unknown EVSE is ignored: the notification requested after it is the next one sent
+        await _env.probe_module.call_command(
+            "ocpp",
+            "notify_info",
+            {"request": {"info": "integration_test_unknown_evse", "evse_id": 3}},
+        )
+        await _env.probe_module.call_command(
+            "ocpp", "notify_info", {"request": {"info": "integration_test_station_info"}}
+        )
+        notification = await _wait_for_notification_with("integration_test_station_info")
+        assert notification["connector_id"] == 0
+        assert notification["error_code"] == "NoError"
+        assert _notification_with("integration_test_unknown_evse") is None
+
     async def test_command_security_event(self, _env):
         res = await _env.probe_module.call_command(
             "ocpp",

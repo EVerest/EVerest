@@ -61,6 +61,7 @@ void ocpp_consumer_API::ready() {
     generate_api_cmd_change_availability();
     generate_api_cmd_security_event();
     generate_api_cmd_remote_start_verdict();
+    generate_api_cmd_notify_info();
 
     helper.generate_api_var_communication_check(&comm_check);
     comm_check.start(config.cfg_communication_check_to_s);
@@ -159,6 +160,18 @@ void ocpp_consumer_API::generate_api_cmd_change_availability() {
             auto int_reply = r_ocpp->call_change_availability(to_internal_api(request));
             auto reply = to_external_api(int_reply);
             mqtt_v.publish_reply(reply_to, serialize(reply));
+            return true;
+        }
+        return false;
+    });
+}
+
+void ocpp_consumer_API::generate_api_cmd_notify_info() {
+    using namespace API_types_ext;
+    helper.subscribe_api_topic("notify_info", [=](std::string const& data) {
+        NotifyInfoRequest request;
+        if (deserialize(data, request)) {
+            r_ocpp->call_notify_info(to_internal_api(request));
             return true;
         }
         return false;

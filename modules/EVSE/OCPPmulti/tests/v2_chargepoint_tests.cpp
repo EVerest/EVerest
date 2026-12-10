@@ -32,6 +32,7 @@ struct TestChargePointV2 : public ChargePointV2 {
     using ChargePointV2::ChargePointV2;
     using ChargePointV2::configure_callbacks;
     using ChargePointV2::set_charge_point;
+    using ChargePointV2::set_evse_connector_structure;
 };
 
 types::powermeter::Powermeter meter_value_wh(float energy_wh_import) {
@@ -618,6 +619,117 @@ TEST_F(ChargePointV2Test, setVariablesEmptyComponentIsPassedThrough) {
     EXPECT_EQ(results[0].result.component.name.get(), "");
     EXPECT_EQ(results[0].result.variable.name.get(), "HeartbeatInterval");
     EXPECT_FALSE(results[0].monitor_value.has_value()); // libocpp owns monitors on the v2 path
+}
+
+class ChargePointV2NotifyInfoTest : public ChargePointV2Test {
+protected:
+    void SetUp() override {
+        ChargePointV2Test::SetUp();
+        m_chargepoint.set_evse_connector_structure({{1, 1}, {2, 2}});
+    }
+
+    static types::ocpp::NotifyInfoRequest request_for(const std::optional<std::int32_t>& evse_id = std::nullopt,
+                                                      const std::optional<std::int32_t>& connector_id = std::nullopt) {
+        types::ocpp::NotifyInfoRequest request;
+        request.info = "maintenance at 10pm";
+        request.evse_id = evse_id;
+        request.connector_id = connector_id;
+        return request;
+    }
+
+    ocpp::v2::EventData notify(const types::ocpp::NotifyInfoRequest& request, std::int32_t event_id = 7) {
+        std::vector<ocpp::v2::EventData> events;
+        EXPECT_CALL(*m_libocpp, on_event(_)).WillOnce(SaveArg<0>(&events));
+        m_chargepoint.on_notify_info(request, event_id);
+        testing::Mock::VerifyAndClearExpectations(m_libocpp);
+        EXPECT_EQ(events.size(), 1);
+        return events.empty() ? ocpp::v2::EventData{} : events.front();
+    }
+};
+
+TEST_F(ChargePointV2NotifyInfoTest, defaultsReportTheTextAsDeltaOfTheInfoVariable) {
+    const auto event = notify(request_for(), 42);
+
+    EXPECT_EQ(event.eventId, 42);
+    EXPECT_EQ(event.trigger, ocpp::v2::EventTriggerEnum::Delta);
+    EXPECT_EQ(event.eventNotificationType, ocpp::v2::EventNotificationEnum::HardWiredNotification);
+    EXPECT_EQ(event.actualValue.get(), "maintenance at 10pm");
+    ASSERT_TRUE(event.techInfo.has_value());
+    EXPECT_EQ(event.techInfo->get(), "maintenance at 10pm");
+    EXPECT_EQ(event.variable.name.get(), "Info");
+    EXPECT_FALSE(event.variable.instance.has_value());
+    EXPECT_FALSE(event.techCode.has_value());
+    EXPECT_FALSE(event.cleared.has_value());
+    EXPECT_FALSE(event.cause.has_value());
+    EXPECT_FALSE(event.severity.has_value());
+}
+
+TEST_F(ChargePointV2NotifyInfoTest, componentFollowsTheAddressing) {
+    const auto station = notify(request_for());
+    EXPECT_EQ(station.component.name.get(), "ChargingStation");
+    EXPECT_FALSE(station.component.evse.has_value());
+
+    const auto evse = notify(request_for(2));
+    EXPECT_EQ(evse.component.name.get(), "EVSE");
+    ASSERT_TRUE(evse.component.evse.has_value());
+    EXPECT_EQ(evse.component.evse->id, 2);
+    EXPECT_FALSE(evse.component.evse->connectorId.has_value());
+
+    const auto connector = notify(request_for(2, 2));
+    EXPECT_EQ(connector.component.name.get(), "Connector");
+    ASSERT_TRUE(connector.component.evse.has_value());
+    EXPECT_EQ(connector.component.evse->id, 2);
+    EXPECT_EQ(connector.component.evse->connectorId, 2);
+}
+
+TEST_F(ChargePointV2NotifyInfoTest, requestOverridesTheDefaults) {
+    auto request = request_for(1);
+    request.tech_code = "INFO-1";
+    request.trigger = types::ocpp::EventTriggerEnum::Periodic;
+    request.variable = types::ocpp::Variable{"Note", "front"};
+    request.actual_value = "False";
+    request.component_name = "SurgeProtectionDevice";
+    request.component_instance = "left";
+
+    const auto event = notify(request);
+
+    EXPECT_EQ(event.actualValue.get(), "False");
+    ASSERT_TRUE(event.techInfo.has_value());
+    EXPECT_EQ(event.techInfo->get(), "maintenance at 10pm");
+    EXPECT_EQ(event.component.name.get(), "SurgeProtectionDevice");
+    ASSERT_TRUE(event.component.evse.has_value());
+    EXPECT_EQ(event.component.evse->id, 1);
+    EXPECT_FALSE(event.component.evse->connectorId.has_value());
+
+    EXPECT_EQ(event.trigger, ocpp::v2::EventTriggerEnum::Periodic);
+    EXPECT_EQ(event.eventNotificationType, ocpp::v2::EventNotificationEnum::HardWiredNotification);
+    ASSERT_TRUE(event.techCode.has_value());
+    EXPECT_EQ(event.techCode->get(), "INFO-1");
+    EXPECT_EQ(event.variable.name.get(), "Note");
+    ASSERT_TRUE(event.variable.instance.has_value());
+    EXPECT_EQ(event.variable.instance->get(), "front");
+    ASSERT_TRUE(event.component.instance.has_value());
+    EXPECT_EQ(event.component.instance->get(), "left");
+}
+
+TEST_F(ChargePointV2NotifyInfoTest, textIsTruncatedToTheLimitOfTechInfo) {
+    auto request = request_for();
+    request.info = std::string(600, 'a');
+
+    const auto event = notify(request);
+
+    ASSERT_TRUE(event.techInfo.has_value());
+    EXPECT_EQ(event.techInfo->get().size(), 500);
+    EXPECT_EQ(event.actualValue.get().size(), 600);
+}
+
+TEST_F(ChargePointV2NotifyInfoTest, unknownAddressingIsIgnored) {
+    EXPECT_CALL(*m_libocpp, on_event(_)).Times(0);
+
+    for (const auto& request :
+         {request_for(3), request_for(0), request_for(1, 2), request_for(2, 0), request_for(std::nullopt, 1)}) {
+        m_chargepoint.on_notify_info(request, 1);
+    }
 }
 
 } // namespace

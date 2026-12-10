@@ -154,6 +154,11 @@ void GenericChargePoint::on_authorized(std::int32_t evse_id, std::int32_t connec
     m_active_ptr->on_authorized(evse_id, connector_id, id_token);
 }
 
+void GenericChargePoint::on_notify_info(const types::ocpp::NotifyInfoRequest& request, std::int32_t event_id) {
+    check_configured("on_notify_info");
+    m_active_ptr->on_notify_info(request, event_id);
+}
+
 ocpp::v2::ChangeAvailabilityResponse
 GenericChargePoint::on_change_availability(const ocpp::v2::ChangeAvailabilityRequest& request) {
     check_configured("on_change_availability");

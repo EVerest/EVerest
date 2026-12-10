@@ -80,6 +80,10 @@ ocppImpl::handle_change_availability(types::ocpp::ChangeAvailabilityRequest& req
     return {};
 }
 
+void ocppImpl::handle_notify_info(types::ocpp::NotifyInfoRequest& request) {
+    // your code for cmd notify_info goes here
+}
+
 void ocppImpl::handle_monitor_variables(std::vector<types::ocpp::ComponentVariable>& component_variables) {
     // your code for cmd monitor_variables goes here
     for (const auto& i : component_variables) {

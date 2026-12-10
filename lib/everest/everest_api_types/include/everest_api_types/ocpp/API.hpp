@@ -191,6 +191,18 @@ struct ChangeAvailabilityResponse {
     std::optional<StatusInfoType> status_info;
 };
 
+struct NotifyInfoRequest {
+    std::string info;
+    std::optional<int32_t> evse_id;
+    std::optional<int32_t> connector_id;
+    std::optional<std::string> tech_code;
+    std::optional<EventTriggerEnum> trigger;
+    std::optional<Variable> variable;
+    std::optional<std::string> actual_value;
+    std::optional<std::string> component_name;
+    std::optional<std::string> component_instance;
+};
+
 struct BootNotificationResponse {
     RegistrationStatus status;
     std::string current_time;

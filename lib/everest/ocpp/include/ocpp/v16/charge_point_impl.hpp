@@ -750,6 +750,16 @@ public:
     /// \param error_info Additional information related to the error
     void on_error(std::int32_t connector, const ErrorInfo& error_info);
 
+    /// \brief Sends a StatusNotification.req for the given \p connector that carries \p info and otherwise repeats
+    /// what is reported for that connector: its status and the error fields of its latest active error, or NoError.
+    /// Neither the status nor the active errors change, and \p info is not repeated by later notifications or by a
+    /// TriggerMessage. The message is sent immediately, independent of MinimumStatusDuration: while a status change
+    /// is held back for that duration, the informational notification already reports the status it leads to.
+    /// Nothing is sent for a \p connector that does not exist or before the charge point has been started.
+    /// \param connector 0 addresses the charge point
+    /// \param info
+    void on_info(std::int32_t connector, const CiString<50>& info);
+
     /// \brief This function should be called if an error with the given \p uuid has been cleared. If this leads to the
     /// fact that no other error is active anymore, this function will initiate a StatusNotification.req that reports
     /// the current state and no error

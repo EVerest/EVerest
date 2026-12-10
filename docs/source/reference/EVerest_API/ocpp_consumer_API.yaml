@@ -118,6 +118,11 @@ channels:
     messages:
       receive_reply_change_availability:
         $ref: '#/components/messages/receive_reply_change_availability'
+  send_request_notify_info:
+    address: 'm2e/notify_info'
+    messages:
+      send_request_notify_info:
+        $ref: '#/components/messages/send_request_notify_info'
   send_request_security_event:
     address: 'm2e/security_event'
     messages:
@@ -426,6 +431,14 @@ operations:
     action: receive
     channel:
       $ref: '#/channels/receive_reply_change_availability'
+  send_request_notify_info:
+    title: 'Send request to send an informational notification'
+    action: send
+    channel:
+      $ref: '#/channels/send_request_notify_info'
+    description: 'Direction: Module to EVerest'
+    x-experimental:
+      since: 2027.04.0
   send_request_security_event:
     title: 'Send request to trigger a security event'
     action: send
@@ -1097,6 +1110,27 @@ components:
             status_info:
               reason_code: string
               additional_info: string
+    send_request_notify_info:
+      title: 'Request informational notification'
+      summary: 'Request to send an informational notification with a free text to the CSMS.'
+      description: >-
+        Experimental: Sends an informational notification with a free text to the CSMS, for the
+        whole Charging Station, one EVSE or one Connector. It is sent once and leaves the reported
+        status and errors unchanged. OCPP 1.6 sends a StatusNotification.req that carries the text
+        as info, OCPP 2.x a NotifyEvent.req that carries it as techInfo.
+        The request is not answered and the notification is not confirmed: a request that addresses
+        an EVSE or Connector that does not exist is ignored, and unless the queueing of all messages
+        is configured, the notification is dropped while the OCPP service is starting up and while
+        the Charging Station is offline or has not yet been accepted by the CSMS (BootNotification).
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/NotifyInfoRequest'
+      examples:
+        - summary: ""
+          payload:
+            info: Maintenance scheduled for 22:00
+            evse_id: 1
+            connector_id: 1
     send_request_security_event:
       title: 'Trigger security event'
       summary: 'Trigger a security event.'
@@ -1577,6 +1611,66 @@ components:
             message refers to the Charging Station as a whole.
           type: object
           $ref: '#/components/schemas/EVSE'
+    NotifyInfoRequest:
+      description: >-
+        Request to send an informational notification with a free text to the CSMS: a
+        StatusNotification.req in OCPP 1.6, a NotifyEvent.req in OCPP 2.x. Without evse_id it
+        addresses the whole Charging Station, with evse_id that EVSE, and with evse_id and
+        connector_id that Connector.
+      type: object
+      additionalProperties: true
+      required:
+        - info
+      properties:
+        info:
+          description: >-
+            The text to report. OCPP 1.6 sends it as info, truncated to 50 characters. OCPP 2.x
+            sends it as techInfo, and as actualValue unless actual_value is given.
+          type: string
+          minLength: 1
+          maxLength: 500
+        evse_id:
+          description: Id of the EVSE the notification is about. Omit it for the whole Charging Station.
+          type: integer
+          minimum: 1
+        connector_id:
+          description: Id of the Connector of the EVSE the notification is about. Requires evse_id.
+          type: integer
+          minimum: 1
+        tech_code:
+          description: OCPP 2.x only. Sent as techCode.
+          type: string
+          minLength: 1
+          maxLength: 50
+        trigger:
+          description: OCPP 2.x only. Sent as trigger. Defaults to Delta.
+          type: string
+          $ref: '#/components/schemas/EventTriggerEnum'
+        variable:
+          description: >-
+            OCPP 2.x only. The variable of the component the event is reported for. Defaults
+            to a variable named Info, which is not part of the device model.
+          type: object
+          $ref: '#/components/schemas/Variable'
+        actual_value:
+          description: >-
+            OCPP 2.x only. The value of the variable, sent as actualValue. Defaults to info. The
+            device model is left unchanged.
+          type: string
+          maxLength: 2500
+        component_name:
+          description: >-
+            OCPP 2.x only. Name of the component the event is reported for, located at the addressed
+            Charging Station, EVSE or Connector. Defaults to ChargingStation, EVSE or Connector,
+            depending on what the request addresses.
+          type: string
+          minLength: 1
+          maxLength: 50
+        component_instance:
+          description: OCPP 2.x only. Instance of the component.
+          type: string
+          minLength: 1
+          maxLength: 50
     ChangeAvailabilityStatusEnumType:
       description: >-
         Status returned in response to ChangeAvailabilityRequest.
