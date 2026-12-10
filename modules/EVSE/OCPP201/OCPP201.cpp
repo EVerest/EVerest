@@ -53,6 +53,7 @@ const std::string SETPOINT_PRIORITY_VAR_NAME = "SetpointPriority";
 const std::string TX_START_POINT_VAR_NAME = "TxStartPoint";
 const std::string TX_STOP_POINT_VAR_NAME = "TxStopPoint";
 const std::string SETPOINT_SOURCE = "OCPP";
+const std::string CERTIFICATE_MAX_ENTRIES = "CertificateEntries";
 
 static constexpr int32_t LOWEST_SETPOINT_PRIORITY = 1000;
 static constexpr int32_t HIGHEST_SETPOINT_PRIORITY = 0;
@@ -238,6 +239,14 @@ void OCPP201::init_module_configuration() {
         contract_certificate_installation_enabled_response.value.has_value()) {
         pnc_config.contract_certificate_installation_enabled =
             contract_certificate_installation_enabled_response.value.value();
+    }
+
+    const auto certificate_max_entries = this->charge_point->request_value<int32_t>(
+        ocpp::v2::ControllerComponents::SecurityCtrlr,
+        ocpp::v2::Variable{CERTIFICATE_MAX_ENTRIES}, ocpp::v2::AttributeEnum::Actual);
+    if (certificate_max_entries.status == ocpp::v2::GetVariableStatusEnum::Accepted and
+        certificate_max_entries.value.has_value()) {
+        this->r_security->call_set_max_fs_certificate_store_entries(certificate_max_entries.value.value());
     }
 
     for (const auto& evse_manager : this->r_evse_manager) {
