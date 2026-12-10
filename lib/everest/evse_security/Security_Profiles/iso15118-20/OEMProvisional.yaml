@@ -1,6 +1,6 @@
 header:
   domain_component: OEM
-  role: Optional
+  role: leaf
 
 
 OEMProvisional:

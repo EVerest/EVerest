@@ -1,6 +1,6 @@
 header:
-  domain_component: CSO
-  role: Optional
+  domain_component: V2G
+  role: leaf
 
 
 OCSP:

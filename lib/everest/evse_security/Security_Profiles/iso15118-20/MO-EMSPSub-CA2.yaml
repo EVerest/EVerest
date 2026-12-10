@@ -1,7 +1,7 @@
 header:
   domain_component: MO
   role: sub_ca
-  path_length: 2
+  path_length: 0
 
 
 MO-EMSPSub-CA2:

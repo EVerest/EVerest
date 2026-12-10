@@ -1,13 +1,14 @@
-#include <evse_security/certificate/x509_wrapper.hpp>
-#include <evse_security/evse_security.hpp>
-#include <openssl/ssl.h>
-#include <openssl/x509.h>
-#include <string>
-
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Pionix GmbH and Contributors to EVerest
 #pragma once
 
-#ifndef ENFORCE_CERTIFICATE_RULES
-#define ENFORCE_CERTIFICATE_RULES
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <evse_security/certificate/x509_wrapper.hpp>
+#include <evse_security/evse_types.hpp>
+
 enum class CertPart {
     Subject,
     Issuer
@@ -55,6 +56,25 @@ struct Finding {
 
 void set_certificate_profiles_dir(const std::string& dir);
 
+// Enforces the rules of the profile whose header matches (domain_component, role, path_length),
+// where role and path_length are derived from the certificate's own basicConstraints and
+// self-signed status. An empty domain_component falls back to the cert's own DC.
 std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper& wrapper,
-                              const std::string& manualCertType = ""); // enforces standards rules
-#endif
+                                                std::string_view domain_component = "");
+
+// Typed overloads: callers pass the certificate type from the install hook; the library
+// maps it to the profile-header domain_component.
+std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper& wrapper,
+                                                evse_security::CaCertificateType type);
+std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper& wrapper,
+                                                evse_security::LeafCertificateType type);
+
+// True for findings that mean "the certificate violates the profile", false for
+// findings that mean "the profile check could not fully run".
+bool is_cert_violation(FindingCode code);
+
+// Logs every finding at WARN. Returns true if install should proceed.
+// In Enforce mode, returns false only when at least one cert-violation finding exists —
+// profile/tooling errors never block install.
+bool should_proceed_with_install(const std::vector<Finding>& findings,
+                                  evse_security::CertificateCheckMode mode);

@@ -21,6 +21,8 @@ namespace {
 using evse_security::BasicConstraints;
 using evse_security::EllipticCurve;
 using evse_security::KeyUsage;
+using evse_security::CaCertificateType;
+using evse_security::LeafCertificateType;
 
 // find_child() returns an invalid node if the key is absent; has_val()/has_key()
 // assert on such nodes, so guard with readable() first.
@@ -351,27 +353,52 @@ FieldResolve resolve_field(const evse_security::X509Wrapper& w, const std::strin
         out = w.get_authority_info_access();
         return FieldResolve::Value;
     }
-
+    
     return FieldResolve::Unknown;
 }
 
 std::string g_cert_profiles_dir = "share/everest/Security_Profiles/iso15118-2";
-
 } // namespace
+
+std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper& wrapper,
+                                                CaCertificateType type) {
+    switch (type) {
+    case CaCertificateType::V2G:  return check_certificate_profile(wrapper, "V2G");
+    case CaCertificateType::MO:   return check_certificate_profile(wrapper, "MO");
+    case CaCertificateType::CSMS: return check_certificate_profile(wrapper, "CPO");
+    case CaCertificateType::MF:   return check_certificate_profile(wrapper, "OEM");
+    }
+    return {{FindingCode::no_profile_for_role,
+             "No domain component mapping for this CaCertificateType",
+             "", "", "", -1}};
+}
+
+std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper& wrapper,
+                                                LeafCertificateType type) {
+    switch (type) {
+    case LeafCertificateType::MO:    return check_certificate_profile(wrapper, "MO");
+    case LeafCertificateType::V2G:   return check_certificate_profile(wrapper, "CPO");
+    case LeafCertificateType::V2G20: return check_certificate_profile(wrapper, "CPO");
+    case LeafCertificateType::CSMS:  return check_certificate_profile(wrapper, "CPO");
+    case LeafCertificateType::MF:    return check_certificate_profile(wrapper, "OEM");
+    }
+    return {{FindingCode::no_profile_for_role,
+             "No domain component mapping for this LeafCertificateType",
+             "", "", "", -1}};
+}
+
 
 void set_certificate_profiles_dir(const std::string& dir) {
     g_cert_profiles_dir = dir;
 }
 
 std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper& wrapper,
-                                                const std::string& manualCertType)
-{
+                                                std::string_view domain_component) {
 
     const auto basic_constraints = wrapper.get_basic_constraints();
     const bool isCA = basic_constraints.ca;
     const std::optional<int> cert_pathlen = basic_constraints.path_length;
     std::vector<Finding> findings;
-    const std::string dc = wrapper.get_domain_component();
     std::string certType;
 
     if (isCA) {
@@ -383,15 +410,6 @@ std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper&
     const std::string profiles_dir = g_cert_profiles_dir;
 
     // --- Profile resolution -------------------------------------------------
-    if (dc.empty() && manualCertType.empty()) {
-        findings.push_back({
-            FindingCode::no_profile_for_role,
-            "No Domain Component (DC) found in the certificate, "
-            "manually setting the certificate type is required",
-            "", "", "", -1});
-        return findings;
-    }
-
     if (!std::filesystem::exists(profiles_dir) || !std::filesystem::is_directory(profiles_dir)) {
         findings.push_back({
             FindingCode::profiles_dir_missing,
@@ -401,50 +419,45 @@ std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper&
     }
 
     std::string profile;
-    if (!manualCertType.empty()) {
-        // Manual override: <profiles_dir>/<manualCertType>.yaml (same semantic
-        // as the previous 'manualCertProfile' argument).
-        profile = profiles_dir + "/" + manualCertType + ".yaml";
-    } else {
-        for (const auto& entry : std::filesystem::directory_iterator(profiles_dir)) {
-            if (entry.path().extension() != ".yaml")
-                continue;
+    for (const auto& entry : std::filesystem::directory_iterator(profiles_dir)) {
+        if (entry.path().extension() != ".yaml")
+            continue;
 
-            ProfileHeader h;
-            bool is_profile = false;
-            std::string err;
-            if (!load_profile_header(entry.path(), h, is_profile, err)) {
-                // Skip malformed profiles rather than failing every certificate.
-                EVLOG_error << "Skipping invalid profile " << entry.path() << ": " << err;
-                continue;
-            }
-            if (!is_profile)
-                continue;
-            if (h.domain_component != dc)
-                continue;
-            if (h.role != certType)
-                continue;
+        ProfileHeader h;
+        bool is_profile = false;
+        std::string err;
+        if (!load_profile_header(entry.path(), h, is_profile, err)) {
+            // Skip malformed profiles rather than failing every certificate.
+            EVLOG_error << "Skipping invalid profile " << entry.path() << ": " << err;
+            continue;
+        }
+        if (!is_profile)
+            continue;
+        if (h.domain_component != domain_component)
+            continue;
+        if (h.role != certType)
+            continue;
 
-            if (certType == "sub_ca") {
-                if (cert_pathlen.has_value() != h.path_length.has_value())
-                    continue;
-                if (cert_pathlen.has_value() && *cert_pathlen != *h.path_length)
-                    continue;
-            }
-
-            profile = entry.path().string();
-            break; // first match; ambiguity is no longer reported (A4 removed)
+        if (certType == "sub_ca") {
+            if (cert_pathlen.has_value() != h.path_length.has_value())
+                continue;
+            if (cert_pathlen.has_value() && *cert_pathlen != *h.path_length)
+                continue;
         }
 
-        if (profile.empty()) {
-            findings.push_back({
-                FindingCode::no_profile_for_role,
-                "No matching security profile found for DC=" + dc + ", role=" + certType +
-                    (cert_pathlen.has_value() ? ", path_length=" + std::to_string(*cert_pathlen)
-                                              : ", path_length=<absent>"),
-                "", "", "", -1});
-            return findings;
-        }
+        profile = entry.path().string();
+        break;
+    }
+
+    if (profile.empty()) {
+        const std::string dc_str(domain_component);
+        findings.push_back({
+            FindingCode::no_profile_for_role,
+            "No matching security profile found for DC=" + dc_str + ", role=" + certType +
+                (cert_pathlen.has_value() ? ", path_length=" + std::to_string(*cert_pathlen)
+                                          : ", path_length=<absent>"),
+            "", "", "", -1});
+        return findings;
     }
 
     // --- Load profile -------------------------------------------------------
@@ -783,4 +796,48 @@ std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper&
     }
 
     return findings;
+}
+
+bool is_cert_violation(FindingCode code) {
+    switch (code) {
+    case FindingCode::rule_critical_extension_missing:
+    case FindingCode::rule_critical_flag_mismatch:
+    case FindingCode::rule_required_field_missing:
+    case FindingCode::rule_required_value_mismatch:
+    case FindingCode::rule_forbidden_field_present:
+    case FindingCode::key_usage_required_bit_missing:
+    case FindingCode::key_usage_forbidden_bit_present:
+    case FindingCode::basic_constraints_ca_mismatch:
+    case FindingCode::basic_constraints_path_length_missing:
+    case FindingCode::basic_constraints_path_length_mismatch:
+    case FindingCode::basic_constraints_path_length_unexpected:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool should_proceed_with_install(const std::vector<Finding>& findings,
+                                  evse_security::CertificateCheckMode mode) {
+    using evse_security::CertificateCheckMode;
+
+    if (mode == CertificateCheckMode::Off) {
+        return true;
+    }
+
+    bool has_violation = false;
+    for (const auto& f : findings) {
+        if (is_cert_violation(f.code)) {
+            EVLOG_warning << "Certificate profile violation: " << f.message;
+            has_violation = true;
+        } else {
+            EVLOG_warning << "Certificate profile check could not fully run: " << f.message;
+        }
+    }
+
+    if (mode == CertificateCheckMode::Enforce && has_violation) {
+        EVLOG_error << "Refusing to install: certificate violates its profile in enforce mode";
+        return false;
+    }
+    return true;
 }

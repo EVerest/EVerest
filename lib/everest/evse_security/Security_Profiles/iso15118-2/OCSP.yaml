@@ -1,6 +1,6 @@
 header:
   domain_component: V2G
-  role: Optional
+  role: leaf
 
 
 OCSP:

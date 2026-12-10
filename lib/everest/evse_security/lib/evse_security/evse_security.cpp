@@ -373,8 +373,8 @@ EvseSecurity::EvseSecurity(const FilePaths& file_paths, const std::optional<std:
                           << file_paths.cert_profiles_dir;
         }
         ::set_certificate_profiles_dir(file_paths.cert_profiles_dir.string());
-    } else if (enforce_cert_profiles) {
-        EVLOG_warning << "enforce_cert_profiles enabled but no certificate_profiles_dir "
+    } else if (certificate_check_mode != CertificateCheckMode::Off) {
+        EVLOG_warning << "cert_profiles_mode enabled but no certificate_profiles_dir "
                          "configured; using the library default";
     }
 
@@ -461,12 +461,6 @@ InstallCertificateResult EvseSecurity::install_ca_certificate(const std::string&
             total_v2g_mo_ca_count += ca_certs.get_certificate_count();
         }
 
-        if (total_v2g_mo_ca_count > max_fs_certificate_store_entries) {
-            EVLOG_error << "Max number of certificates " << max_fs_certificate_store_entries
-                        << " reached, install not possible!";
-            return InstallCertificateResult::CertificateStoreMaxLengthExceeded;
-        }
-
         if (existing_certs.is_using_directory()) {
             const std::string filename = conversions::ca_certificate_type_to_string(certificate_type) + "_ROOT_" +
                                          filesystem_utils::get_random_file_name(PEM_EXTENSION.string());
@@ -476,6 +470,20 @@ InstallCertificateResult EvseSecurity::install_ca_certificate(const std::string&
             new_cert.set_file(new_path);
         }
 
+        if (total_v2g_mo_ca_count > max_fs_certificate_store_entries) {
+            EVLOG_error << "Max number of certificates " << max_fs_certificate_store_entries
+                        << " reached, install not possible!";
+            return InstallCertificateResult::CertificateStoreMaxLengthExceeded;
+        }
+
+        if (certificate_check_mode != CertificateCheckMode::Off) {
+            const auto findings = check_certificate_profile(new_cert, certificate_type);
+            if (!should_proceed_with_install(findings, certificate_check_mode)) {
+                EVLOG_error << "Refusing to install CA certificate: profile violations in enforce mode";
+                return InstallCertificateResult::InvalidCertificateChain;
+            }
+        }
+        
         // Check if cert is already installed
         if (existing_certs.contains_certificate(new_cert) == false) {
             existing_certs.add_certificate(std::move(new_cert));
@@ -743,6 +751,14 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
                              "ISO 15118-20: secp521r1 / ED448); it will be served as that type";
         }
 
+        if (certificate_check_mode != CertificateCheckMode::Off) {
+        const auto findings = check_certificate_profile(leaf_certificate, certificate_type);
+        if (!should_proceed_with_install(findings, certificate_check_mode)) {
+            EVLOG_error << "Refusing to install leaf certificate: profile violations in enforce mode";
+            return InstallCertificateResult::InvalidCertificateChain;
+        }
+    }
+
         // Check if a private key belongs to the provided certificate
         std::optional<fs::path> private_key_path_opt =
             get_private_key_path_of_certificate(leaf_certificate, key_path, this->private_key_password);
@@ -800,6 +816,55 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
     }
 
     return InstallCertificateResult::Accepted;
+}
+
+void EvseSecurity::scan_certificates_for_profile_compliance() {
+    if (certificate_check_mode == CertificateCheckMode::Off) {
+        return;
+    }
+
+    // CA bundles: the caller's CaCertificateType is authoritative for the DC.
+    for (const auto& [ca_type, path] : ca_bundle_path_map) {
+        try {
+            X509CertificateBundle bundle(path, EncodingFormat::PEM);
+            for (const auto& cert : bundle.split()) {
+                const auto findings = check_certificate_profile(cert, ca_type);
+                for (const auto& f : findings) {
+                    EVLOG_warning << "Startup profile scan [" << path << "]: " << f.message;
+                }
+            }
+        } catch (const std::exception& e) {
+            EVLOG_warning << "Failed to scan CA bundle " << path << " for profile compliance: " << e.what();
+        }
+    }
+
+    // Leaf directories. CSMS directory → LeafCertificateType::CSMS; SECC directory holds
+    // both V2G and V2G20 leafs, both mapping to the same CPO DC — scan with V2G.
+    const std::pair<fs::path, LeafCertificateType> leaf_dirs[] = {
+        {directories.csms_leaf_cert_directory, LeafCertificateType::CSMS},
+        {directories.secc_leaf_cert_directory, LeafCertificateType::V2G},
+    };
+
+    for (const auto& [dir, leaf_type] : leaf_dirs) {
+        if (!fs::exists(dir) || !fs::is_directory(dir)) {
+            continue;
+        }
+        for (const auto& entry : fs::directory_iterator(dir)) {
+            if (entry.path().extension() != PEM_EXTENSION) {
+                continue;
+            }
+            try {
+                X509Wrapper cert(entry.path(), EncodingFormat::PEM);
+                const auto findings = check_certificate_profile(cert, leaf_type);
+                for (const auto& f : findings) {
+                    EVLOG_warning << "Startup profile scan [" << entry.path().filename() << "]: "
+                                  << f.message;
+                }
+            } catch (const CertificateLoadException&) {
+                // Skip unreadable files
+            }
+        }
+    }
 }
 
 GetInstalledCertificatesResult EvseSecurity::get_installed_certificate(CertificateType certificate_type) {
@@ -1568,18 +1633,6 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
 
                 if (false == is_valid) {
                     return true;
-                }
-
-                if (enforce_cert_profiles) {
-                    for (size_t i = 0; i < chain.size(); ++i) {
-                        std::string subType;
-                        if (i == 0)
-                            subType = "leaf";
-                        else if (i == chain.size() - 1)
-                            subType = "root";
-                        else
-                            subType = "intermediate";
-                    }
                 }
 
                 any_valid_certificate = true;
