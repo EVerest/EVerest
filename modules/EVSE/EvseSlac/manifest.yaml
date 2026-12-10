@@ -94,7 +94,11 @@ provides:
         minimum: 1
         default: 500
       link_status_detection:
-        description: After matching.cnf, wait for link to come up before sending out d_link_ready=connected using LINK_STATUS Vendor MME Extension (Works on Qualcomm and Lumissil chips)
+        description: >-
+          After matching.cnf, wait for link to come up before sending out d_link_ready=connected,
+          and supervise the link while matched. Lumissil chips are asked for their D_LINK_STATUS
+          (vendor MME), Qualcomm chips for the other stations in their network (HomePlug AV
+          CM_NW_STATS).
         type: boolean
         default: false
       link_status_retry_ms:
@@ -125,16 +129,6 @@ provides:
         type: integer
         minimum: 1
         default: 1
-      link_status_require_peer:
-        description: >-
-          With link_status_detection, count the link as up only while the modem lists another
-          station in its logical network (HomePlug AV CM_NW_STATS) instead of using the vendor
-          LINK_STATUS flag. Some modems keep that flag set while they run their network alone, so
-          neither TT_match_join after CM_SLAC_MATCH.CNF ([V2G3-A09-104]) nor the loss of the EV's
-          station while matched ([V2G3-M07-03]) is detected. link_status_timeout_ms then acts as
-          TT_match_join and should not exceed 12000.
-        type: boolean
-        default: false
       debug_simulate_failed_matching:
         description: Only for debugging. Simulate failed matching by sending a wrong NMK to the EV.
         type: boolean

@@ -44,7 +44,6 @@ struct Conf {
     int link_status_timeout_ms;
     int link_status_poll_in_matched_state_ms;
     int link_status_debounce_count;
-    bool link_status_require_peer;
     bool debug_simulate_failed_matching;
     bool reset_instead_of_fail;
     int max_matching_sessions;
