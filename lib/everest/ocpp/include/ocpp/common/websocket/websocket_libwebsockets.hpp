@@ -118,7 +118,6 @@ private:
     everest::lib::util::monitor<std::queue<std::shared_ptr<WebsocketMessage>>> m_send_message_queue;
 
     std::unique_ptr<std::thread> recv_message_thread;
-    std::string recv_buffered_message;
 
     std::unique_ptr<std::thread> deferred_callback_thread;
     everest::lib::util::thread_safe_queue<std::function<void()>> m_deferred_callback_queue;
