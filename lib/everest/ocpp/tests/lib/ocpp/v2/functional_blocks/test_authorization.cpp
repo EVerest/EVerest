@@ -30,7 +30,6 @@ using ::testing::Invoke;
 using ::testing::Return;
 using ::testing::Throw;
 
-const ocpp::LeafCertificateType DEFAULT_LEAF_CERT_TYPE = ocpp::LeafCertificateType::MO;
 const std::vector<ocpp::LeafCertificateType> DEFAULT_LEAF_CERT_TYPES = {ocpp::LeafCertificateType::MO,
                                                                         ocpp::LeafCertificateType::V2G};
 
