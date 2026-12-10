@@ -1457,9 +1457,7 @@ void EvseManager::ready() {
             // The AC DER services carry the same AC target values: a DER charge loop that never
             // receives one advertises a zero target for the whole session rather than omitting it.
             if (selected_d20_energy_service.value() == types::iso15118::ServiceCategory::AC or
-                selected_d20_energy_service.value() == types::iso15118::ServiceCategory::AC_BPT or
-                selected_d20_energy_service.value() == types::iso15118::ServiceCategory::AC_DER_IEC or
-                selected_d20_energy_service.value() == types::iso15118::ServiceCategory::AC_DER_SAE) {
+                session_is_iso_d20_ac_bidirectional()) {
 
                 // The sign of ampere carries the direction (see Charger::set_max_current), so an export
                 // target scales by the export phase count.
@@ -2946,8 +2944,7 @@ types::energy::ExternalLimits EvseManager::get_local_energy_limits() {
     }
 
     // Bidi: set local limits to 0A/0W for exporting to grid, except if bidi is actually active at the moment
-    if (not(config.hack_allow_bpt_with_iso2 or sae_bidi_active or session_is_iso_d20_dc_bpt() or
-            session_is_iso_d20_ac_bpt())) {
+    if (not discharge_allowed(config.hack_allow_bpt_with_iso2, sae_bidi_active, selected_d20_energy_service)) {
         update_to_zero_discharge_limit(active_local_limits);
     }
 
@@ -3136,9 +3133,8 @@ void EvseManager::apply_new_target_voltage_current() {
     charger->reset_dc_enforce_target_limits_timer();
 }
 
-bool EvseManager::session_is_iso_d20_ac_bpt() {
-    return selected_d20_energy_service.has_value() &&
-           selected_d20_energy_service.value() == types::iso15118::ServiceCategory::AC_BPT;
+bool EvseManager::session_is_iso_d20_ac_bidirectional() {
+    return is_iso_d20_ac_bidirectional(selected_d20_energy_service);
 }
 
 bool EvseManager::session_is_iso_d20_dc_bpt() {
