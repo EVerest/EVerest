@@ -357,7 +357,7 @@ FieldResolve resolve_field(const evse_security::X509Wrapper& w, const std::strin
     return FieldResolve::Unknown;
 }
 
-std::string g_cert_profiles_dir = "share/everest/Security_Profiles/iso15118-2";
+static std::string g_cert_profiles_dir;
 } // namespace
 
 std::vector<Finding> check_certificate_profile(const evse_security::X509Wrapper& wrapper,

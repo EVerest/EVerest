@@ -105,6 +105,10 @@ protected:
         return CertificateCheckMode::Off;
     }
 
+    virtual std::string cert_profiles_dir() const {
+        return {};
+    }
+
     void SetUp() override {
         fs::remove_all("certs");
         fs::remove_all("csr");
@@ -126,6 +130,14 @@ protected:
 
         this->evse_security = std::make_unique<EvseSecurity>(file_paths, "123456", std::nullopt, std::nullopt,
                                                     std::nullopt, std::nullopt, certificate_check_mode());
+
+        const std::string profiles_dir = cert_profiles_dir();
+        if (!profiles_dir.empty()) {
+            file_paths.cert_profiles_dir = profiles_dir;
+        }
+        this->evse_security = std::make_unique<EvseSecurity>(
+        file_paths, "123456", std::nullopt, std::nullopt,
+        std::nullopt, std::nullopt, certificate_check_mode());
     }
 
     void TearDown() override {
@@ -161,9 +173,8 @@ protected:
 
 class EvseSecurityTestsWithRules : public EvseSecurityTests {
 protected:
-    void SetUp() override {
-        EvseSecurityTests::SetUp();
-        set_certificate_profiles_dir(EVSE_SECURITY_TEST_PROFILES_DIR);
+    std::string cert_profiles_dir() const override {
+        return EVSE_SECURITY_TEST_PROFILES_DIR;
     }
 
     CertificateCheckMode certificate_check_mode() const override {
