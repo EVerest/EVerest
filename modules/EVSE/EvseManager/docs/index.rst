@@ -364,6 +364,9 @@ State Transitions
 * ``ChargingPausedEV`` -> ``ChargingPausedEVSE``: No power available (AC BASIC only).
 * ``ChargingPausedEVSE`` -> ``PrepareCharging``: Power available, no EVSE pause and errors cleared.
 * ``StoppingCharging`` -> ``ChargingPausedEV``: EV-initiated pause after stop sequence.
+* DC: entering ``ChargingPausedEV`` or ``ChargingPausedEVSE`` switches the DC power supply off and stops
+  the isolation monitor, whatever the route into the pause. An isolation monitor that welding detection
+  holds as its voltage source keeps running until that phase ends.
 * ``ChargingPausedEV`` / ``ChargingPausedEVSE`` -> ``T_step_X1`` -> ``T_step_EF`` -> same pause state: an
   established data link was lost while basic AC charging at a nominal duty cycle is paused ([V2G3-M07-05]).
 
