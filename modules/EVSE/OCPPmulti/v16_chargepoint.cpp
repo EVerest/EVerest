@@ -590,12 +590,10 @@ void ChargePointV16::configure_data_model(const config_info_t& config,
         });
 
     // The factory does not create the message-log directory; retain that here.
-    if (!fs::exists(config.message_log_path)) {
-        try {
-            fs::create_directory(config.message_log_path);
-        } catch (const fs::filesystem_error& e) {
-            EVLOG_AND_THROW(e);
-        }
+    try {
+        fs::create_directories(config.message_log_path);
+    } catch (const fs::filesystem_error& e) {
+        EVLOG_error << "Cannot create MessageLogPath '" << config.message_log_path << "': " << e.what();
     }
 }
 

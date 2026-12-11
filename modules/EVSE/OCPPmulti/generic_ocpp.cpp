@@ -551,12 +551,10 @@ void GenericOcpp::init() {
 
     // was originally in ready()
     const auto log_path = mv_config.getMessageLogPath();
-    if (!fs::exists(log_path)) {
-        try {
-            fs::create_directory(log_path);
-        } catch (const fs::filesystem_error& ex) {
-            EVLOG_AND_THROW(ex);
-        }
+    try {
+        fs::create_directories(log_path);
+    } catch (const fs::filesystem_error& ex) {
+        EVLOG_error << "Cannot create MessageLogPath '" << log_path << "': " << ex.what();
     }
 
     init_check_energy_sink();
