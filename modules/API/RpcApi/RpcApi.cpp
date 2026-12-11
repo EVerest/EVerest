@@ -251,7 +251,11 @@ void RpcApi::subscribe_global_errors() {
         const auto tmp_error = types::json_rpc_api::everest_error_to_rpc_error(error);
         helpers::handle_error_cleared(this->data, tmp_error);
     };
-    subscribe_global_all_errors(error_handler, error_cleared_handler);
+    const auto error_updated_handler = [this](const Everest::error::Error& error) {
+        const auto tmp_error = types::json_rpc_api::everest_error_to_rpc_error(error);
+        helpers::handle_error_updated(this->data, tmp_error);
+    };
+    subscribe_global_all_errors(error_handler, error_cleared_handler, error_updated_handler);
 }
 
 void RpcApi::meterdata_var_to_datastore(const types::powermeter::Powermeter& powermeter,
