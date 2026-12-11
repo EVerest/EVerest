@@ -24,8 +24,8 @@ std::vector<std::string> namespaces(const std::vector<OfferedProtocol>& offer) {
 
 SapOfferInput all_generations(ServiceCategory service) {
     SapOfferInput input;
-    input.supported_protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121};
-    input.energy_service = service;
+    input.preferences.protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121};
+    input.preferences.services = {service};
     return input;
 }
 
@@ -69,7 +69,7 @@ SCENARIO("ISO15118-20 EV build_sap_offer covers the offered generations") {
 
     GIVEN("an AC_BPT service offering -20 only") {
         SapOfferInput input;
-        input.energy_service = ServiceCategory::AC_BPT;
+        input.preferences.services = {ServiceCategory::AC_BPT};
         const auto offer = build_sap_offer(input);
 
         THEN("the AC -20 namespace is used") {
@@ -79,7 +79,7 @@ SCENARIO("ISO15118-20 EV build_sap_offer covers the offered generations") {
 
     GIVEN("an AC_DER_IEC service offering -20 only") {
         SapOfferInput input;
-        input.energy_service = ServiceCategory::AC_DER_IEC;
+        input.preferences.services = {ServiceCategory::AC_DER_IEC};
         const auto offer = build_sap_offer(input);
 
         THEN("only the AC-DER-IEC namespace is offered [V2G20-3020]") {
@@ -92,7 +92,7 @@ SCENARIO("ISO15118-20 EV build_sap_offer covers the offered generations") {
 
     GIVEN("an AC_DER_SAE service offering -20 only") {
         SapOfferInput input;
-        input.energy_service = ServiceCategory::AC_DER_SAE;
+        input.preferences.services = {ServiceCategory::AC_DER_SAE};
         const auto offer = build_sap_offer(input);
 
         THEN("only the AC-DER-SAE namespace is offered [V2G20-3216]") {
@@ -115,7 +115,7 @@ SCENARIO("ISO15118-20 EV build_sap_offer covers the offered generations") {
 
     GIVEN("no supported protocols at all") {
         SapOfferInput input;
-        input.supported_protocols = {};
+        input.preferences.protocols = {};
         const auto offer = build_sap_offer(input);
 
         THEN("the offer is empty") {
@@ -177,7 +177,7 @@ SCENARIO("ISO15118-20 EV build_sap_offer constrains a resumed session to one pro
 
     GIVEN("a resume protocol that is not in the supported list") {
         SapOfferInput input;
-        input.supported_protocols = {ProtocolId::ISO15118_20};
+        input.preferences.protocols = {ProtocolId::ISO15118_20};
         input.resume_protocol = ProtocolId::DIN70121;
         const auto offer = build_sap_offer(input);
 
@@ -222,7 +222,7 @@ SCENARIO("EV offer_for_config narrows a tls_version auto offer to the negotiated
     using ev::config::TlsVersion;
 
     ev::config::EvConfig config;
-    config.supported_protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121};
+    config.preferences.protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121};
     config.tls.mode = ev::config::TlsMode::Require;
     config.tls.version = TlsVersion::Auto;
 
@@ -236,7 +236,7 @@ SCENARIO("EV offer_for_config narrows a tls_version auto offer to the negotiated
     }
 
     GIVEN("TLS 1.3 negotiated for an AC_DER_IEC service") {
-        config.energy_service = ServiceCategory::AC_DER_IEC;
+        config.preferences.services = {ServiceCategory::AC_DER_IEC};
         const auto offer = offer_for_config(config, TlsVersion::Tls1_3);
 
         THEN("the AMD1 namespace stays in the offer") {
@@ -254,7 +254,7 @@ SCENARIO("EV offer_for_config narrows a tls_version auto offer to the negotiated
     }
 
     GIVEN("only ISO 15118-20 enabled and TLS 1.2 negotiated") {
-        config.supported_protocols = {ProtocolId::ISO15118_20};
+        config.preferences.protocols = {ProtocolId::ISO15118_20};
 
         THEN("nothing is left to offer") {
             REQUIRE(offer_for_config(config, TlsVersion::Tls1_2).empty());
@@ -286,7 +286,7 @@ SCENARIO("EV auto_tls_versions offers a TLS version only for a protocol the offe
     config.tls.mode = ev::config::TlsMode::Require;
 
     GIVEN("ISO 15118-20 and ISO 15118-2 enabled") {
-        config.supported_protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
+        config.preferences.protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
 
         THEN("both versions are offered") {
             const auto versions = auto_tls_versions(config);
@@ -296,7 +296,7 @@ SCENARIO("EV auto_tls_versions offers a TLS version only for a protocol the offe
     }
 
     GIVEN("only ISO 15118-2 enabled") {
-        config.supported_protocols = {ProtocolId::ISO15118_2};
+        config.preferences.protocols = {ProtocolId::ISO15118_2};
 
         THEN("only TLS 1.2 is offered") {
             const auto versions = auto_tls_versions(config);
@@ -306,7 +306,7 @@ SCENARIO("EV auto_tls_versions offers a TLS version only for a protocol the offe
     }
 
     GIVEN("only ISO 15118-20 enabled") {
-        config.supported_protocols = {ProtocolId::ISO15118_20};
+        config.preferences.protocols = {ProtocolId::ISO15118_20};
 
         THEN("only TLS 1.3 is offered") {
             const auto versions = auto_tls_versions(config);
@@ -316,7 +316,7 @@ SCENARIO("EV auto_tls_versions offers a TLS version only for a protocol the offe
     }
 
     GIVEN("a resumed ISO 15118-2 session with both protocols enabled") {
-        config.supported_protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
+        config.preferences.protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
         config.resume = ev::config::PausedSession{{}, ProtocolId::ISO15118_2, v2gtp::Security::TLS};
 
         THEN("only TLS 1.2 is offered") {
@@ -327,7 +327,7 @@ SCENARIO("EV auto_tls_versions offers a TLS version only for a protocol the offe
     }
 
     GIVEN("an advertised_app_protocols list holding ISO 15118-2 alone") {
-        config.supported_protocols = {ProtocolId::ISO15118_20};
+        config.preferences.protocols = {ProtocolId::ISO15118_20};
         message_20::SupportedAppProtocol entry;
         entry.protocol_namespace = ISO2_NAMESPACE;
         entry.version_number_major = 2;
@@ -341,4 +341,51 @@ SCENARIO("EV auto_tls_versions offers a TLS version only for a protocol the offe
             REQUIRE_FALSE(versions.tls_1_3);
         }
     }
+}
+
+TEST_CASE("sap_orders_namespaces_and_deduplicates_services") {
+    using S = ServiceCategory;
+    const std::vector<S> services{S::DC_BPT, S::DC, S::AC, S::DC_BPT, S::AC_DER_SAE, S::AC_DER_IEC};
+    SapOfferInput input;
+    input.preferences.services = services;
+    const auto offer = build_sap_offer(input);
+    REQUIRE(namespaces(offer) == std::vector<std::string>{ISO20_DC_PROTOCOL_NAMESPACE, ISO20_AC_PROTOCOL_NAMESPACE,
+                                                          ISO20_AC_DER_SAE_PROTOCOL_NAMESPACE,
+                                                          ISO20_AC_DER_IEC_PROTOCOL_NAMESPACE});
+    REQUIRE(offer.front().services == std::vector<S>{S::DC_BPT, S::DC});
+    ev::config::EvConfig config;
+    config.preferences = input.preferences;
+    config.advertised_app_protocols = {offer.front().entry};
+    REQUIRE(offer_for_config(config).front().services == offer.front().services);
+    config.preferences.services = {S::AC};
+    REQUIRE(offer_for_config(config).empty());
+    for (size_t i = 0; i < offer.size(); ++i) {
+        REQUIRE(offer[i].entry.schema_id == i + 1);
+        REQUIRE(offer[i].entry.priority == i + 1);
+    }
+}
+
+TEST_CASE("sap_filters_by_link_and_resume") {
+    using namespace ev::config;
+    EvConfig config;
+    auto& preferences = config.preferences;
+    preferences.protocols = {ProtocolId::DIN70121, ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
+    preferences.services = {Service::DC, Service::AC_DER_IEC};
+    REQUIRE(namespaces(offer_for_config(config)).front() == DIN70121_NAMESPACE);
+    config.tls.mode = TlsMode::Prefer;
+    REQUIRE(namespaces(offer_for_config(config, TlsVersion::Tls1_2)) == std::vector<std::string>{ISO2_NAMESPACE});
+    REQUIRE(namespaces(offer_for_config(config, TlsVersion::Tls1_3)) ==
+            std::vector<std::string>{ISO20_DC_PROTOCOL_NAMESPACE, ISO20_AC_DER_IEC_PROTOCOL_NAMESPACE});
+    config.resume =
+        PausedSession{{},
+                      ProtocolId::ISO15118_20,
+                      v2gtp::Security::TLS,
+                      {},
+                      ev::d20::SelectedService{Service::AC_DER_IEC, message_20::datatypes::ControlMode::Dynamic}};
+    REQUIRE(namespaces(offer_for_config(config, TlsVersion::Tls1_3)) ==
+            std::vector<std::string>{ISO20_AC_DER_IEC_PROTOCOL_NAMESPACE});
+    config.custom_protocol = "urn:example:custom:MsgDef";
+    config.resume->protocol_namespace = config.custom_protocol;
+    REQUIRE(namespaces(offer_for_config(config, TlsVersion::Tls1_3)) ==
+            std::vector<std::string>{*config.custom_protocol});
 }

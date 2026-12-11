@@ -100,6 +100,35 @@ SCENARIO("ISO15118-2 EV CurrentDemand loops and republishes the SECC limits") {
     REQUIRE(primed.take_requests().get<message_2::CurrentDemandRequest>().has_value());
 }
 
+SCENARIO("Each ISO 15118-2 current demand follows the latest EVSE limits") {
+    const ev::feedback::Callbacks callbacks{};
+    PrimedState<ev::d2::state::CurrentDemand> primed{callbacks, d2_no_seed, by_power_delivery};
+    REQUIRE(primed.take_requests().get<message_2::CurrentDemandRequest>());
+    const auto exchange = [&](std::optional<float> amps, std::optional<float> watts) {
+        auto res = make_response(d2_header(), dt::ResponseCode::OK);
+        res.evse_maximum_current_limit.reset();
+        res.evse_maximum_power_limit.reset();
+        if (amps)
+            res.evse_maximum_current_limit = dt::to_physical_value(*amps, dt::Unit::A);
+        if (watts)
+            res.evse_maximum_power_limit = dt::to_physical_value(*watts, dt::Unit::W);
+        primed.handle_response(res);
+        primed.feed(ev::d2::Event::V2GTP_MESSAGE);
+        const auto request = primed.take_requests().get<message_2::CurrentDemandRequest>();
+        REQUIRE(request);
+        REQUIRE(request->ev_maximum_current_limit);
+        CHECK(dt::from_physical_value(*request->ev_maximum_current_limit) == 150);
+        REQUIRE(request->ev_maximum_power_limit);
+        CHECK(dt::from_physical_value(*request->ev_maximum_power_limit) == 60000);
+        return dt::from_physical_value(request->ev_target_current);
+    };
+    CHECK(exchange(0, 0) == 0);
+    CHECK(exchange(10, 40000) == 10);
+    CHECK(exchange({}, 2000) == 5);
+    CHECK(exchange({}, 40000) == 10);
+    CHECK(exchange(200, {}) == 100);
+}
+
 SCENARIO("ISO15118-2 EV CurrentDemand diverts to PowerDelivery(Stop) on an EVSE StopCharging") {
     bool stop_from_charger = false;
     ev::feedback::Callbacks callbacks{};

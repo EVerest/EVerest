@@ -119,7 +119,7 @@ Result ChargeParameterDiscovery::feed(Event ev) {
     if (result.finished) {
         if (result.limits.has_value()) {
             m_ctx.evse_info.dc_present_limits = result.limits;
-            m_ctx.feedback.dc_evse_present_limits(result.limits.value());
+            report_dc_limits(m_ctx, result.limits.value());
         }
     }
 

@@ -741,7 +741,7 @@ SCENARIO("ISO15118-20 EV Controller carries its AC_DER_SAE config and live input
             }
         };
         auto config = link_config();
-        config.energy_service = message_20::datatypes::ServiceCategory::AC_DER_SAE;
+        config.preferences.services = {message_20::datatypes::ServiceCategory::AC_DER_SAE};
         config.d20.sae_profile.inverter_serial_number = "SAE-LINK-01";
         // Supports what the SECC enables, so only the invalid control is a problem.
         config.d20.sae_profile.supported_modes |= sae::sae_function_bit(sae::DerBitMapFunctions::VoltVarFunction) |
@@ -873,6 +873,11 @@ SCENARIO("ISO15118-20 EV Controller re-joins its paused session at ChargeParamet
             paused = controller.paused_session();
         }
         REQUIRE(paused.has_value());
+        REQUIRE(paused->protocol_namespace == ISO20_DC_PROTOCOL_NAMESPACE);
+        REQUIRE(paused->selection);
+        REQUIRE(paused->selection->service == ev::config::Service::DC);
+        REQUIRE(paused->selection->payment == ev::config::Payment::ExternalPayment);
+        REQUIRE(paused->selected_service->parameter_set_id);
 
         WHEN("the next Controller starts from paused_session() and the SECC joins the old session") {
             SeccLink resumed_secc;

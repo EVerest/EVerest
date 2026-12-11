@@ -19,8 +19,10 @@
 #include <generated/interfaces/temperature_sensor/Implementation.hpp>
 
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
+#include "util/cp_signal.hpp"
 #include "util/errors.hpp"
 #include "util/state.hpp"
+#include <atomic>
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
 
 namespace module {
@@ -101,6 +103,23 @@ public:
         module_state = std::move(new_state);
     }
 
+    void request_ev_contactor_feedback() {
+        m_ev_contactor_feedback_requested = true;
+    }
+
+    void publish_ev_contactor_feedback() {
+        const auto cp = module_state->current_state;
+        const bool closed = module_state->relais_on;
+        if (!closed && !m_reported_ev_contactor_closed && (cp == state::State::STATE_C || cp == state::State::STATE_D))
+            return;
+        if (m_ev_contactor_feedback_requested.exchange(false) || closed != m_reported_ev_contactor_closed) {
+            using Event = types::board_support_common::Event;
+            p_ev_board_support->publish_bsp_event({closed ? Event::PowerOn : Event::PowerOff});
+            m_reported_ev_contactor_closed = closed;
+        }
+    }
+
+    void simulation_step();
     void pwm_on(const double dutycycle);
     void cp_state_x1();
     void cp_state_f();
@@ -120,7 +139,6 @@ private:
     void run_telemetry_slow() const;
     void run_telemetry_fast() const;
     [[noreturn]] void run_simulation(int sleep_time_ms);
-    void simulation_step();
     void check_error_rcd();
     void read_from_car();
     void simulation_statemachine();
@@ -137,6 +155,10 @@ private:
     [[nodiscard]] types::board_support_common::ProximityPilot read_pp_ampacity() const;
 
     void publish_event(state::State event);
+
+    std::atomic_bool m_ev_contactor_feedback_requested{false};
+    bool m_reported_ev_contactor_closed{false};
+    cp_signal::DiodeFaultLatch diode_fault_latch;
     // ev@211cfdbe-f69a-4cd6-a4ec-f8aaa3d1b6c8:v1
 };
 

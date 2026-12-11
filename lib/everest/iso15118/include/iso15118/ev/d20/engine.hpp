@@ -55,6 +55,10 @@ public:
 
     FeedOutcome feed(Event ev);
 
+    void notify_request_sent() {
+        message_exchange.notify_request_sent();
+    }
+
     bool has_request() const;
     std::optional<std::pair<std::vector<uint8_t>, v2gtp::PayloadType>> take_request();
     void discard_request();

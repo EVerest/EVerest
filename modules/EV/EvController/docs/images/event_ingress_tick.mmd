@@ -1,0 +1,28 @@
+sequenceDiagram
+    autonumber
+    participant Runtime as EvCtlRuntime
+    participant Ramp as RampInterpolator
+    participant Soc as SocIntegrator
+    participant Ctx as FsmContext
+    participant Iso as IsoSession
+    participant E2M as e2m/ev_info
+
+    Note over Runtime,E2M: tick_fd fires every tick_interval_ms while Charging
+
+    Runtime->>Ramp: step(ctx, now)
+    opt active ramp
+        Ramp->>Ctx: apply interpolated or final AC or DC current
+    end
+
+    Runtime->>Soc: step(ctx)
+    alt internal SoC
+        Soc->>Ctx: integrate delivered power
+    else external SoC
+        Soc->>Ctx: use the latest board report
+    end
+    Soc->>Ctx: apply taper and target behavior
+    opt target reached with stop behavior, no stop queued
+        Soc->>Runtime: enqueue StopSession
+    end
+    Soc->>E2M: publish ev_info
+    Soc->>Iso: update SoC and present values

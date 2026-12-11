@@ -15,7 +15,8 @@ public:
     // Every service but AC_DER_SAE, which throws std::logic_error here: it must carry its negotiation.
     explicit ScheduleExchange(Context& ctx);
     // AC_DER_SAE: what AC_DER_SAE_ChargeParameterDiscovery negotiated, for the charge loop.
-    ScheduleExchange(Context& ctx, der::SaeNegotiation sae) : StateBase(ctx, StateID::ScheduleExchange), m_sae(sae) {
+    ScheduleExchange(Context& ctx, der::SaeNegotiation sae, bool waiting_power = false) :
+        StateBase(ctx, StateID::ScheduleExchange), m_sae(sae), m_waiting_power(waiting_power) {
     }
 
     static message_20::ScheduleExchangeRequest make_request(message_20::datatypes::ControlMode control_mode,
@@ -29,6 +30,7 @@ public:
 
 private:
     der::SaeNegotiation m_sae;
+    bool m_waiting_power{false};
 };
 
 } // namespace iso15118::ev::d20::state

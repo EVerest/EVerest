@@ -1,7 +1,7 @@
 # ChargeBridge MCS board in the EV role - bring-up template.
 # Derived from config-CB-EVAL-EV.yaml; the MCS-specific keys are charge_bridge.type and
 # plc.carrier/carrier_fallback. Pairs with the EVerest instance started from
-# config/bringup/config-bringup-mcs-ev.yaml (module ids must match: ev_bsp.module_id
+# config/config-CB-EVAL-MCS-EV.yaml (module ids must match: ev_bsp.module_id
 # here == the ev_board_support_API instance id there).
 
 charge_bridge:

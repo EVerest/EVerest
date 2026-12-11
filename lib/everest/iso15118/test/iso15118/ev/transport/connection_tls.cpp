@@ -514,7 +514,7 @@ SCENARIO("EV Controller under tls_version auto offers only what the negotiated T
     callbacks.stopped = [&stopped]() { stopped = true; };
 
     GIVEN("-20 and -2 enabled and a SECC that negotiates TLS 1.2") {
-        config.supported_protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
+        config.preferences.protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
         iso15118::ev::Controller controller{config, callbacks};
         ControllerRun run{controller};
 
@@ -530,7 +530,7 @@ SCENARIO("EV Controller under tls_version auto offers only what the negotiated T
     }
 
     GIVEN("-20 alone enabled and a SECC that negotiates TLS 1.2") {
-        config.supported_protocols = {ProtocolId::ISO15118_20};
+        config.preferences.protocols = {ProtocolId::ISO15118_20};
         iso15118::ev::Controller controller{config, callbacks};
         ControllerRun run{controller};
 
@@ -601,7 +601,7 @@ SCENARIO("EV Controller under tls_version auto offers only TLS versions its prot
         SeccListener secc(handler, any_version_secc_config(false));
         REQUIRE(secc.registered);
         auto config = auto_tls_controller_config(secc.port());
-        config.supported_protocols = {ProtocolId::ISO15118_2};
+        config.preferences.protocols = {ProtocolId::ISO15118_2};
         iso15118::ev::Controller controller{config, callbacks};
         ControllerRun run{controller};
 
@@ -620,7 +620,7 @@ SCENARIO("EV Controller under tls_version auto offers only TLS versions its prot
         SeccListener secc(handler, any_version_secc_config(false));
         REQUIRE(secc.registered);
         auto config = auto_tls_controller_config(secc.port());
-        config.supported_protocols = {ProtocolId::ISO15118_20};
+        config.preferences.protocols = {ProtocolId::ISO15118_20};
         config.tls.client_cert_chain_path = pki("certs/ca/vehicle/MISSING.pem");
         LogCapture errors(iso15118::LogLevel::Error);
         iso15118::ev::Controller controller{config, callbacks};
@@ -641,7 +641,7 @@ SCENARIO("EV Controller under tls_version auto offers only TLS versions its prot
         SeccListener secc(handler, any_version_secc_config(false));
         REQUIRE(secc.registered);
         auto config = auto_tls_controller_config(secc.port());
-        config.supported_protocols = {ProtocolId::ISO15118_20};
+        config.preferences.protocols = {ProtocolId::ISO15118_20};
         config.tls.client_key_path = pki(SECC_KEY);
         LogCapture errors(iso15118::LogLevel::Error);
         iso15118::ev::Controller controller{config, callbacks};

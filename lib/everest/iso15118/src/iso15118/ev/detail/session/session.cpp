@@ -65,6 +65,11 @@ Session::Session(feedback::Callbacks callbacks_, OutboundSend outbound_send_,
     reactor(reactor_),
     timing(timing_) {
 
+    latches.ac_power_permitted = !options.require_ac_power_permission;
+    callbacks.selected = [this](const config::Selection& selection) {
+        accepted_selection = selection;
+        feedback.selected(selection);
+    };
     // The engine's Context keeps references to these monitors, so they must outlive it: the
     // caller's, or the owned fallbacks declared above the engine.
     engine.emplace<d20::Engine>(callbacks, std::move(evcc_id), std::move(advertised_app_protocols), latches, dc_params,
@@ -267,6 +272,10 @@ std::optional<ProtocolId> Session::feed_fsm(d20::Event ev) {
 }
 
 void Session::switch_engine(ProtocolId protocol) {
+    const auto& negotiated = std::get<d20::Engine>(engine).context().negotiated_entry();
+    if (negotiated) {
+        handover_namespace = negotiated->protocol_namespace;
+    }
     // An arm per generation, so -Wswitch catches one nobody wired up. The ISO 15118-20 arm is
     // unreachable by construction: d20::Engine reports a handover only for a protocol other than its
     // own, and disposition_violation rejects a Handover without one. It gives up through abort()
@@ -350,6 +359,10 @@ void Session::handle_complete_frame() {
             arm_send_delay();
         }
     });
+}
+
+void Session::on_request_sent() {
+    guarded("request sent", [this]() { with_engine(engine, [](auto& e) { e.notify_request_sent(); }); });
 }
 
 void Session::arm_send_delay() {
@@ -521,6 +534,31 @@ std::optional<ProtocolId> Session::selected_protocol() const {
             }
         },
         engine);
+}
+
+std::optional<config::PausedSession> Session::paused_session(v2gtp::Security security) const {
+    if (!is_paused()) {
+        return std::nullopt;
+    }
+    const auto protocol = selected_protocol();
+    const auto id = session_id();
+    if (!protocol || !id) {
+        return std::nullopt;
+    }
+    config::PausedSession paused{
+        *id, *protocol, security, secc_clock_state(), service_selection(), handover_namespace, accepted_selection};
+    if (const auto* e = std::get_if<d20::Engine>(&engine)) {
+        if (const auto& entry = e->context().negotiated_entry()) {
+            paused.protocol_namespace = entry->protocol_namespace;
+        }
+    } else if (accepted_selection) {
+        if (const auto* e = std::get_if<d2::Engine>(&engine)) {
+            paused.transfer_mode = e->context().params().energy_transfer_mode;
+        } else if (const auto* e = std::get_if<din::Engine>(&engine)) {
+            paused.transfer_mode = e->context().params().energy_transfer_mode;
+        }
+    }
+    return paused;
 }
 
 d20::SeccClock::State Session::secc_clock_state() const {

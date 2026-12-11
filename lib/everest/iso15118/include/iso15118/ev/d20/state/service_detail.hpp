@@ -8,6 +8,21 @@
 
 namespace iso15118::ev::d20::state {
 
+struct ChosenSet {
+    std::uint16_t id;
+    SelectedService selection;
+};
+
+struct NoCompatibleSet {};
+struct VoltageOutOfRange {
+    float offered_v;
+};
+
+std::variant<ChosenSet, NoCompatibleSet, VoltageOutOfRange>
+choose_parameter_set(config::Service service, const message_20::ServiceDetailResponse& response,
+                     const config::D20SessionConfig& config, std::uint8_t phases,
+                     std::optional<config::AcVoltageRange> voltage);
+
 struct ServiceDetail : public StateBase {
 public:
     ServiceDetail(Context& ctx) : StateBase(ctx, StateID::ServiceDetail) {

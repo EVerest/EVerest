@@ -31,7 +31,7 @@ using PT = v2gtp::PayloadType;
 // DC offer of -20 (schema id 1) and -2 (schema id 2).
 std::vector<ev::session::OfferedProtocol> dual_offer() {
     ev::session::SapOfferInput input;
-    input.supported_protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
+    input.preferences.protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
     return build_sap_offer(input);
 }
 
@@ -128,7 +128,7 @@ SCENARIO("ISO15118-20 EV Session sends the offer set before start") {
     GIVEN("a Session offering -20 and -2, narrowed to -2 alone before start") {
         auto fx = dual_offer_fixture();
         ev::session::SapOfferInput input;
-        input.supported_protocols = {ProtocolId::ISO15118_2};
+        input.preferences.protocols = {ProtocolId::ISO15118_2};
         fx->session.set_offer(build_sap_offer(input));
         fx->session.start();
         REQUIRE(run_reactor_until(
@@ -150,4 +150,19 @@ SCENARIO("ISO15118-20 EV Session sends the offer set before start") {
             }
         }
     }
+}
+
+TEST_CASE("sap_refusal_ends_protocol_selection") {
+    auto fx = dual_offer_fixture();
+    fx->session.start();
+    REQUIRE(run_reactor_until(
+        fx->reactor, [&]() { return fx->captured.size() == 1; }, 1s));
+    const message_20::SupportedAppProtocolResponse refusal{
+        message_20::SupportedAppProtocolResponse::ResponseCode::Failed_NoNegotiation, std::nullopt};
+    fx->session.on_bytes_received(frame_payload(PT::SAP, serialize_msg(refusal)));
+    REQUIRE(fx->session.is_finished());
+    REQUIRE(fx->captured.size() == 1);
+    REQUIRE(fx->mismatches.size() == 1);
+    REQUIRE_FALSE(fx->mismatches.front().negotiated_protocol);
+    REQUIRE(fx->mismatches.front().reason == ev::config::Mismatch::NoCommonProtocol);
 }

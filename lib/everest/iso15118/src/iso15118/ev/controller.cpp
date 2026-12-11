@@ -58,12 +58,15 @@ std::chrono::milliseconds stop_grace(const config::EvConfig& config) {
 
 d20::SessionOptions make_session_options(const config::EvConfig& config, std::vector<session::OfferedProtocol> offer) {
     d20::SessionOptions options;
+    options.ac_voltage = config.ac_voltage;
     options.d20 = config.d20;
+    options.payment = config.preferences.payment;
+    options.require_ac_power_permission = config.require_ac_power_permission;
     options.has_cp_state_feedback = config.has_cp_state_feedback;
     options.welding_detection = config.welding_detection;
     if (config.resume.has_value()) {
-        options.resume =
-            d20::Resume{config.resume->session_id, config.resume->secc_clock, config.resume->selected_service};
+        options.resume = d20::Resume{config.resume->session_id, config.resume->secc_clock,
+                                     config.resume->selected_service, config.resume->selection};
     }
     options.offered_protocols = std::move(offer);
     options.energy_request = config.params.energy_request;
@@ -97,11 +100,16 @@ Controller::Controller(config::EvConfig config_, feedback::Callbacks callbacks_,
         throw std::runtime_error("EV Controller: enable_sdp is false but no direct_secc_endpoint is configured");
     }
 
-    // One V2G root: -2 CertificateInstallation reads the TLS one.
+    config.params.preferences = config.preferences;
+    if (config.resume && config.resume->selection && config.resume->transfer_mode) {
+        const auto& agreed = *config.resume->selection;
+        config.params.resumed_preferences =
+            config::Preferences{{agreed.protocol}, {agreed.service}, {agreed.payment}, {*config.resume->transfer_mode}};
+    }
     config.params.v2g_root_cert_path = config.tls.v2g_root_cert_path;
 
     auto offer = session::offer_for_config(config);
-    if (offer.empty()) {
+    if (offer.empty() || config.preferences.services.empty()) {
         throw std::runtime_error("EV Controller: nothing to offer in SupportedAppProtocolReq");
     }
     std::vector<message_20::SupportedAppProtocol> advertised;
@@ -123,7 +131,7 @@ Controller::Controller(config::EvConfig config_, feedback::Callbacks callbacks_,
             return true;
         },
         reactor, session::SessionTiming{config.send_delay, config.response_timeout}, config.evcc_id,
-        std::move(advertised), &dc_params, &ac_params, config.energy_service,
+        std::move(advertised), &dc_params, &ac_params, config.preferences.services.front(),
         make_session_options(config, std::move(offer)), config.params));
 
     session->set_on_finished([this]() {
@@ -206,6 +214,7 @@ void Controller::establish_data_path(const iso15118::io::Ipv6EndPoint& endpoint,
 
         connection = std::make_unique<transport::Connection>(reactor);
         connection->on_rx([this](const std::vector<uint8_t>& bytes) { session->on_bytes_received(bytes); });
+        connection->on_tx_drained([this] { session->on_request_sent(); });
         connection->on_closed([this]() { session->on_peer_closed(); });
 
         connection->connect(
@@ -236,17 +245,14 @@ void Controller::establish_data_path(const iso15118::io::Ipv6EndPoint& endpoint,
 
 bool Controller::narrow_offer_to_negotiated_tls() {
     const auto negotiated = connection->negotiated_tls_version();
-    if (config.tls.version != config::TlsVersion::Auto or not negotiated.has_value()) {
-        return true;
-    }
-    auto offer = session::offer_for_config(config, negotiated);
-    if (offer.empty()) {
+    auto offer = session::offer_for_config(config, negotiated, data_path_security == v2gtp::Security::TLS);
+    if (offer.empty() || config.preferences.services.empty()) {
         std::string enabled;
-        for (const auto protocol : config.supported_protocols) {
+        for (const auto protocol : config.preferences.protocols) {
             enabled += (enabled.empty() ? "" : ", ") + std::string(protocol_id_to_string(protocol));
         }
-        logf_error("EV Controller: TLS %s negotiated but none of the enabled protocols (%s) runs over it; closing",
-                   negotiated == config::TlsVersion::Tls1_3 ? "1.3" : "1.2", enabled.c_str());
+        feedback.no_match({config::Mismatch::NoCommonProtocol, std::nullopt});
+        logf_error("EV Controller: negotiated transport supports none of the enabled protocols (%s)", enabled.c_str());
         return false;
     }
     session->set_offer(std::move(offer));
@@ -396,6 +402,14 @@ void Controller::shutdown() {
     reactor.add_action([]() {});
 }
 
+void Controller::set_connector_lock_fault(d20::ConnectorLockFault fault) {
+    deliver(std::move(fault));
+}
+
+void Controller::set_ac_power_permission(bool permitted) {
+    deliver(d20::ControlEvent{d20::AcPowerPermission{permitted}});
+}
+
 void Controller::set_cp_state(bool c_or_d) {
     deliver(d20::ControlEvent{d20::CpState{c_or_d}});
 }
@@ -403,6 +417,7 @@ void Controller::set_cp_state(bool c_or_d) {
 void Controller::update_present_soc(double present_soc) {
     auto h = dc_params.handle();
     (*h).present_soc = present_soc;
+    (*h).present_soc_known = true;
 }
 
 void Controller::update_present_voltage(float present_voltage) {
@@ -432,23 +447,16 @@ void Controller::update_der_alarm_status(std::uint32_t der_alarm_status) {
 void Controller::update_dc_params(const params::DcChargeParams& params) {
     auto h = dc_params.handle();
     const auto soc = (*h).present_soc;
+    const auto soc_known = (*h).present_soc_known;
     const auto voltage = (*h).present_voltage;
     *h = params;
     (*h).present_soc = soc;
+    (*h).present_soc_known = soc_known;
     (*h).present_voltage = voltage;
 }
 
 std::optional<config::PausedSession> Controller::paused_session() const {
-    if (not session or not session->is_paused()) {
-        return std::nullopt;
-    }
-    const auto id = session->session_id();
-    const auto protocol = session->selected_protocol();
-    if (not id.has_value() or not protocol.has_value()) {
-        return std::nullopt;
-    }
-    return config::PausedSession{id.value(), protocol.value(), data_path_security, session->secc_clock_state(),
-                                 session->service_selection()};
+    return session ? session->paused_session(data_path_security) : std::nullopt;
 }
 
 } // namespace iso15118::ev

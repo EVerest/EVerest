@@ -9,7 +9,7 @@
 #include <everest/util/vector/fixed_vector.hpp>
 
 #include <iso15118/message_2/charge_parameter_discovery.hpp>
-#include <iso15118/message_2/common_types.hpp>
+#include <iso15118/message_2/service_discovery.hpp>
 
 namespace iso15118::ev::d2 {
 
@@ -19,8 +19,7 @@ struct EvseInfo {
 
     // ServiceDiscoveryRes
     uint16_t selected_charge_service_id{0};
-    bool contract_offered{false};
-    bool eim_offered{false};
+    message_2::datatypes::PaymentOptionList payment_options{};
     bool certificate_service_offered{false};
 
     // ServiceDetailRes

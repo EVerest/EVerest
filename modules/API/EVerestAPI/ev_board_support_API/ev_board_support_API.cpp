@@ -35,6 +35,7 @@ void ev_board_support_API::ready() {
 
     generate_api_var_bsp_event();
     generate_api_var_bsp_measurement();
+    generate_api_var_inlet_voltage();
     generate_api_var_ev_info();
 
     generate_api_var_raise_error();
@@ -65,6 +66,16 @@ void ev_board_support_API::generate_api_var_bsp_measurement() {
             return true;
         }
         return false;
+    });
+}
+
+void ev_board_support_API::generate_api_var_inlet_voltage() {
+    helper.subscribe_api_topic("inlet_voltage", [this](const std::string& data) {
+        API_types::ev_board_support::InletVoltage sample;
+        if (!deserialize(data, sample))
+            return false;
+        p_main->publish_inlet_voltage(to_internal_api(sample));
+        return true;
     });
 }
 
