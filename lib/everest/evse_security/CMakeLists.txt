@@ -2,10 +2,11 @@ project(everest-evse_security VERSION 0.10.1
         DESCRIPTION "Implementation of EVSE related security operations"
 		LANGUAGES CXX C
 )
-
 # options
 option(USING_TPM2 "Include code for using OpenSSL 3 and the tpm2 provider" OFF)
 option(USING_CUSTOM_PROVIDER "Include code for using OpenSSL 3 and the custom provider" OFF)
+option(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL "Default OpenSSL cryptography supplier" ON)
+option(LIBEVSE_SECURITY_CTL "Include CTL import/sync support (evse_security_ctl)" OFF)
 
 if(BUILD_TESTING AND EVEREST_ENABLE_COVERAGE)
     evc_include(CodeCoverage)
@@ -31,19 +32,22 @@ if(USING_TPM2 OR USING_CUSTOM_PROVIDER)
     set(PROPQUERY_PROVIDER_CUSTOM "?provider=${CUSTOM_PROVIDER_NAME}")
 endif()
 
+# OpenSSL is needed for the default supplier and for the CTL parser
+if (LIBEVSE_CRYPTO_SUPPLIER_OPENSSL OR LIBEVSE_SECURITY_CTL)
+    find_package(OpenSSL 3 REQUIRED)
+endif()
+
 # dependencies
 if (DISABLE_EDM)
     find_package(date REQUIRED)
 endif()
 
-option(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL "Default OpenSSL cryptography supplier" ON)
-
-# dependencies
-if (LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
-    find_package(OpenSSL 3 REQUIRED)
-endif()
-
 add_subdirectory(lib)
+
+# optional CTL support (defines and installs evse_security_ctl)
+if (LIBEVSE_SECURITY_CTL)
+    add_subdirectory(ctl)
+endif()
 
 # packaging
 install(

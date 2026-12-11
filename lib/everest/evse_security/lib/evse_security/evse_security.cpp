@@ -311,6 +311,7 @@ bool get_oscp_data_of_certificate(const X509Wrapper& certificate, const Certific
 OCSPRequestDataList generate_ocsp_request_data_internal(const std::map<CaCertificateType, fs::path>& ca_bundle_path_map,
                                                         const std::set<CaCertificateType>& possible_roots,
                                                         const std::vector<X509Wrapper>& leaf_chain);
+
 } // namespace
 
 std::mutex EvseSecurity::security_mutex;
@@ -383,7 +384,6 @@ EvseSecurity::EvseSecurity(const FilePaths& file_paths, const std::optional<std:
             }
         }
     }
-
     // Start GC timer
     garbage_collect_timer.interval([this]() { this->garbage_collect(); }, this->garbage_collect_time);
 }
