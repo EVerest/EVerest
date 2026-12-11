@@ -1415,6 +1415,18 @@ void Charger::process_cp_events_state(CPEvent cp_event) {
         }
         break;
 
+    case EvseState::T_step_EF:
+    case EvseState::T_step_X1:
+        // The EV may enter or leave state C while the EVSE runs the E/F or X1 step. Track its latest request so the
+        // return state (e.g. PrepareCharging) sees the actual S2 state without waiting for a B->C that already happened
+        // (IEC 61851-1 Table A.6 sequence 4).
+        if (cp_event == CPEvent::CarRequestedPower) {
+            shared_context.iec_allow_close_contactor = true;
+        } else if (cp_event == CPEvent::CarRequestedStopPower) {
+            shared_context.iec_allow_close_contactor = false;
+        }
+        break;
+
     case EvseState::PrepareCharging:
         if (cp_event == CPEvent::CarRequestedPower) {
             shared_context.iec_allow_close_contactor = true;

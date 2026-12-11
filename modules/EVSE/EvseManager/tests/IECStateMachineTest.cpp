@@ -971,4 +971,34 @@ TEST_F(CpStateFTest, pwm_request_reenables_automatic_reset) {
         << "after a PWM request the A event should reset the CP state again";
 }
 
+TEST_F(CpStateFTest, f_to_c_while_plugged_in_emits_car_requested_power) {
+    auto sm = create_state_machine();
+    std::vector<module::CPEvent> observed;
+    sm->signal_event.connect([&](module::CPEvent event) { observed.push_back(event); });
+
+    bsp.raise_event(Event::B);
+    sm->set_cp_state_F();
+    bsp.raise_event(Event::F);
+    observed.clear();
+
+    sm->set_cp_state_X1();
+    bsp.raise_event(Event::C);
+
+    EXPECT_NE(std::find(observed.begin(), observed.end(), module::CPEvent::CarRequestedPower), observed.end());
+}
+
+TEST_F(CpStateFTest, e_to_c_while_plugged_in_emits_car_requested_power) {
+    auto sm = create_state_machine();
+    std::vector<module::CPEvent> observed;
+    sm->signal_event.connect([&](module::CPEvent event) { observed.push_back(event); });
+
+    bsp.raise_event(Event::B);
+    bsp.raise_event(Event::E);
+    observed.clear();
+
+    bsp.raise_event(Event::C);
+
+    EXPECT_NE(std::find(observed.begin(), observed.end(), module::CPEvent::CarRequestedPower), observed.end());
+}
+
 } // namespace
