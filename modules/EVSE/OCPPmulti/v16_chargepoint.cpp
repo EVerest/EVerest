@@ -863,7 +863,8 @@ void ChargePointV16::dispatch_notify_info(const types::ocpp::NotifyInfoRequest& 
         return;
     }
 
-    const ocpp::CiString<50> info(request.info, ocpp::StringTooLarge::Truncate);
+    constexpr std::size_t INFO_MAX_BYTES = 50;
+    const ocpp::CiString<50> info(ocpp_module_common::conversions::truncate_utf8(request.info, INFO_MAX_BYTES));
     if (info.get().size() < request.info.size()) {
         EVLOG_warning << "Informational notification text truncated to the 50 characters of OCPP 1.6: " << info;
     }

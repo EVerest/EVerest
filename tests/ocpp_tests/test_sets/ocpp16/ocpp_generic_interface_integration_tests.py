@@ -437,6 +437,13 @@ class TestOCPP16GenericInterfaceIntegration:
         assert notification["error_code"] == "NoError"
         assert _notification_with("integration_test_unknown_evse") is None
 
+        # a text is not cut inside a character: "ü" does not fit into the 50 bytes of info as a whole
+        text_of_49_bytes = "integration_test_non_ascii".ljust(49, "a")
+        await _env.probe_module.call_command(
+            "ocpp", "notify_info", {"request": {"info": text_of_49_bytes + "ü"}}
+        )
+        await _wait_for_notification_with(text_of_49_bytes)
+
     async def test_command_security_event(self, _env):
         res = await _env.probe_module.call_command(
             "ocpp",

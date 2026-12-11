@@ -88,6 +88,14 @@ TEST_F(ChargePointV16NotifyInfo, TextIsTruncatedToFiftyCharacters) {
     dispatch(request);
 }
 
+TEST_F(ChargePointV16NotifyInfo, TextIsNotCutInsideACharacter) {
+    auto request = request_for(1);
+    request.info = std::string(49, 'a') + "\u00fc";
+
+    EXPECT_CALL(m_send, Call(1, InfoEq(std::string(49, 'a'))));
+    dispatch(request);
+}
+
 TEST_F(ChargePointV16NotifyInfo, ThrowsWhenNotConfigured) {
     EXPECT_THROW(m_chargepoint.on_notify_info(request_for(), 1), GenericChargePointInterface::NotConfigured);
 }

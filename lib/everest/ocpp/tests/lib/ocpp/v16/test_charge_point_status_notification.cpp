@@ -390,6 +390,7 @@ TEST_F(ChargePointStatusNotificationTest, InfoNeverReportsAnOutdatedStatus) {
     std::thread informer([&charge_point, &round, &informed]() {
         for (int next = 1; next <= ROUNDS; ++next) {
             while (round.load() < next) {
+                std::this_thread::yield();
             }
             charge_point->on_info(CONNECTOR, "informational");
             informed.store(next);
@@ -405,6 +406,7 @@ TEST_F(ChargePointStatusNotificationTest, InfoNeverReportsAnOutdatedStatus) {
             charge_point->on_enabled(CONNECTOR);
         }
         while (informed.load() < current) {
+            std::this_thread::yield();
         }
         all_reported = wait_for_status_notification_count(reported_before + 2 * current, WAIT_TIMEOUT);
     }

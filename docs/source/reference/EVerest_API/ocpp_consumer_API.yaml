@@ -1625,7 +1625,9 @@ components:
         info:
           description: >-
             The text to report. OCPP 1.6 sends it as info, truncated to 50 characters. OCPP 2.x
-            sends it as techInfo, and as actualValue unless actual_value is given.
+            sends it as techInfo, and as actualValue unless actual_value is given. A character
+            outside ASCII counts as the bytes of its UTF-8 encoding towards the limits of the
+            OCPP fields.
           type: string
           minLength: 1
           maxLength: 500

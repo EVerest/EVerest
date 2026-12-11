@@ -855,6 +855,19 @@ ocpp::v2::AttributeEnum to_ocpp_attribute_enum(const types::ocpp::AttributeEnum 
     throw std::out_of_range("Could not convert AttributeEnum");
 }
 
+std::string truncate_utf8(const std::string& text, std::size_t max_bytes) {
+    if (text.size() <= max_bytes) {
+        return text;
+    }
+    constexpr unsigned char CONTINUATION_MASK = 0xC0;
+    constexpr unsigned char CONTINUATION_BYTE = 0x80;
+    auto end = max_bytes;
+    while (end > 0 and (static_cast<unsigned char>(text[end]) & CONTINUATION_MASK) == CONTINUATION_BYTE) {
+        --end;
+    }
+    return text.substr(0, end);
+}
+
 ocpp::v2::EventTriggerEnum to_ocpp_event_trigger_enum(const types::ocpp::EventTriggerEnum trigger) {
     switch (trigger) {
     case types::ocpp::EventTriggerEnum::Alerting:

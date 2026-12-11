@@ -798,6 +798,9 @@ accepted the charging station, but not one raised while offline afterwards. An a
 notification should wait for the ``connection_status`` and ``boot_notification_response`` variables of the interface
 before it calls the command.
 
+The limits of the OCPP fields named below count bytes: a character outside ASCII counts as the bytes of its UTF-8
+encoding, two for ``ü``, so such a text is truncated earlier. A text is only cut between whole characters.
+
 OCPP 1.6
 ^^^^^^^^
 
@@ -805,6 +808,7 @@ The text is sent as ``info`` of a **StatusNotification.req**, truncated to 50 ch
 status of the connector, and ``errorCode``, ``vendorId`` and ``vendorErrorCode`` are those of its latest active error,
 or ``NoError`` without one. The message is sent immediately, independent of ``MinimumStatusDuration``: while a status
 change is held back for that duration, the informational notification already reports the status it leads to.
+A StatusNotification.req that the CSMS requests with TriggerMessage.req does not repeat the text.
 
 OCPP 2.x
 ^^^^^^^^

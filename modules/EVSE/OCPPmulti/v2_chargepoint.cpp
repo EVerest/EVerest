@@ -32,6 +32,9 @@ constexpr const auto TX_START_POINT_VAR_NAME = "TxStartPoint";
 constexpr const auto TX_STOP_POINT_VAR_NAME = "TxStopPoint";
 constexpr const auto INFO_VARIABLE_NAME = "Info";
 constexpr auto DEFAULT_INFO_TRIGGER = ocpp::v2::EventTriggerEnum::Delta;
+constexpr std::size_t IDENTIFIER_MAX_BYTES = 50;
+constexpr std::size_t TECH_INFO_MAX_BYTES = 500;
+constexpr std::size_t ACTUAL_VALUE_MAX_BYTES = 2500;
 
 /// \brief The component an informational notification for \p evse_id and \p connector_id is reported for by
 /// default: ChargingStation without an EVSE, EVSE without a connector, else Connector. Empty if they do not exist.
@@ -714,10 +717,10 @@ void ChargePointV2::on_notify_info(const types::ocpp::NotifyInfoRequest& request
         return;
     }
     if (request.component_name.has_value()) {
-        component->name = ocpp::CiString<50>(request.component_name.value(), ocpp::StringTooLarge::Truncate);
+        component->name = truncate_utf8(request.component_name.value(), IDENTIFIER_MAX_BYTES);
     }
     if (request.component_instance.has_value()) {
-        component->instance = ocpp::CiString<50>(request.component_instance.value(), ocpp::StringTooLarge::Truncate);
+        component->instance = truncate_utf8(request.component_instance.value(), IDENTIFIER_MAX_BYTES);
     }
 
     ocpp::v2::EventData event_data;
@@ -726,15 +729,17 @@ void ChargePointV2::on_notify_info(const types::ocpp::NotifyInfoRequest& request
     event_data.trigger =
         request.trigger.has_value() ? to_ocpp_event_trigger_enum(request.trigger.value()) : DEFAULT_INFO_TRIGGER;
     event_data.eventNotificationType = ocpp::v2::EventNotificationEnum::HardWiredNotification;
-    event_data.actualValue =
-        ocpp::CiString<2500>(request.actual_value.value_or(request.info), ocpp::StringTooLarge::Truncate);
-    event_data.techInfo = ocpp::CiString<500>(request.info, ocpp::StringTooLarge::Truncate);
+    event_data.actualValue = truncate_utf8(request.actual_value.value_or(request.info), ACTUAL_VALUE_MAX_BYTES);
+    event_data.techInfo = truncate_utf8(request.info, TECH_INFO_MAX_BYTES);
     if (request.tech_code.has_value()) {
-        event_data.techCode = ocpp::CiString<50>(request.tech_code.value(), ocpp::StringTooLarge::Truncate);
+        event_data.techCode = truncate_utf8(request.tech_code.value(), IDENTIFIER_MAX_BYTES);
     }
     event_data.component = std::move(component.value());
     if (request.variable.has_value()) {
-        event_data.variable = to_ocpp_variable(request.variable.value());
+        event_data.variable.name = truncate_utf8(request.variable->name, IDENTIFIER_MAX_BYTES);
+        if (request.variable->instance.has_value()) {
+            event_data.variable.instance = truncate_utf8(request.variable->instance.value(), IDENTIFIER_MAX_BYTES);
+        }
     } else {
         event_data.variable.name = INFO_VARIABLE_NAME;
     }

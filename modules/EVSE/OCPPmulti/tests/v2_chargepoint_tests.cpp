@@ -723,6 +723,31 @@ TEST_F(ChargePointV2NotifyInfoTest, textIsTruncatedToTheLimitOfTechInfo) {
     EXPECT_EQ(event.actualValue.get().size(), 600);
 }
 
+TEST_F(ChargePointV2NotifyInfoTest, textIsNotCutInsideACharacter) {
+    const std::string fifty_bytes_and_a_half_character = std::string(49, 'a') + "\u00fc";
+    auto request = request_for();
+    request.info = std::string(499, 'a') + "\u00fc";
+    request.actual_value = std::string(2499, 'a') + "\u00fc";
+    request.tech_code = fifty_bytes_and_a_half_character;
+    request.component_name = fifty_bytes_and_a_half_character;
+    request.component_instance = fifty_bytes_and_a_half_character;
+    request.variable = types::ocpp::Variable{fifty_bytes_and_a_half_character, fifty_bytes_and_a_half_character};
+
+    const auto event = notify(request);
+
+    ASSERT_TRUE(event.techInfo.has_value());
+    EXPECT_EQ(event.techInfo->get(), std::string(499, 'a'));
+    EXPECT_EQ(event.actualValue.get(), std::string(2499, 'a'));
+    ASSERT_TRUE(event.techCode.has_value());
+    EXPECT_EQ(event.techCode->get(), std::string(49, 'a'));
+    EXPECT_EQ(event.component.name.get(), std::string(49, 'a'));
+    ASSERT_TRUE(event.component.instance.has_value());
+    EXPECT_EQ(event.component.instance->get(), std::string(49, 'a'));
+    EXPECT_EQ(event.variable.name.get(), std::string(49, 'a'));
+    ASSERT_TRUE(event.variable.instance.has_value());
+    EXPECT_EQ(event.variable.instance->get(), std::string(49, 'a'));
+}
+
 TEST_F(ChargePointV2NotifyInfoTest, unknownAddressingIsIgnored) {
     EXPECT_CALL(*m_libocpp, on_event(_)).Times(0);
 

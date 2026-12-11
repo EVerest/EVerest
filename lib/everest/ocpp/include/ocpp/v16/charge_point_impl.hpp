@@ -94,7 +94,7 @@ class ChargePointImpl : ocpp::ChargingStationBase {
 private:
     ChargePointConfigurationInterface& configuration;
     BootReasonEnum bootreason{BootReasonEnum::PowerUp};
-    bool initialized{false};
+    std::atomic_bool initialized{false};
     bool InvalidCSMSCertificate_logged{false};
     std::atomic<ChargePointConnectionState> connection_state{ChargePointConnectionState::Disconnected};
     std::atomic<RegistrationStatus> registration_status{RegistrationStatus::Pending};
