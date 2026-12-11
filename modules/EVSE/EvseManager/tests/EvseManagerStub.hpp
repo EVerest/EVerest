@@ -79,17 +79,14 @@ struct EvseManagerModuleAdapter : public ModuleAdapterStub {
     }
 
     ImplementationIdentifier id;
-    std::map<std::string, Everest::error::ErrorCallback> error_raise;
-    std::map<std::string, Everest::error::ErrorCallback> error_clear;
+    std::map<std::string, Everest::error::ErrorCallback> error_state_update;
 
     virtual std::shared_ptr<Everest::error::ErrorManagerReq> get_error_manager_req_fn(const Requirement& req) {
         return std::make_shared<Everest::error::ErrorManagerReq>(
             std::make_shared<Everest::error::ErrorTypeMap>(), std::make_shared<Everest::error::ErrorDatabaseMap>(),
             std::list<Everest::error::ErrorType>({Everest::error::ErrorType("evse_board_support/VendorWarning")}),
-            [this](const Everest::error::ErrorType& error_type, const Everest::error::ErrorCallback& callback,
-                   const Everest::error::ErrorCallback& clear_callback) {
-                error_raise[error_type] = callback;
-                error_clear[error_type] = clear_callback;
+            [this](const Everest::error::ErrorType& error_type, const Everest::error::ErrorCallback& callback) {
+                error_state_update[error_type] = callback;
             });
     }
 
@@ -99,17 +96,17 @@ struct EvseManagerModuleAdapter : public ModuleAdapterStub {
             std::list<Everest::error::ErrorType>(),
             [this](const Everest::error::Error& error) {
                 std::printf("publish_raised_error\n");
-                if (error_raise.find(error.type) == error_raise.end()) {
+                if (error_state_update.find(error.type) == error_state_update.end()) {
                     throw std::runtime_error("Error type " + error.type + " not found");
                 }
-                error_raise[error.type](error);
+                error_state_update[error.type](error);
             },
             [this](const Everest::error::Error& error) {
                 std::printf("publish_cleared_error\n");
-                if (error_raise.find(error.type) == error_raise.end()) {
+                if (error_state_update.find(error.type) == error_state_update.end()) {
                     throw std::runtime_error("Error type " + error.type + " not found");
                 }
-                error_clear[error.type](error);
+                error_state_update[error.type](error);
             },
             false);
     }

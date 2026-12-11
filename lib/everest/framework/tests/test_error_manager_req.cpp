@@ -52,11 +52,10 @@ struct Notifications {
 
 SCENARIO("A requirement receives an active error once more") {
     const auto database = std::make_shared<Everest::error::ErrorDatabaseMap>();
-    ErrorCallback publish_raised;
-    Everest::error::ErrorManagerReq manager(error_type_map(), database, {ERROR_TYPE},
-                                            [&publish_raised](const Everest::error::ErrorType&,
-                                                              const ErrorCallback& raised,
-                                                              const ErrorCallback&) { publish_raised = raised; });
+    ErrorCallback publish;
+    Everest::error::ErrorManagerReq manager(
+        error_type_map(), database, {ERROR_TYPE},
+        [&publish](const Everest::error::ErrorType&, const ErrorCallback& callback) { publish = callback; });
 
     Notifications with_update_callback;
     Notifications without_update_callback;
@@ -64,10 +63,10 @@ SCENARIO("A requirement receives an active error once more") {
                             with_update_callback.on_updated);
     manager.subscribe_all_errors(without_update_callback.on_raised, without_update_callback.on_cleared);
 
-    publish_raised(make_error("the-uuid", "one cause"));
+    publish(make_error("the-uuid", "one cause"));
 
     WHEN("It has the uuid of the active error") {
-        publish_raised(make_error("the-uuid", "two causes"));
+        publish(make_error("the-uuid", "two causes"));
 
         THEN("A subscriber with an update callback is notified of the update") {
             CHECK(with_update_callback.raised.size() == 1);
@@ -86,7 +85,7 @@ SCENARIO("A requirement receives an active error once more") {
     }
 
     WHEN("It has another uuid") {
-        publish_raised(make_error("another-uuid", "two causes"));
+        publish(make_error("another-uuid", "two causes"));
 
         THEN("It is ignored") {
             CHECK(with_update_callback.raised.size() == 1);
@@ -98,10 +97,9 @@ SCENARIO("A requirement receives an active error once more") {
 
 SCENARIO("A global subscriber receives an active error once more") {
     const auto database = std::make_shared<Everest::error::ErrorDatabaseMap>();
-    ErrorCallback publish_raised;
-    Everest::error::ErrorManagerReqGlobal manager(
-        error_type_map(), database,
-        [&publish_raised](const ErrorCallback& raised, const ErrorCallback&) { publish_raised = raised; });
+    ErrorCallback publish;
+    Everest::error::ErrorManagerReqGlobal manager(error_type_map(), database,
+                                                  [&publish](const ErrorCallback& callback) { publish = callback; });
 
     Notifications with_update_callback;
     Notifications without_update_callback;
@@ -109,8 +107,8 @@ SCENARIO("A global subscriber receives an active error once more") {
                                         with_update_callback.on_updated);
     manager.subscribe_global_all_errors(without_update_callback.on_raised, without_update_callback.on_cleared);
 
-    publish_raised(make_error("the-uuid", "one cause"));
-    publish_raised(make_error("the-uuid", "two causes"));
+    publish(make_error("the-uuid", "one cause"));
+    publish(make_error("the-uuid", "two causes"));
 
     THEN("A subscriber with an update callback is notified of the update") {
         CHECK(with_update_callback.raised.size() == 1);
