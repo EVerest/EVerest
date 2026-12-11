@@ -3,6 +3,8 @@
 
 #include "ErrorHandling.hpp"
 
+#include <algorithm>
+
 namespace {
 std::string generate_description(const Everest::error::Error& error) {
     std::string result;
@@ -193,7 +195,7 @@ void ErrorHandling::process_error() {
     }
 }
 
-// Collect all errors from p_evse and all requirements that block charging, in detection order.
+// Collect all errors from p_evse and all requirements that block charging.
 std::vector<Everest::error::Error> ErrorHandling::errors_prevent_charging() {
     std::vector<Everest::error::Error> fatal_errors;
 
@@ -238,11 +240,16 @@ std::vector<Everest::error::Error> ErrorHandling::errors_prevent_charging() {
 }
 
 // Caller must hold the inoperative_causes monitor handle (this mutates it).
-void ErrorHandling::raise_inoperative_error(const std::vector<Everest::error::Error>& causes,
+void ErrorHandling::raise_inoperative_error(std::vector<Everest::error::Error> causes,
                                             InoperativeCauses& inoperative_causes) {
     if (causes.empty()) {
         return;
     }
+
+    // the error stores return their errors in no particular order
+    std::stable_sort(causes.begin(), causes.end(), [](const Everest::error::Error& a, const Everest::error::Error& b) {
+        return a.timestamp < b.timestamp;
+    });
 
     auto is_emergency = [](const auto& errors) {
         return std::any_of(errors.begin(), errors.end(), [](const Everest::error::Error& cause) {
@@ -250,8 +257,8 @@ void ErrorHandling::raise_inoperative_error(const std::vector<Everest::error::Er
         });
     };
 
-    // Everest::error::Error has no operator==, so compare the two sets by their (type, sub_type) keys via the
-    // comparator: same size and every corresponding element equivalent under ErrorCauseLess.
+    // Everest::error::Error has no operator==, so compare the two sets by their keys via the comparator: same size
+    // and every corresponding element equivalent under ErrorCauseLess.
     auto same_causes = [](const InoperativeCauses& a, const InoperativeCauses& b) {
         const ErrorCauseLess less;
         return a.size() == b.size() &&
@@ -261,7 +268,7 @@ void ErrorHandling::raise_inoperative_error(const std::vector<Everest::error::Er
                           });
     };
 
-    // Key the causes on (type, sub_type); the set makes change-detection independent of detection order.
+    // The set makes change-detection independent of detection order.
     const InoperativeCauses current(causes.begin(), causes.end());
 
     const bool already_raised = p_evse->error_state_monitor->is_error_active("evse_manager/Inoperative", "");
@@ -271,12 +278,6 @@ void ErrorHandling::raise_inoperative_error(const std::vector<Everest::error::Er
     }
 
     const bool was_emergency = is_emergency(inoperative_causes);
-
-    if (already_raised) {
-        // Causes changed: the framework has no in-place update, so clear and re-raise. No
-        // AllErrorsPreventingChargingCleared is emitted, keeping the charger shut down across the refresh.
-        p_evse->clear_error("evse_manager/Inoperative");
-    }
 
     // First cause drives message and vendor_id; the description lists every active cause. Downstream consumers with
     // shorter limits (e.g. OCPP 1.6 StatusNotification, CiString<50>) truncate it themselves.
@@ -289,19 +290,28 @@ void ErrorHandling::raise_inoperative_error(const std::vector<Everest::error::Er
     Everest::error::Error error_object = p_evse->error_factory->create_error(
         "evse_manager/Inoperative", "", primary.type, Everest::error::Severity::High);
     error_object.description = description;
+    for (const auto& cause : causes) {
+        error_object.caused_by.push_back(cause.uuid);
+    }
     if (inoperative_error_use_vendor_id && !primary.vendor_id.empty()) {
         error_object.vendor_id = primary.vendor_id;
     } else {
         error_object.vendor_id = "EVerest";
     }
-    p_evse->raise_error(error_object);
+    if (already_raised) {
+        // Causes changed: the error stays active and is updated, so that its subscribers do not see it end. No
+        // AllErrorsPreventingChargingCleared is emitted, keeping the charger shut down.
+        p_evse->update_error(error_object);
+    } else {
+        p_evse->raise_error(error_object);
+    }
     // Track what we just raised, so the next call detects a changed cause set.
     inoperative_causes = current;
 
     // Emergency shutdown if any active cause is high severity, otherwise error shutdown. Only (re)signal on a genuine
-    // transition -- the first raise or a change of shutdown type. A pure description refresh must not re-signal:
-    // downstream this cancels an active reservation again (EvseManager) on every refresh, and the charger already
-    // stays shut down without a repeat.
+    // transition -- the first raise or a change of shutdown type. An update must not re-signal: downstream this
+    // cancels an active reservation again (EvseManager) on every update, and the charger already stays shut down
+    // without a repeat.
     const bool emergency = is_emergency(causes);
     if (not already_raised or emergency != was_emergency) {
         signal_error(emergency ? ErrorHandlingEvents::ForceEmergencyShutdown : ErrorHandlingEvents::ForceErrorShutdown);
