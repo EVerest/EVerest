@@ -769,8 +769,9 @@ types:
           The text to report.
           For OCPP1.6: Sent as info, truncated to 50 characters.
           For OCPP2.x: Sent as techInfo, and as actualValue unless actual_value is given.
-          A character outside ASCII counts as the bytes of its UTF-8 encoding towards the
-          limits of the OCPP fields.
+          EVerest counts bytes towards the limits of the OCPP fields: a character outside
+          ASCII counts as the bytes of its UTF-8 encoding.
+          OCPP1.6 allows only printable ASCII characters in info. The text is sent as given.
         type: string
         minLength: 1
         maxLength: 500
