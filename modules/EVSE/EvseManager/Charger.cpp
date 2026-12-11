@@ -208,6 +208,15 @@ void Charger::run_state_machine() {
             shared_context.switch_3ph1ph_threephase_ongoing = false;
         }
 
+        // [V2G3-M07-27] bounds the wait for the link after one wake-up. The wait goes on through ChargingPausedEVSE,
+        // which a C->B edge of the EV in PrepareCharging passes through. Every other state ends it, also basic
+        // charging at nominal PWM, which is not interrupted for the E/F step (as in [V2G3-M07-12]): a deadline left
+        // armed would fire on a later entry into PrepareCharging.
+        if (shared_context.current_state not_eq EvseState::PrepareCharging and
+            shared_context.current_state not_eq EvseState::ChargingPausedEVSE) {
+            internal_context.wakeup_link_deadline.reset();
+        }
+
         // The X1 timer armed by notify_session_stop_res_sent() expired: switch the oscillator off now,
         // whatever state we are in. The timer is anchored at the SessionStopRes send, not at the
         // EV's TCP close. One-shot: always disarm, even if the PWM is already off (e.g. dlink_*
@@ -663,7 +672,7 @@ void Charger::run_state_machine() {
                     break;
                 }
             }
-            if (time_in_current_state >= T_STEP_EF + STAY_IN_X1_AFTER_TSTEP_EF_MS) {
+            if (time_in_current_state >= T_STEP_EF + T_STEP_EF_MARGIN_MS + STAY_IN_X1_AFTER_TSTEP_EF_MS) {
                 session_log.evse(false, "Exit T_step_EF");
                 if (internal_context.t_step_EF_return_pwm == 0.) {
                     cp_state_X1();
@@ -675,7 +684,8 @@ void Charger::run_state_machine() {
                     internal_context.pwm_set_last_ampere = internal_context.t_step_EF_return_ampere;
                 }
                 shared_context.current_state = internal_context.t_step_EF_return_state;
-            } else if (time_in_current_state >= T_STEP_EF and not internal_context.t_step_ef_x1_pause) {
+            } else if (time_in_current_state >= T_STEP_EF + T_STEP_EF_MARGIN_MS and
+                       not internal_context.t_step_ef_x1_pause) {
                 internal_context.t_step_ef_x1_pause = true;
                 // stay in X1 for a little while as required by EV READY regulations
                 session_log.evse(false, "Pause in X1 for EV READY regulations");
@@ -815,7 +825,7 @@ void Charger::run_state_machine() {
                     internal_context.wakeup_link_deadline.reset();
                     session_log.evse(false, "No PLC link within T_conn_max_comm after the wake-up: E/F for "
                                             "T_step_EF, then a new matching process [V2G3-M07-27]");
-                    request_error_sequence_internal();
+                    request_error_sequence_internal(ErrorSequenceCause::NoLinkAfterWakeup);
                     break;
                 }
             }
@@ -2458,14 +2468,16 @@ void Charger::request_error_sequence() {
     request_error_sequence_internal();
 }
 
-void Charger::request_error_sequence_internal() {
+void Charger::request_error_sequence_internal(ErrorSequenceCause cause) {
     if (shared_context.current_state == EvseState::WaitingForAuthentication or
         shared_context.current_state == EvseState::PrepareCharging) {
         const bool limit_retries =
             config_context.ac_limit_slac_init_retries and config_context.charge_mode == ChargeMode::AC;
-        if (limit_retries and not hlc_use_5percent_current_session and not shared_context.dlink_established) {
+        if (cause == ErrorSequenceCause::SlacErrorRoutine and limit_retries and not hlc_use_5percent_current_session and
+            not shared_context.dlink_established) {
             // [V2G3-A09-13]: without 5 percent (nominal PWM or X1), no SLAC will be performed. Keep the PWM as it is.
-            // This also holds after the last 5 percent retry ended in X1.
+            // This also holds after the last 5 percent retry ended in X1. A wake-up without a PLC link still gets
+            // its E/F step whatever the duty cycle ([V2G3-M07-27]).
             session_log.evse(false, "No SLAC retry without 5 percent PWM");
             shared_context.dlink_established = false;
             return;

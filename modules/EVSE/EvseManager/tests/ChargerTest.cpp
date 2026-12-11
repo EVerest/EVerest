@@ -1054,6 +1054,62 @@ TEST_F(ChargerWakeupLinkTest, NoLinkAfterWakeupRunsErrorSequenceWhenTConnMaxComm
     EXPECT_GT(charger->get_internal_context().t_step_EF_return_pwm, 0.f) << "5 percent again after the E/F step";
 }
 
+// [V2G3-M07-27] holds for every duty cycle: an X1 / nominal PWM session (no 5 percent, e.g. a dc100 AC charger)
+// gets the E/F step as well, although [V2G3-A09-13] rules out a SLAC retry after a failed matching there.
+TEST_F(ChargerWakeupLinkTest, NoLinkAfterWakeupAtNominalPwmStillRunsTheEfStep) {
+    setup_ev_pause(/*link_established=*/false);
+    charger->get_hlc_use_5percent_current_session() = false;
+    int slac_resets{0};
+    charger->signal_slac_reset.connect([&slac_resets] { ++slac_resets; });
+    wake_up();
+
+    expire_watchdog();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+    EXPECT_EQ(charger->get_internal_context().t_step_EF_return_state, Charger::EvseState::PrepareCharging);
+    EXPECT_EQ(charger->get_internal_context().t_step_EF_return_pwm, 0.f) << "nominal PWM after the E/F step";
+    EXPECT_EQ(slac_resets, 1) << "the E/F step lets a new matching process start";
+}
+
+TEST_F(ChargerWakeupLinkTest, LeavingPrepareChargingDisarmsTheWatchdog) {
+    setup_ev_pause(/*link_established=*/false);
+    charger->get_hlc_use_5percent_current_session() = false;
+    wake_up();
+    ASSERT_TRUE(charger->get_internal_context().wakeup_link_deadline.has_value());
+
+    // The EV charges basic at nominal PWM without a PLC link, past T_conn_max_comm.
+    charger->get_shared_context().current_state = Charger::EvseState::Charging;
+    charger->get_internal_context().wakeup_link_deadline =
+        std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_internal_context().wakeup_link_deadline.has_value());
+
+    // A later PrepareCharging, e.g. after an EVSE pause, follows no wake-up: no E/F step.
+    charger->get_shared_context().current_state = Charger::EvseState::PrepareCharging;
+    charger->run_state_machine();
+    EXPECT_NE(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
+// An EV that toggles B->C->B once more while it waits for the link passes through ChargingPausedEVSE.
+TEST_F(ChargerWakeupLinkTest, SecondToggleWithoutLinkKeepsTheWatchdog) {
+    setup_ev_pause(/*link_established=*/false);
+    // The socket caps at the cable rating, which is unset in this fixture.
+    charger->get_shared_context().max_current_cable = 32.0f;
+    charger->set_max_current(16.0f, std::chrono::steady_clock::now() + std::chrono::hours(1));
+    wake_up();
+
+    charger->process_event(CPEvent::CarRequestedPower);
+    charger->process_event(CPEvent::CarRequestedStopPower);
+    for (int i = 0; i < 5 and charger->current_state() != Charger::EvseState::PrepareCharging; ++i) {
+        charger->run_state_machine();
+    }
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_TRUE(charger->get_internal_context().wakeup_link_deadline.has_value());
+
+    expire_watchdog();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
 TEST_F(ChargerWakeupLinkTest, LinkAfterWakeupDisarmsTheWatchdog) {
     setup_ev_pause(/*link_established=*/true);
     wake_up();
@@ -1458,6 +1514,31 @@ TEST_F(ChargerDlinkErrorTest, ErrorRoutineWithoutDataLinkGoesToStepEF) {
 
     charger->request_error_sequence();
 
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
+// [V2G3-M07-08]: state F lasts at least T_step_EF (4 s) on the CP line. The BSP shows F later than it returns to
+// X1, so T_step_EF holds F for T_step_EF plus a margin (200 ms) before the X1 pause.
+TEST_F(ChargerDlinkErrorTest, StepEfHoldsStateFBeyondTStepEf) {
+    constexpr int t_step_ef_ms = 4000;
+    constexpr int margin_ms = 200;
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_ev_plugged_in = true;
+    charger->get_internal_context().t_step_EF_return_state = Charger::EvseState::WaitingForAuthentication;
+    charger->current_state(Charger::EvseState::T_step_EF);
+    charger->run_state_machine();
+    ASSERT_EQ(observed_cp_state_commands, std::vector<std::string>{"F"});
+
+    const auto in_state_for = [this](int ms) {
+        charger->get_internal_context().current_state_started =
+            std::chrono::system_clock::now() - std::chrono::milliseconds(ms);
+        charger->run_state_machine();
+    };
+    in_state_for(t_step_ef_ms + margin_ms / 2);
+    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"F"}) << "F still held after exactly T_step_EF";
+
+    in_state_for(t_step_ef_ms + margin_ms);
+    EXPECT_EQ(observed_cp_state_commands, (std::vector<std::string>{"F", "X1"})) << "X1 pause after the margin";
     EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
 }
 
