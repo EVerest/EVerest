@@ -278,7 +278,10 @@ The ISO 15118 session (in-process, ``main/IsoSession.cpp``)
     session's ``IsoV2GFinished``. An AC PowerDelivery(Stop) is enqueued as
     ``IsoPowerDeliveryStopped`` once written, before its response, as CP B
     is due within 250 ms of sending it ([V2G2-848], [V2G20-848]). The loop
-    admits a tagged event only while its session is live. A queued explicit end for an earlier DC session
+    admits a tagged event only while its session is live. The session's
+    connection closes only after the state machine has handled its
+    ``IsoV2GFinished``, so the CP B a state commands for the finish is
+    applied first ([V2G2-728]). A queued explicit end for an earlier DC session
     can still satisfy that session's inlet release requirement on the same plug.
     A welding failure is reported on ``e2m/fault`` as
     ``ChargerFault``; the session end follows. An EVSE AC maximum current or
