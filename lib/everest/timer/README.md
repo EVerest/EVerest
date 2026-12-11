@@ -77,7 +77,7 @@ To check your code with clang-tidy you can use the following cmake
 command:
 
 ```
-  cmake .. -DCMAKE_RUN_CLANG_TIDY=ON make
+  cmake .. -DCMAKE_CXX_CLANG_TIDY=clang-tidy && make
 ```
 
 To run unit tests and generate a code coverage report you can run the
