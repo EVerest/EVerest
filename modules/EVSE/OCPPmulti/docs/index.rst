@@ -821,6 +821,42 @@ The remaining **eventData** properties are filled as follows:
   error that blocked charging when **evse_manager/Inoperative** was raised. The errors that block charging are
   reported as events of their own.
 
+With the module config ``ReportInoperativeError`` set to ``false``, no **NotifyEvent.req** is sent for
+**evse_manager/Inoperative**, neither when it is raised nor when it is cleared, because the errors that block charging
+are reported as events of their own. **StatusNotification.req** still reports **Faulted** and the status that
+follows it. ``ErrorReportHoldTimeMs`` is not used over OCPP 2.x. For a ground fault and an over-current, both blocking
+charging:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 35 35
+
+   * - Event
+     - ReportInoperativeError: true (default)
+     - ReportInoperativeError: false
+   * - Ground fault raised
+     - NotifyEvent (ground fault), NotifyEvent (Inoperative, ``cause``), StatusNotification Faulted
+     - NotifyEvent (ground fault), StatusNotification Faulted
+   * - Over-current raised
+     - NotifyEvent (over-current)
+     - NotifyEvent (over-current)
+   * - Over-current cleared
+     - NotifyEvent (over-current, cleared)
+     - NotifyEvent (over-current, cleared)
+   * - Ground fault cleared
+     - NotifyEvent (ground fault, cleared), NotifyEvent (Inoperative, cleared, ``cause``), StatusNotification
+       Available
+     - NotifyEvent (ground fault, cleared), StatusNotification Available
+
+What to know when setting ``ReportInoperativeError`` to ``false`` over OCPP 2.x:
+
+* No event carries ``cause`` then, so the CSMS cannot tell from the messages which of several active errors blocks
+  charging.
+* **evse_manager/Inoperative** is still reported if it names no cause, so that the **Faulted** status always has an
+  event that explains it.
+* The ``eventId`` of an **evse_manager/Inoperative** that is not reported is not used by another event, which leaves
+  gaps in the ``eventId`` sequence.
+
 The ``v2`` section of the error's custom error mapping entry then replaces each of ``techCode``, ``techInfo``,
 ``severity`` and the component and variable names and instances that it sets. Since ``actualValue`` is always ``"true"`` or
 ``"false"``, an entry should name a boolean variable.
