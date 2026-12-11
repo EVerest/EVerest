@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -87,7 +88,7 @@ private:
     template <class T> using monitor = everest::lib::util::monitor<T>;
     using shared_messages = std::vector<std::shared_ptr<MessageWithQOS>>;
     struct Topics {
-        std::vector<std::string> retained_topics;
+        std::unordered_set<std::string> retained_topics;
         std::unordered_set<std::string> subscribed_topics;
     };
 
