@@ -133,6 +133,13 @@ Have a look at this categorized list of all guides:
       How an application outside EVerest adds its own components and variables to the OCPP device model and handles
       the writes to them.
 
+   .. grid-item-card:: Matter-EVerest Bridge
+      :link: matter-everest-bridge
+      :link-type: doc
+
+      How to build, install and run a bridge that exposes an EVerest charger as a Matter EVSE device
+      (alpha, maintained by Adectio).
+
    .. grid-item-card:: Migrate from EvseV2G and IsoMux to Evse15118D20
       :link: iso15118-stack-migration
       :link-type: doc
@@ -171,5 +178,6 @@ Have a look at this categorized list of all guides:
     ocpp-storage-migration
     ocpp-custom-error-mapping
     ocpp-device-model-external-owners
+    matter-everest-bridge
     iso15118-stack-migration
     firmware-update-connector-availability
