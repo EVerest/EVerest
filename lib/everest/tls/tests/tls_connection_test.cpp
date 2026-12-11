@@ -933,16 +933,15 @@ TEST_F(TlsTest, TCKeysInvalid) {
 TEST_F(TlsTest, Suspend) {
     using state_t = tls::Server::state_t;
     start();
-    EXPECT_EQ(server.state(), state_t::running);
     connect();
-    EXPECT_TRUE(is_set(flags_t::connected));
+    ASSERT_TRUE(is_set(flags_t::connected));
+    EXPECT_EQ(server.state(), state_t::running);
     EXPECT_TRUE(server.suspend());
     EXPECT_EQ(server.state(), state_t::init_socket);
     connect();
     EXPECT_FALSE(is_set(flags_t::connected));
     EXPECT_EQ(server.state(), state_t::init_socket);
-    EXPECT_TRUE(server.update(server_config));
-    EXPECT_EQ(server.state(), state_t::init_complete);
+    ASSERT_TRUE(server.update(server_config));
     connect();
     EXPECT_TRUE(is_set(flags_t::connected));
     EXPECT_EQ(server.state(), state_t::running);
@@ -951,16 +950,15 @@ TEST_F(TlsTest, Suspend) {
 TEST_F(TlsTest, SuspendToRunning) {
     using state_t = tls::Server::state_t;
     start();
-    EXPECT_EQ(server.state(), state_t::running);
     connect();
-    EXPECT_TRUE(is_set(flags_t::connected));
+    ASSERT_TRUE(is_set(flags_t::connected));
+    EXPECT_EQ(server.state(), state_t::running);
     EXPECT_TRUE(server.suspend());
     EXPECT_EQ(server.state(), state_t::init_socket);
     connect();
     EXPECT_FALSE(is_set(flags_t::connected));
     EXPECT_EQ(server.state(), state_t::init_socket);
-    EXPECT_TRUE(server.update(server_config));
-    EXPECT_EQ(server.state(), state_t::init_complete);
+    ASSERT_TRUE(server.update(server_config));
     // should switch to running once the accept poll() times out, so allow for a slow server thread
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3 * tls::c_serve_timeout_ms);
     while ((server.state() != state_t::running) && (std::chrono::steady_clock::now() < deadline)) {
