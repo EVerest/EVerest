@@ -303,10 +303,13 @@ when it differs from the value last sent to this EV and is left unset otherwise
 
 The path from a directive to the wire runs once ``AC_DER_SAE`` is advertised and
 its limits are derived; otherwise ``apply_active_der_directives`` logs at info and
-leaves the revision untouched. ``relay_sae_grid_code`` compares the relay input,
-maps the set with ``map_active_directives_to_sae_der_control``, validates the
-result with ``validate_sae_der_setup`` against the SAE DER limits and AC limits
-held at that moment, stores it as the next-session setup and hands it to
+leaves the revision untouched. The stored directives are applied again on the next
+update of the energy transfer modes, the AC parameters or the AC maximum limits,
+so a set that arrived before ``AC_DER_SAE`` was advertised is relayed once it is.
+``relay_sae_grid_code`` compares the relay input, maps the set with
+``map_active_directives_to_sae_der_control``, validates the result with
+``validate_sae_der_setup`` against the SAE DER limits and AC limits held at that
+moment, stores it as the next-session setup and hands it to
 ``TbdController::update_der_sae_limits``. The controller pushes it into the
 running session as a control event, where ``install_der_sae_setup_config``
 validates it once more against the session's own limits before installing it. The
