@@ -23,6 +23,11 @@ enum class EncodingFormat {
     PEM,
 };
 
+enum class Base64LineBreaks {
+    Every64Characters, ///< a '\n' after every 64 characters and after the last line, as in PEM
+    None,
+};
+
 enum class CaCertificateType {
     V2G,
     MO,

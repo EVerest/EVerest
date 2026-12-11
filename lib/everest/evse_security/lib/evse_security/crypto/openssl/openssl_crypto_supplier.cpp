@@ -13,6 +13,7 @@
 #include <limits>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <openssl/bio.h>
@@ -940,117 +941,122 @@ bool OpenSSLSupplier::digest_file_sha256(const fs::path& path, std::vector<std::
 }
 
 namespace {
-template <typename T> bool base64_decode(const std::string& base64_string, T& out_decoded) {
-    // EVP_DecodeUpdate takes the input length and returns the output length as int
-    if (base64_string.size() > static_cast<std::size_t>(std::numeric_limits<int>::max() / 2)) {
-        EVLOG_error << "Input of " << base64_string.size() << " bytes is too large for base64 decoding";
+// EVP_EncodeUpdate, EVP_EncodeBlock and EVP_DecodeUpdate take and return lengths as int, the encoded length of this
+// limit including line breaks still fits
+constexpr std::size_t BASE64_MAX_INPUT_LENGTH = static_cast<std::size_t>(std::numeric_limits<int>::max() / 2);
+
+bool base64_input_valid(const void* input, std::size_t length) {
+    if (length > BASE64_MAX_INPUT_LENGTH) {
+        EVLOG_error << "Input of " << length << " bytes is too large for base64";
         return false;
     }
-
-    const EVP_ENCODE_CTX_ptr base64_decode_context_ptr(EVP_ENCODE_CTX_new());
-    if (!base64_decode_context_ptr.get()) {
-        EVLOG_error << "Error during EVP_ENCODE_CTX_new";
+    if (input == nullptr && length > 0) {
+        EVLOG_error << "Null input of " << length << " bytes for base64";
         return false;
     }
-
-    EVP_DecodeInit(base64_decode_context_ptr.get());
-    if (!base64_decode_context_ptr.get()) {
-        EVLOG_error << "Error during EVP_DecodeInit";
-        return false;
-    }
-
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
-    const auto* encoded_str = reinterpret_cast<const unsigned char*>(base64_string.data());
-    const int base64_length = static_cast<int>(base64_string.size());
-
-    std::vector<std::uint8_t> decoded_out(EVP_DECODE_LENGTH(base64_string.size()));
-
-    int decoded_out_length = 0;
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
-    if (EVP_DecodeUpdate(base64_decode_context_ptr.get(), reinterpret_cast<unsigned char*>(decoded_out.data()),
-                         &decoded_out_length, encoded_str, base64_length) < 0) {
-        EVLOG_error << "Error during DecodeUpdate";
-        return false;
-    }
-
-    int decode_final_out = 0;
-    if (EVP_DecodeFinal(base64_decode_context_ptr.get(),
-                        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
-                        std::next(reinterpret_cast<unsigned char*>(decoded_out.data()), decoded_out_length),
-                        &decode_final_out) < 0) {
-        EVLOG_error << "Error during EVP_DecodeFinal";
-        return false;
-    }
-
-    out_decoded.clear();
-    std::copy_n(decoded_out.begin(), decoded_out_length + decode_final_out, std::back_inserter((out_decoded)));
-
-    return true;
-}
-
-bool base64_encode(const unsigned char* bytes_str, std::size_t bytes_size, std::string& out_encoded) {
-    // EVP_EncodeUpdate takes the input length and returns the output length as int
-    if (bytes_size > static_cast<std::size_t>(std::numeric_limits<int>::max() / 2)) {
-        EVLOG_error << "Input of " << bytes_size << " bytes is too large for base64 encoding";
-        return false;
-    }
-
-    const EVP_ENCODE_CTX_ptr base64_encode_context_ptr(EVP_ENCODE_CTX_new());
-    if (base64_encode_context_ptr.get() == nullptr) {
-        EVLOG_error << "Error during EVP_ENCODE_CTX_new";
-        return false;
-    }
-
-    EVP_EncodeInit(base64_encode_context_ptr.get());
-    // evp_encode_ctx_set_flags(base64_encode_context_ptr.get(), EVP_ENCODE_CTX_NO_NEWLINES); // Of course it's not
-    // public
-
-    if (base64_encode_context_ptr.get() == nullptr) {
-        EVLOG_error << "Error during EVP_EncodeInit";
-        return false;
-    }
-
-    // EVP_ENCODE_LENGTH includes the newline EVP_EncodeUpdate inserts after every 64 characters and the final block
-    std::vector<char> base64_out(EVP_ENCODE_LENGTH(bytes_size));
-    int full_len = 0;
-
-    int base64_out_length = 0;
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
-    if (EVP_EncodeUpdate(base64_encode_context_ptr.get(), reinterpret_cast<unsigned char*>(base64_out.data()),
-                         &base64_out_length, bytes_str, static_cast<int>(bytes_size)) < 0) {
-        EVLOG_error << "Error during EVP_EncodeUpdate";
-        return false;
-    }
-    full_len += base64_out_length;
-
-    EVP_EncodeFinal(base64_encode_context_ptr.get(),
-                    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
-                    std::next(reinterpret_cast<unsigned char*>(base64_out.data()), base64_out_length),
-                    &base64_out_length);
-    full_len += base64_out_length;
-
-    out_encoded.assign(base64_out.data(), full_len);
-
     return true;
 }
 } // namespace
 
+bool OpenSSLSupplier::base64_decode_to_bytes(const char* base64, std::size_t length,
+                                             std::vector<std::uint8_t>& out_decoded) {
+    if (!base64_input_valid(base64, length)) {
+        return false;
+    }
+    // EVP_DecodeUpdate takes '-' as the end of PEM data and ignores the rest, which would cut base64url input short
+    if (std::string_view{base64, length}.find('-') != std::string_view::npos) {
+        EVLOG_debug << "Base64 input contains '-'";
+        return false;
+    }
+
+    const EVP_ENCODE_CTX_ptr context(EVP_ENCODE_CTX_new());
+    if (context == nullptr) {
+        EVLOG_error << "Error during EVP_ENCODE_CTX_new";
+        return false;
+    }
+    EVP_DecodeInit(context.get());
+
+    // Invalid input usually comes from a peer and the callers report the failure, so it is only logged for debugging
+    std::vector<std::uint8_t> decoded(EVP_DECODE_LENGTH(length));
+    int update_length = 0;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
+    if (EVP_DecodeUpdate(context.get(), decoded.data(), &update_length, reinterpret_cast<const unsigned char*>(base64),
+                         static_cast<int>(length)) < 0) {
+        EVLOG_debug << "EVP_DecodeUpdate rejected the base64 input";
+        return false;
+    }
+
+    int final_length = 0;
+    if (EVP_DecodeFinal(context.get(), std::next(decoded.data(), update_length), &final_length) < 0) {
+        EVLOG_debug << "EVP_DecodeFinal rejected the base64 input";
+        return false;
+    }
+
+    decoded.resize(static_cast<std::size_t>(update_length) + static_cast<std::size_t>(final_length));
+    out_decoded = std::move(decoded);
+    return true;
+}
+
 bool OpenSSLSupplier::base64_decode_to_bytes(const std::string& base64_string, std::vector<std::uint8_t>& out_decoded) {
-    return base64_decode<std::vector<std::uint8_t>>(base64_string, out_decoded);
+    return base64_decode_to_bytes(base64_string.data(), base64_string.size(), out_decoded);
 }
 
 bool OpenSSLSupplier::base64_decode_to_string(const std::string& base64_string, std::string& out_decoded) {
-    return base64_decode<std::string>(base64_string, out_decoded);
+    std::vector<std::uint8_t> decoded;
+    if (!base64_decode_to_bytes(base64_string.data(), base64_string.size(), decoded)) {
+        return false;
+    }
+    out_decoded.assign(decoded.begin(), decoded.end());
+    return true;
 }
 
-bool OpenSSLSupplier::base64_encode_from_bytes(const std::vector<std::uint8_t>& bytes, std::string& out_encoded) {
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed for API usage
-    return base64_encode(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(), out_encoded);
+bool OpenSSLSupplier::base64_encode_from_bytes(const std::uint8_t* bytes, std::size_t length, std::string& out_encoded,
+                                               Base64LineBreaks line_breaks) {
+    if (!base64_input_valid(bytes, length)) {
+        return false;
+    }
+
+    // EVP_ENCODE_LENGTH includes the line breaks and the terminating NUL of EVP_EncodeBlock
+    std::vector<unsigned char> encoded(EVP_ENCODE_LENGTH(length));
+    int encoded_length = 0;
+
+    if (line_breaks == Base64LineBreaks::None) {
+        encoded_length = EVP_EncodeBlock(encoded.data(), bytes, static_cast<int>(length));
+    } else {
+        const EVP_ENCODE_CTX_ptr context(EVP_ENCODE_CTX_new());
+        if (context == nullptr) {
+            EVLOG_error << "Error during EVP_ENCODE_CTX_new";
+            return false;
+        }
+        EVP_EncodeInit(context.get());
+
+        // EVP_EncodeUpdate returns 0 for an empty input as well
+        if (length > 0 &&
+            EVP_EncodeUpdate(context.get(), encoded.data(), &encoded_length, bytes, static_cast<int>(length)) != 1) {
+            EVLOG_error << "Error during EVP_EncodeUpdate";
+            return false;
+        }
+
+        int final_length = 0;
+        EVP_EncodeFinal(context.get(), std::next(encoded.data(), encoded_length), &final_length);
+        encoded_length += final_length;
+    }
+
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
+    out_encoded.assign(reinterpret_cast<const char*>(encoded.data()), static_cast<std::size_t>(encoded_length));
+    return true;
 }
 
-bool OpenSSLSupplier::base64_encode_from_string(const std::string& string, std::string& out_encoded) {
+bool OpenSSLSupplier::base64_encode_from_bytes(const std::vector<std::uint8_t>& bytes, std::string& out_encoded,
+                                               Base64LineBreaks line_breaks) {
+    return base64_encode_from_bytes(bytes.data(), bytes.size(), out_encoded, line_breaks);
+}
+
+bool OpenSSLSupplier::base64_encode_from_string(const std::string& string, std::string& out_encoded,
+                                                Base64LineBreaks line_breaks) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed for API usage
-    return base64_encode(reinterpret_cast<const unsigned char*>(string.data()), string.size(), out_encoded);
+    return base64_encode_from_bytes(reinterpret_cast<const std::uint8_t*>(string.data()), string.size(), out_encoded,
+                                    line_breaks);
 }
 
 } // namespace evse_security

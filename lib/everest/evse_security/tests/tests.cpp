@@ -2,6 +2,7 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 
 #include <array>
+#include <atomic>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <openssl/crypto.h>
@@ -1729,6 +1730,100 @@ TEST(EvseSecurityBase64, decode) {
     // incomplete final block
     EXPECT_EQ(EvseSecurity::base64_decode_to_string("QUJDR"), "");
     EXPECT_EQ(EvseSecurity::base64_decode_to_string("not base64!"), "");
+}
+
+TEST(EvseSecurityBase64, rejects_hyphen) {
+    for (const std::string input : {"QUJD-QUJD", "QUJD-garbage!!", "QUJD-", "-QUJD", "QQ==-", "QU-JD"}) {
+        std::vector<std::uint8_t> decoded{1, 2, 3};
+        EXPECT_FALSE(CryptoSupplier::base64_decode_to_bytes(input, decoded)) << input;
+        EXPECT_EQ(decoded, (std::vector<std::uint8_t>{1, 2, 3})) << input;
+        EXPECT_EQ(EvseSecurity::base64_decode_to_string(input), "") << input;
+    }
+}
+
+TEST(EvseSecurityBase64, line_breaks) {
+    for (const std::size_t size : {0, 1, 2, 47, 48, 49, 96, 3072, 3073, 100000}) {
+        std::vector<std::uint8_t> bytes(size);
+        for (std::size_t i = 0; i < size; ++i) {
+            bytes[i] = static_cast<std::uint8_t>(i * 13);
+        }
+
+        std::string expected(EVP_ENCODE_LENGTH(size), '\0');
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
+        const auto expected_length =
+            EVP_EncodeBlock(reinterpret_cast<unsigned char*>(expected.data()), bytes.data(), static_cast<int>(size));
+        expected.resize(expected_length);
+
+        const auto single_line = EvseSecurity::base64_encode_from_bytes(bytes, Base64LineBreaks::None);
+        EXPECT_EQ(single_line, expected) << "input size " << size;
+        EXPECT_EQ(EvseSecurity::base64_decode_to_bytes(single_line), bytes) << "input size " << size;
+
+        std::string expected_lines;
+        for (std::size_t offset = 0; offset < expected.size(); offset += 64) {
+            expected_lines += expected.substr(offset, 64) + "\n";
+        }
+        EXPECT_EQ(EvseSecurity::base64_encode_from_bytes(bytes, Base64LineBreaks::Every64Characters), expected_lines)
+            << "input size " << size;
+        EXPECT_EQ(EvseSecurity::base64_encode_from_bytes(bytes), expected_lines) << "input size " << size;
+    }
+
+    EXPECT_EQ(EvseSecurity::base64_encode_from_string("user:password", Base64LineBreaks::None), "dXNlcjpwYXNzd29yZA==");
+    EXPECT_EQ(EvseSecurity::base64_encode_from_string("user:password"), "dXNlcjpwYXNzd29yZA==\n");
+}
+
+TEST(EvseSecurityBase64, pointer_and_length) {
+    const std::string text = "QUJDQUI=garbage";
+    std::vector<std::uint8_t> decoded;
+    ASSERT_TRUE(CryptoSupplier::base64_decode_to_bytes(text.data(), 8, decoded));
+    EXPECT_EQ(decoded, (std::vector<std::uint8_t>{'A', 'B', 'C', 'A', 'B'}));
+
+    ASSERT_TRUE(CryptoSupplier::base64_decode_to_bytes(nullptr, 0, decoded));
+    EXPECT_TRUE(decoded.empty());
+
+    const std::vector<std::uint8_t> bytes{'A', 'B', 'C', 'A', 'B', 'C'};
+    std::string encoded;
+    ASSERT_TRUE(CryptoSupplier::base64_encode_from_bytes(bytes.data(), 3, encoded, Base64LineBreaks::None));
+    EXPECT_EQ(encoded, "QUJD");
+
+    ASSERT_TRUE(CryptoSupplier::base64_encode_from_bytes(nullptr, 0, encoded, Base64LineBreaks::None));
+    EXPECT_EQ(encoded, "");
+}
+
+TEST(EvseSecurityBase64, failure_leaves_output_untouched) {
+    std::vector<std::uint8_t> decoded{1, 2, 3};
+    EXPECT_FALSE(CryptoSupplier::base64_decode_to_bytes(nullptr, 4, decoded));
+    EXPECT_FALSE(CryptoSupplier::base64_decode_to_bytes("QUJDR", 5, decoded));
+    EXPECT_FALSE(CryptoSupplier::base64_decode_to_bytes("@@@@", 4, decoded));
+    EXPECT_EQ(decoded, (std::vector<std::uint8_t>{1, 2, 3}));
+
+    std::string decoded_string = "unchanged";
+    EXPECT_FALSE(CryptoSupplier::base64_decode_to_string("not base64!", decoded_string));
+    EXPECT_EQ(decoded_string, "unchanged");
+
+    std::string encoded = "unchanged";
+    EXPECT_FALSE(CryptoSupplier::base64_encode_from_bytes(nullptr, 4, encoded));
+    EXPECT_EQ(encoded, "unchanged");
+}
+
+TEST(EvseSecurityBase64, concurrent_use) {
+    std::vector<std::thread> threads;
+    std::atomic<int> failures{0};
+    for (int t = 0; t < 8; ++t) {
+        threads.emplace_back([t, &failures]() {
+            for (std::size_t size = 0; size < 300; ++size) {
+                std::vector<std::uint8_t> bytes(size, static_cast<std::uint8_t>(t));
+                const auto line_breaks = (size % 2 == 0) ? Base64LineBreaks::None : Base64LineBreaks::Every64Characters;
+                const auto encoded = EvseSecurity::base64_encode_from_bytes(bytes, line_breaks);
+                if (EvseSecurity::base64_decode_to_bytes(encoded) != bytes) {
+                    ++failures;
+                }
+            }
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    EXPECT_EQ(failures, 0);
 }
 
 TEST_F(EvseSecurityTestsMulti, verify_with_multiple_leaf_types_accepts_valid_cert) {

@@ -311,14 +311,18 @@ public:
     static std::string base64_decode_to_string(const std::string& base64_string);
 
     /// @brief Encodes the raw bytes to a base64 string
-    /// @param decoded_bytes raw byte array
+    /// @param bytes raw byte array
+    /// @param line_breaks where to break the encoded string into lines
     /// @return encoded base64 string
-    static std::string base64_encode_from_bytes(const std::vector<std::uint8_t>& bytes);
+    static std::string base64_encode_from_bytes(const std::vector<std::uint8_t>& bytes,
+                                                Base64LineBreaks line_breaks = Base64LineBreaks::Every64Characters);
 
     /// @brief Encodes the string containing raw bytes to a base64 string
-    /// @param decoded_bytes string containing raw bytes
+    /// @param string string containing raw bytes
+    /// @param line_breaks where to break the encoded string into lines
     /// @return encoded base64 string
-    static std::string base64_encode_from_string(const std::string& string);
+    static std::string base64_encode_from_string(const std::string& string,
+                                                 Base64LineBreaks line_breaks = Base64LineBreaks::Every64Characters);
 
 private:
     // Internal versions of the functions do not lock the mutex
