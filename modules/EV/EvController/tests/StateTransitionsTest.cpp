@@ -2403,8 +2403,10 @@ TEST_CASE("A DC car stops when the charger turns its oscillator off", "[evctl][t
     }
     REQUIRE(ctx->vars.commanded_cp == ::types::ev_board_support::EvCpState::C);
     fx.mocks.bsp.clear();
+    fx.mocks.iso.clear();
     machine.feed(Event{BspMeasurementPayload{100, {}, {}}});
     CHECK(fx.mocks.bsp.records == std::vector<std::string>{"set_cp_state(cp_state=B)", "allow_power_on(value=false)"});
+    CHECK(contains_substr(fx.mocks.iso.records, "emergency_shutdown()"));
     CHECK(machine.get_current_state_id() == StateId::Stopping);
 }
 
@@ -2454,7 +2456,10 @@ TEST_CASE("A DC car stops at once when its locked inlet reports Unlocked", "[evc
     ctx->inlet_lock.decide(InletLock::Hook::Plug, InletLock::Policy::LockOnPlug);
     ctx->update_inlet_lock(InletLockUpdate{InletLock::Raw::Locked});
     std::string wire_code;
-    ctx->peer_actions.iso.set_connector_lock_fault = [&](auto code, auto) { wire_code = code; };
+    ctx->peer_actions.iso.set_connector_lock_fault = [&](auto code, auto) {
+        wire_code = code;
+        fx.mocks.iso.records.push_back("set_connector_lock_fault()");
+    };
     fsm::v2::FSM<StateBase> machine{std::make_unique<V2GNegotiating>(*ctx)};
     machine.feed(Event{IsoNegotiationEvt{IsoMilestone::PowerReady}});
     SECTION("in CableCheck and PreCharge") {
@@ -2478,7 +2483,13 @@ TEST_CASE("A DC car stops at once when its locked inlet reports Unlocked", "[evc
     const InletLockUpdate unlocked{InletLock::Raw::Unlocked};
     ctx->update_inlet_lock(unlocked);
     fx.mocks.bsp.clear();
+    fx.mocks.iso.clear();
     machine.feed(Event{unlocked});
+    // The lock fault code reaches the ISO stack before the emergency shutdown sends the last DC_EVStatus.
+    const auto& iso = fx.mocks.iso.records;
+    const auto lock_fault = std::find(iso.begin(), iso.end(), "set_connector_lock_fault()");
+    REQUIRE(lock_fault != iso.end());
+    CHECK(std::find(lock_fault, iso.end(), "emergency_shutdown()") != iso.end());
     REQUIRE(fx.mocks.bsp.records.size() >= 2);
     CHECK(std::vector(fx.mocks.bsp.records.begin(), fx.mocks.bsp.records.begin() + 2) ==
           std::vector<std::string>{"set_cp_state(cp_state=B)", "allow_power_on(value=false)"});

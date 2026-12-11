@@ -59,6 +59,8 @@ struct IsoPeer {
     std::function<void()> permit_ac_start;
     std::function<void(std::string, std::string)> set_connector_lock_fault;
     std::function<void()> stop_charging;
+    // IEC 61851-23 CC.3.4.3: the car changed C/D to B to shut down at once.
+    std::function<void()> emergency_shutdown;
     std::function<void()> pause_charging;
     std::function<void(float, float, float)> update_dc_current_limits;
     std::function<void(float /*soc_pct*/)> update_soc;
