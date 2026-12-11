@@ -182,7 +182,7 @@ SCENARIO("ISO15118-2 EV CableCheck's first request goes out at once when CP stat
     REQUIRE(primed.take_requests().get<message_2::CableCheckRequest>().has_value());
 }
 
-SCENARIO("ISO15118-2 EV CableCheck diverts to SessionStop on a stop while it waits for CP state C or D") {
+SCENARIO("ISO15118-2 EV CableCheck closes on a stop while it waits for CP state C or D") {
     const ev::feedback::Callbacks callbacks{};
     PrimedState<CableCheck> primed{callbacks, ev::params::EvSessionParams{}, true, d2_no_seed, held};
     SECTION("CP C arrived and the request is pending transmission") {
@@ -195,11 +195,7 @@ SCENARIO("ISO15118-2 EV CableCheck diverts to SessionStop on a stop while it wai
     }
 
     primed.helper.latch(ev::d20::StopCharging{true});
-    const auto result = primed.feed(ev::d2::Event::CONTROL_MESSAGE);
-
-    REQUIRE(result.output == ev::d2::Disposition::Transitioning);
-    REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
-    REQUIRE(primed.take_requests().get<message_2::SessionStopRequest>().has_value());
+    require_error_stop(primed, primed.feed(ev::d2::Event::CONTROL_MESSAGE));
 }
 
 // A held CableCheck has sent nothing, so a response can only be stray: an Ongoing one would re-poll
@@ -250,37 +246,27 @@ TEST_CASE("ISO 15118-2 EV reports an explicit end for a failed CableCheck respon
     CHECK(explicit_ends == (same_session ? 1 : 0));
 }
 
-SCENARIO("ISO15118-2 EV CableCheck honors charger StopCharging before another request") {
+SCENARIO("ISO15118-2 EV CableCheck closes on a charger stop") {
     const auto processing = GENERATE(dt::EVSEProcessing::Ongoing, dt::EVSEProcessing::Finished);
     const auto ev_stop = GENERATE(false, true);
     const auto ev_pause = GENERATE(false, true);
+    const auto [notification, status] =
+        GENERATE(std::pair{dt::EVSENotification::StopCharging, dt::DC_EVSEStatusCode::EVSE_Ready},
+                 std::pair{dt::EVSENotification::None, dt::DC_EVSEStatusCode::EVSE_Shutdown},
+                 std::pair{dt::EVSENotification::None, dt::DC_EVSEStatusCode::EVSE_EmergencyShutdown},
+                 std::pair{dt::EVSENotification::StopCharging, dt::DC_EVSEStatusCode::EVSE_Shutdown},
+                 std::pair{dt::EVSENotification::StopCharging, dt::DC_EVSEStatusCode::EVSE_EmergencyShutdown});
     int stops = 0;
     ev::feedback::Callbacks callbacks{};
     callbacks.stop_from_charger = [&stops]() { ++stops; };
     PrimedState<CableCheck> primed{callbacks, d2_no_seed, begun};
     primed.ctx.set_stop_charging_requested(ev_stop);
     primed.ctx.set_pause_charging_requested(ev_pause);
-    auto res = make_response(d2_header(), dt::ResponseCode::OK, processing);
-    res.dc_evse_status.notification = dt::EVSENotification::StopCharging;
+    auto res = make_response(d2_header(), dt::ResponseCode::OK, processing, status);
+    res.dc_evse_status.notification = notification;
 
     primed.handle_response(res);
-    const auto result = primed.feed(ev::d2::Event::V2GTP_MESSAGE);
-
-    CHECK(result.output == ev::d2::Disposition::Transitioning);
-    CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
+    require_error_stop(primed, primed.feed(ev::d2::Event::V2GTP_MESSAGE));
     CHECK(stops == 1);
-    const auto request = primed.take_requests().get<message_2::SessionStopRequest>();
-    REQUIRE(request.has_value());
-    CHECK(request->charging_session == dt::ChargingSession::Terminate);
-}
-
-SCENARIO("ISO15118-2 EV CableCheck stops at once on a shutdown that carries StopCharging") {
-    const auto status = GENERATE(dt::DC_EVSEStatusCode::EVSE_Shutdown, dt::DC_EVSEStatusCode::EVSE_EmergencyShutdown);
-    const ev::feedback::Callbacks callbacks{};
-    PrimedState<CableCheck> primed{callbacks, d2_no_seed, begun};
-    auto res = make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Finished, status);
-    res.dc_evse_status.notification = dt::EVSENotification::StopCharging;
-
-    expect_stops_session(primed, res, ev::d2::StateID::CableCheck);
-    CHECK(primed.take_requests().empty());
+    CHECK_FALSE(primed.ctx.is_session_paused());
 }
