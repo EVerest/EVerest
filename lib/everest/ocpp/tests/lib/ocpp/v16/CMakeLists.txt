@@ -40,6 +40,7 @@ target_sources(libocpp_unit_tests PRIVATE
         test_charge_point_boot_notification.cpp
         test_charge_point_firmware_connectors.cpp
         test_charge_point_profile_switch.cpp
+        test_charge_point_remote_start_charging_profile.cpp
         test_config_validation.cpp
         utils_tests.cpp
         test_configuration.cpp
