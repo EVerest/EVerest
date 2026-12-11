@@ -674,6 +674,7 @@ void ChargePointV2::on_event(const EventInfo& event) {
 ocpp::v2::EventData ChargePointV2::convert_error(const EventInfo& event) {
     const auto& error = event.error.value();
     auto event_data = ocpp_module_common::to_v2_event_data(error, event.event_cleared, event.event_id);
+    event_data.cause = event.cause_event_id;
     // the configured mapping file only overrides single fields of the built-in result
     const auto custom = m_callbacks_ptr->custom_error_mapping();
     return custom != nullptr ? custom->overlay(error, std::move(event_data)) : event_data;
