@@ -493,7 +493,7 @@ TEST_P(V16ErrorReporterConcurrencyTest, LibocppKnowsNoErrorOnceAllAreCleared) {
         thread.join();
     }
     // the errors that are still held are reported and cleared
-    std::this_thread::sleep_for(GetParam() + 200ms);
+    m_reporter.report_due(std::chrono::steady_clock::now() + GetParam());
 
     auto libocpp = m_libocpp.handle();
     EXPECT_TRUE(libocpp->known.empty());
