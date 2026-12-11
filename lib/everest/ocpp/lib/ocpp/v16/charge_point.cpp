@@ -190,6 +190,10 @@ void ChargePoint::on_error(std::int32_t connector, const ErrorInfo& error_info) 
     this->charge_point->on_error(connector, error_info);
 }
 
+void ChargePoint::on_error_updated(std::int32_t connector, const ErrorInfo& error_info) {
+    this->charge_point->on_error_updated(connector, error_info);
+}
+
 void ChargePoint::on_error_cleared(std::int32_t connector, const std::string uuid) {
     this->charge_point->on_error_cleared(connector, uuid);
 }

@@ -39,6 +39,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::cb_ev_info;
     using ocpp_multi::GenericOcpp::cb_fault_cleared_handler;
     using ocpp_multi::GenericOcpp::cb_fault_handler;
+    using ocpp_multi::GenericOcpp::cb_fault_updated_handler;
     using ocpp_multi::GenericOcpp::cb_firmware_update_status;
     using ocpp_multi::GenericOcpp::cb_get_15118_ev_certificate_response;
     using ocpp_multi::GenericOcpp::cb_get_display_message;

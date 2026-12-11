@@ -663,7 +663,8 @@ void ChargePointV2::on_enforced_limits(std::int32_t evse_id, const types::energy
 
 void ChargePointV2::on_event(const EventInfo& event) {
     check_configured("on_event");
-    if (!event.error) {
+    // OCPP 2.x has no message for an event that changed
+    if (!event.error or event.event_updated) {
         return;
     }
 

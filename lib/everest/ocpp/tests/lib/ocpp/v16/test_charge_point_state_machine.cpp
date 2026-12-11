@@ -64,6 +64,52 @@ TEST_F(ChargePointStateMachineTest, HandleError__ChangeState) {
     state_machine->handle_event(FSMEvent::UsageInitiated, ocpp::DateTime(), "AnotherInfoField");
 }
 
+TEST_F(ChargePointStateMachineTest, HandleErrorUpdated__ReportsTheNewFieldsAndStaysFaulted) {
+    create_state_machine(true);
+    ErrorInfo error_info("uuid1", ChargePointErrorCode::OtherError, true, "first", "VendorA", "CodeA");
+    ErrorInfo updated("uuid1", ChargePointErrorCode::OtherError, true, "second", "VendorA", "CodeB");
+
+    InSequence seq;
+    EXPECT_CALL(mock_callback,
+                Call(FSMState::Faulted, ChargePointErrorCode::OtherError, _, std::optional<ocpp::CiString<50>>("first"),
+                     _, std::optional<ocpp::CiString<50>>("CodeA")));
+    EXPECT_CALL(mock_callback,
+                Call(FSMState::Faulted, ChargePointErrorCode::OtherError, _,
+                     std::optional<ocpp::CiString<50>>("second"), _, std::optional<ocpp::CiString<50>>("CodeB")));
+    // cleared once, with the fields it was updated to
+    EXPECT_CALL(mock_callback, Call(FSMState::Available, ChargePointErrorCode::NoError, _,
+                                    std::optional<ocpp::CiString<50>>("CodeB resolved"), _,
+                                    std::optional<ocpp::CiString<50>>("CodeB")));
+
+    state_machine->handle_error(error_info);
+    EXPECT_TRUE(state_machine->handle_error_updated(updated));
+    EXPECT_EQ(state_machine->get_state(), FSMState::Faulted);
+    state_machine->handle_error_cleared("uuid1");
+}
+
+TEST_F(ChargePointStateMachineTest, HandleErrorUpdated__KeepsTheStateOfAnErrorThatIsNoFault) {
+    create_state_machine(false);
+    ErrorInfo error_info("uuid1", ChargePointErrorCode::GroundFailure, false, "first");
+    ErrorInfo updated("uuid1", ChargePointErrorCode::GroundFailure, false, "second");
+
+    InSequence seq;
+    EXPECT_CALL(mock_callback, Call(FSMState::Available, ChargePointErrorCode::GroundFailure, _,
+                                    std::optional<ocpp::CiString<50>>("first"), _, _));
+    EXPECT_CALL(mock_callback, Call(FSMState::Available, ChargePointErrorCode::GroundFailure, _,
+                                    std::optional<ocpp::CiString<50>>("second"), _, _));
+
+    state_machine->handle_error(error_info);
+    state_machine->handle_error_updated(updated);
+}
+
+TEST_F(ChargePointStateMachineTest, HandleErrorUpdated__UnknownErrorIsIgnored) {
+    create_state_machine(false);
+    EXPECT_CALL(mock_callback, Call(_, _, _, _, _, _)).Times(0);
+
+    EXPECT_FALSE(state_machine->handle_error_updated(ErrorInfo("uuid1", ChargePointErrorCode::OtherError, true)));
+    EXPECT_EQ(state_machine->get_state(), FSMState::Available);
+}
+
 TEST_F(ChargePointStateMachineTest, HandleErrorCleared) {
     create_state_machine(false);
     ErrorInfo error_info("uuid1", ChargePointErrorCode::ConnectorLockFailure, true);

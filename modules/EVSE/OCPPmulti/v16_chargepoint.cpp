@@ -432,6 +432,13 @@ ocpp::v16::ErrorInfo ChargePointV16::convert_error(const Everest::error::Error& 
     return custom != nullptr ? custom->overlay(error, std::move(info)) : info;
 }
 
+ocpp::v16::ErrorInfo ChargePointV16::convert_blocking_error(const Everest::error::Error& error) {
+    auto info = ocpp_module_common::to_v16_error_info(error);
+    info.info = ocpp::CiString<50>("caused_by:" + error.type, ocpp::StringTooLarge::Truncate);
+    const auto custom = m_callbacks_ptr->custom_error_mapping();
+    return custom != nullptr ? custom->overlay(error, std::move(info)) : info;
+}
+
 ocpp::v2::AuthorizeResponse ChargePointV16::validate_pnc(const types::authorization::ProvidedIdToken& provided_token) {
     std::string emaid = provided_token.id_token.value;
     std::optional<std::string> opt_certificate = provided_token.certificate;
@@ -671,15 +678,21 @@ void ChargePointV16::set_message_queue_resume_delay(std::chrono::seconds delay) 
 }
 bool ChargePointV16::restart() {
     check_configured("restart");
-    return m_charge_point->restart();
+    const auto restarted = m_charge_point->restart();
+    if (restarted) {
+        replay_errors();
+    }
+    return restarted;
 }
 void ChargePointV16::start(ocpp::v2::BootReasonEnum bootreason, const std::set<std::string>& resuming_session_ids,
                            bool start_connecting) {
     check_configured("start");
     m_charge_point->start({}, convert(bootreason), resuming_session_ids, start_connecting);
+    replay_errors();
 }
 void ChargePointV16::stop() {
     check_configured("stop");
+    m_error_reporter.reset();
     m_charge_point->stop();
 }
 
@@ -816,18 +829,34 @@ void ChargePointV16::on_event(const EventInfo& event) {
     check_configured("on_event");
     dispatch_error_event(
         event, [this](std::int32_t evse_id, const auto& info) { m_charge_point->on_error(evse_id, info); },
+        [this](std::int32_t evse_id, const auto& info) { m_charge_point->on_error_updated(evse_id, info); },
         [this](std::int32_t evse_id, const auto& uuid) { m_charge_point->on_error_cleared(evse_id, uuid); });
 }
 
 void ChargePointV16::dispatch_error_event(const EventInfo& event, const error_raised_t& raised,
-                                          const error_cleared_t& cleared) {
+                                          const error_raised_t& updated, const error_cleared_t& cleared) {
     if (event.error) {
-        if (event.event_cleared) {
-            cleared(event.evse_id, event.error->uuid.uuid);
+        if (event.event_updated) {
+            m_error_reporter.update(event.evse_id, event.error.value(), error_report_mode(), raised, updated, cleared);
+        } else if (event.event_cleared) {
+            m_error_reporter.clear(event.evse_id, event.error.value(), error_report_mode(), raised, cleared);
         } else {
-            raised(event.evse_id, convert_error(event.error.value()));
+            m_error_reporter.raise(event.evse_id, event.error.value(), error_report_mode(), raised, cleared);
         }
     }
+}
+
+void ChargePointV16::replay_errors() {
+    m_error_reporter.replay(error_report_mode(), [this](std::int32_t evse_id, const auto& info) {
+        m_charge_point->on_error(evse_id, info);
+    });
+}
+
+V16ErrorReporter::Mode ChargePointV16::error_report_mode() const {
+    if (!m_callbacks_ptr->report_causes_of_inoperative()) {
+        return {};
+    }
+    return {true, m_callbacks_ptr->error_report_hold_time()};
 }
 
 void ChargePointV16::on_event_authorised(std::int32_t evse_id, std::int32_t connector_id,
