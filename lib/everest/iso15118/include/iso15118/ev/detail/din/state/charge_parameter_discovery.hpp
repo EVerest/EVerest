@@ -22,9 +22,6 @@ struct Result {
     // EVSEProcessing is Finished; otherwise the poll repeats.
     bool finished{false};
     std::optional<iso15118::session::feedback::DcMaximumLimits> limits{std::nullopt};
-    // A finished response with no energy (StopCharging or a shutdown status) goes to SessionStop.
-    // An SECC may reject a CableCheckReq there with FAILED_SequenceError.
-    bool evse_stopping{false};
 };
 
 Result handle_response(const message_din::ChargeParameterDiscoveryResponse& res);

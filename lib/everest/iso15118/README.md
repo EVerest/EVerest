@@ -64,10 +64,13 @@ SessionStopReq, which has no DC_EVStatus. The hold ends when a CableCheckRes
 answers a request that carried the fault, or on any Finished answer. The EV
 then sends SessionStopReq. An Ongoing answer to a request sent before the fault
 gets another CableCheckReq with the fault. On DIN, an Ongoing answer after the
-hold ends also sends the fault again. An EVSE shutdown wins over the hold. On
-DIN, EVSE_Shutdown or EVSE_EmergencyShutdown in any CableCheckRes leads to
-SessionStopReq, per [V2G-DC-899]. ISO 15118-2 reads them in a Finished answer
-and ends the session without another request.
+hold ends also sends the fault again. An EVSE stop wins over the hold. On DIN,
+EVSE_Shutdown, EVSE_EmergencyShutdown or EVSENotification StopCharging in any
+CableCheckRes leads to SessionStopReq, per [V2G-DC-650] and [V2G-DC-899].
+StopCharging alone is honored although [V2G-DC-500] keeps EVSENotification at
+None on DC, because SECCs send it for a no-energy stop. ISO 15118-2 reads the
+shutdown codes in a Finished answer and ends the session without another
+request.
 
 Response timing
 ---------------

@@ -46,6 +46,20 @@ inline bool holds_stop_for_lock_fault(const Context& ctx) {
            not ctx.lock_fault_hold_ended();
 }
 
+// [V2G-DC-650]: EVSE_Shutdown stops charging; [V2G-DC-893] and [V2G-DC-899] also exempt EVSE_EmergencyShutdown
+// from the codes the EVCC disregards. [V2G-DC-637]: other status codes are informational;
+// EVSE_IsolationMonitoringActive and EVSE_Malfunction stay set in real SECCs.
+// StopCharging is no DC stop signal ([V2G-DC-500] keeps EVSENotification at None), but SECCs send it alone for a
+// no-energy stop (#3609), so it is honored.
+inline bool evse_requests_stop(const message_din::datatypes::DcEvseStatus& status) {
+    namespace dt = message_din::datatypes;
+    if (status.evse_notification == dt::EvseNotification::StopCharging) {
+        return true;
+    }
+    return status.evse_status_code == dt::DcEvseStatusCode::EVSE_Shutdown or
+           status.evse_status_code == dt::DcEvseStatusCode::EVSE_EmergencyShutdown;
+}
+
 // Before PowerDelivery(Start): an EV stop or pause goes straight to SessionStop.
 inline std::optional<Result> stop_before_start(Context& ctx) {
     if (holds_stop_for_lock_fault(ctx)) {
@@ -57,6 +71,26 @@ inline std::optional<Result> stop_before_start(Context& ctx) {
         return Result{state::to_session_stop(ctx, *reason)};
     }
     return std::nullopt;
+}
+
+// As above, and an EVSE stop terminates the session, even over an EV pause or a lock fault hold.
+// SessionStopReq is in sequence after ChargeParameterDiscoveryRes [V2G-DC-965]/[V2G-DC-966], CableCheckRes
+// [V2G-DC-455]/[V2G-DC-499] and PreChargeRes [V2G-DC-458].
+inline std::optional<Result> stop_before_start(Context& ctx, const char* state_name,
+                                               const message_din::datatypes::DcEvseStatus& status) {
+    namespace dt = message_din::datatypes;
+    if (evse_requests_stop(status)) {
+        const auto code = status.evse_status_code;
+        const auto level =
+            code == dt::DcEvseStatusCode::EVSE_Shutdown or code == dt::DcEvseStatusCode::EVSE_EmergencyShutdown
+                ? LogLevel::Error
+                : LogLevel::Warning;
+        logf(level, "%s: SECC requested a stop (EVSEStatusCode %d, EVSENotification %d), transitioning to SessionStop",
+             state_name, static_cast<int>(status.evse_status_code), static_cast<int>(status.evse_notification));
+        ctx.feedback.stop_from_charger();
+        return Result{state::to_session_stop(ctx, session::StopReason::EvseTerminate)};
+    }
+    return stop_before_start(ctx);
 }
 
 } // namespace iso15118::ev::din

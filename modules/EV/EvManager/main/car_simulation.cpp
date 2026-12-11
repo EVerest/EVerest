@@ -670,8 +670,9 @@ bool CarSimulation::iso_wait_for_stop(const CmdArguments& arguments, size_t loop
     }
     // A session of this list that the EV applied power to and that then ended with no charger stop
     // or pause, e.g. a FAILED response on an EVSE emergency shutdown: the charger wakes the EV with
-    // PWM as after a stop. Not before power, so a charger that fails every CableCheck gets no
-    // restart loop, and not on a lost pilot, whose cancel is pending.
+    // PWM as after a stop. Not on a FAILED answer before power, so a charger that fails every
+    // CableCheck gets no restart loop, and not on a lost pilot, whose cancel is pending. A charger
+    // stop before power restarts like any charger stop; the charger decides with its PWM wake-up.
     if (sim_data.v2g_powered_in_list and not sim_data.v2g_session_active and not sim_data.iso_stopped and
         not sim_data.iso_charger_paused and cp_state_allows_matching()) {
         EVLOG_info << "V2G session ended without a charger stop or pause";
