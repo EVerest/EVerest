@@ -186,6 +186,21 @@
   covers:
     - modules/OCPPmulti/config/CustomErrorMappingPath
 
+- id: ocpp-notify-info
+  component: |-
+    ``notify_info`` operation of the
+    :ref:`ocpp_consumer_API module <everest_modules_handwritten_ocpp_consumer_API>`
+  since: 2027.04.0
+  notes: |-
+    Sends a free text to the CSMS as an informational StatusNotification
+    (OCPP 1.6) or NotifyEvent (OCPP 2.x, for a selectable component and
+    variable), see
+    :ref:`handwritten_ocppmulti_informational-notifications`. The request
+    fields and the content of the messages sent may change
+    without further notice.
+  covers:
+    - asyncapi/ocpp_consumer_API/*/send_request_notify_info
+
 - id: ocppmulti-ocpp16-key-mappings
   component: |-
     ``Ocpp16KeyMappingsPath`` configuration key of the

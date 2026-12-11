@@ -94,6 +94,25 @@ inline std::int32_t ocpp_connector_id(const ocpp_multi::GenericChargePointInterf
     return mapping.at(evse_id).at(everest_connector_id);
 }
 
+/// \brief The OCPP 1.6 connector an informational notification for \p evse_id and \p connector_id is sent for:
+/// connector 0 without an EVSE, else the connector that stands for the EVSE, as OCPP 1.6 has no level below it.
+/// Empty if the EVSE or the connector does not exist.
+std::optional<std::int32_t>
+info_connector_id(const ocpp_multi::GenericChargePointInterface::ConnectorStructureV16& mapping,
+                  const std::optional<std::int32_t>& evse_id, const std::optional<std::int32_t>& connector_id) {
+    if (not evse_id.has_value()) {
+        return connector_id.has_value() ? std::nullopt : std::optional<std::int32_t>{0};
+    }
+    const auto evse = mapping.find(evse_id.value());
+    if (evse == mapping.end()) {
+        return std::nullopt;
+    }
+    if (connector_id.has_value() and evse->second.count(connector_id.value()) == 0) {
+        return std::nullopt;
+    }
+    return evse_id;
+}
+
 std::optional<std::string_view> to_pause_reason_string(types::evse_manager::PauseChargingEVSEReasonEnum reason) {
     try {
         return types::evse_manager::pause_charging_evsereason_enum_to_string_view(reason);
@@ -828,6 +847,29 @@ void ChargePointV16::dispatch_error_event(const EventInfo& event, const error_ra
             raised(event.evse_id, convert_error(event.error.value()));
         }
     }
+}
+
+void ChargePointV16::on_notify_info(const types::ocpp::NotifyInfoRequest& request, std::int32_t /*event_id*/) {
+    check_configured("on_notify_info");
+    dispatch_notify_info(request, [this](std::int32_t ocpp_connector_id, const auto& info) {
+        m_charge_point->on_info(ocpp_connector_id, info);
+    });
+}
+
+void ChargePointV16::dispatch_notify_info(const types::ocpp::NotifyInfoRequest& request, const info_sender_t& send) {
+    const auto ocpp_connector_id = info_connector_id(m_connector_mapping, request.evse_id, request.connector_id);
+    if (not ocpp_connector_id.has_value()) {
+        EVLOG_warning << "Ignoring informational notification: it does not address an existing EVSE or connector";
+        return;
+    }
+
+    constexpr std::size_t INFO_MAX_BYTES = 50;
+    const ocpp::CiString<50> info(ocpp_module_common::conversions::truncate_utf8(request.info, INFO_MAX_BYTES));
+    if (info.get().size() < request.info.size()) {
+        EVLOG_warning << "Informational notification text truncated to the 50 characters of OCPP 1.6: " << info;
+    }
+
+    send(ocpp_connector_id.value(), info);
 }
 
 void ChargePointV16::on_event_authorised(std::int32_t evse_id, std::int32_t connector_id,

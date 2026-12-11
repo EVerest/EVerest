@@ -133,6 +133,13 @@ ocpp::v2::EVSE to_ocpp_evse(const types::ocpp::EVSE& evse);
 /// \brief Converts a given types::ocpp::AttributeEnum to ocpp::v2::AttributeEnum
 ocpp::v2::AttributeEnum to_ocpp_attribute_enum(const types::ocpp::AttributeEnum attribute_enum);
 
+/// \brief \p text cut to at most \p max_bytes without splitting a UTF-8 character, as a split character makes an
+/// OCPP message that cannot be serialized
+std::string truncate_utf8(const std::string& text, std::size_t max_bytes);
+
+/// \brief Converts a given types::ocpp::EventTriggerEnum to ocpp::v2::EventTriggerEnum
+ocpp::v2::EventTriggerEnum to_ocpp_event_trigger_enum(const types::ocpp::EventTriggerEnum trigger);
+
 /// \brief Converts a given types::ocpp::SetVariableStatusEnumType to ocpp::v2::SetVariableStatusEnum
 ocpp::v2::SetVariableStatusEnum to_ocpp_set_variable_status_enum(const types::ocpp::SetVariableStatusEnumType status);
 

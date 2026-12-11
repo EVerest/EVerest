@@ -53,6 +53,7 @@ create_interface(OperationalStatusEnumType);
 create_interface(ChangeAvailabilityStatusEnumType);
 create_interface(ChangeAvailabilityRequest);
 create_interface(ChangeAvailabilityResponse);
+create_interface(NotifyInfoRequest);
 create_interface(BootNotificationResponse);
 create_interface(OcppTransactionEvent);
 create_interface(MessageDirection);

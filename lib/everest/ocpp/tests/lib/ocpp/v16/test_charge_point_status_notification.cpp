@@ -9,6 +9,7 @@
 /// StatusNotification.req sequence observable.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -119,6 +120,7 @@ protected:
             const std::lock_guard<std::mutex> lock(this->mtx);
             if (action == "StatusNotification" and call.at(3).at("connectorId") == CONNECTOR) {
                 this->status_infos.push_back(call.at(3).value("info", std::string{}));
+                this->status_notifications.push_back(call.at(3));
             }
             this->pending_responses.push_back(nlohmann::json::array({3, unique_id, response_payload}));
         }
@@ -153,6 +155,28 @@ protected:
         });
     }
 
+    /// \brief The first StatusNotification.req sent for \p CONNECTOR that carries \p info , once it has been sent.
+    std::optional<nlohmann::json> wait_for_notification(const std::string& info, std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock(this->mtx);
+        const auto carries_info = [&info](const nlohmann::json& request) {
+            return request.value("info", std::string{}) == info;
+        };
+        auto found = this->status_notifications.end();
+        this->cv.wait_for(lock, timeout, [this, &carries_info, &found]() {
+            found = std::find_if(this->status_notifications.begin(), this->status_notifications.end(), carries_info);
+            return found != this->status_notifications.end();
+        });
+        if (found == this->status_notifications.end()) {
+            return std::nullopt;
+        }
+        return *found;
+    }
+
+    std::size_t info_count(const std::string& info) {
+        const std::lock_guard<std::mutex> lock(this->mtx);
+        return std::count(this->status_infos.begin(), this->status_infos.end(), info);
+    }
+
     std::size_t status_notification_count() {
         const std::lock_guard<std::mutex> lock(this->mtx);
         return this->status_infos.size();
@@ -185,6 +209,7 @@ protected:
     std::mutex mtx;
     std::condition_variable cv;
     std::vector<std::string> status_infos;
+    std::vector<nlohmann::json> status_notifications;
     std::deque<nlohmann::json> pending_responses;
     std::function<void(const std::string&)> to_charge_point;
     std::thread responder;
@@ -247,6 +272,161 @@ TEST_F(ChargePointStatusNotificationTest, ReconnectWhileBootedReportsConnectorSt
 
     EXPECT_TRUE(wait_for_status_notification_count(reported_before_reconnect + 1, WAIT_TIMEOUT))
         << "the reconnect did not report the connector status";
+
+    charge_point->stop();
+}
+
+TEST_F(ChargePointStatusNotificationTest, InfoIsReportedWithUnchangedStatusAndNoError) {
+    auto charge_point = make_booted_charge_point();
+    ASSERT_TRUE(wait_for_info("", WAIT_TIMEOUT)) << "boot handshake did not produce the initial StatusNotification.req";
+
+    charge_point->on_info(CONNECTOR, "maintenance at 10pm");
+
+    const auto notification = wait_for_notification("maintenance at 10pm", WAIT_TIMEOUT);
+    ASSERT_TRUE(notification.has_value());
+    EXPECT_EQ(notification->at("status"), "Available");
+    EXPECT_EQ(notification->at("errorCode"), "NoError");
+    EXPECT_FALSE(notification->contains("vendorId"));
+    EXPECT_FALSE(notification->contains("vendorErrorCode"));
+
+    charge_point->stop();
+}
+
+TEST_F(ChargePointStatusNotificationTest, InfoRepeatsTheFieldsOfTheActiveError) {
+    auto charge_point = make_booted_charge_point();
+    ASSERT_TRUE(wait_for_info("", WAIT_TIMEOUT)) << "boot handshake did not produce the initial StatusNotification.req";
+
+    charge_point->on_error(CONNECTOR, ErrorInfo("uuid-warning", ChargePointErrorCode::HighTemperature,
+                                                /*is_fault=*/false, "warning", "vendor", "code"));
+    ASSERT_TRUE(wait_for_info("warning", WAIT_TIMEOUT));
+
+    charge_point->on_info(CONNECTOR, "informational");
+
+    const auto notification = wait_for_notification("informational", WAIT_TIMEOUT);
+    ASSERT_TRUE(notification.has_value());
+    EXPECT_EQ(notification->at("status"), "Available");
+    EXPECT_EQ(notification->at("errorCode"), "HighTemperature");
+    EXPECT_EQ(notification->at("vendorId"), "vendor");
+    EXPECT_EQ(notification->at("vendorErrorCode"), "code");
+
+    charge_point->stop();
+}
+
+TEST_F(ChargePointStatusNotificationTest, InfoReportsFaultedWhileFaulted) {
+    auto charge_point = make_booted_charge_point();
+    ASSERT_TRUE(wait_for_info("", WAIT_TIMEOUT)) << "boot handshake did not produce the initial StatusNotification.req";
+
+    charge_point->on_error(CONNECTOR,
+                           ErrorInfo("uuid-fault", ChargePointErrorCode::GroundFailure, /*is_fault=*/true, "fault"));
+    ASSERT_TRUE(wait_for_info("fault", WAIT_TIMEOUT));
+
+    charge_point->on_info(CONNECTOR, "informational");
+
+    const auto notification = wait_for_notification("informational", WAIT_TIMEOUT);
+    ASSERT_TRUE(notification.has_value());
+    EXPECT_EQ(notification->at("status"), "Faulted");
+    EXPECT_EQ(notification->at("errorCode"), "GroundFailure");
+
+    charge_point->stop();
+}
+
+TEST_F(ChargePointStatusNotificationTest, InfoIsNotRepeatedByTheNextStatusChange) {
+    auto charge_point = make_booted_charge_point();
+    ASSERT_TRUE(wait_for_info("", WAIT_TIMEOUT)) << "boot handshake did not produce the initial StatusNotification.req";
+
+    charge_point->on_info(CONNECTOR, "informational");
+    ASSERT_TRUE(wait_for_info("informational", WAIT_TIMEOUT));
+    const auto reported_before_status_change = status_notification_count();
+
+    charge_point->on_disabled(CONNECTOR);
+
+    ASSERT_TRUE(wait_for_status_notification_count(reported_before_status_change + 1, WAIT_TIMEOUT));
+    EXPECT_EQ(info_count("informational"), 1);
+
+    charge_point->stop();
+}
+
+TEST_F(ChargePointStatusNotificationTest, InfoIsSentWhileAStatusChangeIsHeldBack) {
+    build_configuration(1);
+
+    auto charge_point = make_booted_charge_point();
+    ASSERT_TRUE(wait_for_info("", WAIT_TIMEOUT)) << "boot handshake did not produce the initial StatusNotification.req";
+
+    charge_point->on_error(CONNECTOR, ErrorInfo("uuid-debounced", ChargePointErrorCode::OtherError, /*is_fault=*/true,
+                                                "debounced", "EVerest"));
+    charge_point->on_info(CONNECTOR, "informational");
+
+    EXPECT_TRUE(wait_for_info("informational", SETTLE_TIMEOUT)) << "the informational notification was held back";
+    EXPECT_EQ(info_count("debounced"), 0) << "the status change was not debounced";
+    EXPECT_TRUE(wait_for_info("debounced", WAIT_TIMEOUT)) << "the held back status change was never released";
+
+    charge_point->stop();
+}
+
+TEST_F(ChargePointStatusNotificationTest, InfoForUnknownConnectorIsIgnored) {
+    auto charge_point = make_booted_charge_point();
+    ASSERT_TRUE(wait_for_info("", WAIT_TIMEOUT)) << "boot handshake did not produce the initial StatusNotification.req";
+    const auto reported_before = status_notification_count();
+
+    charge_point->on_info(CONNECTOR + 1, "informational");
+    charge_point->on_info(-1, "informational");
+
+    EXPECT_FALSE(wait_for_status_notification_count(reported_before + 1, SETTLE_TIMEOUT));
+
+    charge_point->stop();
+}
+
+// The CSMS keeps the status of the last StatusNotification.req it received, so an informational notification must
+// not report a status that a status change sent before it has already replaced.
+TEST_F(ChargePointStatusNotificationTest, InfoNeverReportsAnOutdatedStatus) {
+    constexpr int ROUNDS = 300;
+
+    auto charge_point = make_booted_charge_point();
+    ASSERT_TRUE(wait_for_info("", WAIT_TIMEOUT)) << "boot handshake did not produce the initial StatusNotification.req";
+    const auto reported_before = status_notification_count();
+
+    std::atomic<int> round{0};
+    std::atomic<int> informed{0};
+    std::thread informer([&charge_point, &round, &informed]() {
+        for (int next = 1; next <= ROUNDS; ++next) {
+            while (round.load() < next) {
+                std::this_thread::yield();
+            }
+            charge_point->on_info(CONNECTOR, "informational");
+            informed.store(next);
+        }
+    });
+
+    bool all_reported = true;
+    for (int current = 1; current <= ROUNDS and all_reported; ++current) {
+        round.store(current);
+        if (current % 2 == 1) {
+            charge_point->on_disabled(CONNECTOR);
+        } else {
+            charge_point->on_enabled(CONNECTOR);
+        }
+        while (informed.load() < current) {
+            std::this_thread::yield();
+        }
+        all_reported = wait_for_status_notification_count(reported_before + 2 * current, WAIT_TIMEOUT);
+    }
+    round.store(ROUNDS);
+    informer.join();
+    ASSERT_TRUE(all_reported);
+
+    int outdated = 0;
+    {
+        const std::lock_guard<std::mutex> lock(this->mtx);
+        std::string latest_status;
+        for (const auto& notification : this->status_notifications) {
+            if (notification.value("info", std::string{}) != "informational") {
+                latest_status = notification.at("status");
+            } else if (notification.at("status") != latest_status) {
+                ++outdated;
+            }
+        }
+    }
+    EXPECT_EQ(outdated, 0) << "informational notifications reported a status that had already been replaced";
 
     charge_point->stop();
 }

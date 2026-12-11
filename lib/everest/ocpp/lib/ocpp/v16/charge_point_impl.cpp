@@ -4901,6 +4901,23 @@ void ChargePointImpl::on_error(std::int32_t connector, const ErrorInfo& error_in
     this->status->submit_error(connector, error_info);
 }
 
+void ChargePointImpl::on_info(std::int32_t connector, const CiString<50>& info) {
+    if (not this->initialized) {
+        EVLOG_warning << "Ignoring informational StatusNotification, the charge point has not been started";
+        return;
+    }
+    if (this->connectors.count(connector) == 0) {
+        EVLOG_warning << "Ignoring informational StatusNotification for unknown connector " << connector;
+        return;
+    }
+    this->status->visit_reported_status(
+        connector, [this, connector, &info](ChargePointStatus status, const std::optional<ErrorInfo>& error) {
+            const auto error_info = error.value_or(ErrorInfo("", ChargePointErrorCode::NoError, false));
+            this->status_notification(connector, error_info.error_code, status, ocpp::DateTime(), info,
+                                      error_info.vendor_id, error_info.vendor_error_code);
+        });
+}
+
 void ChargePointImpl::on_error_cleared(std::int32_t connector, const std::string uuid) {
     this->status->submit_error_cleared(connector, uuid);
 }

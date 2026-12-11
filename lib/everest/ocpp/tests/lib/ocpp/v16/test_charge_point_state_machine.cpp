@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 
+#include <chrono>
+#include <future>
+#include <mutex>
+#include <string>
+#include <vector>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <ocpp/v16/charge_point_state_machine.hpp>
@@ -416,4 +422,52 @@ TEST_F(ChargePointStateMachineTest, HandleErrorCleared__NonFault__StillActive__D
         .Times(1);
 
     state_machine->handle_error_cleared(error_info_1.uuid);
+}
+
+// What a visitor of the reported status dispatches must reach the CSMS before the notification of a status change
+// submitted meanwhile: the CSMS keeps the status of the last StatusNotification.req it received.
+TEST(ChargePointStatesTest, StatusChangeSubmittedDuringAVisitIsEmittedAfterIt) {
+    std::mutex order_mutex;
+    std::vector<std::string> order;
+    const auto record = [&order_mutex, &order](const std::string& what) {
+        const std::lock_guard<std::mutex> lock(order_mutex);
+        order.push_back(what);
+    };
+
+    ChargePointStates states(
+        [&record](int /*connector_id*/, ChargePointErrorCode /*error_code*/, ChargePointStatus status,
+                  const ocpp::DateTime& /*timestamp*/, const std::optional<ocpp::CiString<50>>& /*info*/,
+                  const std::optional<ocpp::CiString<255>>& /*vendor_id*/,
+                  const std::optional<ocpp::CiString<50>>& /*vendor_error_code*/) {
+            record(conversions::charge_point_status_to_string(status));
+        },
+        false);
+    states.reset({{0, ChargePointStatus::Available}, {1, ChargePointStatus::Available}});
+
+    std::future<void> status_change;
+    states.visit_reported_status(1, [&](ChargePointStatus status, const std::optional<ErrorInfo>& error) {
+        EXPECT_EQ(status, ChargePointStatus::Available);
+        EXPECT_FALSE(error.has_value());
+        status_change = std::async(std::launch::async, [&states]() {
+            states.submit_event(1, FSMEvent::ChangeAvailabilityToUnavailable, ocpp::DateTime());
+        });
+        EXPECT_EQ(status_change.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout)
+            << "the status change was processed during the visit";
+        record("visited");
+    });
+    status_change.get();
+
+    EXPECT_EQ(order, (std::vector<std::string>{"visited", "Unavailable"}));
+}
+
+TEST(ChargePointStatesTest, UnknownConnectorIsNotVisited) {
+    ChargePointStates states([](auto&&...) {}, false);
+    states.reset({{0, ChargePointStatus::Available}, {1, ChargePointStatus::Available}});
+
+    bool visited = false;
+    states.visit_reported_status(2, [&visited](ChargePointStatus, const std::optional<ErrorInfo>&) { visited = true; });
+    states.visit_reported_status(-1,
+                                 [&visited](ChargePointStatus, const std::optional<ErrorInfo>&) { visited = true; });
+
+    EXPECT_FALSE(visited);
 }

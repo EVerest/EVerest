@@ -30,6 +30,42 @@ constexpr const auto PNC_ENABLED_VAR_NAME = "PnCEnabled";
 constexpr const auto SETPOINT_PRIORITY_VAR_NAME = "SetpointPriority";
 constexpr const auto TX_START_POINT_VAR_NAME = "TxStartPoint";
 constexpr const auto TX_STOP_POINT_VAR_NAME = "TxStopPoint";
+constexpr const auto INFO_VARIABLE_NAME = "Info";
+constexpr auto DEFAULT_INFO_TRIGGER = ocpp::v2::EventTriggerEnum::Delta;
+constexpr std::size_t IDENTIFIER_MAX_BYTES = 50;
+constexpr std::size_t TECH_INFO_MAX_BYTES = 500;
+constexpr std::size_t ACTUAL_VALUE_MAX_BYTES = 2500;
+
+/// \brief The component an informational notification for \p evse_id and \p connector_id is reported for by
+/// default: ChargingStation without an EVSE, EVSE without a connector, else Connector. Empty if they do not exist.
+std::optional<ocpp::v2::Component>
+info_component(const ocpp_multi::GenericChargePointInterface::ConnectorStructure& evse_connector_structure,
+               const std::optional<std::int32_t>& evse_id, const std::optional<std::int32_t>& connector_id) {
+    ocpp::v2::Component component;
+    if (not evse_id.has_value()) {
+        if (connector_id.has_value()) {
+            return std::nullopt;
+        }
+        component.name = ocpp_module_common::CHARGING_STATION_COMPONENT_NAME;
+        return component;
+    }
+    const auto evse = evse_connector_structure.find(evse_id.value());
+    if (evse == evse_connector_structure.end()) {
+        return std::nullopt;
+    }
+    component.evse = ocpp::v2::EVSE{evse_id.value()};
+    if (not connector_id.has_value()) {
+        component.name = ocpp_module_common::EVSE_COMPONENT_NAME;
+        return component;
+    }
+    const auto number_of_connectors = evse->second;
+    if (connector_id.value() < 1 or connector_id.value() > number_of_connectors) {
+        return std::nullopt;
+    }
+    component.name = ocpp_module_common::CONNECTOR_COMPONENT_NAME;
+    component.evse->connectorId = connector_id.value();
+    return component;
+}
 
 void warn_key_only(std::string_view fn) {
     EVLOG_warning << fn
@@ -527,6 +563,7 @@ void ChargePointV2::init(init_args_t& args) {
         m_device_model_registrations.register_external_owners(*args.external_owners, *m_device_model);
     }
     ocpp::v2::register_availability_states(*m_device_model, args.evse_connector_structure);
+    m_evse_connector_structure = args.evse_connector_structure;
     module::device_model::check_device_model_conflicts(m_device_model_registrations.results(),
                                                        args.fail_on_device_model_conflicts);
 
@@ -668,6 +705,46 @@ void ChargePointV2::on_event(const EventInfo& event) {
     }
 
     m_charge_point->on_event({convert_error(event)});
+}
+
+void ChargePointV2::on_notify_info(const types::ocpp::NotifyInfoRequest& request, std::int32_t event_id) {
+    using namespace module::conversions;
+
+    check_configured("on_notify_info");
+    auto component = info_component(m_evse_connector_structure, request.evse_id, request.connector_id);
+    if (not component.has_value()) {
+        EVLOG_warning << "Ignoring informational notification: it does not address an existing EVSE or connector";
+        return;
+    }
+    if (request.component_name.has_value()) {
+        component->name = truncate_utf8(request.component_name.value(), IDENTIFIER_MAX_BYTES);
+    }
+    if (request.component_instance.has_value()) {
+        component->instance = truncate_utf8(request.component_instance.value(), IDENTIFIER_MAX_BYTES);
+    }
+
+    ocpp::v2::EventData event_data;
+    event_data.eventId = event_id;
+    event_data.timestamp = ocpp::DateTime();
+    event_data.trigger =
+        request.trigger.has_value() ? to_ocpp_event_trigger_enum(request.trigger.value()) : DEFAULT_INFO_TRIGGER;
+    event_data.eventNotificationType = ocpp::v2::EventNotificationEnum::HardWiredNotification;
+    event_data.actualValue = truncate_utf8(request.actual_value.value_or(request.info), ACTUAL_VALUE_MAX_BYTES);
+    event_data.techInfo = truncate_utf8(request.info, TECH_INFO_MAX_BYTES);
+    if (request.tech_code.has_value()) {
+        event_data.techCode = truncate_utf8(request.tech_code.value(), IDENTIFIER_MAX_BYTES);
+    }
+    event_data.component = std::move(component.value());
+    if (request.variable.has_value()) {
+        event_data.variable.name = truncate_utf8(request.variable->name, IDENTIFIER_MAX_BYTES);
+        if (request.variable->instance.has_value()) {
+            event_data.variable.instance = truncate_utf8(request.variable->instance.value(), IDENTIFIER_MAX_BYTES);
+        }
+    } else {
+        event_data.variable.name = INFO_VARIABLE_NAME;
+    }
+
+    m_charge_point->on_event({event_data});
 }
 
 ocpp::v2::EventData ChargePointV2::convert_error(const EventInfo& event) {

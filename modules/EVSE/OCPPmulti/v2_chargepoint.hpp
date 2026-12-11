@@ -32,6 +32,7 @@ private:
     // written from command threads (register_variable_listener), read from libocpp callback thread
     everest::lib::util::monitor<listener_t> m_variable_listener;
     OfferedLimitsCache m_offered_limits;
+    ConnectorStructure m_evse_connector_structure;
 
     void check_configured(const std::string_view& fn);
     /// \brief Ends the registrations with the device model and destroys the charge point, before the device model is
@@ -119,6 +120,7 @@ public:
     ocpp::v2::ChangeAvailabilityResponse
     on_change_availability(const ocpp::v2::ChangeAvailabilityRequest& request) override;
     void on_enabled(std::int32_t evse_id, std::int32_t connector_id) override;
+    void on_notify_info(const types::ocpp::NotifyInfoRequest& request, std::int32_t event_id) override;
     void on_ev_charging_needs(const ocpp::v2::NotifyEVChargingNeedsRequest& request) override;
     void on_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) override;
     void on_event(const EventInfo& event) override;
@@ -192,6 +194,9 @@ protected:
     ocpp::v2::Callbacks configure_callbacks();
     void set_charge_point(std::unique_ptr<ocpp::v2::ChargePointInterface> charge_point) {
         m_charge_point = std::move(charge_point);
+    }
+    void set_evse_connector_structure(ConnectorStructure evse_connector_structure) {
+        m_evse_connector_structure = std::move(evse_connector_structure);
     }
 };
 

@@ -173,6 +173,7 @@ public:
     ocpp::v2::ChangeAvailabilityResponse
     on_change_availability(const ocpp::v2::ChangeAvailabilityRequest& request) override;
     void on_enabled(std::int32_t evse_id, std::int32_t connector_id) override;
+    void on_notify_info(const types::ocpp::NotifyInfoRequest& request, std::int32_t event_id) override;
     void on_ev_charging_needs(const ocpp::v2::NotifyEVChargingNeedsRequest& request) override;
     void on_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) override;
     void on_event(const EventInfo& event) override;
@@ -248,6 +249,12 @@ protected:
     using error_raised_t = std::function<void(std::int32_t, const ocpp::v16::ErrorInfo&)>;
     using error_cleared_t = std::function<void(std::int32_t, const std::string&)>;
     void dispatch_error_event(const EventInfo& event, const error_raised_t& raised, const error_cleared_t& cleared);
+    using info_sender_t = std::function<void(std::int32_t, const ocpp::CiString<50>&)>;
+    /// \brief Calls \p send for the OCPP 1.6 connector \p request addresses
+    void dispatch_notify_info(const types::ocpp::NotifyInfoRequest& request, const info_sender_t& send);
+    void set_connector_mapping(ConnectorStructureV16 connector_mapping) {
+        m_connector_mapping = std::move(connector_mapping);
+    }
 };
 
 } // namespace ocpp_multi
