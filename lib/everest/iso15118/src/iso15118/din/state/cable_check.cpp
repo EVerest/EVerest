@@ -38,7 +38,7 @@ message_din::CableCheckResponse handle_request([[maybe_unused]] const message_di
 
     if (cable_check_done) {
         res.evse_processing = dt::EvseProcessing::Finished;
-        // [V2G-DC-499] The EVCC proceeds to PreCharge only on EVSE_Ready with a Valid/Warning isolation.
+        // [V2G-DC-888]/[V2G-DC-889]: a finished check reports EVSE_Ready with a Valid or Warning isolation.
         res.dc_evse_status.evse_status_code = dt::DcEvseStatusCode::EVSE_Ready;
         res.dc_evse_status.evse_isolation_status = reported_isolation.value_or(dt::IsolationLevel::Valid);
     } else {
@@ -150,7 +150,7 @@ Result CableCheck::on_request(const message_din::Variant& received) {
         return process_request(*req);
     }
 
-    // [V2G-DC-965]/[V2G-DC-499] admit a SessionStopReq here.
+    // [V2G-DC-455]/[V2G-DC-499] admit a SessionStopReq here.
     if (const auto stop = received.get_if<message_din::SessionStopRequest>()) {
         return process_session_stop(m_ctx, *stop);
     }
