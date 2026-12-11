@@ -335,6 +335,8 @@ private:
     bool pwm_signal_off() const;
     void note_pwm_switched_off();
     bool must_wait_in_x1_before_pwm();
+    bool stop_ends_session() const;
+    bool stop_is_evse_pause();
     bool slac_matching_in_progress() const;
     // The EV toggles B-C-B to validate the matching (CM_VALIDATE); such a state C is no charge request.
     bool state_c_may_be_validation_toggle() const;
