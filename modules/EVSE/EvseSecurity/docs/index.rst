@@ -120,6 +120,16 @@ If existing certificates and private keys are to be installed, the
 private keys. Please note that only one value can be configured for possibly
 multiple encrypted private keys.
 
+Certificate Store Limit
+-----------------------
+
+The certificate store entry limit can be updated at runtime using the
+``set_max_fs_certificate_store_entries`` command. The provided value is used
+as an upper limit by libevse-security when accepting and persisting
+certificates.
+
+If the command is not used, the libevse-security default value is applied.
+
 More about CSMS, V2G, MO and MF Bundles
 ---------------------------------------
 

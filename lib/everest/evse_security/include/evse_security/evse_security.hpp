@@ -58,6 +58,10 @@ struct CertificateQueryParams {
     /// in 2 files, one in 'leaf_single' and one in 'leaf_chain'. For delete routines
     /// we need both files returned, while for queries (v2g_chain) we don't need duplicates
     bool remove_duplicates{false};
+    /// if > 0, also accept certificates whose NotBefore is at most this many seconds in
+    /// the future. Used to tolerate the CSMS setting NotBefore to the exact signing
+    /// second while the local clock rounds to integer seconds.
+    int64_t near_future_tolerance_seconds{0}; 
 };
 
 // Unchangeable security limit for certificate deletion, a min entry count will be always kept (newest)
@@ -105,6 +109,10 @@ public:
     /// @param certificate_type specifies the CA certificate type
     /// @return result of the operation
     InstallCertificateResult install_ca_certificate(const std::string& certificate, CaCertificateType certificate_type);
+
+    /// @brief Updates the maximum number of certificate store entries kept on the filesystem
+    /// @param value maximum number of certificate store entries, must be greater than 0
+    void set_max_fs_certificate_store_entries(std::uintmax_t value);
 
     /// @brief Deletes the certificate specified by \p certificate_hash_data . If a CA certificate is specified, the
     /// certificate is removed from the bundle or directory. If a leaf certificate is specified, the file will be

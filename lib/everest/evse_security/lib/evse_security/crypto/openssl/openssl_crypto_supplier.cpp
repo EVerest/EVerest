@@ -514,6 +514,13 @@ bool OpenSSLSupplier::x509_is_child(X509Handle* child, X509Handle* parent) {
     const X509_STORE_CTX_ptr ctx(X509_STORE_CTX_new());
     X509_STORE_CTX_init(ctx.get(), store.get(), x509_child, nullptr);
 
+    // Skip NotBefore/NotAfter checks: x509_is_child only verifies the issuer
+    // relationship (signature + subject/issuer matching). Validity period is
+    // checked separately in get_full_leaf_certificate_info_internal. Without
+    // this flag a cert with NotBefore = now+1s is rejected by X509_verify_cert
+    // and incorrectly appears as an orphan in the certificate hierarchy.
+    X509_STORE_CTX_set_flags(ctx.get(), X509_V_FLAG_NO_CHECK_TIME);
+
     // If the parent is not a self-signed certificate, assume we have a partial chain
     if (x509_is_selfsigned(parent) == false) {
         // TODO(ioan): see if this strict flag is required, caused many problems
@@ -767,7 +774,7 @@ CertificateSignRequestResult OpenSSLSupplier::x509_generate_csr(const Certificat
 
     STACK_OF(X509_EXTENSION)* extensions = sk_X509_EXTENSION_new_null();
     X509_EXTENSION* ext_key_usage =
-        X509V3_EXT_conf_nid(nullptr, nullptr, NID_key_usage, "digitalSignature, keyAgreement");
+        X509V3_EXT_conf_nid(nullptr, nullptr, NID_key_usage, "critical, digitalSignature, keyAgreement");
     X509_EXTENSION* ext_basic_constraints =
         X509V3_EXT_conf_nid(nullptr, nullptr, NID_basic_constraints, "critical,CA:false");
     sk_X509_EXTENSION_push(extensions, ext_key_usage);
