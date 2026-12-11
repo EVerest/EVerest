@@ -28,34 +28,50 @@ ErrorManagerReq::ErrorManagerReq(std::shared_ptr<ErrorTypeMap> error_type_map_,
             EVLOG_error << "Error type '" << type << "' in allowed_error_types is not defined, ignored.";
         }
     }
-    const ErrorCallback on_raise = [this](const Error& error) { this->on_error_raised(error); };
-    const ErrorCallback on_clear = [this](const Error& error) { this->on_error_cleared(error); };
+    const ErrorCallback on_message = [this](const Error& error) { this->on_error_message(error); };
     for (const ErrorType& type : allowed_error_types) {
-        subscribe_error_func(type, on_raise, on_clear);
+        subscribe_error_func(type, on_message);
         error_subscriptions[type] = {};
     }
 }
 
 ErrorManagerReq::Subscription::Subscription(const ErrorType& type_, const ErrorCallback& callback_,
-                                            const ErrorCallback& clear_callback_) :
-    type(type_), callback(callback_), clear_callback(clear_callback_) {
+                                            const ErrorCallback& clear_callback_,
+                                            const ErrorCallback& update_callback_) :
+    type(type_), callback(callback_), clear_callback(clear_callback_), update_callback(update_callback_) {
 }
 
 void ErrorManagerReq::subscribe_error(const ErrorType& type, const ErrorCallback& callback,
-                                      const ErrorCallback& clear_callback) {
+                                      const ErrorCallback& clear_callback, const ErrorCallback& update_callback) {
     if (error_subscriptions.count(type) != 1) {
         EVLOG_error << "Type " << type << " is not known, ignore subscription";
         return;
     }
-    const Subscription sub(type, callback, clear_callback);
+    const Subscription sub(type, callback, clear_callback, update_callback);
     error_subscriptions.at(type).push_back(sub);
 }
 
-void ErrorManagerReq::subscribe_all_errors(const ErrorCallback& callback, const ErrorCallback& clear_callback) {
+void ErrorManagerReq::subscribe_all_errors(const ErrorCallback& callback, const ErrorCallback& clear_callback,
+                                           const ErrorCallback& update_callback) {
     for (const ErrorType& type : allowed_error_types) {
-        const Subscription sub(type, callback, clear_callback);
+        const Subscription sub(type, callback, clear_callback, update_callback);
         error_subscriptions.at(type).push_back(sub);
     }
+}
+
+void ErrorManagerReq::on_error_message(const Error& error) {
+    if (error.state != State::Active) {
+        on_error_cleared(error);
+        return;
+    }
+    const std::list<ErrorFilter> same_error = {
+        ErrorFilter(TypeFilter(error.type)), ErrorFilter(SubTypeFilter(error.sub_type)),
+        ErrorFilter(OriginFilter(error.origin)), ErrorFilter(HandleFilter(error.uuid))};
+    if (!database->get_errors(same_error).empty()) {
+        on_error_updated(error);
+        return;
+    }
+    on_error_raised(error);
 }
 
 void ErrorManagerReq::on_error_raised(const Error& error) {
@@ -113,6 +129,16 @@ void ErrorManagerReq::on_error_cleared(const Error& error) {
     }
 
     on_error(error, false);
+}
+
+void ErrorManagerReq::on_error_updated(const Error& error) {
+    database->edit_errors({ErrorFilter(HandleFilter(error.uuid))},
+                          [&error](const ErrorPtr& active) { update_error_attributes(*active, error); });
+    for (const Subscription& sub : error_subscriptions.at(error.type)) {
+        if (sub.update_callback != nullptr) {
+            sub.update_callback(error);
+        }
+    }
 }
 
 void ErrorManagerReq::on_error(const Error& error, const bool raised) const {

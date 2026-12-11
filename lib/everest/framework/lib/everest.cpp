@@ -96,6 +96,17 @@ std::optional<error::Error> parse_error(const std::string& topic, const json& da
         return std::nullopt;
     }
 }
+
+Handler make_error_handler(const error::ErrorCallback& callback) {
+    return [callback](const std::string& topic, const json& data) {
+        const auto parsed_error = parse_error(topic, data);
+        if (!parsed_error.has_value()) {
+            return;
+        }
+        EVLOG_debug << fmt::format("Incoming error state update on topic '{}'", topic);
+        callback(parsed_error.value());
+    };
+}
 } // namespace
 
 Everest::Everest(std::string module_id_, const Config& config_, bool validate_data_with_schema,
@@ -135,9 +146,7 @@ Everest::Everest(std::string module_id_, const Config& config_, bool validate_da
         this->module_manifest.at("enable_global_errors").get<bool>()) {
         auto global_error_database = std::make_shared<error::ErrorDatabaseMap>();
         const error::ErrorManagerReqGlobal::SubscribeGlobalAllErrorsFunc subscribe_global_all_errors_func =
-            [this](const error::ErrorCallback& callback, const error::ErrorCallback& clear_callback) {
-                this->subscribe_global_all_errors(callback, clear_callback);
-            };
+            [this](const error::ErrorCallback& callback) { this->subscribe_global_all_errors(callback); };
         this->global_error_manager = std::make_shared<error::ErrorManagerReqGlobal>(
             std::make_shared<error::ErrorTypeMap>(this->config.get_error_map()), global_error_database,
             subscribe_global_all_errors_func);
@@ -163,14 +172,12 @@ Everest::Everest(std::string module_id_, const Config& config_, bool validate_da
                 allowed_error_types.push_back(error_namespace_it.key() + "/" + error_name_it.key());
             }
         }
-        const error::ErrorManagerImpl::PublishErrorFunc publish_raised_error = [this, impl](const error::Error& error) {
-            this->publish_raised_error(impl, error);
+        const error::ErrorManagerImpl::PublishErrorFunc publish_error = [this, impl](const error::Error& error) {
+            this->publish_error(impl, error);
         };
-        const error::ErrorManagerImpl::PublishErrorFunc publish_cleared_error =
-            [this, impl](const error::Error& error) { this->publish_cleared_error(impl, error); };
         this->impl_error_managers[impl] = std::make_shared<error::ErrorManagerImpl>(
             std::make_shared<error::ErrorTypeMap>(this->config.get_error_map()), error_database, allowed_error_types,
-            publish_raised_error, publish_cleared_error);
+            publish_error, publish_error, true, publish_error);
 
         // setup error state monitor
         this->impl_error_state_monitors[impl] = std::make_shared<error::ErrorStateMonitor>(error_database);
@@ -246,9 +253,8 @@ Everest::Everest(std::string module_id_, const Config& config_, bool validate_da
             }
         }
         const error::ErrorManagerReq::SubscribeErrorFunc subscribe_error_func =
-            [this, req](const error::ErrorType& type, const error::ErrorCallback& callback,
-                        const error::ErrorCallback& clear_callback) {
-                this->subscribe_error(req, type, callback, clear_callback);
+            [this, req](const error::ErrorType& type, const error::ErrorCallback& callback) {
+                this->subscribe_error(req, type, callback);
             };
         this->req_error_managers[req] = std::make_shared<error::ErrorManagerReq>(
             std::make_shared<error::ErrorTypeMap>(this->config.get_error_map()), error_database, allowed_error_types,
@@ -677,7 +683,7 @@ void Everest::subscribe_var(const Requirement& req, const std::string& var_name,
 }
 
 void Everest::subscribe_error(const Requirement& req, const error::ErrorType& error_type,
-                              const error::ErrorCallback& raise_callback, const error::ErrorCallback& clear_callback) {
+                              const error::ErrorCallback& callback) {
     BOOST_LOG_FUNCTION();
 
     EVLOG_verbose << fmt::format("subscribing to error: {}:{}", req.id, error_type);
@@ -709,35 +715,12 @@ void Everest::subscribe_error(const Requirement& req, const error::ErrorType& er
         return;
     }
 
-    const auto error_handler = [this, requirement_module_id, requirement_impl_id, error_type, raise_callback,
-                                clear_callback](const std::string& topic, json const& data) {
-        const auto parsed_error = parse_error(topic, data);
-        if (!parsed_error.has_value()) {
-            return;
-        }
-        const auto& error = parsed_error.value();
+    const auto error_handler = make_error_handler([error_type, callback](const error::Error& error) {
         if (error.type != error_type) {
-            // error type doesn't match, ignoring
             return;
         }
-
-        switch (error.state) {
-        case error::State::Active:
-            EVLOG_debug << fmt::format("Incoming error {}->{}",
-                                       this->config.printable_identifier(requirement_module_id, requirement_impl_id),
-                                       error_type);
-
-            raise_callback(error);
-            break;
-        case error::State::ClearedByModule:
-        case error::State::ClearedByReboot:
-            EVLOG_debug << fmt::format("Error cleared {}->{}",
-                                       this->config.printable_identifier(requirement_module_id, requirement_impl_id),
-                                       error_type);
-            clear_callback(error);
-            break;
-        }
-    };
+        callback(error);
+    });
 
     const std::string error_topic =
         fmt::format("{}/error/{}", this->config.mqtt_prefix(requirement_module_id, requirement_impl_id), error_type);
@@ -805,8 +788,7 @@ std::shared_ptr<config::ConfigServiceClient> Everest::get_config_service_client(
     return this->config_service_client;
 }
 
-void Everest::subscribe_global_all_errors(const error::ErrorCallback& raise_callback,
-                                          const error::ErrorCallback& clear_callback) {
+void Everest::subscribe_global_all_errors(const error::ErrorCallback& callback) {
     BOOST_LOG_FUNCTION();
 
     EVLOG_debug << fmt::format("subscribing to all errors");
@@ -817,28 +799,7 @@ void Everest::subscribe_global_all_errors(const error::ErrorCallback& raise_call
         return;
     }
 
-    const auto error_handler = [this, raise_callback, clear_callback](const std::string& topic, json const& data) {
-        const auto parsed_error = parse_error(topic, data);
-        if (!parsed_error.has_value()) {
-            return;
-        }
-        const auto& error = parsed_error.value();
-        switch (error.state) {
-        case error::State::Active:
-            EVLOG_debug << fmt::format(
-                "Incoming error {}->{}",
-                this->config.printable_identifier(error.origin.module_id, error.origin.implementation_id), error.type);
-            raise_callback(error);
-            break;
-        case error::State::ClearedByModule:
-        case error::State::ClearedByReboot:
-            EVLOG_debug << fmt::format(
-                "Incoming error cleared {}->{}",
-                this->config.printable_identifier(error.origin.module_id, error.origin.implementation_id), error.type);
-            clear_callback(error);
-            break;
-        }
-    };
+    const auto error_handler = make_error_handler(callback);
 
     for (const auto& [module_id, module_name] : this->config.get_module_names()) {
         const json provides = this->config.get_manifests().at(module_name).at("provides");
@@ -863,21 +824,12 @@ void Everest::subscribe_global_all_errors(const error::ErrorCallback& raise_call
     }
 }
 
-void Everest::publish_raised_error(const std::string& impl_id, const error::Error& error) {
+void Everest::publish_error(const std::string& impl_id, const error::Error& error) {
     BOOST_LOG_FUNCTION();
 
     const auto error_topic = fmt::format("{}/error/{}", this->config.mqtt_prefix(this->module_id, impl_id), error.type);
 
-    MqttMessagePayload payload{MqttMessageType::RaiseError, json(error)};
-    this->mqtt_abstraction->publish(error_topic, payload, QOS::QOS2);
-}
-
-void Everest::publish_cleared_error(const std::string& impl_id, const error::Error& error) {
-    BOOST_LOG_FUNCTION();
-
-    const auto error_topic = fmt::format("{}/error/{}", this->config.mqtt_prefix(this->module_id, impl_id), error.type);
-
-    MqttMessagePayload payload{MqttMessageType::ClearError, json(error)};
+    MqttMessagePayload payload{MqttMessageType::ErrorStateUpdate, json(error)};
     this->mqtt_abstraction->publish(error_topic, payload, QOS::QOS2);
 }
 
