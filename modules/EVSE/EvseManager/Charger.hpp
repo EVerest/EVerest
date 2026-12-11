@@ -361,6 +361,7 @@ private:
     void check_soft_over_current();
 
     bool power_available();
+    bool read_pp_or_warn();
 
     void start_session(bool authfirst);
     void stop_session();
@@ -558,6 +559,9 @@ private:
 
         bool pp_warning_printed{false};
         bool no_energy_warning_printed{false};
+        // WaitingForAuthentication waits for the readiness delay before switching 5 percent PWM on
+        bool pwm_5percent_pending{false};
+        std::chrono::steady_clock::time_point pwm_5percent_delay_started;
         float pwm_set_last_ampere{0};
         bool t_step_ef_x1_pause{false};
         bool cp_state_F_active{false};
@@ -725,6 +729,9 @@ protected:
     }
     auto& get_hlc_use_5percent_current_session() {
         return hlc_use_5percent_current_session;
+    }
+    auto& get_hlc_failed() {
+        return hlc_failed;
     }
     constexpr auto& get_config_context() {
         return config_context;

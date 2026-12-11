@@ -160,6 +160,19 @@ void Charger::error_thread() {
     }
 }
 
+bool Charger::read_pp_or_warn() {
+    // Some BSPs take a while to measure the PP, so the caller retries.
+    shared_context.max_current_cable = bsp->read_pp_ampacity();
+    if (shared_context.max_current_cable.has_value()) {
+        return true;
+    }
+    if (not internal_context.pp_warning_printed) {
+        EVLOG_warning << "PP ampacity is zero, still waiting for BSP to report it...";
+        internal_context.pp_warning_printed = true;
+    }
+    return false;
+}
+
 void Charger::run_state_machine() {
 
     constexpr int max_mainloop_runs = 10;
@@ -338,24 +351,15 @@ void Charger::run_state_machine() {
                     error_handling->raise_internal_error("Unsupported charging mode.");
                 }
 
-                // Skip the SLAC readiness sleep and do not enable 5 percent PWM if the EV is
-                // already unplugged: the checks directly below this initialization will bail
-                // out to Finished in the same state machine pass.
-                if (hlc_use_5percent_current_session and shared_context.flag_ev_plugged_in) {
-                    // FIXME: wait for SLAC to be ready. Teslas are really fast with sending the first slac packet after
-                    // enabling PWM.
-                    std::this_thread::sleep_for(
-                        std::chrono::milliseconds(config_context.sleep_before_enabling_pwm_hlc_mode_ms));
-
-                    // If already authorized before plugin, do not use 5% PWM on AC HLC
-                    if (shared_context.flag_authorized and config_context.charge_mode == ChargeMode::AC and
-                        ac_hlc_enabled_current_session and not config_context.ac_enforce_hlc) {
-                        hlc_use_5percent_current_session = false;
-                    } else {
-                        update_pwm_now(PWM_5_PERCENT);
-                        stopwatch.mark("HLC_PWM_5%_ON");
-                    }
-                }
+                // Wait for the SLAC readiness delay before 5 percent PWM below, unless the EV is already unplugged
+                // (the checks below bail out to Finished in the same state machine pass) or 5 percent is already
+                // on, as after the T_step_EF of a SLAC retry: an authorization must not clear
+                // hlc_use_5percent_current_session while 5% is still on.
+                const bool five_percent_running =
+                    shared_context.pwm_running and internal_context.update_pwm_last_duty_cycle == PWM_5_PERCENT;
+                internal_context.pwm_5percent_pending =
+                    hlc_use_5percent_current_session and shared_context.flag_ev_plugged_in and not five_percent_running;
+                internal_context.pwm_5percent_delay_started = std::chrono::steady_clock::now();
             }
 
             // Errors prevent charging? -> wait here, we cannot go to paused etc because we are not authorized yet
@@ -386,16 +390,46 @@ void Charger::run_state_machine() {
                 break;
             }
 
+            if (internal_context.pwm_5percent_pending) {
+                // FIXME: wait for SLAC to be ready. Teslas are really fast with sending the first slac packet after
+                // enabling PWM. The wait must not block the state machine, an authorization may arrive meanwhile.
+                const auto time_in_delay =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                          internal_context.pwm_5percent_delay_started)
+                        .count();
+                if (time_in_delay < config_context.sleep_before_enabling_pwm_hlc_mode_ms) {
+                    break;
+                }
+
+                // The skip below needs the cable rating through power_available(), read it before deciding.
+                // An authorized session waits for the BSP to report PP.
+                const bool is_type2_socket =
+                    connector_type == types::evse_board_support::Connector_type::IEC62196Type2Socket;
+                if (is_type2_socket and not shared_context.max_current_cable.has_value()) {
+                    if (not read_pp_or_warn() and shared_context.flag_authorized) {
+                        break;
+                    }
+                }
+                internal_context.pwm_5percent_pending = false;
+
+                // An authorization present when the delay expires (given before plug-in or during the wait)
+                // makes AC HLC skip 5% PWM when HLC is optional: AC, HLC enabled for the session and
+                // ac_enforce_hlc off. Without power, nominal PWM is X1 and the EV gets no HLC charge loop at
+                // 0 W, so 5% stays.
+                if (shared_context.flag_authorized and config_context.charge_mode == ChargeMode::AC and
+                    ac_hlc_enabled_current_session and not config_context.ac_enforce_hlc and power_available()) {
+                    hlc_use_5percent_current_session = false;
+                } else {
+                    update_pwm_now(PWM_5_PERCENT);
+                    stopwatch.mark("HLC_PWM_5%_ON");
+                }
+            }
+
             // Read PP value in case of AC socket
             if (connector_type == types::evse_board_support::Connector_type::IEC62196Type2Socket and
                 not shared_context.max_current_cable.has_value()) {
                 // retry if the value is not yet available. Some BSPs may take some time to measure the PP.
-                shared_context.max_current_cable = bsp->read_pp_ampacity();
-                if (not shared_context.max_current_cable.has_value()) {
-                    if (not internal_context.pp_warning_printed) {
-                        EVLOG_warning << "PP ampacity is zero, still waiting for BSP to report it...";
-                        internal_context.pp_warning_printed = true;
-                    }
+                if (not read_pp_or_warn()) {
                     break;
                 }
             }
@@ -1751,6 +1785,8 @@ bool Charger::cancel_transaction(const types::evse_manager::StopTransactionReque
         // way deauthorize_internal() does on a plug-in timeout, so the HLC stack (if any) gives up
         // instead of retrying the authorization loop forever.
         shared_context.flag_externally_cancelled = true;
+        shared_context.flag_authorized = false;
+        shared_context.authorized_pnc = false;
         shared_context.last_stop_transaction_reason = request.reason;
         shared_context.stop_transaction_id_token = request.id_tag;
         signal_hlc_plug_in_timeout();
