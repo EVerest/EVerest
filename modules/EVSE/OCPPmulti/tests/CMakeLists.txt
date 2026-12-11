@@ -107,6 +107,7 @@ set_property(
 target_link_libraries(${TEST_TARGET_NAME}
     PRIVATE
     everest::external_energy_limits
+    everest::helpers
     everest::ocpp
     everest::ocpp_conversions
     everest::ocpp_evse_security
