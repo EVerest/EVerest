@@ -17,6 +17,7 @@ test_path = sys.argv[2]
 skip_path = sys.argv[3]
 write_path = sys.argv[4]
 date_time_fields_path = sys.argv[5]
+json_object_fields_path = sys.argv[6]
 
 name = "API.hpp"
 
@@ -78,17 +79,18 @@ def get_single_deny_list(deny_lists, file_to_test):
     return single_deny_list
 
 
-def get_date_time_fields():
-    date_time_fields = set()
-    with open(date_time_fields_path, newline='') as csvfile:
+def get_struct_fields(path):
+    struct_fields = set()
+    with open(path, newline='') as csvfile:
         for row in csv.reader(csvfile, delimiter=',', quotechar='"'):
             for field in row[1:]:
-                date_time_fields.add((row[0], field))
-    return date_time_fields
+                struct_fields.add((row[0], field))
+    return struct_fields
 
 
 deny_lists = get_deny_list()
-ValueGenerator.date_time_fields = get_date_time_fields()
+ValueGenerator.date_time_fields = get_struct_fields(date_time_fields_path)
+ValueGenerator.json_object_fields = get_struct_fields(json_object_fields_path)
 license_header = ""
 api_files_found = False
 for root, dirs, files in os.walk(code_path):

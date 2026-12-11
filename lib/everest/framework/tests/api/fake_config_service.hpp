@@ -41,6 +41,8 @@ struct FakeConfigService : public ::Everest::config::ConfigServiceInterface {
     int delete_slot_calls = 0;
     int duplicate_slot_calls = 0;
     int load_from_yaml_calls = 0;
+    int load_from_modules_calls = 0;
+    int get_module_manifests_calls = 0;
     int set_description_calls = 0;
     int set_config_parameters_calls = 0;
     int get_config_parameters_calls = 0;
@@ -53,6 +55,10 @@ struct FakeConfigService : public ::Everest::config::ConfigServiceInterface {
     int last_get_configuration_slot_id = -1;
     bool last_get_configuration_force_read_from_db = false;
 
+    std::vector<::Everest::config::ModuleDefinition> last_loaded_modules;
+    std::optional<std::string> last_load_from_modules_description;
+    std::optional<int> last_load_from_modules_slot_id;
+
     // --- configurable return values ---
     std::vector<SlotInfo> slots;
     int active_slot_id = 0;
@@ -61,6 +67,8 @@ struct FakeConfigService : public ::Everest::config::ConfigServiceInterface {
     DeleteSlotStatus delete_slot_result = DeleteSlotStatus::Success;
     DuplicateSlotResult duplicate_slot_result{};
     LoadFromYamlResult load_from_yaml_result{};
+    ::Everest::config::LoadFromModulesResult load_from_modules_result{};
+    nlohmann::json module_manifests = nlohmann::json::object();
     bool set_description_result = true;
     SetConfigParameterResult set_config_parameters_result{};
     GetConfigParametersResult get_config_parameters_result{};
@@ -106,6 +114,19 @@ struct FakeConfigService : public ::Everest::config::ConfigServiceInterface {
     LoadFromYamlResult load_from_yaml(const std::string&, std::optional<std::string>, std::optional<int>) override {
         ++load_from_yaml_calls;
         return load_from_yaml_result;
+    }
+    ::Everest::config::LoadFromModulesResult
+    load_from_modules(const std::vector<::Everest::config::ModuleDefinition>& modules,
+                      std::optional<std::string> description, std::optional<int> slot_id) override {
+        ++load_from_modules_calls;
+        last_loaded_modules = modules;
+        last_load_from_modules_description = description;
+        last_load_from_modules_slot_id = slot_id;
+        return load_from_modules_result;
+    }
+    nlohmann::json get_module_manifests() override {
+        ++get_module_manifests_calls;
+        return module_manifests;
     }
     bool set_description(int, const std::string&) override {
         ++set_description_calls;

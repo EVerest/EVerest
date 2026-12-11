@@ -6,8 +6,8 @@ info:
   version: 1.0.0
   description: >-
     API for EVerest modules and clients to interact with the Config Service.
-    Provides configuration slot management, module control requests, and
-    publication of active slot and configuration update events.
+    Provides configuration slot management, the manifests of the installed modules,
+    module control requests, and publication of active slot and configuration update events.
 
     **Experimental.** This API is exempt from the EVerest stability guarantees and
     the deprecation period; channels, operations and message payloads may change
@@ -138,6 +138,39 @@ channels:
     messages:
       receive_reply_get_configuration:
         $ref: '#/components/messages/receive_reply_get_configuration'
+
+  send_request_get_modules:
+    address: 'm2e/get_modules'
+    messages:
+      send_request_get_modules:
+        $ref: '#/components/messages/send_request_get_modules'
+  receive_reply_get_modules:
+    address: null
+    messages:
+      receive_reply_get_modules:
+        $ref: '#/components/messages/receive_reply_get_modules'
+
+  send_request_get_module_names:
+    address: 'm2e/get_module_names'
+    messages:
+      send_request_get_module_names:
+        $ref: '#/components/messages/send_request_get_module_names'
+  receive_reply_get_module_names:
+    address: null
+    messages:
+      receive_reply_get_module_names:
+        $ref: '#/components/messages/receive_reply_get_module_names'
+
+  send_request_load_from_modules:
+    address: 'm2e/load_from_modules'
+    messages:
+      send_request_load_from_modules:
+        $ref: '#/components/messages/send_request_load_from_modules'
+  receive_reply_load_from_modules:
+    address: null
+    messages:
+      receive_reply_load_from_modules:
+        $ref: '#/components/messages/receive_reply_load_from_modules'
 
   receive_active_slot:
     address: 'e2m/active_slot'
@@ -332,6 +365,62 @@ operations:
     action: receive
     channel:
       $ref: '#/channels/receive_reply_get_configuration'
+
+  send_request_get_modules:
+    title: 'Get modules'
+    action: send
+    channel:
+      $ref: '#/channels/send_request_get_modules'
+    description: 'Request the manifests of the modules that are installed and can be used in a configuration.'
+    reply:
+      address:
+        location: "$message.header#/replyTo"
+      channel:
+        $ref: '#/channels/receive_reply_get_modules'
+
+  receive_reply_get_modules:
+    title: 'Reply to get_modules request'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_reply_get_modules'
+
+  send_request_get_module_names:
+    title: 'Get module names'
+    action: send
+    channel:
+      $ref: '#/channels/send_request_get_module_names'
+    description: >-
+      Request the names of the modules that are installed and can be used in a configuration. The reply is
+      small, so a client can request the manifests by name in several get_modules requests.
+    reply:
+      address:
+        location: "$message.header#/replyTo"
+      channel:
+        $ref: '#/channels/receive_reply_get_module_names'
+
+  receive_reply_get_module_names:
+    title: 'Reply to get_module_names request'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_reply_get_module_names'
+
+  send_request_load_from_modules:
+    title: 'Load from modules'
+    action: send
+    channel:
+      $ref: '#/channels/send_request_load_from_modules'
+    description: 'Request loading a structured configuration into a new or a given configuration slot.'
+    reply:
+      address:
+        location: "$message.header#/replyTo"
+      channel:
+        $ref: '#/channels/receive_reply_load_from_modules'
+
+  receive_reply_load_from_modules:
+    title: 'Reply to load_from_modules request'
+    action: receive
+    channel:
+      $ref: '#/channels/receive_reply_load_from_modules'
 
   receive_active_slot:
     title: 'Receive active slot update'
@@ -845,6 +934,211 @@ components:
                         allow_write: true
                         allow_set_read_only: false
 
+    send_request_get_module_names:
+      name: send_request_get_module_names
+      title: 'Get module names request'
+      summary: 'Request the names of the installed modules.'
+      contentType: application/json
+      payload:
+        type: object
+        properties:
+          headers:
+            type: object
+            properties:
+              replyTo:
+                type: string
+                minLength: 1
+                description: >-
+                  Address to send the response to. Omit it to discard the response. An invalid address, see
+                  the EVerest API explanation, rejects the request.
+      examples:
+        - summary: "Request the names of the installed modules"
+          payload:
+            headers:
+              replyTo: arbitrary/reply/topic
+    receive_reply_get_module_names:
+      name: receive_reply_get_module_names
+      title: 'Get module names reply'
+      summary: 'Reply containing the names of the installed modules.'
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/GetModuleNamesResult'
+      examples:
+        - summary: "Names of the installed modules"
+          payload:
+            module_names:
+              - "Example"
+              - "Store"
+    send_request_get_modules:
+      name: send_request_get_modules
+      title: 'Get modules request'
+      summary: 'Request the manifests of the installed modules.'
+      contentType: application/json
+      payload:
+        type: object
+        properties:
+          headers:
+            type: object
+            properties:
+              replyTo:
+                type: string
+                minLength: 1
+                description: >-
+                  Address to send the response to. Omit it to discard the response. An invalid address, see
+                  the EVerest API explanation, rejects the request.
+          payload:
+            $ref: '#/components/schemas/GetModulesRequest'
+      examples:
+        - summary: "Request the manifest of one module"
+          payload:
+            headers:
+              replyTo: arbitrary/reply/topic
+            payload:
+              module_names:
+                - "Example"
+    receive_reply_get_modules:
+      name: receive_reply_get_modules
+      title: 'Get modules reply'
+      summary: 'Reply containing the manifests of the installed modules.'
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/GetModulesResult'
+      examples:
+        - summary: "Manifest of the Example module"
+          payload:
+            modules:
+              - module_name: "Example"
+                description: "Simple example module written in C++"
+                metadata:
+                  license: "https://opensource.org/licenses/Apache-2.0"
+                  authors:
+                    - "Kai-Uwe Hermann"
+                    - "Andreas Heinrich"
+                provides:
+                  - implementation_id: "example"
+                    interface: "example"
+                    description: "This implements an example interface that uses multiple framework features"
+                    config:
+                      - name: "current"
+                        datatype: "Decimal"
+                        mutability: "ReadWrite"
+                        description: "The current the physical connector can supply"
+                        schema:
+                          description: "The current the physical connector can supply"
+                          type: "number"
+                          minimum: 1
+                          maximum: 60
+                          mutability: "ReadWrite"
+                      - name: "read_only"
+                        datatype: "Integer"
+                        mutability: "ReadOnly"
+                        description: "A read-only config option"
+                        schema:
+                          description: "A read-only config option"
+                          type: "integer"
+                          default: 1
+                          mutability: "ReadOnly"
+                        default_value: "1"
+                  - implementation_id: "store"
+                    interface: "kvs"
+                    description: "This implements the kvs interface, mostly for testing multiple interfaces in one manifest"
+                    config: []
+                requirements:
+                  - requirement_id: "kvs"
+                    interface: "kvs"
+                    min_connections: 1
+                    max_connections: 1
+                config:
+                  - name: "enum_test"
+                    datatype: "String"
+                    mutability: "ReadWrite"
+                    description: "A config value that tests the enum type on the module level"
+                    schema:
+                      description: "A config value that tests the enum type on the module level"
+                      type: "string"
+                      default: "one"
+                      enum:
+                        - "one"
+                        - "two"
+                        - "three"
+                      mutability: "ReadWrite"
+                    default_value: "one"
+                enable_external_mqtt: true
+                enable_telemetry: false
+                enable_global_errors: false
+
+    send_request_load_from_modules:
+      name: send_request_load_from_modules
+      title: 'Load from modules request'
+      summary: 'Request loading from a structured configuration.'
+      contentType: application/json
+      payload:
+        type: object
+        required:
+          - payload
+        properties:
+          headers:
+            type: object
+            properties:
+              replyTo:
+                type: string
+                minLength: 1
+                description: >-
+                  Address to send the response to. Omit it to discard the response. An invalid address, see
+                  the EVerest API explanation, rejects the request.
+          payload:
+            $ref: '#/components/schemas/LoadFromModulesRequest'
+      examples:
+        - summary: "Load a configuration with two connected modules"
+          payload:
+            headers:
+              replyTo: arbitrary/reply/topic
+            payload:
+              description: "Example configuration"
+              modules:
+                - module_id: "store"
+                  module_name: "Store"
+                - module_id: "example"
+                  module_name: "Example"
+                  connections:
+                    - requirement_id: "kvs"
+                      fulfillments:
+                        - module_id: "store"
+                          implementation_id: "main"
+                  module_parameters:
+                    - name: "log_interval"
+                      value: "30"
+                  implementation_parameters:
+                    - implementation_id: "example"
+                      parameters:
+                        - name: "current"
+                          value: "42"
+                        - name: "enum_test"
+                          value: "one"
+                        - name: "enum_test2"
+                          value: "2"
+                  mapping:
+                    module:
+                      evse: 1
+                    implementations:
+                      - implementation_id: "example"
+                        mapping:
+                          evse: 1
+                          connector: 1
+    receive_reply_load_from_modules:
+      name: receive_reply_load_from_modules
+      title: 'Load from modules reply'
+      summary: 'Reply indicating whether the configuration was loaded, and into which slot.'
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/LoadFromModulesResult'
+      examples:
+        - summary: "Slot created"
+          payload:
+            success: true
+            error_message: ""
+            slot_id: 5
+
     receive_active_slot:
       name: receive_active_slot
       title: 'Active slot update'
@@ -1075,6 +1369,314 @@ components:
           type: boolean
       required:
         - success
+    GetModulesRequest:
+      description: >-
+        A request for the manifests of the installed modules, optionally restricted to the given module names.
+        Without module_names, or with an empty list, the manifests of all installed modules are returned, which
+        is a large message. Requesting the names with get_module_names first and then only the manifests that
+        are needed keeps the replies small. Names of modules that are not installed are ignored.
+      type: object
+      additionalProperties: true
+      properties:
+        module_names:
+          type: array
+          items:
+            type: string
+    ConfigParameterDefinition:
+      description: >-
+        Definition of a configuration parameter in a module manifest. To set the parameter, give its value
+        as a string that converts to the datatype.
+      type: object
+      additionalProperties: true
+      properties:
+        name:
+          type: string
+        datatype:
+          $ref: '#/components/schemas/ConfigurationParameterDatatype'
+        mutability:
+          $ref: '#/components/schemas/ConfigurationParameterMutability'
+        description:
+          type: string
+        schema:
+          description: >-
+            The JSON schema that a value of this parameter is validated against, exactly as the module manifest
+            declares it. It carries every constraint of the parameter, for example enum, minimum, maximum or pattern.
+          type: object
+          additionalProperties: true
+        default_value:
+          description: Default value as a string. A parameter without a default value must be given a value.
+          type: string
+      required:
+        - name
+        - datatype
+        - mutability
+        - description
+        - schema
+    Implementation:
+      description: An implementation of an interface that a module provides, which other modules can connect to.
+      type: object
+      additionalProperties: true
+      properties:
+        implementation_id:
+          type: string
+        interface:
+          description: Name of the interface that is implemented.
+          type: string
+        description:
+          type: string
+        config:
+          description: Configuration parameters of the implementation.
+          type: array
+          items:
+            $ref: '#/components/schemas/ConfigParameterDefinition'
+      required:
+        - implementation_id
+        - interface
+        - description
+        - config
+    Requirement:
+      description: >-
+        A requirement of a module. It is fulfilled by connecting it to implementations of the given interface that
+        other modules provide.
+      type: object
+      additionalProperties: true
+      properties:
+        requirement_id:
+          type: string
+        interface:
+          description: Name of the interface that a connected implementation must implement.
+          type: string
+        min_connections:
+          description: Minimum number of connections. With 0 the requirement is optional.
+          type: integer
+        max_connections:
+          type: integer
+      required:
+        - requirement_id
+        - interface
+        - min_connections
+        - max_connections
+    ModuleMetadata:
+      description: License and authors of a module.
+      type: object
+      additionalProperties: true
+      properties:
+        license:
+          type: string
+        authors:
+          type: array
+          items:
+            type: string
+        base_license:
+          type: string
+      required:
+        - license
+        - authors
+    ModuleManifest:
+      description: >-
+        The manifest of an installed module: what it provides, what it requires and how it can be configured.
+        Not included are additional metadata entries, additional properties of provided implementations and the
+        variables and errors a requirement ignores.
+      type: object
+      additionalProperties: true
+      properties:
+        module_name:
+          description: Name of the module, to be used as module_name in a ModuleDefinition.
+          type: string
+        description:
+          type: string
+        metadata:
+          $ref: '#/components/schemas/ModuleMetadata'
+        provides:
+          type: array
+          items:
+            $ref: '#/components/schemas/Implementation'
+        requirements:
+          type: array
+          items:
+            $ref: '#/components/schemas/Requirement'
+        config:
+          description: Configuration parameters of the module itself.
+          type: array
+          items:
+            $ref: '#/components/schemas/ConfigParameterDefinition'
+        enable_external_mqtt:
+          type: boolean
+        enable_telemetry:
+          type: boolean
+        enable_global_errors:
+          type: boolean
+        capabilities:
+          description: Linux capabilities the module is started with.
+          type: array
+          items:
+            type: string
+      required:
+        - module_name
+        - description
+        - metadata
+        - provides
+        - requirements
+        - config
+        - enable_external_mqtt
+        - enable_telemetry
+        - enable_global_errors
+    GetModulesResult:
+      description: >-
+        The manifests of the installed modules. A module whose manifest is not valid is left out, and so is
+        a module that was requested by name but is not installed.
+      type: object
+      additionalProperties: true
+      properties:
+        modules:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModuleManifest'
+      required:
+        - modules
+    GetModuleNamesResult:
+      description: >-
+        The names of the installed modules, sorted. A module whose manifest is not valid is left out, as it
+        is in GetModulesResult.
+      type: object
+      additionalProperties: true
+      properties:
+        module_names:
+          type: array
+          items:
+            type: string
+      required:
+        - module_names
+    ConnectionTarget:
+      description: An implementation of a module in the same configuration.
+      type: object
+      additionalProperties: true
+      properties:
+        module_id:
+          type: string
+        implementation_id:
+          type: string
+      required:
+        - module_id
+        - implementation_id
+    ModuleConnectionDefinition:
+      description: >-
+        The implementations a requirement of a module is connected to. Their order is kept and defines the
+        index of each fulfillment.
+      type: object
+      additionalProperties: true
+      properties:
+        requirement_id:
+          type: string
+        fulfillments:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConnectionTarget'
+      required:
+        - requirement_id
+        - fulfillments
+    ParameterValue:
+      description: >-
+        Value of a configuration parameter, given as a string that is converted to the datatype of the parameter.
+        Booleans are "true" or "false". Numbers are finite and in plain decimal notation, with an optional exponent
+        for a Decimal, and without a leading plus sign or surrounding whitespace.
+      type: object
+      additionalProperties: true
+      properties:
+        name:
+          type: string
+        value:
+          type: string
+      required:
+        - name
+        - value
+    ImplementationParameterValues:
+      description: Values of configuration parameters of one implementation of a module.
+      type: object
+      additionalProperties: true
+      properties:
+        implementation_id:
+          type: string
+        parameters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ParameterValue'
+      required:
+        - implementation_id
+        - parameters
+    ModuleDefinition:
+      description: >-
+        A module of a configuration: an installed module, the id it gets in this configuration, its connections
+        to other modules, its mapping and its parameter values. Parameters that are not given get their default
+        value.
+      type: object
+      additionalProperties: true
+      properties:
+        module_id:
+          description: Id of the module in this configuration, unique within the configuration.
+          type: string
+        module_name:
+          description: Name of an installed module, see ModuleManifest.
+          type: string
+        connections:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModuleConnectionDefinition'
+        mapping:
+          $ref: '#/components/schemas/ModuleTierMappings'
+        module_parameters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ParameterValue'
+        implementation_parameters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImplementationParameterValues'
+        standalone:
+          description: Whether the module is started standalone instead of by the manager.
+          type: boolean
+        config_access:
+          $ref: '#/components/schemas/ConfigAccessControl'
+      required:
+        - module_id
+        - module_name
+    LoadFromModulesRequest:
+      description: >-
+        A request to load a complete configuration, given as the list of its modules, into a new or a given
+        slot; optionally with the slot_id and a description for the slot. A slot_id that does not exist creates
+        that slot, an existing slot is replaced. The
+        configuration is validated as a whole against the module manifests, as a YAML configuration is. In
+        addition, a parameter or an implementation that the manifest of the module does not declare, and a value
+        that does not convert to the datatype of its parameter, reject the request.
+      type: object
+      additionalProperties: true
+      properties:
+        modules:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModuleDefinition'
+        slot_id:
+          type: integer
+        description:
+          type: string
+      required:
+        - modules
+    LoadFromModulesResult:
+      description: >-
+        Result when requesting to load a structured configuration, includes the slot ID of the slot the
+        configuration was stored in if successful and the reason otherwise.
+      type: object
+      additionalProperties: true
+      properties:
+        success:
+          type: boolean
+        error_message:
+          type: string
+        slot_id:
+          type: integer
+      required:
+        - success
+        - error_message
     ConfigurationParameterIdentifier:
       description: Identifier for a configuration parameter, consisting of the module it belongs to, the parameter name, and optionally the implementation it belongs to (for implementation-specific parameters).
       type: object
