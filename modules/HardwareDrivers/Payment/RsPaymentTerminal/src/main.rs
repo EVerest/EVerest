@@ -279,6 +279,7 @@ impl ProvidedIdToken {
                 additional_info: None,
             },
             authorization_type,
+            authorized_before_plug_in: None,
             certificate: None,
             connectors,
             iso_15118_certificate_hash_data: None,
