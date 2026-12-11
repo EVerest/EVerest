@@ -27,9 +27,9 @@
 namespace iso15118::d20 {
 
 namespace {
-template <typename Response> Response handle_sequence_error(const d20::Session& session) {
+template <typename Response> Response handle_sequence_error(const message_20::datatypes::SessionId& session_id) {
     Response res;
-    setup_header(res.header, session);
+    setup_header(res.header, session_id);
     set_response_code(res, message_20::datatypes::ResponseCode::FAILED_SequenceError);
     return res;
 }
@@ -77,6 +77,11 @@ void setup_header(message_20::Header& header, const Session& cur_session) {
     header.timestamp = now_in_secc_time();
 }
 
+void setup_header(message_20::Header& header, const message_20::datatypes::SessionId& session_id) {
+    header.session_id = session_id;
+    header.timestamp = now_in_secc_time();
+}
+
 void set_certificate_installation_placeholders(message_20::CertificateInstallationResponse& res) {
     constexpr std::size_t DH_PUBLIC_KEY_SIZE = 133;
     constexpr std::size_t SECP521_ENCRYPTED_PRIVATE_KEY_SIZE = 94;
@@ -94,67 +99,72 @@ void set_certificate_installation_placeholders(message_20::CertificateInstallati
 
 // Todo(sl): Not happy at all. Need refactoring. Only ctx.respond and Session is needed. Not the whole Context.
 void send_sequence_error(const message_20::Type req_type, d20::Context& ctx) {
+    send_sequence_error(req_type, ctx, ctx.session.get_id());
+}
+
+void send_sequence_error(const message_20::Type req_type, d20::Context& ctx,
+                         const message_20::datatypes::SessionId& session_id) {
     ctx.feedback.request_out_of_sequence();
 
     if (req_type == message_20::Type::SessionSetupReq) {
-        const auto res = handle_sequence_error<message_20::SessionSetupResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::SessionSetupResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::AuthorizationSetupReq) {
-        const auto res = handle_sequence_error<message_20::AuthorizationSetupResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::AuthorizationSetupResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::AuthorizationReq) {
-        const auto res = handle_sequence_error<message_20::AuthorizationResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::AuthorizationResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::CertificateInstallationReq) {
         message_20::CertificateInstallationResponse res;
-        setup_header(res.header, ctx.session);
+        setup_header(res.header, session_id);
         set_certificate_installation_placeholders(res);
         set_response_code(res, message_20::datatypes::ResponseCode::FAILED_SequenceError);
         ctx.respond(res);
     } else if (req_type == message_20::Type::ServiceDiscoveryReq) {
-        const auto res = handle_sequence_error<message_20::ServiceDiscoveryResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::ServiceDiscoveryResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::ServiceDetailReq) {
-        const auto res = handle_sequence_error<message_20::ServiceDetailResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::ServiceDetailResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::ServiceSelectionReq) {
-        const auto res = handle_sequence_error<message_20::ServiceSelectionResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::ServiceSelectionResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::AC_ChargeParameterDiscoveryReq) {
-        const auto res = handle_sequence_error<message_20::AC_ChargeParameterDiscoveryResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::AC_ChargeParameterDiscoveryResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::DC_ChargeParameterDiscoveryReq) {
-        const auto res = handle_sequence_error<message_20::DC_ChargeParameterDiscoveryResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::DC_ChargeParameterDiscoveryResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::ScheduleExchangeReq) {
-        const auto res = handle_sequence_error<message_20::ScheduleExchangeResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::ScheduleExchangeResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::DC_CableCheckReq) {
-        const auto res = handle_sequence_error<message_20::DC_CableCheckResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::DC_CableCheckResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::PowerDeliveryReq) {
-        const auto res = handle_sequence_error<message_20::PowerDeliveryResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::PowerDeliveryResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::DC_PreChargeReq) {
-        const auto res = handle_sequence_error<message_20::DC_PreChargeResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::DC_PreChargeResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::DC_ChargeLoopReq) {
-        const auto res = handle_sequence_error<message_20::DC_ChargeLoopResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::DC_ChargeLoopResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::AC_ChargeLoopReq) {
-        const auto res = handle_sequence_error<message_20::AC_ChargeLoopResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::AC_ChargeLoopResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::DER_AC_ChargeParameterDiscoveryReq) {
-        const auto res = handle_sequence_error<message_20::DER_AC_ChargeParameterDiscoveryResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::DER_AC_ChargeParameterDiscoveryResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::DER_AC_ChargeLoopReq) {
-        const auto res = handle_sequence_error<message_20::DER_AC_ChargeLoopResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::DER_AC_ChargeLoopResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::DC_WeldingDetectionReq) {
-        const auto res = handle_sequence_error<message_20::DC_WeldingDetectionResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::DC_WeldingDetectionResponse>(session_id);
         ctx.respond(res);
     } else if (req_type == message_20::Type::SessionStopReq) {
-        const auto res = handle_sequence_error<message_20::SessionStopResponse>(ctx.session);
+        const auto res = handle_sequence_error<message_20::SessionStopResponse>(session_id);
         ctx.respond(res);
     } else {
         logf_warning("Unknown code type id: %d ", req_type);

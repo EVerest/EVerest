@@ -278,6 +278,7 @@ SCENARIO("ISO15118-20 session setup state transitions") {
             const auto& res = response_message.value();
             REQUIRE(res.response_code == dt::ResponseCode::FAILED_SequenceError);
             REQUIRE(out_of_sequence_requests == 1);
+            REQUIRE(res.header.session_id == dt::SessionId{});
             REQUIRE(res.service == message_20::to_underlying_value(dt::ServiceCategory::DC));
             REQUIRE(res.service_parameter_list.size() == 1);
         }
