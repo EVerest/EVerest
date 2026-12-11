@@ -230,3 +230,32 @@ TEST(EnergyTransferModesTest, unrecognized_flavor_advertises_no_der) {
     EXPECT_FALSE(contains(result, EnergyTransferMode::AC_DER_IEC));
     EXPECT_FALSE(contains(result, EnergyTransferMode::AC_DER_SAE));
 }
+
+TEST(EnergyTransferModesTest, ac_bidirectional_services) {
+    using ServiceCategory = types::iso15118::ServiceCategory;
+
+    EXPECT_TRUE(module::is_iso_d20_ac_bidirectional(ServiceCategory::AC_BPT));
+    EXPECT_TRUE(module::is_iso_d20_ac_bidirectional(ServiceCategory::AC_DER_IEC));
+    EXPECT_TRUE(module::is_iso_d20_ac_bidirectional(ServiceCategory::AC_DER_SAE));
+    EXPECT_FALSE(module::is_iso_d20_ac_bidirectional(ServiceCategory::AC));
+    EXPECT_FALSE(module::is_iso_d20_ac_bidirectional(ServiceCategory::DC));
+    EXPECT_FALSE(module::is_iso_d20_ac_bidirectional(ServiceCategory::DC_BPT));
+    EXPECT_FALSE(module::is_iso_d20_ac_bidirectional(std::nullopt));
+}
+
+TEST(EnergyTransferModesTest, discharge_allowed_for_bidirectional_sessions) {
+    using ServiceCategory = types::iso15118::ServiceCategory;
+    const auto d20_allows = [](std::optional<ServiceCategory> service) {
+        return module::discharge_allowed(false, false, service);
+    };
+
+    EXPECT_TRUE(d20_allows(ServiceCategory::AC_BPT));
+    EXPECT_TRUE(d20_allows(ServiceCategory::AC_DER_IEC));
+    EXPECT_TRUE(d20_allows(ServiceCategory::AC_DER_SAE));
+    EXPECT_TRUE(d20_allows(ServiceCategory::DC_BPT));
+    EXPECT_FALSE(d20_allows(ServiceCategory::AC));
+    EXPECT_FALSE(d20_allows(ServiceCategory::DC));
+    EXPECT_FALSE(d20_allows(std::nullopt));
+    EXPECT_TRUE(module::discharge_allowed(true, false, std::nullopt));
+    EXPECT_TRUE(module::discharge_allowed(false, true, ServiceCategory::AC));
+}

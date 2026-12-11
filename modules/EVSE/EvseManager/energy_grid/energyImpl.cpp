@@ -552,18 +552,9 @@ void energyImpl::handle_enforce_limits(types::energy::EnforcedLimits& value) {
 
         // update limit at the charger
         const auto valid_until = steady_clock::now() + seconds(value.valid_for);
-        if (limit >= 0) {
-            // import
-            mod->charger->set_max_current(limit, valid_until);
-        } else {
-            // export
-            if (mod->session_is_iso_d20_ac_bpt()) {
-                mod->charger->set_max_current(limit, valid_until);
-            } else {
-                // FIXME: we cannot discharge on PWM charging or with -2, so we fake a charging current here.
-                mod->charger->set_max_current(0, valid_until);
-            }
-        }
+        // PWM and ISO 15118-2 cannot discharge, so an export limit becomes 0 A outside AC bidirectional sessions.
+        mod->charger->set_max_current(limit >= 0 or mod->session_is_iso_d20_ac_bidirectional() ? limit : 0,
+                                      valid_until);
 
         mod->signalNrOfPhasesAvailable(mod->ac_nr_phases_active);
 
