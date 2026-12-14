@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <exception>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -57,6 +58,8 @@ public:
         if (snapshot.has_value() and accepts(snapshot.value(), ampere)) {
             pending = ampere;
             drain(lock);
+        } else {
+            pending.reset();
         }
         return snapshot;
     }
@@ -104,6 +107,7 @@ private:
             return;
         }
         sending = true;
+        std::exception_ptr error;
         while (pending.has_value()) {
             const auto ampere = pending.value();
             pending.reset();
@@ -111,13 +115,14 @@ private:
             try {
                 send(ampere);
             } catch (...) {
-                lock.lock();
-                sending = false;
-                throw;
+                error = std::current_exception();
             }
             lock.lock();
         }
         sending = false;
+        if (error) {
+            std::rethrow_exception(error);
+        }
     }
 
     std::mutex mutex;
