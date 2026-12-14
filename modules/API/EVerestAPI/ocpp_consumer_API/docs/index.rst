@@ -10,6 +10,13 @@ The complete API specification can be found in the
 
 file in the source repository, or in the `AsyncAPI HTML documentation <../../../../api/ocpp_consumer_API/index.html>`_ automatically generated from it.
 
+Remote start validation
+=======================
+
+The topics ``e2m/remote_start_validation_request``, ``m2e/remote_start_verdict`` and ``e2m/remote_start_result``
+let an application accept or reject a remote start of the CSMS. They are experimental. The module only forwards
+them; the behavior is described in the :ref:`OCPPmulti documentation <handwritten_ocppmulti_remote-start-validation>`.
+
 Variable addressing
 ===================
 

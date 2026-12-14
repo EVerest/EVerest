@@ -34,6 +34,7 @@ target_sources(${TEST_TARGET_NAME}
     external_energy_limitsIntf_tests.cpp
     iso15118_extensionsIntf_tests.cpp
     ocpp_data_transferIntf_tests.cpp
+    remote_start_validation_tests.cpp
     reservationIntf_tests.cpp
     systemIntf_tests.cpp
 
@@ -106,6 +107,7 @@ set_property(
 target_link_libraries(${TEST_TARGET_NAME}
     PRIVATE
     everest::external_energy_limits
+    everest::helpers
     everest::ocpp
     everest::ocpp_conversions
     everest::ocpp_evse_security

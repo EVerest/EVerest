@@ -152,6 +152,10 @@ std::optional<utc_time_point> parse(std::string_view input, Profile profile, Out
         }
         return utc_time.time_since_epoch().count() < 0 ? utc_time_point::min() : utc_time_point::max();
     }
+    // The second before the first whole second of utc_time_point does not fit on its own, only with its fraction
+    if (utc_time.time_since_epoch().count() < 0) {
+        return time_point_cast<utc_time_point::duration>(utc_time + seconds{1}) + (*fraction - seconds{1});
+    }
     return time_point_cast<utc_time_point::duration>(utc_time) + *fraction;
 }
 

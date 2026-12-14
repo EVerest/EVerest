@@ -228,8 +228,8 @@ public:
     testing::MockFunction<GetLogResponse(const GetLogRequest& request)> get_log_request_callback_mock;
     testing::MockFunction<UnlockConnectorResponse(const std::int32_t evse_id, const std::int32_t connecor_id)>
         unlock_connector_callback_mock;
-    testing::MockFunction<RequestStartStopStatusEnum(const RequestStartTransactionRequest& request,
-                                                     const bool authorize_remote_start)>
+    testing::MockFunction<void(const RequestStartTransactionRequest& request, const bool authorize_remote_start,
+                               const RequestStartTransactionResponse& response)>
         remote_start_transaction_callback_mock;
     testing::MockFunction<ocpp::ReservationCheckStatus(const std::int32_t evse_id, const CiString<255> idToken,
                                                        const std::optional<CiString<255>> groupIdToken)>
@@ -338,6 +338,18 @@ TEST_F(ChargePointCommonTestFixtureV2, K01FR02_CallbacksValidityChecksIfUnlockCo
     callbacks.unlock_connector_callback = nullptr;
 
     EXPECT_FALSE(callbacks.all_callbacks_valid(device_model, evse_connector_structure));
+}
+
+TEST_F(ChargePointCommonTestFixtureV2,
+       K01FR02_CallbacksValidityChecksIfOptionalValidateRemoteStartCallbackIsNotSetOrNotNull) {
+    configure_callbacks_with_mocks();
+
+    callbacks.validate_remote_start_callback = nullptr;
+    EXPECT_FALSE(callbacks.all_callbacks_valid(device_model, evse_connector_structure));
+
+    testing::MockFunction<RemoteStartValidationResult(const RequestStartTransactionRequest& request)> callback_mock;
+    callbacks.validate_remote_start_callback = callback_mock.AsStdFunction();
+    EXPECT_TRUE(callbacks.all_callbacks_valid(device_model, evse_connector_structure));
 }
 
 TEST_F(ChargePointCommonTestFixtureV2, K01FR02_CallbacksValidityChecksIfRemoteStartTransactionCallbackExists) {

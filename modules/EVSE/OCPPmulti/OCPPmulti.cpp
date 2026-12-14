@@ -65,6 +65,12 @@ std::string ConfigAccess::getMessageLogPath() const {
 int ConfigAccess::getMessageQueueResumeDelay() const {
     return m_config.MessageQueueResumeDelay;
 }
+bool ConfigAccess::getRemoteStartValidationEnabled() const {
+    return m_config.RemoteStartValidationEnabled;
+}
+int ConfigAccess::getRemoteStartValidationTimeoutMs() const {
+    return m_config.RemoteStartValidationTimeoutMs;
+}
 int ConfigAccess::getRequestCompositeScheduleDurationS() const {
     return m_config.RequestCompositeScheduleDurationS;
 }

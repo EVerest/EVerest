@@ -12,6 +12,8 @@ The implementation must call **event handlers** of libocpp so that the library c
 
 Your reference within libocpp to interact is a single instance to the class ocpp::v16::ChargePoint ([ChargePoint](include/ocpp/v16/charge_point.hpp)) defined in `ocpp/v16/charge_point.hpp` for OCPP 1.6.
 
+Optional string fields in the OCPP 1.6 BootNotification are omitted when their configured values are empty or absent.
+
 ### Overview of the required callbacks and events and what libocpp expects to happen
 
 The following section will give you a high level overview of how to integrate libocpp with your application. Please use the [Doxygen Documentation](#building-the-doxygen-documentation) as an additional source for the ChargePoint API.
@@ -171,6 +173,10 @@ Some general notes: the "connector" parameter of some of the callbacks refers to
 - register_provide_token_callback
 
   this callback is used in a remote start transaction to provide a token (prevalidated or not) to the authorization system
+
+- register_validate_remote_start_callback
+
+  optional. Decides whether a RemoteStartTransaction.req is accepted, after the checks of libocpp have passed and before the response is sent. The callback blocks the message handling until it returns. On Rejected no charging profile is installed and the provide token callback is not called
 
 - register_set_connection_timeout_callback
 

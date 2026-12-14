@@ -467,7 +467,7 @@ std::optional<std::vector<int>> parse_priority(const std::string& value, bool sk
 bool priority_only_removes_slots(const std::vector<int>& new_slots, const std::vector<int>& current_slots);
 
 /// \brief Checks that the URL scheme of \p profile matches its security profile: ws:// needs a security profile
-/// below 2, wss:// needs 2 or higher.
+/// below 2, wss:// needs 0, 2 or higher.
 /// \returns the reasonCode when the profile is inconsistent
 std::optional<std::string> validate_profile_content(int32_t slot, const NetworkConnectionProfile& profile);
 

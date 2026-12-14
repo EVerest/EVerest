@@ -21,6 +21,7 @@ cc_everest_module(
     deps = [
         "//third-party/bazel/openssl:crypto",
         "//third-party/bazel/openssl:ssl",
+        "//lib/everest/helpers",
         "@everest-core//lib:external_energy_limits",
         "@everest-core//lib:ocpp",
         "@everest-core//lib:ocpp_conversions",

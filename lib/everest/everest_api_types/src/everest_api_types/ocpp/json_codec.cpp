@@ -5,6 +5,7 @@
 #include "nlohmann/json.hpp"
 #include "utilities/json_codec_helpers.hpp"
 
+#include "auth/json_codec.hpp"
 #include "ocpp/API.hpp"
 #include "ocpp/codec.hpp"
 #include "utilities/date_time.hpp"
@@ -839,6 +840,90 @@ void from_json(const json& j, ConnectionStatus& k) {
     set_obj_optional(ocpp_interface);
     set_obj_optional(ocpp_transport);
     set_obj_optional(ocpp_version);
+}
+
+void to_json(json& j, OcppProtocolVersion const& k) noexcept {
+    switch (k) {
+        set_json_enum(OcppProtocolVersion, v16);
+        set_json_enum(OcppProtocolVersion, v201);
+        set_json_enum(OcppProtocolVersion, v21);
+    }
+    j = "INVALID_VALUE__everest::lib::API::V1_0::types::ocpp::OcppProtocolVersion";
+}
+
+void from_json(const json& j, OcppProtocolVersion& k) {
+    std::string s = j;
+    set_string_enum(OcppProtocolVersion, v16);
+    set_string_enum(OcppProtocolVersion, v201);
+    set_string_enum(OcppProtocolVersion, v21);
+    throw std::out_of_range(
+        "Provided string " + s +
+        " could not be converted to enum of type everest::lib::API::V1_0::types::ocpp::OcppProtocolVersion");
+}
+
+void to_json(json& j, RemoteStartValidationStatus const& k) noexcept {
+    switch (k) {
+        set_json_enum(RemoteStartValidationStatus, Accepted);
+        set_json_enum(RemoteStartValidationStatus, Rejected);
+    }
+    j = "INVALID_VALUE__everest::lib::API::V1_0::types::ocpp::RemoteStartValidationStatus";
+}
+
+void from_json(const json& j, RemoteStartValidationStatus& k) {
+    std::string s = j;
+    set_string_enum(RemoteStartValidationStatus, Accepted);
+    set_string_enum(RemoteStartValidationStatus, Rejected);
+    throw std::out_of_range(
+        "Provided string " + s +
+        " could not be converted to enum of type everest::lib::API::V1_0::types::ocpp::RemoteStartValidationStatus");
+}
+
+void to_json(json& j, RemoteStartValidationRequest const& k) noexcept {
+    j = json{
+        {"request_id", k.request_id},
+        {"ocpp_version", k.ocpp_version},
+        {"id_token", k.id_token},
+    };
+    set_json_optional(group_id_token);
+    set_json_optional(evse_id);
+    set_json_optional(remote_start_id);
+}
+
+void from_json(const json& j, RemoteStartValidationRequest& k) {
+    set_obj(request_id);
+    set_obj(ocpp_version);
+    set_obj(id_token);
+    set_obj_optional(group_id_token);
+    set_obj_optional(evse_id);
+    set_obj_optional(remote_start_id);
+}
+
+void to_json(json& j, RemoteStartValidationResponse const& k) noexcept {
+    j = json{
+        {"request_id", k.request_id},
+        {"status", k.status},
+    };
+    set_json_optional(status_info);
+}
+
+void from_json(const json& j, RemoteStartValidationResponse& k) {
+    set_obj(request_id);
+    set_obj(status);
+    set_obj_optional(status_info);
+}
+
+void to_json(json& j, RemoteStartResult const& k) noexcept {
+    j = json{
+        {"request_id", k.request_id},
+        {"status", k.status},
+    };
+    set_json_optional(status_info);
+}
+
+void from_json(const json& j, RemoteStartResult& k) {
+    set_obj(request_id);
+    set_obj(status);
+    set_obj_optional(status_info);
 }
 
 } // namespace everest::lib::API::V1_0::types::ocpp

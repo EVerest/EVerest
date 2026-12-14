@@ -815,6 +815,11 @@ TEST(NetworkConfigurationPriority, ProfileContentMatchesUrlSchemeAndSecurityProf
     EXPECT_EQ(NC::validate_profile_content(1, make_basic_profile(1, "wss://csms.example.com")), "InvalidNetworkConf");
 }
 
+TEST(NetworkConfigurationPriority, ProfileContentAllowsAnyUrlSchemeWithSecurityProfileZero) {
+    EXPECT_FALSE(NC::validate_profile_content(1, make_basic_profile(0, "ws://csms.example.com")).has_value());
+    EXPECT_FALSE(NC::validate_profile_content(1, make_basic_profile(0, "wss://csms.example.com")).has_value());
+}
+
 TEST_F(NetworkConfigurationPriorityTest, RejectsInvalidToken) {
     write_slot(1, "wss://one.example.com", 2);
     set_priority("1");
@@ -829,6 +834,13 @@ TEST_F(NetworkConfigurationPriorityTest, ChecksContentOnlyOfAddedSlots) {
 
     write_slot(2, "ws://added.example.com", 2);
     EXPECT_EQ(NC::validate_priority_write(*dm, "2,1", false), "InvalidNetworkConf");
+}
+
+TEST_F(NetworkConfigurationPriorityTest, AcceptsAddedSecurityProfileZeroSlotWithSecureUrl) {
+    write_slot(1, "ws://retained.example.com", 0);
+    write_slot(2, "wss://added.example.com", 0);
+    set_priority("1");
+    EXPECT_FALSE(NC::validate_priority_write(*dm, "1,2", false).has_value());
 }
 
 TEST_F(NetworkConfigurationPriorityTest, RejectsUnreadableAddedSlotAndSkipsUnreadableRetainedSlot) {

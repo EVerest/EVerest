@@ -20,15 +20,3 @@ target_link_libraries(test_enum_names
 )
 
 catch_discover_tests(test_enum_names)
-
-# add_executable(secc)
-#
-# target_sources(secc
-#     PRIVATE
-#         secc.cpp
-# )
-#
-# target_link_libraries(secc
-#     PRIVATE
-#         everest::iso15118
-# )

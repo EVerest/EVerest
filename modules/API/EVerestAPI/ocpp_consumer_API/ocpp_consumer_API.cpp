@@ -44,6 +44,8 @@ void ocpp_consumer_API::init() {
     generate_api_var_event_data();
     generate_api_var_charging_schedules();
     generate_api_var_ocpp_message();
+    generate_api_var_remote_start_validation_request();
+    generate_api_var_remote_start_result();
 }
 
 void ocpp_consumer_API::ready() {
@@ -58,6 +60,7 @@ void ocpp_consumer_API::ready() {
     generate_api_cmd_monitor_and_get_variables();
     generate_api_cmd_change_availability();
     generate_api_cmd_security_event();
+    generate_api_cmd_remote_start_verdict();
 
     helper.generate_api_var_communication_check(&comm_check);
     comm_check.start(config.cfg_communication_check_to_s);
@@ -174,6 +177,20 @@ void ocpp_consumer_API::generate_api_cmd_security_event() {
     });
 }
 
+void ocpp_consumer_API::generate_api_cmd_remote_start_verdict() {
+    using namespace API_types_ext;
+    helper.subscribe_api_topic("remote_start_verdict", [=](std::string const& data) {
+        std::optional<std::string> reply_to;
+        RemoteStartValidationResponse verdict;
+        if (deserialize_request(data, reply_to, verdict)) {
+            const auto used = r_ocpp->call_remote_start_verdict(to_internal_api(verdict));
+            mqtt_v.publish_reply(reply_to, API_generic::serialize(used));
+            return true;
+        }
+        return false;
+    });
+}
+
 void ocpp_consumer_API::generate_api_var_security_event() {
     r_ocpp->subscribe_security_event(forward_and_cache_api_var("security_event"));
 }
@@ -214,6 +231,23 @@ void ocpp_consumer_API::generate_api_var_charging_schedules() {
 
 void ocpp_consumer_API::generate_api_var_ocpp_message() {
     r_ocpp->subscribe_ocpp_message(forward_and_cache_api_var("ocpp_message"));
+}
+
+// A validation request is only of use while it is waiting for its verdict, so neither it nor its result is cached.
+void ocpp_consumer_API::generate_api_var_remote_start_validation_request() {
+    r_ocpp->subscribe_remote_start_validation_request([this](auto const& request) {
+        using namespace API_types_ext;
+        mqtt_v.publish(helper.get_topics().everest_to_extern("remote_start_validation_request"),
+                       serialize(to_external_api(request)));
+    });
+}
+
+void ocpp_consumer_API::generate_api_var_remote_start_result() {
+    r_ocpp->subscribe_remote_start_result([this](auto const& result) {
+        using namespace API_types_ext;
+        mqtt_v.publish(helper.get_topics().everest_to_extern("remote_start_result"),
+                       serialize(to_external_api(result)));
+    });
 }
 
 } // namespace module

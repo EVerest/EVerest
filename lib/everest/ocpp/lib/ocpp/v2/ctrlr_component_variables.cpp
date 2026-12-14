@@ -2196,9 +2196,8 @@ std::optional<std::string> validate_profile_content(const int32_t slot, const Ne
     const std::string url = profile.ocppCsmsUrl.get();
     const bool is_wss = url.find("wss://") == 0;
     const bool is_ws = url.find("ws://") == 0;
-    if (is_wss && profile.securityProfile < 2) {
-        EVLOG_warning << "configurationSlot " << slot << ": wss:// URL requires securityProfile >= 2, got "
-                      << profile.securityProfile;
+    if (is_wss && profile.securityProfile == 1) {
+        EVLOG_warning << "configurationSlot " << slot << ": wss:// URL is not allowed with securityProfile 1";
         return "InvalidNetworkConf";
     }
     if (is_ws && profile.securityProfile >= 2) {

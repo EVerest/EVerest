@@ -201,3 +201,38 @@
     warning at startup when the key is set.
   covers:
     - modules/OCPPmulti/config/Ocpp16KeyMappingsPath
+
+- id: ocppmulti-remote-start-validation
+  component: |-
+    ``RemoteStartValidationEnabled`` and ``RemoteStartValidationTimeoutMs``
+    configuration keys of the
+    :ref:`OCPPmulti module <everest_modules_OCPPmulti>`
+  since: 2027.04.0
+  notes: |-
+    Switch on the validation of remote starts of the CSMS by another module
+    and limit the time it may take, see
+    :ref:`handwritten_ocppmulti_remote-start-validation`. The keys, the range
+    of the timeout and the behavior of the validation may change without
+    further notice. The module logs a warning at startup when the validation
+    is enabled.
+  covers:
+    - modules/OCPPmulti/config/RemoteStartValidationEnabled
+    - modules/OCPPmulti/config/RemoteStartValidationTimeoutMs
+
+- id: ocpp-consumer-api-remote-start-validation
+  component: |-
+    Remote start validation operations of the
+    :ref:`ocpp_consumer_API module <everest_modules_handwritten_ocpp_consumer_API>`
+    (``remote_start_validation_request``, ``remote_start_verdict``,
+    ``remote_start_result``)
+  since: 2027.04.0
+  notes: |-
+    Lets an application outside EVerest accept or reject a remote start of
+    the CSMS, see :ref:`handwritten_ocppmulti_remote-start-validation`.
+    Channels, operations and message payloads may change without further
+    notice. The rest of the specification is not experimental.
+  covers:
+    - asyncapi/ocpp_consumer_API/*/receive_remote_start_validation_request
+    - asyncapi/ocpp_consumer_API/*/send_request_remote_start_verdict
+    - asyncapi/ocpp_consumer_API/*/receive_reply_remote_start_verdict
+    - asyncapi/ocpp_consumer_API/*/receive_remote_start_result
