@@ -93,17 +93,26 @@ std::list<ErrorPtr> ErrorDatabaseMap::get_errors_no_mutex(const std::list<ErrorF
 
 std::list<ErrorPtr> ErrorDatabaseMap::edit_errors(const std::list<ErrorFilter>& filters, EditErrorFunc edit_func) {
     const std::lock_guard<std::mutex> lock(this->errors_mutex);
-    std::list<ErrorPtr> result = this->get_errors_no_mutex(filters);
-    for (const ErrorPtr& error : result) {
-        edit_func(error);
+    std::list<ErrorPtr> result;
+    for (const ErrorPtr& error : this->get_errors_no_mutex(filters)) {
+        // whoever got the stored error before keeps reading it, so the edit is made on a copy that replaces it
+        const auto edited = std::make_shared<Error>(*error);
+        edit_func(edited);
+        this->errors.erase(error->uuid);
+        this->errors[edited->uuid] = edited;
+        result.push_back(edited);
     }
     return result;
 }
 
 std::list<ErrorPtr> ErrorDatabaseMap::remove_errors(const std::list<ErrorFilter>& filters) {
     BOOST_LOG_FUNCTION();
-    const EditErrorFunc remove_func = [this](const ErrorPtr& error) { this->errors.erase(error->uuid); };
-    return this->edit_errors(filters, remove_func);
+    const std::lock_guard<std::mutex> lock(this->errors_mutex);
+    std::list<ErrorPtr> result = this->get_errors_no_mutex(filters);
+    for (const ErrorPtr& error : result) {
+        this->errors.erase(error->uuid);
+    }
+    return result;
 }
 
 } // namespace error

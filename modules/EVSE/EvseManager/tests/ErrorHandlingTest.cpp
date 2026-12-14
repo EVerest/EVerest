@@ -85,17 +85,17 @@ struct EvseManagerModuleAdapterStub : public module::stub::EvseManagerModuleAdap
         return std::make_shared<Everest::error::ErrorManagerImpl>(
             error_type_map, std::make_shared<Everest::error::ErrorDatabaseMap>(), error_list,
             [this](const Everest::error::Error& error) {
-                if (error_raise.find(error.type) == error_raise.end()) {
+                if (error_state_update.find(error.type) == error_state_update.end()) {
                     throw std::runtime_error("Error type " + error.type + " not found");
                 }
-                error_raise[error.type](error);
+                error_state_update[error.type](error);
                 active_errors.push_back(error);
             },
             [this](const Everest::error::Error& error) {
-                if (error_raise.find(error.type) == error_raise.end()) {
+                if (error_state_update.find(error.type) == error_state_update.end()) {
                     throw std::runtime_error("Error type " + error.type + " not found");
                 }
-                error_clear[error.type](error);
+                error_state_update[error.type](error);
                 active_errors.remove(error);
             },
             false);
@@ -104,10 +104,8 @@ struct EvseManagerModuleAdapterStub : public module::stub::EvseManagerModuleAdap
     virtual std::shared_ptr<Everest::error::ErrorManagerReq> get_error_manager_req_fn(const Requirement& req) {
         return std::make_shared<Everest::error::ErrorManagerReq>(
             error_type_map, std::make_shared<Everest::error::ErrorDatabaseMap>(), requirement_error_list,
-            [this](const Everest::error::ErrorType& error_type, const Everest::error::ErrorCallback& callback,
-                   const Everest::error::ErrorCallback& clear_callback) {
-                error_raise[error_type] = callback;
-                error_clear[error_type] = clear_callback;
+            [this](const Everest::error::ErrorType& error_type, const Everest::error::ErrorCallback& callback) {
+                error_state_update[error_type] = callback;
             });
     }
 
@@ -175,8 +173,7 @@ struct ErrorHandlingTesting : public testing::Test {
         adapter.active_errors.clear();
         adapter.error_list.clear();
         adapter.requirement_error_list.clear();
-        adapter.error_raise.clear();
-        adapter.error_clear.clear();
+        adapter.error_state_update.clear();
         adapter.slac_active_errors.clear();
         adapter.hlc_active_errors.clear();
         adapter.powermeter_active_errors.clear();
@@ -192,8 +189,7 @@ struct ErrorHandlingTesting : public testing::Test {
             "evse_board_support/VendorWarning", "ac_rcd/VendorError",     "ac_rcd/VendorWarning",
             "generic/CommunicationFault",       "generic/VendorError",    "generic/VendorWarning",
             "powermeter/CommunicationFault",    "powermeter/VendorError", "powermeter/VendorWarning"};
-        adapter.error_raise["evse_manager/Inoperative"] = [](const Everest::error::Error&) {};
-        adapter.error_clear["evse_manager/Inoperative"] = [](const Everest::error::Error&) {};
+        adapter.error_state_update["evse_manager/Inoperative"] = [](const Everest::error::Error&) {};
         r_bsp = std::make_unique<module::stub::evse_board_supportIntfStub>(adapter);
         if (connect_slac) {
             r_slac.push_back(std::make_unique<slacIntf>(&adapter, Requirement{"slac", 1}, "slac", std::nullopt));
@@ -240,7 +236,7 @@ struct ErrorHandlingTesting : public testing::Test {
         error.message = "message";
         error.description = "description";
         adapter.slac_active_errors.push_back(error);
-        adapter.error_raise.at(type)(error);
+        adapter.error_state_update.at(type)(error);
     }
 
     void raise_hlc_error(const std::string& type) {
@@ -250,7 +246,7 @@ struct ErrorHandlingTesting : public testing::Test {
         error.message = "message";
         error.description = "description";
         adapter.hlc_active_errors.push_back(error);
-        adapter.error_raise.at(type)(error);
+        adapter.error_state_update.at(type)(error);
     }
 
     void raise_powermeter_error(const std::string& type) {
@@ -260,7 +256,7 @@ struct ErrorHandlingTesting : public testing::Test {
         error.message = "message";
         error.description = "description";
         adapter.powermeter_active_errors.push_back(error);
-        adapter.error_raise.at(type)(error);
+        adapter.error_state_update.at(type)(error);
     }
 
     void raise_bsp_error(const std::string& type) {
@@ -270,7 +266,7 @@ struct ErrorHandlingTesting : public testing::Test {
         error.message = "message";
         error.description = "description";
         adapter.bsp_active_errors.push_back(error);
-        adapter.error_raise.at(type)(error);
+        adapter.error_state_update.at(type)(error);
     }
 };
 
