@@ -18,7 +18,9 @@ errors:
   - name: PowermeterTransactionStartFailed
     description: Transaction could not be started at the powermeter
   - name: Inoperative
-    description: Charging is not possible. Usually caused by another error from one of the requirements.
+    description: >-
+      Charging is not possible. Usually caused by another error from one of the requirements. The EvseManager module
+      names the errors that block charging in the caused_by attribute of this error.
   - name: MREC22ResistanceFault
     description: An Isolation Monitoring Device tripped due to low resistance to the chassis during active charging.
   - name: MREC11CableCheckFault
