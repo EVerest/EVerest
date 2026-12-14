@@ -1109,8 +1109,8 @@ void EvseManager::ready() {
 
         r_hlc[0]->subscribe_selected_service_parameters(
             [this](types::iso15118::SelectedServiceParameters const& parameters) {
-                d20_ac_target.select(parameters.energy_transfer);
                 charger->set_hlc_d20_active(parameters.control_mode == types::iso15118::ControlMode::DynamicControl);
+                d20_ac_target.select(parameters.energy_transfer);
 
                 session_log.car(true,
                                 fmt::format("EV selected service: {}",
