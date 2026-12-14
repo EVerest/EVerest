@@ -126,13 +126,15 @@ TEST(D20AcTargetTest, update_reports_the_selected_service) {
     EXPECT_FALSE(target.selected().has_value());
 }
 
-// Holds the first send until opened. The destructor opens the gate and joins every task, so no exit path,
-// a failed expectation included, leaves a thread blocked.
+// Holds the first send until opened. Declare a JoinOnExit after the target under test: it is destroyed first,
+// opens the gate and joins every task, so no exit path, a failed expectation included, leaves a thread running
+// inside a destroyed target.
 class BlockedFirstSend {
 public:
     BlockedFirstSend() : gate(release.get_future().share()) {
     }
-    ~BlockedFirstSend() {
+
+    void join() {
         open();
         for (auto& task : tasks) {
             task.wait();
@@ -152,8 +154,12 @@ public:
         return [this](float ampere) { send(ampere); };
     }
 
-    void wait_entered() {
-        ASSERT_EQ(entered.get_future().wait_for(DEADLINE), std::future_status::ready);
+    bool wait_entered() {
+        return entered.get_future().wait_for(DEADLINE) == std::future_status::ready;
+    }
+
+    static bool is_ready(const std::shared_future<void>& task) {
+        return task.wait_for(DEADLINE) == std::future_status::ready;
     }
 
     void open() {
@@ -185,17 +191,25 @@ private:
     std::vector<std::shared_future<void>> tasks;
 };
 
+struct JoinOnExit {
+    BlockedFirstSend& gate;
+    ~JoinOnExit() {
+        gate.join();
+    }
+};
+
 TEST(D20AcTargetTest, clear_does_not_wait_for_a_blocked_send) {
     BlockedFirstSend gate;
     D20AcTarget target(gate.sender());
+    JoinOnExit join{gate};
 
     target.update(5.0f);
     gate.run([&target] { target.select(ServiceCategory::AC); });
-    gate.wait_entered();
+    ASSERT_TRUE(gate.wait_entered());
 
     // The send is blocked until opened, so clear() returning at all proves it does not wait for it.
     auto cleared = gate.run([&target] { target.clear(); });
-    EXPECT_EQ(cleared.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    ASSERT_TRUE(BlockedFirstSend::is_ready(cleared));
     EXPECT_FALSE(target.selected().has_value());
     EXPECT_TRUE(gate.sent_values().empty());
 }
@@ -203,73 +217,101 @@ TEST(D20AcTargetTest, clear_does_not_wait_for_a_blocked_send) {
 TEST(D20AcTargetTest, clear_drops_targets_queued_behind_a_blocked_send) {
     BlockedFirstSend gate;
     D20AcTarget target(gate.sender());
+    JoinOnExit join{gate};
 
     target.select(ServiceCategory::AC);
     auto first = gate.run([&target] { target.update(5.0f); });
-    gate.wait_entered();
+    ASSERT_TRUE(gate.wait_entered());
 
     auto second = gate.run([&target] {
         target.update(6.0f);
         target.clear();
     });
-    EXPECT_EQ(second.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    ASSERT_TRUE(BlockedFirstSend::is_ready(second));
     gate.open();
-    EXPECT_EQ(first.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    ASSERT_TRUE(BlockedFirstSend::is_ready(first));
     EXPECT_EQ(gate.sent_values(), std::vector<float>{5.0f});
 }
 
-TEST(D20AcTargetTest, queued_targets_are_sent_in_order_after_a_blocked_send) {
+TEST(D20AcTargetTest, only_the_latest_target_is_sent_after_a_blocked_send) {
     BlockedFirstSend gate;
     D20AcTarget target(gate.sender());
+    JoinOnExit join{gate};
 
     target.select(ServiceCategory::AC_BPT);
     auto first = gate.run([&target] { target.update(5.0f); });
-    gate.wait_entered();
+    ASSERT_TRUE(gate.wait_entered());
 
     auto queued = gate.run([&target] {
         target.update(16.0f);
+        target.update(12.0f);
         target.update(-10.0f);
     });
-    EXPECT_EQ(queued.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    ASSERT_TRUE(BlockedFirstSend::is_ready(queued));
     gate.open();
-    EXPECT_EQ(first.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
-    EXPECT_EQ(gate.sent_values(), (std::vector<float>{5.0f, 16.0f, -10.0f}));
+    ASSERT_TRUE(BlockedFirstSend::is_ready(first));
+    EXPECT_EQ(gate.sent_values(), (std::vector<float>{5.0f, -10.0f}));
+}
+
+TEST(D20AcTargetTest, many_updates_behind_a_blocked_send_cost_one_more_send) {
+    BlockedFirstSend gate;
+    D20AcTarget target(gate.sender());
+    JoinOnExit join{gate};
+
+    target.select(ServiceCategory::AC);
+    auto first = gate.run([&target] { target.update(0.0f); });
+    ASSERT_TRUE(gate.wait_entered());
+
+    auto queued = gate.run([&target] {
+        for (int i = 1; i <= 10; ++i) {
+            target.update(static_cast<float>(i));
+        }
+    });
+    ASSERT_TRUE(BlockedFirstSend::is_ready(queued));
+    gate.open();
+    ASSERT_TRUE(BlockedFirstSend::is_ready(first));
+    const auto sent = gate.sent_values();
+    EXPECT_LE(sent.size(), 2u);
+    ASSERT_FALSE(sent.empty());
+    EXPECT_EQ(sent.back(), 10.0f);
 }
 
 TEST(D20AcTargetTest, reselection_with_queued_targets_drops_them) {
     BlockedFirstSend gate;
     D20AcTarget target(gate.sender());
+    JoinOnExit join{gate};
 
     target.select(ServiceCategory::AC);
     auto first = gate.run([&target] { target.update(5.0f); });
-    gate.wait_entered();
+    ASSERT_TRUE(gate.wait_entered());
 
     auto queued = gate.run([&target] {
         target.update(6.0f);
         target.update(7.0f);
         target.select(ServiceCategory::AC);
     });
-    EXPECT_EQ(queued.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    ASSERT_TRUE(BlockedFirstSend::is_ready(queued));
     gate.open();
-    EXPECT_EQ(first.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    ASSERT_TRUE(BlockedFirstSend::is_ready(first));
     EXPECT_EQ(gate.sent_values(), (std::vector<float>{5.0f, 7.0f}));
 }
 
 TEST(D20AcTargetTest, plain_ac_reselection_drops_a_queued_export_target) {
     BlockedFirstSend gate;
     D20AcTarget target(gate.sender());
+    JoinOnExit join{gate};
 
     target.select(ServiceCategory::AC_BPT);
     auto first = gate.run([&target] { target.update(5.0f); });
-    gate.wait_entered();
+    ASSERT_TRUE(gate.wait_entered());
 
     auto queued = gate.run([&target] {
         target.update(-10.0f);
         target.select(ServiceCategory::AC);
     });
-    EXPECT_EQ(queued.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    ASSERT_TRUE(BlockedFirstSend::is_ready(queued));
     gate.open();
-    EXPECT_EQ(first.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    ASSERT_TRUE(BlockedFirstSend::is_ready(first));
     EXPECT_EQ(gate.sent_values(), std::vector<float>{5.0f});
 }
 
@@ -294,15 +336,16 @@ TEST(D20AcTargetTest, a_failed_send_does_not_strand_the_target_queued_behind_it)
         }
         gate.send(ampere);
     }));
+    JoinOnExit join{gate};
 
     target.select(ServiceCategory::AC);
     auto first = gate.run([&target] { EXPECT_NO_THROW(target.update(5.0f)); });
-    gate.wait_entered();
+    ASSERT_TRUE(gate.wait_entered());
 
     auto second = gate.run([&target] { target.update(6.0f); });
-    EXPECT_EQ(second.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    ASSERT_TRUE(BlockedFirstSend::is_ready(second));
     gate.open();
-    EXPECT_EQ(first.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    ASSERT_TRUE(BlockedFirstSend::is_ready(first));
     EXPECT_EQ(gate.sent_values(), (std::vector<float>{5.0f, 6.0f}));
 
     // the sender was released: the next update is sent by its own caller
@@ -322,6 +365,23 @@ TEST(D20AcTargetTest, a_send_that_throws_once_does_not_block_the_next_update) {
 
     target.select(ServiceCategory::AC);
     EXPECT_NO_THROW(target.update(5.0f));
+    EXPECT_TRUE(sent.empty());
+    target.update(6.0f);
+    EXPECT_EQ(sent, std::vector<float>{6.0f});
+}
+
+TEST(D20AcTargetTest, a_send_that_throws_a_non_standard_exception_releases_the_sender) {
+    std::vector<float> sent;
+    bool first = true;
+    D20AcTarget target(module::logging_send_errors([&](float ampere) {
+        if (std::exchange(first, false)) {
+            throw 42;
+        }
+        sent.push_back(ampere);
+    }));
+
+    target.select(ServiceCategory::AC);
+    EXPECT_THROW(target.update(5.0f), int);
     EXPECT_TRUE(sent.empty());
     target.update(6.0f);
     EXPECT_EQ(sent, std::vector<float>{6.0f});
