@@ -168,7 +168,7 @@ TEST(D20AcTargetTest, a_cached_zero_is_sent_at_selection_to_every_ac_service) {
     }
 }
 
-TEST(D20AcTargetTest, a_rejected__update_still_replaces_the_cached_current) {
+TEST(D20AcTargetTest, a_rejected_update_still_replaces_the_cached_current) {
     std::vector<float> sent;
     D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
 
