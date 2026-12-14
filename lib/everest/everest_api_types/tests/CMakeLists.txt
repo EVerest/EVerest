@@ -116,6 +116,7 @@ file(GLOB API_FILES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/lib/everest/everest_
 file(GLOB TEST_GENERATOR_PY_FILES ${PROJECT_SOURCE_DIR}/lib/everest/everest_api_types/tests/test_file_autogenerator/*.py)
 set (TEST_DISABLE_FILE ${PROJECT_SOURCE_DIR}/lib/everest/everest_api_types/tests/test_file_autogenerator/disable.csv)
 set (TEST_DATE_TIME_FIELDS_FILE ${PROJECT_SOURCE_DIR}/lib/everest/everest_api_types/tests/test_file_autogenerator/date_time_fields.csv)
+set (TEST_JSON_OBJECT_FIELDS_FILE ${PROJECT_SOURCE_DIR}/lib/everest/everest_api_types/tests/test_file_autogenerator/json_object_fields.csv)
 set (SERIALIZATION_TEST_HELPERS_HPP ${PROJECT_SOURCE_DIR}/lib/everest/everest_api_types/tests/SerializationTestHelpers.hpp)
 
 set(GENERATED_TESTS_LOCATION ${CMAKE_BINARY_DIR}/generated/lib/everest/everest_api_types/tests/)
@@ -130,6 +131,7 @@ set(
      "${TEST_DISABLE_FILE}"
      "${GENERATED_TESTS_LOCATION}"
      "${TEST_DATE_TIME_FIELDS_FILE}"
+     "${TEST_JSON_OBJECT_FIELDS_FILE}"
 )
 
 execute_process(
@@ -146,6 +148,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${TEST_GENERATOR_PY_FILES}
     ${TEST_DISABLE_FILE}
     ${TEST_DATE_TIME_FIELDS_FILE}
+    ${TEST_JSON_OBJECT_FIELDS_FILE}
     ${SERIALIZATION_TEST_HELPERS_HPP}
 )
 

@@ -42,6 +42,8 @@ This includes
 - the management of configuration slots, i.e. creating, deleting or activating slots
 - loading raw yaml data via the API, e.g. to load a new configuration slot with the
   content of a yaml file
+- querying the manifests of the installed modules and adding a configuration slot from a
+  structured configuration, e.g. to build a configuration in a user interface
 - the management of configuration parameters, e.g. to update the value of a module
   configuration parameter for during runtime.
 - querying the current configuration slots, e.g. to fetch the list of available

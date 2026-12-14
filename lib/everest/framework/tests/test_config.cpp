@@ -1099,3 +1099,38 @@ TEST_CASE("Preloaded values that originated from a manifest default follow the m
         CHECK(param.source == ConfigurationSource::User);
     }
 }
+
+SCENARIO("Load the manifests of all installed modules", "[load_available_manifests]") {
+    const auto prefix = fs::path(Everest::tests::get_bin_dir()) / "config_service_test";
+
+    GIVEN("A modules directory with valid modules and one with a broken manifest") {
+        const auto available = Everest::load_available_manifests(prefix / "modules", prefix / "schemas");
+
+        THEN("The valid modules are returned") {
+            CHECK(available.manifests.contains("TESTCSTarget"));
+            CHECK(available.manifests.contains("TESTModuleA"));
+            CHECK(available.manifests.contains("TESTModuleB"));
+        }
+        THEN("The broken module is skipped and reported") {
+            CHECK_FALSE(available.manifests.contains("TESTBrokenManifest1"));
+            REQUIRE(available.skipped.count("TESTBrokenManifest1") == 1);
+            CHECK_FALSE(available.skipped.at("TESTBrokenManifest1").empty());
+        }
+        THEN("Schema defaults are applied") {
+            const auto& manifest = available.manifests.at("TESTCycleA");
+            CHECK(manifest.at("requires").at("peer").at("min_connections") == 1);
+            CHECK(manifest.at("requires").at("peer").at("max_connections") == 1);
+            CHECK(manifest.at("enable_external_mqtt") == false);
+            CHECK(available.manifests.at("TESTModuleA").at("config").at("valid_module_config_entry").at("mutability") ==
+                  "ReadOnly");
+        }
+    }
+    GIVEN("A modules directory that does not exist") {
+        const auto available = Everest::load_available_manifests(prefix / "no_such_modules_dir", prefix / "schemas");
+
+        THEN("No manifest is returned") {
+            CHECK(available.manifests.empty());
+            CHECK(available.skipped.empty());
+        }
+    }
+}

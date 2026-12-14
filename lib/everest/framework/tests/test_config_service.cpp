@@ -56,6 +56,13 @@ struct StubConfigService : ::Everest::config::ConfigServiceInterface {
                                       std::optional<int> slot_id) override {
         return {};
     }
+    LoadFromModulesResult load_from_modules(const std::vector<ModuleDefinition>&, std::optional<std::string>,
+                                            std::optional<int>) override {
+        return {};
+    }
+    nlohmann::json get_module_manifests() override {
+        return nlohmann::json::object();
+    }
     bool set_description(int, const std::string&) {
         return true;
     }

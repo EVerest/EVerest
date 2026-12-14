@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 
+#include "everest_api_types/configuration/codec.hpp"
 #include "everest_api_types/evse_manager/codec.hpp"
 #include "everest_api_types/money/codec.hpp"
 #include "everest_api_types/ocpp/codec.hpp"
@@ -33,4 +34,19 @@ TEST(strict_inputs, ocpp_evse_id) {
     EXPECT_TRUE(deserialize(R"({"operational_status": "Inoperative", "evse": {"id": 1}})", request));
     EXPECT_FALSE(deserialize(R"({"operational_status": "Inoperative", "evse": {"id": true}})", request));
     EXPECT_FALSE(deserialize(R"({"operational_status": "Inoperative", "evse": {"id": 0}})", request));
+}
+
+TEST(strict_inputs, config_parameter_schema_is_an_object) {
+    everest::lib::API::V1_0::types::configuration::ConfigParameterDefinition definition;
+    EXPECT_TRUE(deserialize(
+        R"({"name": "n", "datatype": "Integer", "mutability": "ReadOnly", "description": "d",
+            "schema": {"type": "integer", "minimum": 1}})",
+        definition));
+    EXPECT_EQ(definition.schema, R"({"minimum":1,"type":"integer"})");
+    EXPECT_FALSE(deserialize(
+        R"({"name": "n", "datatype": "Integer", "mutability": "ReadOnly", "description": "d", "schema": "integer"})",
+        definition));
+
+    definition.schema = "not json";
+    EXPECT_NE(serialize(definition).find(R"("schema":{})"), std::string::npos);
 }

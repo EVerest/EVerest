@@ -515,6 +515,101 @@ To query a configuration parameter value that will only become active after a re
 
 (Notice the different value for `enum_test2`.)
 
+Composing a configuration from the installed modules
+****************************************************
+
+So far every configuration came from a YAML file. A client that lets a user build a configuration,
+for example in a user interface, needs two more things: the modules that can be used and a way to
+hand over the result. ``modules`` requests the manifests of the installed modules. Without module
+names it returns all of them, which is a long reply; ``modules --names`` requests only their names.
+
+.. code-block:: text
+
+    everest-api> modules Store
+    {
+      "modules": [
+        {
+          "config": [],
+          "description": "Simple implementation of a memory-backed key-value store",
+          "enable_external_mqtt": false,
+          "enable_global_errors": false,
+          "enable_telemetry": false,
+          "metadata": {
+            "authors": [
+              "Kai-Uwe Hermann",
+              "Thilo Molitor"
+            ],
+            "license": "https://opensource.org/licenses/Apache-2.0"
+          },
+          "module_name": "Store",
+          "provides": [
+            {
+              "config": [],
+              "description": "This implements a key-value store",
+              "implementation_id": "main",
+              "interface": "kvs"
+            }
+          ],
+          "requirements": []
+        }
+      ]
+    }
+
+The manifest of the ``Example`` module lists a requirement ``kvs`` for the interface ``kvs``, which
+the implementation ``main`` of the ``Store`` module provides, and three parameters of its
+implementation ``example`` that have no default value. That is all it takes to write down a
+configuration of the two modules. Create a file ``composed.yaml``:
+
+.. code-block:: yaml
+
+    modules:
+      - module_id: store
+        module_name: Store
+      - module_id: example
+        module_name: Example
+        connections:
+          - requirement_id: kvs
+            fulfillments:
+              - module_id: store
+                implementation_id: main
+        implementation_parameters:
+          - implementation_id: example
+            parameters:
+              - name: current
+                value: "42"
+              - name: enum_test
+                value: one
+              - name: enum_test2
+                value: "2"
+
+The file holds the payload of a ``load_from_modules`` request: the modules of the configuration, with all
+parameter values given as strings. ``loadm`` sends it and the manager creates a new slot:
+
+.. code-block:: text
+
+    everest-api> loadm --description "Composed setup" composed.yaml
+    {
+      "error_message": "",
+      "slot_id": 2,
+      "success": true
+    }
+
+The configuration is validated as a whole before the slot is created. A mistake, here a misspelled
+parameter name, is answered with the reason and creates no slot:
+
+.. code-block:: text
+
+    everest-api> loadm composed.yaml
+    {
+      "error_message": "Validation failed: Unknown parameter 'currentt' of implementation 'example' of module id 'example'",
+      "success": false
+    }
+
+.. note::
+
+    ``loadm`` also takes an EVerest configuration file and converts its ``active_modules`` section to
+    this form, which makes it an alternative to ``load``.
+
 Using the lifecycle API
 =======================
 

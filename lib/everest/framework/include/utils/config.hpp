@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <list>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -469,6 +470,18 @@ std::optional<std::string>
 validate_config_parameter_value(const nlohmann::json& manifest,
                                 const everest::config::ConfigurationParameterIdentifier& identifier,
                                 const everest::config::ConfigEntry& value);
+
+/// \brief Manifests of the modules installed in a modules directory
+struct AvailableManifests {
+    nlohmann::json manifests = nlohmann::json::object(); ///< Valid manifests with schema defaults, by module name
+    std::map<std::string, std::string> skipped;          ///< Modules whose manifest is unusable, with the reason
+};
+
+/// \brief Load the manifest of every module installed in \p modules_dir, validated against the manifest schema.
+///
+/// A module whose manifest cannot be loaded or validated is skipped and reported, so that one broken module does
+/// not hide the others.
+AvailableManifests load_available_manifests(const fs::path& modules_dir, const fs::path& schemas_dir);
 
 } // namespace Everest
 

@@ -126,6 +126,8 @@ class ValueGenerator:
     base_types = ["int32_t", "int64_t", "float", "std::string", "bool"]
     # (struct, field) pairs that the codecs validate as RFC 3339 date-times
     date_time_fields = set()
+    # (struct, field) pairs that hold a serialized JSON object, which the codecs put on the wire as an object
+    json_object_fields = set()
 
     def __init__(self, struct_name, struct_namespace, enum_map, across_file_struct_generator=None):
         if (across_file_struct_generator is None):
@@ -202,6 +204,8 @@ class ValueGenerator:
                 value_string = random.random().__str__()
             case "std::string" if (self.struct_name, name_string) in ValueGenerator.date_time_fields:
                 value_string = "\"2026-01-02T03:04:05.678Z\""
+            case "std::string" if (self.struct_name, name_string) in ValueGenerator.json_object_fields:
+                value_string = "R\"({\"minimum\":1,\"type\":\"integer\"})\""
             case "std::string":
                 base = "\"" + "".join(random.sample(string.ascii_letters, bounded_string_length(name_string))) + "\""
                 value_string = ("rotate_string(" + base + ", seed)") if use_runtime_seed else base

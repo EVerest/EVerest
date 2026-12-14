@@ -41,11 +41,16 @@ def _resolve_example_config_path(everest_core: EverestCore) -> Path:
     )
 
 
+def example_active_modules(everest_core: EverestCore) -> dict:
+    """The active_modules subtree of config-example.yaml."""
+    config = yaml.safe_load(_resolve_example_config_path(everest_core).read_text())
+    return config["active_modules"]
+
+
 def example_active_modules_yaml(everest_core: EverestCore) -> str:
     """The active_modules subtree of config-example.yaml, as YAML text.
 
     Mirrors the CLI's load_yaml behavior, which extracts the module configuration
     from a config file (manager settings are not part of a slot).
     """
-    config = yaml.safe_load(_resolve_example_config_path(everest_core).read_text())
-    return yaml.dump({"active_modules": config["active_modules"]})
+    return yaml.dump({"active_modules": example_active_modules(everest_core)})

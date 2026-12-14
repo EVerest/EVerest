@@ -25,6 +25,8 @@ All paths relative to `lib/everest/framework/`.
 | `MqttConfigServiceHandler`, `ConfigServiceClient` (EVerest Internal API) | `include/utils/mqtt_config_service.hpp`, `lib/mqtt_config_service.cpp` |
 | Config value types, `Mutability`, `Access`, `validate_config_value()` | `include/utils/config/types.hpp` |
 | Manifest schema check for a single parameter, `validate_config_parameter_value()` | `include/utils/config.hpp`, `lib/config.cpp` |
+| Manifests of all installed modules, `load_available_manifests()` | `include/utils/config.hpp`, `lib/config.cpp` |
+| Configuration API (MQTT handlers and type conversions) | `src/management_api/configuration_api.cpp`, `src/management_api/configuration_type_wrapper.cpp` |
 | Boot source and database bootstrap | `include/utils/config/settings.hpp`, `lib/runtime.cpp` |
 | User-config YAML persistence mirror (`UserConfigStorage`) | `include/utils/config.hpp`, `include/utils/config/storage_userconfig.hpp` |
 | Manager wiring | `src/manager.cpp` |
@@ -83,6 +85,8 @@ runs before the core is constructed. `resolve_boot_source()` is unit-tested in
 | --- | --- |
 | `get_active_module_configurations()` | immutable snapshot for readers; does not touch the actor thread |
 | `set_config_parameters(slot_id, updates, origin)` | the whole write path |
+| `load_from_yaml(raw_yaml, description, slot_id)`, `load_from_modules(modules, description, slot_id)` | store a YAML or a structured configuration in a new or a given slot; both end in `internal_load_config()`, which validates the configuration as a whole before storing it. `load_from_modules()` builds `ModuleConfigurations` from the module definitions (`build_module_configs()`), typing the parameter values from the manifests and rejecting parameters and implementations the manifest does not declare, and validates them like a configuration read from the database |
+| `get_module_manifests()` | manifests of all installed modules, enumerated from `modules_dir` on first use and cached; modules with an invalid manifest are left out |
 | `mark_active_slot(slot_id)` | records the next boot slot only; does not stop modules |
 | `reinitialize_from_db(force_reload)` | reloads the marked slot; **not** part of `ConfigServiceInterface` |
 | `set_modules_at_rest()` | settles a transitional status while deliberately preserving a recorded `FailedToStart` |

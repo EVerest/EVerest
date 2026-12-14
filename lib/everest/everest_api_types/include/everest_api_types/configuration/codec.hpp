@@ -58,6 +58,21 @@ std::string serialize(DeleteSlotRequest const& val) noexcept;
 std::string serialize(DuplicateSlotRequest const& val) noexcept;
 std::string serialize(LoadFromYamlRequest const& val) noexcept;
 std::string serialize(GetConfigurationRequest const& val) noexcept;
+std::string serialize(ConfigParameterDefinition const& val) noexcept;
+std::string serialize(Implementation const& val) noexcept;
+std::string serialize(Requirement const& val) noexcept;
+std::string serialize(ModuleMetadata const& val) noexcept;
+std::string serialize(ModuleManifest const& val) noexcept;
+std::string serialize(GetModulesRequest const& val) noexcept;
+std::string serialize(GetModulesResult const& val) noexcept;
+std::string serialize(GetModuleNamesResult const& val) noexcept;
+std::string serialize(ConnectionTarget const& val) noexcept;
+std::string serialize(ModuleConnectionDefinition const& val) noexcept;
+std::string serialize(ParameterValue const& val) noexcept;
+std::string serialize(ImplementationParameterValues const& val) noexcept;
+std::string serialize(ModuleDefinition const& val) noexcept;
+std::string serialize(LoadFromModulesRequest const& val) noexcept;
+std::string serialize(LoadFromModulesResult const& val) noexcept;
 
 std::ostream& operator<<(std::ostream& os, MarkActiveSlotResultEnum const& val);
 std::ostream& operator<<(std::ostream& os, DeleteSlotResultEnum const& val);
@@ -107,6 +122,21 @@ std::ostream& operator<<(std::ostream& os, DeleteSlotRequest const& val);
 std::ostream& operator<<(std::ostream& os, DuplicateSlotRequest const& val);
 std::ostream& operator<<(std::ostream& os, LoadFromYamlRequest const& val);
 std::ostream& operator<<(std::ostream& os, GetConfigurationRequest const& val);
+std::ostream& operator<<(std::ostream& os, ConfigParameterDefinition const& val);
+std::ostream& operator<<(std::ostream& os, Implementation const& val);
+std::ostream& operator<<(std::ostream& os, Requirement const& val);
+std::ostream& operator<<(std::ostream& os, ModuleMetadata const& val);
+std::ostream& operator<<(std::ostream& os, ModuleManifest const& val);
+std::ostream& operator<<(std::ostream& os, GetModulesRequest const& val);
+std::ostream& operator<<(std::ostream& os, GetModulesResult const& val);
+std::ostream& operator<<(std::ostream& os, GetModuleNamesResult const& val);
+std::ostream& operator<<(std::ostream& os, ConnectionTarget const& val);
+std::ostream& operator<<(std::ostream& os, ModuleConnectionDefinition const& val);
+std::ostream& operator<<(std::ostream& os, ParameterValue const& val);
+std::ostream& operator<<(std::ostream& os, ImplementationParameterValues const& val);
+std::ostream& operator<<(std::ostream& os, ModuleDefinition const& val);
+std::ostream& operator<<(std::ostream& os, LoadFromModulesRequest const& val);
+std::ostream& operator<<(std::ostream& os, LoadFromModulesResult const& val);
 
 #include <everest_api_types/utilities/deserialize_templates.inc>
 

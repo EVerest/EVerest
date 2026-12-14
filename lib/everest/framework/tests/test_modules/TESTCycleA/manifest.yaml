@@ -1,0 +1,12 @@
+description: Requires TESTCycleB, which requires this module
+metadata:
+  license: https://opensource.org/licenses/Apache-2.0
+  authors:
+    - author@example.com
+provides:
+  main:
+    description: test description
+    interface: test_interface
+requires:
+  peer:
+    interface: test_interface_cmd_var

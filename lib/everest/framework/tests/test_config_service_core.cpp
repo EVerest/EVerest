@@ -883,7 +883,7 @@ active_modules:
         auto res_active = config_service.load_from_yaml("active_modules: {}", "Active", 0);
         REQUIRE(res_active.success == false);
         CHECK(res_active.error_message ==
-              "Cannot load YAML into the active slot while the modules are running or mid-transition");
+              "Cannot load a configuration into the active slot while the modules are running or mid-transition");
     }
 
     SECTION("Edge Cases: load_from_yaml into the active slot honours resting vs transient statuses") {
@@ -2051,4 +2051,328 @@ active_modules:
         CHECK(std::get<double>(param.value) == 1.0);
         CHECK(param.source == ConfigurationSource::Default);
     }
+}
+
+namespace {
+ModuleDefinition make_module(const std::string& module_id, const std::string& module_name) {
+    ModuleDefinition module;
+    module.module_id = module_id;
+    module.module_name = module_name;
+    return module;
+}
+
+// TESTModuleA has a mandatory module parameter, a mandatory implementation parameter and a mandatory requirement
+ModuleDefinition make_consumer(const std::string& provider_id = "provider") {
+    auto consumer = make_module("consumer", "TESTModuleA");
+    consumer.connections = {{"req1", {{provider_id, "impl1"}}}};
+    consumer.module_parameters = {{"valid_module_config_entry", "hello"}};
+    consumer.implementation_parameters = {{"main", {{"valid_impl_config_entry", "7"}}}};
+    return consumer;
+}
+} // namespace
+
+TEST_CASE("ConfigServiceCore module manifests", "[config_service_core]") {
+    auto db = setup_in_memory_db();
+    ConfigServiceCore config_service(setup_parse_settings(), db);
+
+    const auto manifests = config_service.get_module_manifests();
+
+    CHECK(manifests.contains("TESTCSTarget"));
+    CHECK(manifests.contains("TESTValidManifest"));
+    CHECK(manifests.contains("TESTModuleA"));
+    CHECK_FALSE(manifests.contains("TESTBrokenManifest1"));
+    CHECK(manifests.at("TESTCSTarget").at("config").at("bounded_param").at("maximum") == 10);
+    CHECK(manifests.at("TESTModuleA").at("requires").at("req1").at("interface") == "test_interface_cmd_var");
+}
+
+TEST_CASE("ConfigServiceCore load_from_modules", "[config_service_core]") {
+    auto db = setup_in_memory_db();
+    ConfigServiceCore config_service(setup_parse_settings(), db);
+
+    // Make slot 0 the active configuration, so that added slots are inactive ones
+    REQUIRE(config_service
+                .load_from_yaml("active_modules:\n  base_module:\n    module: TESTModuleB\n", "Slot 0", std::nullopt)
+                .success);
+    REQUIRE(config_service.list_all_slots().size() == 1);
+
+    std::vector<ActiveSlotUpdate> slot_events;
+    config_service.register_active_slot_update_handler(
+        [&slot_events](const ActiveSlotUpdate& update) { slot_events.push_back(update); });
+
+    const auto expect_rejected = [&config_service](const std::vector<ModuleDefinition>& modules,
+                                                   const std::string& expected_reason) {
+        const auto result = config_service.load_from_modules(modules, std::nullopt, std::nullopt);
+        INFO(result.error_message);
+        CHECK_FALSE(result.success);
+        CHECK_FALSE(result.slot_id.has_value());
+        CHECK_THAT(result.error_message, Catch::Matchers::ContainsSubstring(expected_reason));
+        CHECK(config_service.list_all_slots().size() == 1);
+    };
+
+    SECTION("a valid configuration is stored in a new slot") {
+        auto consumer = make_consumer();
+        consumer.mapping.module = Mapping{1};
+        consumer.mapping.implementations["main"] = Mapping{1, 2};
+        everest::config::ConfigAccess access;
+        access.allow_global_read = true;
+        access.modules["provider"] = {true, false, false};
+        consumer.access.config = access;
+
+        const auto result = config_service.load_from_modules({make_module("provider", "TESTModuleB"), consumer},
+                                                             "Structured", std::nullopt);
+        INFO(result.error_message);
+        REQUIRE(result.success);
+        REQUIRE(result.slot_id == 1);
+
+        const auto slots = config_service.list_all_slots();
+        REQUIRE(slots.size() == 2);
+        CHECK(slots.at(1).description == "Structured");
+
+        // Neither the active slot nor the slot to boot next changes
+        CHECK(slot_events.empty());
+        CHECK(config_service.get_active_slot_id() == 0);
+        CHECK(config_service.get_next_boot_slot_id() == 0);
+
+        const auto stored = config_service.get_configuration(1);
+        REQUIRE(stored.status == GetConfigurationStatus::Success);
+        REQUIRE(stored.module_configurations.size() == 2);
+        CHECK(stored.module_configurations.at("provider").module_name == "TESTModuleB");
+
+        const auto& stored_consumer = stored.module_configurations.at("consumer");
+        REQUIRE(stored_consumer.connections.at("req1").size() == 1);
+        CHECK(stored_consumer.connections.at("req1").front().module_id == "provider");
+        CHECK(stored_consumer.connections.at("req1").front().implementation_id == "impl1");
+
+        const auto& module_parameters = stored_consumer.configuration_parameters.at("!module");
+        REQUIRE(module_parameters.size() == 1);
+        CHECK(module_parameters.front().value == everest::config::ConfigEntry{std::string{"hello"}});
+        const auto& implementation_parameters = stored_consumer.configuration_parameters.at("main");
+        REQUIRE(implementation_parameters.size() == 1);
+        CHECK(implementation_parameters.front().value == everest::config::ConfigEntry{7});
+        CHECK(implementation_parameters.front().characteristics.datatype == everest::config::Datatype::Integer);
+
+        REQUIRE(stored_consumer.mapping.module.has_value());
+        CHECK(stored_consumer.mapping.module->evse == 1);
+        REQUIRE(stored_consumer.mapping.implementations.at("main").has_value());
+        CHECK(stored_consumer.mapping.implementations.at("main")->connector == 2);
+
+        REQUIRE(stored_consumer.access.config.has_value());
+        CHECK(stored_consumer.access.config->allow_global_read);
+        CHECK(stored_consumer.access.config->modules.at("provider").allow_read);
+        CHECK_FALSE(stored_consumer.access.config->modules.at("provider").allow_write);
+    }
+
+    SECTION("parameters that are not given get their default, every datatype is converted") {
+        auto target = make_module("target", "TESTCSTarget");
+        target.module_parameters = {{"int_param", "-3"}, {"enum_param", "two"}};
+        target.implementation_parameters = {{"main", {{"impl_bounded_param", "1.25"}}}};
+        auto valid = make_module("valid", "TESTValidManifest");
+        valid.module_parameters = {{"valid_config_entry", "text"}, {"valid_bool_config_entry", "false"}};
+        valid.implementation_parameters = {{"main", {{"valid_config_entry", "text"}}}};
+
+        const auto result = config_service.load_from_modules({target, valid}, std::nullopt, std::nullopt);
+        INFO(result.error_message);
+        REQUIRE(result.success);
+
+        const auto stored = config_service.get_configuration(result.slot_id.value());
+        const auto value_of = [&stored](const std::string& module_id, const std::string& implementation_id,
+                                        const std::string& name) {
+            for (const auto& parameter :
+                 stored.module_configurations.at(module_id).configuration_parameters.at(implementation_id)) {
+                if (parameter.name == name) {
+                    return parameter.value;
+                }
+            }
+            FAIL("parameter " << name << " is not stored");
+            return everest::config::ConfigEntry{};
+        };
+        CHECK(value_of("target", "!module", "int_param") == everest::config::ConfigEntry{-3});
+        CHECK(value_of("target", "!module", "enum_param") == everest::config::ConfigEntry{std::string{"two"}});
+        CHECK(value_of("target", "!module", "rw_param") == everest::config::ConfigEntry{std::string{"default_value"}});
+        CHECK(value_of("target", "main", "impl_bounded_param") == everest::config::ConfigEntry{1.25});
+        CHECK(value_of("valid", "!module", "valid_bool_config_entry") == everest::config::ConfigEntry{false});
+    }
+
+    SECTION("a decimal is accepted in every notation of a finite number") {
+        const auto [value, expected] = GENERATE(
+            table<std::string, double>({{"5", 5.0}, {"-0.5", -0.5}, {".5", 0.5}, {"1e+2", 100.0}, {"2.5E-1", 0.25}}));
+        auto no_default = make_module("no_default", "TESTCSNoDefault");
+        no_default.module_parameters = {{"decimal_param", value}};
+
+        const auto result = config_service.load_from_modules({no_default}, std::nullopt, std::nullopt);
+        INFO(result.error_message);
+        REQUIRE(result.success);
+
+        const auto stored = config_service.get_configuration(result.slot_id.value());
+        const auto& parameters = stored.module_configurations.at("no_default").configuration_parameters.at("!module");
+        REQUIRE(parameters.size() == 1);
+        CHECK(parameters.front().value == everest::config::ConfigEntry{expected});
+    }
+
+    SECTION("a configuration loaded into an existing slot replaces it") {
+        REQUIRE(
+            config_service.load_from_modules({make_module("first", "TESTModuleB")}, "First", std::nullopt).slot_id ==
+            1);
+
+        const auto result = config_service.load_from_modules({make_module("second", "TESTModuleB")}, "Second", 1);
+        INFO(result.error_message);
+        REQUIRE(result.success);
+        CHECK(result.slot_id == 1);
+
+        const auto slots = config_service.list_all_slots();
+        REQUIRE(slots.size() == 2);
+        CHECK(slots.at(1).description == "Second");
+        const auto stored = config_service.get_configuration(1);
+        REQUIRE(stored.module_configurations.size() == 1);
+        CHECK(stored.module_configurations.count("second") == 1);
+        CHECK(slot_events.empty());
+    }
+
+    SECTION("a slot id that does not exist creates that slot") {
+        const auto result = config_service.load_from_modules({make_module("provider", "TESTModuleB")}, "Chosen", 5);
+        INFO(result.error_message);
+        REQUIRE(result.success);
+        CHECK(result.slot_id == 5);
+        CHECK(config_service.get_configuration(5).status == GetConfigurationStatus::Success);
+        CHECK(config_service.list_all_slots().size() == 2);
+    }
+
+    SECTION("an invalid configuration leaves the existing slot untouched") {
+        const auto result = config_service.load_from_modules({make_module("ghost", "TESTNoSuchModule")}, "Broken", 0);
+        CHECK_FALSE(result.success);
+        const auto slots = config_service.list_all_slots();
+        REQUIRE(slots.size() == 1);
+        CHECK(slots.front().description == "Slot 0");
+        CHECK(config_service.get_configuration(0).module_configurations.count("base_module") == 1);
+    }
+
+    SECTION("the active slot is replaced only while the modules are down") {
+        const std::vector<ModuleDefinition> modules{make_module("replacement", "TESTModuleB")};
+
+        config_service.set_modules_starting();
+        const auto rejected = config_service.load_from_modules(modules, "Active", 0);
+        CHECK_FALSE(rejected.success);
+        CHECK(config_service.get_active_module_configurations()->count("base_module") == 1);
+
+        config_service.set_modules_stopped();
+        const auto accepted = config_service.load_from_modules(modules, "Active", 0);
+        INFO(accepted.error_message);
+        REQUIRE(accepted.success);
+        CHECK(accepted.slot_id == 0);
+        CHECK(config_service.get_active_module_configurations()->count("replacement") == 1);
+    }
+
+    SECTION("modules that require each other are accepted together") {
+        auto cycle_a = make_module("cycle_a", "TESTCycleA");
+        cycle_a.connections = {{"peer", {{"cycle_b", "main"}}}};
+        auto cycle_b = make_module("cycle_b", "TESTCycleB");
+        cycle_b.connections = {{"peer", {{"cycle_a", "main"}}}};
+
+        const auto result = config_service.load_from_modules({cycle_a, cycle_b}, std::nullopt, std::nullopt);
+        INFO(result.error_message);
+        CHECK(result.success);
+    }
+
+    SECTION("an invalid configuration is rejected and no slot is created") {
+        const auto provider = make_module("provider", "TESTModuleB");
+
+        SECTION("module that is not installed") {
+            expect_rejected({make_module("ghost", "TESTNoSuchModule")}, "Unknown module 'TESTNoSuchModule'");
+        }
+        SECTION("module name that is a path") {
+            expect_rejected({make_module("ghost", "../modules/TESTModuleB")}, "Unknown module");
+        }
+        SECTION("module with a broken manifest") {
+            expect_rejected({make_module("broken", "TESTBrokenManifest1")}, "Unknown module");
+        }
+        SECTION("module id that is not a valid identifier") {
+            expect_rejected({make_module("not a valid id", "TESTModuleB")}, "Validation failed");
+        }
+        SECTION("module id used twice") {
+            expect_rejected({provider, provider}, "Duplicate module id 'provider'");
+        }
+        SECTION("unknown module parameter") {
+            auto consumer = make_consumer();
+            consumer.module_parameters.push_back({"no_such_parameter", "1"});
+            expect_rejected({provider, consumer}, "Unknown parameter 'no_such_parameter'");
+        }
+        SECTION("parameter given twice") {
+            auto consumer = make_consumer();
+            consumer.module_parameters.push_back({"valid_module_config_entry", "again"});
+            expect_rejected({provider, consumer}, "Duplicate parameter 'valid_module_config_entry'");
+        }
+        SECTION("parameters of an implementation the module does not provide") {
+            auto consumer = make_consumer();
+            consumer.implementation_parameters.push_back({"no_such_implementation", {}});
+            expect_rejected({provider, consumer}, "Unknown implementation 'no_such_implementation'");
+        }
+        SECTION("mapping of an implementation the module does not provide") {
+            auto consumer = make_consumer();
+            consumer.mapping.implementations["no_such_implementation"] = Mapping{1};
+            expect_rejected({provider, consumer}, "Unknown implementation 'no_such_implementation'");
+        }
+        SECTION("value that is not of the datatype of its parameter") {
+            auto consumer = make_consumer();
+            const auto value = GENERATE(as<std::string>{}, "7abc", "", "7.5", " 7");
+            consumer.implementation_parameters = {{"main", {{"valid_impl_config_entry", value}}}};
+            expect_rejected({provider, consumer}, "is not a valid integer");
+        }
+        SECTION("value that is not a finite decimal number in plain notation") {
+            auto no_default = make_module("no_default", "TESTCSNoDefault");
+            const auto value =
+                GENERATE(as<std::string>{}, "nan", "-nan", "inf", "-inf", "1e999", "0x10", " 5", "+5", "5,5", "5 ", "");
+            no_default.module_parameters = {{"decimal_param", value}};
+            expect_rejected({no_default}, "is not a valid number");
+        }
+        SECTION("boolean that is neither true nor false") {
+            auto valid = make_module("valid", "TESTValidManifest");
+            valid.module_parameters = {{"valid_config_entry", "text"}, {"valid_bool_config_entry", "1"}};
+            valid.implementation_parameters = {{"main", {{"valid_config_entry", "text"}}}};
+            expect_rejected({valid}, "is not a valid bool");
+        }
+        SECTION("value that the manifest forbids") {
+            auto target = make_module("target", "TESTCSTarget");
+            target.module_parameters = {{"bounded_param", "11"}};
+            expect_rejected({target}, "bounded_param");
+        }
+        SECTION("missing mandatory parameter") {
+            auto consumer = make_consumer();
+            consumer.module_parameters.clear();
+            expect_rejected({provider, consumer}, "valid_module_config_entry");
+        }
+        SECTION("missing mandatory connection") {
+            auto consumer = make_consumer();
+            consumer.connections.clear();
+            expect_rejected({provider, consumer}, "req1");
+        }
+        SECTION("requirement given twice") {
+            auto consumer = make_consumer();
+            consumer.connections.push_back({"req1", {{"provider", "impl1"}}});
+            expect_rejected({provider, consumer}, "Duplicate requirement 'req1'");
+        }
+        SECTION("connection to a module that is not part of the configuration") {
+            expect_rejected({make_consumer("absent_provider")}, "absent_provider");
+        }
+        SECTION("connection to an implementation of the wrong interface") {
+            auto consumer = make_consumer("target");
+            consumer.connections = {{"req1", {{"target", "main"}}}};
+            expect_rejected({make_module("target", "TESTCSTarget"), consumer}, "Validation failed");
+        }
+
+        CHECK(slot_events.empty());
+    }
+}
+
+TEST_CASE("ConfigServiceCore load_from_modules into an empty database", "[config_service_core]") {
+    auto db = setup_in_memory_db();
+    ConfigServiceCore config_service(setup_parse_settings(), db);
+    REQUIRE(config_service.list_all_slots().empty());
+
+    // The first slot of an empty database is the active one: it is loaded right away while the modules are down
+    const auto result =
+        config_service.load_from_modules({make_module("provider", "TESTModuleB")}, std::nullopt, std::nullopt);
+    INFO(result.error_message);
+    REQUIRE(result.success);
+    CHECK(result.slot_id == config_service.get_active_slot_id());
+    CHECK(config_service.get_active_module_configurations()->count("provider") == 1);
 }

@@ -200,6 +200,66 @@ std::string serialize(GetConfigurationRequest const& val) noexcept {
     return utilities::dump_json(val);
 }
 
+std::string serialize(ConfigParameterDefinition const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(Implementation const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(Requirement const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(ModuleMetadata const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(ModuleManifest const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(GetModulesRequest const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(GetModulesResult const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(GetModuleNamesResult const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(ConnectionTarget const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(ModuleConnectionDefinition const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(ParameterValue const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(ImplementationParameterValues const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(ModuleDefinition const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(LoadFromModulesRequest const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::string serialize(LoadFromModulesResult const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
 std::ostream& operator<<(std::ostream& os, MarkActiveSlotResultEnum const& val) {
     os << serialize(val);
     return os;
@@ -435,6 +495,81 @@ std::ostream& operator<<(std::ostream& os, GetConfigurationRequest const& val) {
     return os;
 }
 
+std::ostream& operator<<(std::ostream& os, ConfigParameterDefinition const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, Implementation const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, Requirement const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, ModuleMetadata const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, ModuleManifest const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, GetModulesRequest const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, GetModulesResult const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, GetModuleNamesResult const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, ConnectionTarget const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, ModuleConnectionDefinition const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, ParameterValue const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, ImplementationParameterValues const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, ModuleDefinition const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, LoadFromModulesRequest const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, LoadFromModulesResult const& val) {
+    os << serialize(val);
+    return os;
+}
+
 template <> MarkActiveSlotResultEnum deserialize(std::string_view val) {
     return utilities::parse_json<MarkActiveSlotResultEnum>(val);
 }
@@ -621,6 +756,66 @@ template <> LoadFromYamlRequest deserialize(std::string_view val) {
 
 template <> GetConfigurationRequest deserialize(std::string_view val) {
     return utilities::parse_json<GetConfigurationRequest>(val);
+}
+
+template <> ConfigParameterDefinition deserialize(std::string_view val) {
+    return utilities::parse_json<ConfigParameterDefinition>(val);
+}
+
+template <> Implementation deserialize(std::string_view val) {
+    return utilities::parse_json<Implementation>(val);
+}
+
+template <> Requirement deserialize(std::string_view val) {
+    return utilities::parse_json<Requirement>(val);
+}
+
+template <> ModuleMetadata deserialize(std::string_view val) {
+    return utilities::parse_json<ModuleMetadata>(val);
+}
+
+template <> ModuleManifest deserialize(std::string_view val) {
+    return utilities::parse_json<ModuleManifest>(val);
+}
+
+template <> GetModulesRequest deserialize(std::string_view val) {
+    return utilities::parse_json<GetModulesRequest>(val);
+}
+
+template <> GetModulesResult deserialize(std::string_view val) {
+    return utilities::parse_json<GetModulesResult>(val);
+}
+
+template <> GetModuleNamesResult deserialize(std::string_view val) {
+    return utilities::parse_json<GetModuleNamesResult>(val);
+}
+
+template <> ConnectionTarget deserialize(std::string_view val) {
+    return utilities::parse_json<ConnectionTarget>(val);
+}
+
+template <> ModuleConnectionDefinition deserialize(std::string_view val) {
+    return utilities::parse_json<ModuleConnectionDefinition>(val);
+}
+
+template <> ParameterValue deserialize(std::string_view val) {
+    return utilities::parse_json<ParameterValue>(val);
+}
+
+template <> ImplementationParameterValues deserialize(std::string_view val) {
+    return utilities::parse_json<ImplementationParameterValues>(val);
+}
+
+template <> ModuleDefinition deserialize(std::string_view val) {
+    return utilities::parse_json<ModuleDefinition>(val);
+}
+
+template <> LoadFromModulesRequest deserialize(std::string_view val) {
+    return utilities::parse_json<LoadFromModulesRequest>(val);
+}
+
+template <> LoadFromModulesResult deserialize(std::string_view val) {
+    return utilities::parse_json<LoadFromModulesResult>(val);
 }
 
 } // namespace everest::lib::API::V1_0::types::configuration

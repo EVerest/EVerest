@@ -48,6 +48,9 @@ private:
     void generate_api_cmd_set_config_parameters();
     void generate_api_cmd_get_config_parameters();
     void generate_api_cmd_get_configuration();
+    void generate_api_cmd_get_modules();
+    void generate_api_cmd_get_module_names();
+    void generate_api_cmd_load_from_modules();
 
     void generate_api_var_active_slot();
     void generate_api_var_config_updates();

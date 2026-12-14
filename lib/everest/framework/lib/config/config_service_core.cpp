@@ -4,7 +4,11 @@
 #include <utils/config/config_service_core.hpp>
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <optional>
+#include <regex>
+#include <stdexcept>
 
 #include <date/tz.h>
 #include <everest/logging.hpp>
@@ -112,6 +116,151 @@ bool persist_parameter_change(ec::SqliteStorage& storage, const ec::Configuratio
         return false;
     }
     return true;
+}
+
+// std::stod also accepts leading whitespace, a leading plus sign, hexadecimal numbers, "nan" and "inf"
+bool is_decimal_literal(const std::string& value) {
+    return not value.empty() and value.front() != '+' and
+           value.find_first_not_of("0123456789+-.eE") == std::string::npos;
+}
+
+ec::ConfigEntry parse_parameter_value(ec::Datatype datatype, const ParameterValue& parameter) {
+    const auto& value = parameter.value;
+    switch (datatype) {
+    case ec::Datatype::String:
+        return value;
+    case ec::Datatype::Boolean:
+        if (value == "true" or value == "false") {
+            return value == "true";
+        }
+        break;
+    case ec::Datatype::Integer: {
+        int parsed = 0;
+        const auto* end = value.data() + value.size();
+        const auto [ptr, error] = std::from_chars(value.data(), end, parsed);
+        if (error == std::errc() and ptr == end) {
+            return parsed;
+        }
+        break;
+    }
+    case ec::Datatype::Decimal:
+        if (is_decimal_literal(value)) {
+            try {
+                std::size_t consumed = 0;
+                const double parsed = std::stod(value, &consumed);
+                if (consumed == value.size() and std::isfinite(parsed)) {
+                    return parsed;
+                }
+            } catch (const std::exception&) {
+                // reported below
+            }
+        }
+        break;
+    default:
+        break;
+    }
+    throw std::invalid_argument(fmt::format("Value '{}' of parameter '{}' is not a valid {}", value, parameter.name,
+                                            ec::datatype_to_string(datatype)));
+}
+
+// Converts parameter values to the datatypes that \p config_schema, a config map of a manifest, declares.
+std::vector<ec::ConfigurationParameter> build_parameters(const std::vector<ParameterValue>& parameters,
+                                                         const nlohmann::json& config_schema,
+                                                         const std::string& owner) {
+    std::vector<ec::ConfigurationParameter> result;
+    for (const auto& parameter : parameters) {
+        if (not config_schema.contains(parameter.name)) {
+            throw std::invalid_argument(fmt::format("Unknown parameter '{}' of {}", parameter.name, owner));
+        }
+        if (std::any_of(result.begin(), result.end(), [&](const auto& p) { return p.name == parameter.name; })) {
+            throw std::invalid_argument(fmt::format("Duplicate parameter '{}' of {}", parameter.name, owner));
+        }
+        const auto& entry = config_schema.at(parameter.name);
+        ec::ConfigurationParameter typed;
+        typed.name = parameter.name;
+        typed.characteristics.datatype = ec::string_to_datatype(entry.at("type").get<std::string>());
+        typed.characteristics.mutability = ec::string_to_mutability(entry.value("mutability", "ReadOnly"));
+        typed.value = parse_parameter_value(typed.characteristics.datatype, parameter);
+        result.push_back(std::move(typed));
+    }
+    return result;
+}
+
+bool is_valid_module_id(const std::string& module_id) {
+    // the pattern the configuration file schema requires of a module id, which becomes part of MQTT topics
+    static const std::regex pattern{"^[a-zA-Z_][a-zA-Z0-9_.-]*$"};
+    return std::regex_match(module_id, pattern);
+}
+
+ec::ModuleConfig build_module_config(const ModuleDefinition& module, const nlohmann::json& manifests) {
+    if (not is_valid_module_id(module.module_id)) {
+        throw std::invalid_argument(fmt::format("Invalid module id '{}'", module.module_id));
+    }
+    if (not manifests.contains(module.module_name)) {
+        throw std::invalid_argument(
+            fmt::format("Unknown module '{}' of module id '{}'", module.module_name, module.module_id));
+    }
+    const auto& manifest = manifests.at(module.module_name);
+    const auto provides = manifest.value("provides", nlohmann::json::object());
+    const auto owner = fmt::format("module id '{}'", module.module_id);
+    const auto require_implementation = [&](const std::string& implementation_id) {
+        if (not provides.contains(implementation_id)) {
+            throw std::invalid_argument(fmt::format("Unknown implementation '{}' of {}", implementation_id, owner));
+        }
+    };
+
+    ec::ModuleConfig config;
+    config.module_id = module.module_id;
+    config.module_name = module.module_name;
+    config.standalone = module.standalone;
+    config.access = module.access;
+
+    for (const auto& connection : module.connections) {
+        if (config.connections.count(connection.requirement_id) != 0) {
+            throw std::invalid_argument(
+                fmt::format("Duplicate requirement '{}' of {}", connection.requirement_id, owner));
+        }
+        auto& fulfillments = config.connections[connection.requirement_id];
+        for (const auto& target : connection.fulfillments) {
+            fulfillments.push_back(
+                {target.module_id, target.implementation_id, {connection.requirement_id, fulfillments.size()}});
+        }
+    }
+
+    config.configuration_parameters["!module"] =
+        build_parameters(module.module_parameters, manifest.value("config", nlohmann::json::object()), owner);
+    for (const auto& implementation : module.implementation_parameters) {
+        require_implementation(implementation.implementation_id);
+        if (config.configuration_parameters.count(implementation.implementation_id) != 0) {
+            throw std::invalid_argument(
+                fmt::format("Duplicate implementation '{}' of {}", implementation.implementation_id, owner));
+        }
+        config.configuration_parameters[implementation.implementation_id] =
+            build_parameters(implementation.parameters,
+                             provides.at(implementation.implementation_id).value("config", nlohmann::json::object()),
+                             fmt::format("implementation '{}' of {}", implementation.implementation_id, owner));
+    }
+
+    for (const auto& [implementation_id, implementation_mapping] : module.mapping.implementations) {
+        require_implementation(implementation_id);
+    }
+    config.mapping = module.mapping;
+
+    return config;
+}
+
+// Builds module configurations from \p modules. They still have to pass the regular configuration validation;
+// this only rejects what that validation would accept silently or could not attribute to the request.
+ec::ModuleConfigurations build_module_configs(const std::vector<ModuleDefinition>& modules,
+                                              const nlohmann::json& manifests) {
+    ec::ModuleConfigurations module_configs;
+    for (const auto& module : modules) {
+        if (module_configs.count(module.module_id) != 0) {
+            throw std::invalid_argument(fmt::format("Duplicate module id '{}'", module.module_id));
+        }
+        module_configs.emplace(module.module_id, build_module_config(module, manifests));
+    }
+    return module_configs;
 }
 } // namespace
 
@@ -446,20 +595,57 @@ LoadFromYamlResult ConfigServiceCore::load_from_yaml(const std::string& raw_yaml
 LoadFromYamlResult ConfigServiceCore::internal_load_from_yaml(const std::string& raw_yaml,
                                                               const std::optional<std::string>& description,
                                                               std::optional<int> slot_id) {
+    return internal_load_config(
+        [this, &raw_yaml]() {
+            return Everest::validate_module_configs(m_parse_settings, Everest::load_yaml_from_string(raw_yaml));
+        },
+        description, slot_id);
+}
+
+LoadFromModulesResult ConfigServiceCore::load_from_modules(const std::vector<ModuleDefinition>& modules,
+                                                           std::optional<std::string> description,
+                                                           std::optional<int> slot_id) {
+    return post_to_actor(
+        [this, modules, description, slot_id]() { return internal_load_from_modules(modules, description, slot_id); });
+}
+LoadFromModulesResult ConfigServiceCore::internal_load_from_modules(const std::vector<ModuleDefinition>& modules,
+                                                                    const std::optional<std::string>& description,
+                                                                    std::optional<int> slot_id) {
+    return internal_load_config(
+        [this, &modules]() {
+            return Everest::validate_preloaded_module_configs(
+                m_parse_settings, build_module_configs(modules, internal_get_module_manifests()));
+        },
+        description, slot_id);
+}
+
+nlohmann::json ConfigServiceCore::get_module_manifests() {
+    return post_to_actor([this]() { return internal_get_module_manifests(); });
+}
+const nlohmann::json& ConfigServiceCore::internal_get_module_manifests() {
+    if (not m_available_manifests.has_value()) {
+        m_available_manifests =
+            Everest::load_available_manifests(m_parse_settings.modules_dir, m_parse_settings.schemas_dir).manifests;
+    }
+    return m_available_manifests.value();
+}
+
+LoadFromYamlResult
+ConfigServiceCore::internal_load_config(const std::function<ValidatedModuleConfigurations()>& validate_config,
+                                        const std::optional<std::string>& description, std::optional<int> slot_id) {
     int target_slot_id = slot_id.value_or(m_slot_manager.next_slot_id());
 
     if (target_slot_id == m_active_slot_id and not modules_are_down(m_module_status)) {
-        const char* err_msg = "Cannot load YAML into the active slot while the modules are running or mid-transition";
-        EVLOG_warning << "Failed to load from YAML into slot " << target_slot_id << ": " << err_msg
+        const char* err_msg =
+            "Cannot load a configuration into the active slot while the modules are running or mid-transition";
+        EVLOG_warning << "Failed to load configuration into slot " << target_slot_id << ": " << err_msg
                       << " (status: " << to_string(m_module_status) << ")";
         return {false, std::nullopt, err_msg};
     }
     const bool into_new_slot = not m_slot_manager.exists(target_slot_id);
     try {
-        const auto json_config = Everest::load_yaml_from_string(raw_yaml);
-
         // Validate against manifests, interfaces and requirements; enriches configs with manifest metadata.
-        auto validated = Everest::validate_module_configs(m_parse_settings, json_config);
+        auto validated = validate_config();
         m_manifests.update(validated.manifests);
         const auto module_configs = std::move(validated.module_configs);
 
@@ -468,7 +654,7 @@ LoadFromYamlResult ConfigServiceCore::internal_load_from_yaml(const std::string&
             if (m_slot_manager.write_config_slot(target_slot_id, nlohmann::json(module_configs).dump(), std::nullopt,
                                                  description) != ec::GenericResponseStatus::OK) {
                 const char* err_msg = "Failed to create new config slot";
-                EVLOG_error << "Failed to load from YAML into slot " << target_slot_id << ": " << err_msg;
+                EVLOG_error << "Failed to load configuration into slot " << target_slot_id << ": " << err_msg;
                 return {false, std::nullopt, err_msg};
             }
 
@@ -477,14 +663,14 @@ LoadFromYamlResult ConfigServiceCore::internal_load_from_yaml(const std::string&
             if (storage->write_module_configs(module_configs) != ec::GenericResponseStatus::OK) {
                 m_slot_manager.delete_slot(target_slot_id);
                 const char* err_msg = "Failed to write module configs to new slot";
-                EVLOG_error << "Failed to load from YAML into slot " << target_slot_id << ": " << err_msg;
+                EVLOG_error << "Failed to load configuration into slot " << target_slot_id << ": " << err_msg;
                 return {false, std::nullopt, err_msg};
             }
         } else {
             if (m_slot_manager.update_config_slot(target_slot_id, nlohmann::json(module_configs).dump(), std::nullopt,
                                                   description) != ec::GenericResponseStatus::OK) {
                 const char* err_msg = "Failed to replace config slot";
-                EVLOG_error << "Failed to load from YAML into slot " << target_slot_id << ": " << err_msg;
+                EVLOG_error << "Failed to load configuration into slot " << target_slot_id << ": " << err_msg;
                 return {false, std::nullopt, err_msg};
             }
             // overwrite its config with the new one
@@ -493,7 +679,7 @@ LoadFromYamlResult ConfigServiceCore::internal_load_from_yaml(const std::string&
             if (storage->replace_module_configs(module_configs) != ec::GenericResponseStatus::OK) {
                 // Do nothing - if writing to an existing slot failed, we don't want to delete it;
                 const char* err_msg = "Failed to write module configs to existing slot";
-                EVLOG_error << "Failed to load from YAML into slot " << target_slot_id << ": " << err_msg;
+                EVLOG_error << "Failed to load configuration into slot " << target_slot_id << ": " << err_msg;
                 return {false, std::nullopt, err_msg};
             }
         }
@@ -505,11 +691,11 @@ LoadFromYamlResult ConfigServiceCore::internal_load_from_yaml(const std::string&
             internal_reinitialize_from_db(true);
         }
 
-        EVLOG_info << "Successfully loaded from YAML into slot " << target_slot_id << ".";
+        EVLOG_info << "Successfully loaded configuration into slot " << target_slot_id << ".";
         return {true, target_slot_id, ""};
     } catch (const std::exception& e) {
         std::string err_msg = fmt::format("Validation failed: {}", e.what());
-        EVLOG_error << "Failed to load from YAML into slot " << target_slot_id << ": " << err_msg;
+        EVLOG_error << "Failed to load configuration into slot " << target_slot_id << ": " << err_msg;
         return {false, std::nullopt, err_msg};
     }
 }

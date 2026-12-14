@@ -70,9 +70,10 @@
   since: 2026.10.0
   notes: |-
     :ref:`Management API <exp_management_apis>` in the manager for
-    configuration slot management, loading raw YAML and updating
-    configuration parameters. The option values, channels, operations and
-    message payloads may change without further notice.
+    configuration slot management, loading raw YAML, reading the manifests
+    of the installed modules, adding slots from structured configurations
+    and updating configuration parameters. The option values, channels,
+    operations and message payloads may change without further notice.
   covers:
     - asyncapi/configuration_API
     - manager/options/configuration-api

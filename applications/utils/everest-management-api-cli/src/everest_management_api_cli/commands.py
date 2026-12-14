@@ -24,6 +24,7 @@ from .configuration_api import (
     ParameterId,
     ParameterUpdate,
     configuration_command_topic,
+    module_definitions_from_config,
 )
 from .lifecycle_api import LIFECYCLE_STATUS_TOPIC, default_broker, lifecycle_command_topic
 from .mqtt_rpc import perform_rpc
@@ -252,6 +253,60 @@ def cmd_load(session: Session, args) -> dict:
     return session.configuration.load_from_yaml(raw_yaml, args.description, args.slot, session.timeout_s)
 
 
+def cmd_modules(session: Session, args) -> Any:
+    if args.names and not args.module_names:
+        reply = session.configuration.get_module_names(session.timeout_s)
+        return "\n".join(sorted(reply.get("module_names", [])))
+    reply = session.configuration.get_modules(args.module_names, session.timeout_s)
+    if args.names:
+        return "\n".join(sorted(module["module_name"] for module in reply.get("modules", [])))
+    return reply
+
+
+LOADM_FILE_HELP = """\
+The file is either an EVerest configuration file (one with an active_modules key), which is
+converted, or a YAML or JSON file that already holds the request:
+
+    modules:
+      - module_id: store
+        module_name: Store
+      - module_id: example
+        module_name: Example
+        connections:
+          - requirement_id: kvs
+            fulfillments:
+              - module_id: store
+                implementation_id: main
+        implementation_parameters:
+          - implementation_id: example
+            parameters:
+              - name: current
+                value: "42"
+"""
+
+
+def parse_modules_file(text: str) -> Tuple[List[dict], Optional[str]]:
+    """Parse the file of the loadm command (see LOADM_FILE_HELP) into (module definitions, description)."""
+    try:
+        parsed = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise CommandError(f"not valid YAML: {exc}")
+    if isinstance(parsed, dict) and isinstance(parsed.get("modules"), list):
+        return parsed["modules"], parsed.get("description")
+    if isinstance(parsed, dict) and isinstance(parsed.get("active_modules"), dict):
+        try:
+            return module_definitions_from_config(parsed["active_modules"]), None
+        except (AttributeError, KeyError, TypeError) as exc:
+            raise CommandError(f"not a valid module configuration: {exc!r}")
+    raise CommandError("file needs a 'modules' list or an 'active_modules' mapping")
+
+
+def cmd_loadm(session: Session, args) -> dict:
+    modules, description = parse_modules_file(_read_text(args.file))
+    return session.configuration.load_from_modules(modules, args.description or description, args.slot,
+                                                   session.timeout_s)
+
+
 # --- generic -------------------------------------------------------------------------------
 
 
@@ -370,12 +425,31 @@ def add_commands(subparsers) -> None:
     parser = add("load", cmd_load, "Configuration API: load_from_yaml with the contents of a file.",
                  "Configuration API: load_from_yaml with the contents of a file.\n\n"
                  "A full EVerest config file (one with an active_modules key) is reduced to its "
-                 "active_modules subtree first, since a slot holds no manager settings.")
+                 "active_modules subtree first, since a slot holds no manager settings.\n\n"
+                 "The manager parses the YAML and ignores parameters the module manifests do not declare; "
+                 "loadm sends the same configuration in structured form and has them rejected.")
     parser.add_argument("file", help="YAML file to load")
     parser.add_argument("-d", "--description", help="description for the slot")
     parser.add_argument("--slot", type=_slot_id, metavar="SLOT_ID",
                         help="load into this existing slot instead of creating a new one")
     parser.add_argument("--as-is", action="store_true", help="send the file contents unchanged")
+    parser = add("loadm", cmd_loadm, "Configuration API: load_from_modules with the modules of a file.",
+                 "Configuration API: load_from_modules, which loads a structured configuration.\n\n"
+                 "Unlike load, which sends YAML text, this sends the modules as a typed list, and the manager "
+                 "rejects parameters the module manifests do not declare.\n\n"
+                 + LOADM_FILE_HELP)
+    parser.add_argument("file", help="YAML or JSON file with the configuration")
+    parser.add_argument("-d", "--description", help="description for the slot")
+    parser.add_argument("--slot", type=_slot_id, metavar="SLOT_ID",
+                        help="load into this existing slot instead of creating a new one")
+    parser = add("modules", cmd_modules,
+                 "Configuration API: get_modules and get_module_names, the installed modules.",
+                 "Configuration API: get_modules and get_module_names.\n\nPrint the manifests of the given "
+                 "modules, or of all installed modules, which is a long reply. With --names, print only the "
+                 "names, which get_module_names returns without the manifests.")
+    parser.add_argument("module_names", nargs="*", metavar="module_name", help="restrict the reply to these modules")
+    parser.add_argument("--names", action="store_true",
+                        help="print only the names of the modules; with module names, the installed ones among them")
 
     # generic
     parser = add("raw", cmd_raw, "Send an arbitrary request to either API, e.g. for malformed-payload tests.",

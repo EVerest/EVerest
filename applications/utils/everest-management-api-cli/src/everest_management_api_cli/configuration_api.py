@@ -42,6 +42,66 @@ def cfg_param_id(param: ParameterId) -> dict:
     return identifier
 
 
+def _parameter_value(value) -> str:
+    """Parameter values travel as strings; non-string scalars are sent in their JSON spelling."""
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _parameter_values(config_map: Optional[dict]) -> List[dict]:
+    return [{"name": name, "value": _parameter_value(value)} for name, value in (config_map or {}).items()]
+
+
+def _access_flags(access: Optional[dict], names: List[str]) -> dict:
+    return {name: bool((access or {}).get(name, False)) for name in names}
+
+
+def module_definitions_from_config(active_modules: dict) -> List[dict]:
+    """Convert the active_modules mapping of an EVerest configuration file into the module
+    definitions that load_from_modules takes."""
+    definitions = []
+    for module_id, module in active_modules.items():
+        module = module or {}
+        definition = {"module_id": module_id, "module_name": module.get("module")}
+        if module.get("standalone"):
+            definition["standalone"] = True
+        if module.get("connections"):
+            definition["connections"] = [
+                {"requirement_id": requirement_id,
+                 "fulfillments": [{"module_id": target["module_id"],
+                                   "implementation_id": target["implementation_id"]} for target in targets]}
+                for requirement_id, targets in module["connections"].items()
+            ]
+        if module.get("config_module"):
+            definition["module_parameters"] = _parameter_values(module["config_module"])
+        if module.get("config_implementation"):
+            definition["implementation_parameters"] = [
+                {"implementation_id": implementation_id, "parameters": _parameter_values(config_map)}
+                for implementation_id, config_map in module["config_implementation"].items()
+            ]
+        if module.get("mapping"):
+            mapping = module["mapping"]
+            definition["mapping"] = {
+                "implementations": [
+                    {"implementation_id": implementation_id, "mapping": implementation_mapping}
+                    for implementation_id, implementation_mapping in (mapping.get("implementations") or {}).items()
+                ]
+            }
+            if mapping.get("module"):
+                definition["mapping"]["module"] = mapping["module"]
+        config_access = (module.get("access") or {}).get("config")
+        if config_access is not None:
+            definition["config_access"] = {"config": {
+                **_access_flags(config_access, ["allow_global_read", "allow_global_write", "allow_set_read_only"]),
+                "module_config_access": [
+                    {"module_id": other_module_id,
+                     **_access_flags(access, ["allow_read", "allow_write", "allow_set_read_only"])}
+                    for other_module_id, access in (config_access.get("modules") or {}).items()
+                ],
+            }}
+        definitions.append(definition)
+    return definitions
+
+
 class ConfigurationApiClient:
     """Drives the configuration API over MQTT and records its notification streams."""
 
@@ -171,6 +231,25 @@ class ConfigurationApiClient:
         if slot_id is not None:
             payload["slot_id"] = slot_id
         return self.rpc("load_from_yaml", payload, timeout_s)
+
+    def load_from_modules(self, modules: List[dict], description: Optional[str] = None,
+                          slot_id: Optional[int] = None, timeout_s: float = 10.0) -> dict:
+        """Load module definitions into a slot, see module_definitions_from_config()."""
+        payload = {"modules": modules}
+        if description is not None:
+            payload["description"] = description
+        if slot_id is not None:
+            payload["slot_id"] = slot_id
+        return self.rpc("load_from_modules", payload, timeout_s)
+
+    def get_modules(self, module_names: Optional[List[str]] = None, timeout_s: float = 10.0) -> dict:
+        """Manifests of the installed modules; without module_names, of all of them."""
+        payload = {"module_names": module_names} if module_names else {}
+        return self.rpc("get_modules", payload, timeout_s)
+
+    def get_module_names(self, timeout_s: float = 10.0) -> dict:
+        """Names of the installed modules."""
+        return self.rpc("get_module_names", {}, timeout_s)
 
     def set_description(self, slot_id: int, description: str, timeout_s: float = 10.0) -> dict:
         return self.rpc("set_description", {"slot_id": slot_id, "description": description}, timeout_s)
