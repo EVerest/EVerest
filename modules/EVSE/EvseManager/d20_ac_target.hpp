@@ -3,18 +3,32 @@
 
 #pragma once
 
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <utility>
 
+#include <generated/types/evse_board_support.hpp>
 #include <generated/types/iso15118.hpp>
+#include <generated/types/units.hpp>
 
 namespace module {
 
-/// Sends the max current, signed by direction (see Charger::set_max_current), as the target of the
-/// selected ISO 15118-20 AC service. The last one is kept for an AC service selected after it, whose
-/// first charge loop request may come before the next max current.
+/// The AC target power for a max current signed by direction (see Charger::set_max_current): an export
+/// target scales by the export phase count.
+inline float ac_target_power_W(float ampere, const types::evse_board_support::HardwareCapabilities& caps,
+                               double nominal_voltage) {
+    const auto phase_count = ampere < 0.0f ? caps.max_phase_count_export : caps.max_phase_count_import;
+    return ampere * static_cast<float>(nominal_voltage) * phase_count;
+}
+
+/// Sends the max current, signed by direction, as the target of the selected ISO 15118-20 AC service. The
+/// last one is kept for an AC service selected after it, whose first charge loop request may come before
+/// the next max current. A negative one is sent only to a service with export.
+///
+/// The send may block on a command reply, so it runs outside the state mutex, one sender at a time, in the
+/// order the targets were queued. clear() drops the queued ones.
 class D20AcTarget {
 public:
     using Send = std::function<void(float ampere)>;
@@ -22,42 +36,83 @@ public:
     explicit D20AcTarget(Send send) : send(std::move(send)) {
     }
 
-    /// Keeps ampere and sends it if the selected service carries AC target values.
-    void update(float ampere) {
-        std::scoped_lock lock(mutex);
+    /// Returns the selected service as of this update.
+    std::optional<types::iso15118::ServiceCategory> update(float ampere) {
+        std::unique_lock lock(mutex);
         last_ampere = ampere;
-        if (service.has_value() and has_ac_target_values(service.value())) {
-            send(ampere);
+        const auto snapshot = service;
+        if (snapshot.has_value() and accepts(snapshot.value(), ampere)) {
+            queue.push_back(ampere);
+            drain(lock);
         }
+        return snapshot;
     }
 
-    /// Selects s and sends the last max current, if any, if s carries AC target values.
     void select(types::iso15118::ServiceCategory s) {
-        std::scoped_lock lock(mutex);
+        std::unique_lock lock(mutex);
         service = s;
-        if (last_ampere.has_value() and has_ac_target_values(s)) {
-            send(last_ampere.value());
+        queue.clear();
+        if (last_ampere.has_value() and accepts(s, last_ampere.value())) {
+            queue.push_back(last_ampere.value());
+            drain(lock);
         }
     }
 
-    /// Forgets the selected service.
     void clear() {
         std::scoped_lock lock(mutex);
         service.reset();
+        queue.clear();
+    }
+
+    std::optional<types::iso15118::ServiceCategory> selected() {
+        std::scoped_lock lock(mutex);
+        return service;
     }
 
 private:
-    // The AC DER services carry the same AC target values as AC.
     static bool has_ac_target_values(types::iso15118::ServiceCategory s) {
         using types::iso15118::ServiceCategory;
         return s == ServiceCategory::AC or s == ServiceCategory::AC_BPT or s == ServiceCategory::AC_DER_IEC or
                s == ServiceCategory::AC_DER_SAE;
     }
 
+    static bool has_export(types::iso15118::ServiceCategory s) {
+        using types::iso15118::ServiceCategory;
+        return s == ServiceCategory::AC_BPT or s == ServiceCategory::AC_DER_IEC or s == ServiceCategory::AC_DER_SAE;
+    }
+
+    static bool accepts(types::iso15118::ServiceCategory s, float ampere) {
+        return has_ac_target_values(s) and (ampere >= 0.0f or has_export(s));
+    }
+
+    // The thread that finds no sender running becomes it and sends until the queue is empty.
+    void drain(std::unique_lock<std::mutex>& lock) {
+        if (sending) {
+            return;
+        }
+        sending = true;
+        while (not queue.empty()) {
+            const auto ampere = queue.front();
+            queue.pop_front();
+            lock.unlock();
+            try {
+                send(ampere);
+            } catch (...) {
+                lock.lock();
+                sending = false;
+                throw;
+            }
+            lock.lock();
+        }
+        sending = false;
+    }
+
     std::mutex mutex;
     Send send;
     std::optional<types::iso15118::ServiceCategory> service;
     std::optional<float> last_ampere;
+    std::deque<float> queue;
+    bool sending{false};
 };
 
 } // namespace module
