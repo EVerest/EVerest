@@ -1,0 +1,35 @@
+# ESDPRes extensions of a CCS2 DC SECC (ISO 15118-20 only)
+00                                  # ESDPExtensions preamble
+01 05                               # 5 extensions
+00 3EAE3DCBE9554A1D84C6B4EEF86460F3 # Charging Interface
+03                                  # length 3
+00 0D 01                            #   preamble, iec-62196-3-ff (13), connector-plug (1)
+00 25992AFF1A58455FAFFDE58EB6F32600 # Electrical Charging System
+07                                  # length 7
+40                                  #   preamble: ext 0, controlPilotBCBToggleSupport present
+01 01 0B                            #   electricalChargingSystemsList: 1 x iec61851-23-ed2 (11)
+01 01 00                            #   controlPilotBCBToggleSupport: 1 x slacValidation (0)
+00 A2398E1B3C79495D9CE1BD108DEC564E # IPv6 Socket
+19                                  # length 25
+00 01 01                            #   preamble, 1 tuple
+00                                  #   IPv6SocketTuple preamble
+FE800000000000000000000000000001    #   ipv6Address fe80::1 (fixed size, no length)
+3B0E                                #   tcpPort 15118 (INTEGER (1..65535) -> 2 octets)
+01 01 14                            #   securityProfileList: 1 x iso-15118-20-2022 (20)
+00 FAE82704EEBA4892ABCCFE8093B86312 # Charging Service
+19                                  # length 25
+00 01 01                            #   preamble, 1 tuple
+40                                  #   ChargingServiceTuple preamble: pricingInformation present
+14                                  #   hlcProtocol iso-15118-20-2022 (20)
+00 01 01 14                         #   pricingInformation: preamble, 1 x absolutePricing (20)
+01 01                               #   securityProfileTupleList: 1 tuple
+00 14                               #     preamble, securityProfile iso-15118-20-2022 (20)
+01 02 00 14                         #     authorizationMethodList: eim (0), pnc-20 (20)
+01 02                               #     energyTransferModeTupleList: 2 tuples
+00 00 01                            #       dc (0), ev-spontaneous (1)
+00 01 0A                            #       dc-bpt (1), evse-controlled (10)
+00 F0E77C3ADC41477398C9F177F44775BB # EVSE Characteristics
+16                                  # length 22
+04                                  #   preamble: ext 0, cpo 0, manufacturer 0, model 0, serial 0, firmware 1
+0E 44452A504E582A45313233342A31     #   evseID "DE*PNX*E1234*1"
+05 32352E3130                       #   firmwareVersion "25.10"

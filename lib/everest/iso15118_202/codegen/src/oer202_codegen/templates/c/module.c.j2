@@ -1,0 +1,27 @@
+{% include "banner.j2" %}
+#include "{{ c.p }}_oer.h"
+{% if not ext %}
+#include "oer_cursor.h" // the root types are read and written with the cursor
+{% endif %}
+
+#define OER_STATIC_ASSERT(cond, name) typedef char oer_static_assert_##name[(cond) ? 1 : -1]
+
+static const oer_field_t {{ c.p }}_fields[] = {
+{% for tf in plan.fields %}
+    // {{ "%3d" | format(loop.index0) }} {{ tf.comment }}
+    {{ c.field_init(tf) }},
+{% endfor %}
+};
+
+static const oer_type_t {{ c.p }}_types[] = {
+{% for tt in plan.types %}
+    // {{ "%3d" | format(loop.index0) }} {{ tt.comment }}
+    {{ c.type_init(tt) }},
+{% endfor %}
+};
+
+{% if ext %}
+{% include "c/ext202.c.j2" %}
+{% else %}
+{% include "c/plain.c.j2" %}
+{% endif %}

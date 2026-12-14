@@ -1,0 +1,26 @@
+# EMSP Info with an open type longer than 127 octets (long-form length) + AC parameters
+00                                  # ESDPExtensions preamble
+01 02                               # 2 extensions
+00 AFF57F501E6E4868910C4D76BF35296B # EMSP Info
+81 8E                               # length 142, long form: 0x80 | 1 octet, 0x8E
+00 01 01 00                         #   preamble, 1 tuple, tuple preamble
+01 0C                               #   12 identifiers, each 0A + "DE-EMSP-nn"
+0A 44452D454D53502D3031
+0A 44452D454D53502D3032
+0A 44452D454D53502D3033
+0A 44452D454D53502D3034
+0A 44452D454D53502D3035
+0A 44452D454D53502D3036
+0A 44452D454D53502D3037
+0A 44452D454D53502D3038
+0A 44452D454D53502D3039
+0A 44452D454D53502D3130
+0A 44452D454D53502D3131
+0A 44452D454D53502D3132
+01 02 00 0A                         #   authorizationMethodsList: eim (0), pnc-2 (10)
+00 F7F4265C3844447C8D7FBB3857A9B6AB # AC Charging Parameters
+0B                                  # length 11
+00                                  #   preamble
+01 02 00E6 0078                     #   nominalVoltageList: 230, 120 (2 octets each)
+01 01 32                            #   gridFrequencyList: 50
+03                                  #   numberOfPhases 3

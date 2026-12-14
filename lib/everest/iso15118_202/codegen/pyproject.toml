@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oer202-codegen"
+version = "0.1.0"
+description = "Code generator for the ISO 15118-202 ESDP/ENP Canonical-OER codec (C and C++ backends)"
+requires-python = ">=3.9"
+dependencies = [
+    "asn1tools>=0.166",
+    "jinja2>=3.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "mypy>=1.10", "types-PyYAML"]
+
+[project.scripts]
+oer202-gen = "oer202_codegen.cli:main"
+
+[tool.setuptools.package-data]
+oer202_codegen = ["templates/*.j2", "templates/*/*.j2"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["src/oer202_codegen"]
+
+[[tool.mypy.overrides]]
+module = ["asn1tools", "asn1tools.*"]
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py39"

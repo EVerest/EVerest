@@ -14,6 +14,7 @@ set(BUILD_TESTING ${EVEREST_TEST_ISO15118})
 if(EVEREST_BUILD_ISO15118)
     add_subdirectory(cbv2g)
     add_subdirectory(iso15118)
+    add_subdirectory(iso15118_202)
 endif()
 
 set(BUILD_TESTING ${EVEREST_TEST_OCPP})

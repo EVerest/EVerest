@@ -1,0 +1,74 @@
+//
+// {{ mod.name }}
+//
+
+// bit i of present = extension i in ExtensionSet order
+{% for e in ext.exts %}
+#define {{ c.ext_bit(e.slot) }} (1u << {{ loop.index0 }}) // {{ e.uuid.hex().upper() }}
+{% endfor %}
+
+// One of every extension, for building a whole message: the input of {{ c.p }}_encode_present.
+typedef struct {
+    uint16_t present; // extensions to encode
+{% for e in ext.exts %}
+    {{ c.decl(e.field) }} {{ e.slot }};
+{% endfor %}
+} {{ c.ext_type() }};
+
+// the ExtensionSet (for ext202.c), with the module's type tables in .module (for oer.c)
+extern const ext202_set_t {{ c.p }}_extension_set;
+
+#if OER_ENABLE_ENCODE
+//
+// Sending, one extension at a time: only the struct of the extension being added must exist, and
+// its lists can point to const tables
+//
+
+//   {{ c.p }}_encoder_t enc;
+//   {{ c.p }}_encode_begin(&enc, buf, cap);
+//   {{ c.p }}_encode_{{ ext.exts[0].slot }}(&enc, &value);    (per extension: any order, each at most once)
+//   rc = {{ c.p }}_encode_end(&enc, &len);
+// Errors are sticky (checking the result of {{ c.p }}_encode_end is enough).
+
+typedef ext202_encoder_t {{ c.p }}_encoder_t;
+
+oer_result_t {{ c.p }}_encode_begin({{ c.p }}_encoder_t* enc, uint8_t* buf, size_t cap);
+{% for e in ext.exts %}
+oer_result_t {{ c.p }}_encode_{{ e.slot }}({{ c.p }}_encoder_t* enc, const {{ c.decl(e.field) }}* value);
+{% endfor %}
+// adds the extensions whose bit is set in in->present, in ExtensionSet order
+oer_result_t {{ c.p }}_encode_present({{ c.p }}_encoder_t* enc, const {{ c.ext_type() }}* in);
+// completes the list; no extension added: OER_ERR_VALUE
+oer_result_t {{ c.p }}_encode_end({{ c.p }}_encoder_t* enc, size_t* out_len);
+#endif
+
+#if OER_ENABLE_DECODE
+//
+// Receiving: {{ c.p }}_scan once, then read the extensions in place
+//
+
+typedef ext202_msg_t {{ c.p }}_msg_t;
+
+// Validates the whole message (the buffer must stay unchanged afterwards); m->present says which
+// extensions arrived. Unknown extensions are skipped, only the first occurrence of an extension is used.
+oer_result_t {{ c.p }}_scan(const uint8_t* buf, size_t len, {{ c.p }}_msg_t* m);
+
+// Where reading an extension starts: its ref (.r.p == NULL if it was not received), read with the
+// accessors below; an extension that is a bare ENUMERATED gives its value.
+{% for e in ext.exts %}
+{% if e.field.kind == "SEQ" %}
+{% set rt = c.ref_type(e.field.ref) %}
+static inline {{ rt }} {{ c.p }}_msg_{{ e.slot }}(const {{ c.p }}_msg_t* m) {
+    {{ rt }} x;
+    x.r = ext202_ref(&{{ c.p }}_extension_set, m, {{ loop.index0 }}u);
+    return x;
+}
+{% else %}
+// only meaningful if m->present has {{ c.ext_bit(e.slot) }}
+static inline {{ c.decl(e.field) }} {{ c.p }}_msg_{{ e.slot }}(const {{ c.p }}_msg_t* m) {
+    oer_ref_t r = ext202_ref(&{{ c.p }}_extension_set, m, {{ loop.index0 }}u);
+    return {{ c.read_expr(e.field, "r") }};
+}
+{% endif %}
+{% endfor %}
+#endif // OER_ENABLE_DECODE

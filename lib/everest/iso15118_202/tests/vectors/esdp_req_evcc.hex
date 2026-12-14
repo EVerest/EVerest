@@ -1,0 +1,40 @@
+# ESDPReq extensions of a CCS2 DC EV (DIN 70121 + ISO 15118-2 with PnC)
+00                                  # ESDPExtensions preamble
+01 07                               # 7 extensions
+00 3EAE3DCBE9554A1D84C6B4EEF86460F3 # Charging Interface
+03 00 0D 00                         #   length 3: preamble, iec-62196-3-ff (13), socket-inlet (0)
+00 25992AFF1A58455FAFFDE58EB6F32600 # Electrical Charging System
+05                                  # length 5
+00                                  #   preamble: controlPilotBCBToggleSupport absent
+01 02 0A 0B                         #   iec61851-23-ed1 (10), iec61851-23-ed2 (11)
+00 7C704049C4DD4353967EDAF21C9D453A # TLS 1.2 Info
+2B                                  # length 43
+00 01 02                            #   preamble, 2 key identifiers
+1111111111111111111111111111111111111111  # SHA-1 #1 (fixed 20 octets)
+2222222222222222222222222222222222222222  # SHA-1 #2
+00 FAE82704EEBA4892ABCCFE8093B86312 # Charging Service
+20                                  # length 32
+00 01 02                            #   preamble, 2 tuples
+00 01                               #   tuple 1: preamble (no pricing), din-spec-70121-2014 (1)
+01 01 00 00                         #     1 security profile tuple: preamble, tcpOnly (0)
+01 01 00                            #       authorizationMethodList: eim (0)
+01 01 00 00 0A                      #       energyTransferModeTupleList: (dc (0), evse-controlled (10))
+00 0A                               #   tuple 2: preamble, iso-15118-2-2014 (10)
+01 01 00 0A                         #     1 security profile tuple: preamble, iso-15118-2-2014 (10)
+01 02 00 0A                         #       authorizationMethodList: eim (0), pnc-2 (10)
+01 01 00 00 00                      #       energyTransferModeTupleList: (dc (0), ev-planned (0))
+00 AFF57F501E6E4868910C4D76BF35296B # EMSP Info
+17                                  # length 23
+00 01 01                            #   preamble, 1 tuple
+00                                  #   EMSPIdentifiersTuple preamble
+01 02                               #   emspIdentifiersList: 2 strings
+06 44452D504E58                     #     "DE-PNX"
+06 44452D414243                     #     "DE-ABC"
+01 01 0A                            #   authorizationMethodsList: pnc-2 (10)
+00 27D71E41EA8C4FB2BA431E1E7E60E360 # Conductive Charging Interface Limitations
+03 00 005A                          #   length 3: preamble, 90 degC (INTEGER (0..65535) -> 2 octets)
+00 5FD6334458DC4173B92608F63117D411 # EV Characteristics
+0B                                  # length 11
+10                                  #   preamble: ext 0, vds 0, vis 0, evccSoftwareVersion 1
+03 575657                           #   worldManufacturerIdentifier "WVW": UTF8String SIZE(3) is still length-prefixed
+05 312E322E33                       #   evccSoftwareVersion "1.2.3"

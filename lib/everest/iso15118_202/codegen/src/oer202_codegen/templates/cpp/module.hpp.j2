@@ -1,0 +1,51 @@
+{% include "banner.j2" %}
+//
+// {{ mod.name }} as plain C++ values (std::string, std::vector, std::optional, enum class).
+// encode() / decode() use the C codec underneath ({{ c.p }}_oer.h, oer.c), which is internal to the library.
+#pragma once
+
+{% if n.uses_array() %}
+#include <array>
+{% endif %}
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "oer.hpp"
+
+namespace {{ ns }}::{{ c.p }} {
+
+//
+// ENUMERATED types: unknown values from newer peers keep their number (>= 128: {{ n.oer }}::enum_unknown)
+//
+
+{% for tname, values in mod.enums.items() %}
+// {{ tname }}
+enum class {{ n.type(tname) }} : std::uint8_t {
+{% for ident, val in values %}
+    {{ n.enumerator(ident) }} = {{ val }},
+{% endfor %}
+};
+
+{% endfor %}
+//
+// SEQUENCE types
+//
+
+{% for tname, s in mod.seqs.items() %}
+// {{ tname }}
+struct {{ n.type(tname) }} {
+{% for f in s.fields %}
+    {{ n.member_decl(f) }}{{ n.member_note(f) }}
+{% endfor %}
+};
+
+{% endfor %}
+{% if ext %}
+{% include "cpp/ext202.hpp.j2" %}
+{% else %}
+{% include "cpp/plain.hpp.j2" %}
+{% endif %}
+} // namespace {{ ns }}::{{ c.p }}

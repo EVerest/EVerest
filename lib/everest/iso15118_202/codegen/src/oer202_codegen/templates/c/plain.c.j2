@@ -1,0 +1,36 @@
+const {{ c.p }}_tables_t {{ c.p }}_tables = {{ "{{" }}{{ c.p }}_fields, {{ c.p }}_types}, {
+{% for tf in plan.roots %}
+    {{ c.field_init(tf) }}, // {{ tf.field.ref }}
+{% endfor %}
+}};
+{% for f in mod.roots %}
+{% set fn = c.root_fn(f.ref) %}
+
+#if OER_ENABLE_DECODE
+oer_result_t {{ fn }}_decode(const uint8_t* buf, size_t len, {{ c.ref_type(f.ref) }}* out) {
+    oer_ctx_t c;
+    oer_result_t rc = OER_ERR_INVALID; // longer than the accessors can read
+    out->r.p = NULL;
+    out->r.f = &{{ c.p }}_tables.roots[{{ loop.index0 }}];
+    out->r.left = 0;
+    if (len <= 0xFFFFu) {
+        oer_read_init(&c, &{{ c.p }}_tables.module, buf, len);
+        rc = oer_read_value_exact(&c, out->r.f, len);
+    }
+    if (rc == OER_OK) {
+        out->r.p = buf;
+    }
+    return rc;
+}
+#endif
+
+#if OER_ENABLE_ENCODE
+oer_result_t {{ fn }}_encode(const {{ c.ctype(f.ref) }}* in, uint8_t* buf, size_t cap, size_t* out_len) {
+    oer_ctx_t c;
+    oer_write_init(&c, &{{ c.p }}_tables.module, buf, cap);
+    oer_write_value(&c, &{{ c.p }}_tables.roots[{{ loop.index0 }}], (const uint8_t*)in);
+    *out_len = (c.err == OER_OK) ? c.pos : 0u;
+    return (oer_result_t)c.err;
+}
+#endif
+{% endfor %}

@@ -1,0 +1,44 @@
+#if OER_ENABLE_DECODE
+//
+// Accessors, one per SEQUENCE component: they read the validated buffer, which must stay unchanged.
+// Absent OPTIONAL fields yield refs with .r.p == NULL. A list accessor returns its first element
+// (.r.left = count); advance with {{ c.p }}_next(&x.r) until .r.p == NULL. Lists of
+// ENUMERATED/INTEGER/strings return a plain oer_ref_t: read with oer_ref_uint / oer_ref_view.
+//
+
+static inline void {{ c.p }}_next(oer_ref_t* r) {
+    oer_ref_next(&{{ c.module_ref() }}, r);
+}
+
+{% for tname, s in mod.seqs.items() %}
+{% set rt = c.ref_type(tname) %}
+{% set ap = c.acc_prefix(tname) %}
+// {{ tname }}
+{% for f in s.fields %}
+{% set get = "oer_ref_field(&%s, &v->r, %du)" % (c.module_ref(), loop.index0) %}
+{% if f.optional %}
+static inline bool {{ ap }}_has_{{ f.cname }}(const {{ rt }}* v) {
+    return {{ get }}.p != NULL;
+}
+{% endif %}
+{% if f.kind == "SEQ" or (f.kind == "SEQOF" and f.elem.kind == "SEQ") %}
+{% set ert = c.ref_type(f.ref if f.kind == "SEQ" else f.elem.ref) %}
+static inline {{ ert }} {{ ap }}_{{ f.cname }}(const {{ rt }}* v) {
+    {{ ert }} x;
+    x.r = {{ get }};
+    return x;
+}
+{% elif f.kind == "SEQOF" %}
+static inline oer_ref_t {{ ap }}_{{ f.cname }}(const {{ rt }}* v) {
+    return {{ get }};
+}
+{% else %}
+static inline {{ c.decl(f) }} {{ ap }}_{{ f.cname }}(const {{ rt }}* v) {
+    oer_ref_t r = {{ get }};
+    return {{ c.read_expr(f, "r") }};
+}
+{% endif %}
+{% endfor %}
+
+{% endfor %}
+#endif // OER_ENABLE_DECODE

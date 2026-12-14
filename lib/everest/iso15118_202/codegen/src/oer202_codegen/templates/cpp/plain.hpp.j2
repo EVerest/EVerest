@@ -1,0 +1,13 @@
+//
+// {{ mod.name }}: one value of a root type per buffer
+//
+
+{% for f in mod.roots %}
+// Decodes `data`, which must hold exactly one value. On success `out` holds copies of all values,
+// so `data` may be reused right away. On error `out` is empty.
+{{ n.oer }}::Result decode(const std::uint8_t* data, std::size_t len, {{ n.type(f.ref) }}& out);
+
+// `out` is replaced. Values the schema doesn't allow give {{ n.oer }}::Result::value and an empty `out`.
+{{ n.oer }}::Result encode(const {{ n.type(f.ref) }}& in, std::vector<std::uint8_t>& out);
+
+{% endfor %}

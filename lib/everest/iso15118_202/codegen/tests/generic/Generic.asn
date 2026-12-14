@@ -1,0 +1,48 @@
+-- A schema without ISO 15118-202 extension lists, for the generic path of oer202-gen (no profile).
+-- It covers the supported subset: nested SEQUENCEs with and without extension marker, OPTIONAL
+-- components, lists of SEQUENCEs and of ENUMERATED, fixed and variable OCTET STRING, UTF8String,
+-- 1- and 2-octet INTEGERs with a lower bound, and named non-SEQUENCE types (a named list, a named
+-- INTEGER, a chain of named strings), which are resolved as if written at the reference.
+
+Generic DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+
+Message ::= SEQUENCE {
+  id       INTEGER (0..65535),
+  kind     Kind,
+  name     UTF8String (SIZE (1..32)) OPTIONAL,
+  digest   OCTET STRING (SIZE (8)),
+  items    SEQUENCE (SIZE (0..MAX)) OF Item,
+  level    INTEGER (1..200),
+  ...
+}
+
+Item ::= SEQUENCE {
+  tag      OCTET STRING (SIZE (0..16)),
+  flags    SEQUENCE (SIZE (1..4)) OF Kind OPTIONAL,
+  inner    Inner OPTIONAL
+}
+
+Inner ::= SEQUENCE {
+  a        INTEGER (0..255),
+  b        Kind
+}
+
+Kind ::= ENUMERATED { red, green, blue, ... }
+
+Status ::= SEQUENCE {
+  code     INTEGER (0..10),
+  text     UTF8String (SIZE (0..MAX)),
+  port     Port,
+  ports    Ports OPTIONAL,
+  label    Label OPTIONAL
+}
+
+Port ::= INTEGER (0..65535)
+
+Ports ::= SEQUENCE (SIZE (1..3)) OF Port
+
+Label ::= Name
+
+Name ::= UTF8String (SIZE (1..8))
+
+END

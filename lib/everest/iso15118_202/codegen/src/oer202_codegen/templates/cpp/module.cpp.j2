@@ -1,0 +1,82 @@
+{% include "banner.j2" %}
+//
+// Converts between the C++ values ({{ c.p }}_oer.hpp) and the C codec ({{ c.p }}_oer.h): decoding
+// reads the validated buffer in place, encoding fills the C structs.
+#include "{{ c.p }}_oer.hpp"
+
+#include "{{ c.p }}_oer.h"
+#include "oer_detail.hpp"
+
+namespace {{ ns }}::{{ c.p }} {
+namespace {
+
+//
+// C refs -> values (copies)
+//
+
+{% for tname, s in mod.seqs.items() %}
+{{ n.type(tname) }} from_ref(const {{ c.ref_type(tname) }}& x) {
+    {{ n.type(tname) }} v;
+{% for f in s.fields %}
+{% set m = n.member(f) %}
+{% set acc = "%s_%s(&x)" % (c.acc_prefix(tname), f.cname) %}
+{% if f.optional and f.kind == "SEQOF" %}
+    if ({{ c.acc_prefix(tname) }}_has_{{ f.cname }}(&x)) {
+        auto& list = v.{{ m }}.emplace();
+{% for line in n.read_lines(f, "list", acc) %}
+        {{ line }}
+{% endfor %}
+    }
+{% elif f.optional %}
+    if ({{ c.acc_prefix(tname) }}_has_{{ f.cname }}(&x)) {
+{% for line in n.read_lines(f, "v." ~ m, acc) %}
+        {{ line }}
+{% endfor %}
+    }
+{% else %}
+{% for line in n.read_lines(f, "v." ~ m, acc) %}
+    {{ line }}
+{% endfor %}
+{% endif %}
+{% endfor %}
+    return v;
+}
+
+{% endfor %}
+//
+// Values -> C structs (strings refer to the value, list arrays live in `store`: both must outlive
+// the encoding)
+//
+
+{% for tname, s in mod.seqs.items() %}
+bool to_wire(const {{ n.type(tname) }}& v, {{ c.ctype(tname) }}& w, {{ n.oer }}::detail::Store& store) {
+{% if not n.uses_store(s) %}
+    (void)store;
+{% endif %}
+{% for f in s.fields %}
+{% set m = n.member(f) %}
+{% if f.optional %}
+    if (v.{{ m }}) {
+        w.has_{{ f.cname }} = true;
+{% for line in n.write_lines(f, "(*v." ~ m ~ ")", "w." ~ f.cname) %}
+        {{ line }}
+{% endfor %}
+    }
+{% else %}
+{% for line in n.write_lines(f, "v." ~ m, "w." ~ f.cname) %}
+    {{ line }}
+{% endfor %}
+{% endif %}
+{% endfor %}
+    return true;
+}
+
+{% endfor %}
+} // namespace
+
+{% if ext %}
+{% include "cpp/ext202.cpp.j2" %}
+{% else %}
+{% include "cpp/plain.cpp.j2" %}
+{% endif %}
+} // namespace {{ ns }}::{{ c.p }}
