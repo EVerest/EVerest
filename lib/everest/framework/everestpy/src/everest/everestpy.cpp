@@ -83,7 +83,8 @@ PYBIND11_MODULE(everestpy, m) {
         .def_readwrite("timestamp", &Everest::error::Error::timestamp)
         .def_readwrite("uuid", &Everest::error::Error::uuid)
         .def_readwrite("state", &Everest::error::Error::state)
-        .def_readwrite("trigger_value", &Everest::error::Error::trigger_value);
+        .def_readwrite("trigger_value", &Everest::error::Error::trigger_value)
+        .def_readwrite("caused_by", &Everest::error::Error::caused_by);
 
     py::class_<Everest::error::ErrorStateMonitor::StateCondition>(error_submodule, "ErrorStateCondition")
         .def(py::init<std::string, std::string, bool>())
