@@ -25,8 +25,7 @@ inline float ac_target_power_W(float ampere, const types::evse_board_support::Ha
 }
 
 /// Wraps a send so that a std::exception, such as a command timeout, is logged and swallowed. It then cannot
-/// escape into the caller (a variable callback worker, the Charger thread) or strand the target pending
-/// behind the failed one.
+/// escape into the caller (a variable callback worker, the Charger thread).
 inline std::function<void(float)> logging_send_errors(std::function<void(float)> send) {
     return [send = std::move(send)](float ampere) {
         try {
@@ -41,8 +40,7 @@ inline std::function<void(float)> logging_send_errors(std::function<void(float)>
 /// last one is kept for an AC service selected after it, whose first charge loop request may come before
 /// the next max current. A negative one is sent only to a service with export.
 ///
-/// The send may block on a command reply, so it runs outside the state mutex, one sender at a time. Only the
-/// latest target waits behind a send in progress: a newer one replaces it. clear() drops it.
+/// The send may block on a command reply, so it runs on the caller's thread, outside the state mutex.
 class D20AcTarget {
 public:
     using Send = std::function<void(float ampere)>;
@@ -52,32 +50,33 @@ public:
 
     /// Returns the selected service as of this update.
     std::optional<types::iso15118::ServiceCategory> update(float ampere) {
-        std::unique_lock lock(mutex);
-        last_ampere = ampere;
-        const auto snapshot = service;
+        std::optional<types::iso15118::ServiceCategory> snapshot;
+        {
+            std::scoped_lock lock(mutex);
+            last_ampere = ampere;
+            snapshot = service;
+        }
         if (snapshot.has_value() and accepts(snapshot.value(), ampere)) {
-            pending = ampere;
-            drain(lock);
-        } else {
-            pending.reset();
+            send(ampere);
         }
         return snapshot;
     }
 
     void select(types::iso15118::ServiceCategory s) {
-        std::unique_lock lock(mutex);
-        service = s;
-        pending.reset();
-        if (last_ampere.has_value() and accepts(s, last_ampere.value())) {
-            pending = last_ampere;
-            drain(lock);
+        std::optional<float> replay;
+        {
+            std::scoped_lock lock(mutex);
+            service = s;
+            replay = last_ampere;
+        }
+        if (replay.has_value() and accepts(s, replay.value())) {
+            send(replay.value());
         }
     }
 
     void clear() {
         std::scoped_lock lock(mutex);
         service.reset();
-        pending.reset();
     }
 
     std::optional<types::iso15118::ServiceCategory> selected() {
@@ -101,36 +100,10 @@ private:
         return has_ac_target_values(s) and (ampere >= 0.0f or has_export(s));
     }
 
-    // The thread that finds no sender running becomes it and sends until no target is pending.
-    void drain(std::unique_lock<std::mutex>& lock) {
-        if (sending) {
-            return;
-        }
-        sending = true;
-        std::exception_ptr error;
-        while (pending.has_value()) {
-            const auto ampere = pending.value();
-            pending.reset();
-            lock.unlock();
-            try {
-                send(ampere);
-            } catch (...) {
-                error = std::current_exception();
-            }
-            lock.lock();
-        }
-        sending = false;
-        if (error) {
-            std::rethrow_exception(error);
-        }
-    }
-
     std::mutex mutex;
     Send send;
     std::optional<types::iso15118::ServiceCategory> service;
     std::optional<float> last_ampere;
-    std::optional<float> pending;
-    bool sending{false};
 };
 
 } // namespace module
