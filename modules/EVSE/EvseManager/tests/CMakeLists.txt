@@ -79,6 +79,7 @@ target_include_directories(${CHARGER_TEST_TARGET_NAME} PRIVATE
 
 target_sources(${CHARGER_TEST_TARGET_NAME} PRIVATE
     ChargerTest.cpp
+    ChargerReproTest.cpp
     ../Charger.cpp
 )
 

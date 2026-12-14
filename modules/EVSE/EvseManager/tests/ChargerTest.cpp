@@ -10,6 +10,7 @@
 
 namespace module {
 std::vector<std::string> observed_cp_state_commands;
+std::vector<bool> observed_allow_power_on;
 int connector_lock_confirmation_timeouts_raised{0};
 int connector_lock_confirmation_timeouts_cleared{0};
 } // namespace module
@@ -2332,6 +2333,7 @@ IECStateMachine::IECStateMachine(const std::unique_ptr<evse_board_supportIntf>& 
 void IECStateMachine::process_bsp_event(const types::board_support_common::BspEvent& bsp_event) {
 }
 void IECStateMachine::allow_power_on(bool value, types::evse_board_support::Reason reason) {
+    observed_allow_power_on.push_back(value);
 }
 
 std::optional<double> IECStateMachine::read_pp_ampacity() {
