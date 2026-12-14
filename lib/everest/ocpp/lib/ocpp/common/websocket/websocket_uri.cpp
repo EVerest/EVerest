@@ -63,6 +63,9 @@ Uri Uri::parse_and_validate(std::string uri, std::string chargepoint_id, int sec
     if (!scheme_added_workaround) {
         switch (security_profile) { // `switch` to lint for unused enum-values
         case security::SecurityProfile::OCPP_1_6_ONLY_UNSECURED_TRANSPORT_WITHOUT_BASIC_AUTHENTICATION:
+            // OCPP 1.6 SecurityProfile 0 is not part of the security whitepaper, hence does not have a requirement
+            // for secure or insecure websockets
+            break;
         case security::SecurityProfile::UNSECURED_TRANSPORT_WITH_BASIC_AUTHENTICATION:
             if (uri_temp.get_secure()) {
                 throw std::invalid_argument(

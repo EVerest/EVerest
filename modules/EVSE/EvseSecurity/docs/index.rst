@@ -56,14 +56,16 @@ Configuration for OCPP
 In OCPP and OCPP security profiles, the security level of the connection is
 specified as follows:
 
-* SecurityProfile 0: Unsecured transport without basic authentication
+* SecurityProfile 0: Transport without basic authentication, unsecured for a
+  ``ws://`` URL and TLS for a ``wss://`` URL
 * SecurityProfile 1: Unsecured transport with basic authentication
 * SecurityProfile 2: TLS with basic authentication
 * SecurityProfile 3: TLS with client-side certificates
 
-Only when security profiles 2 or 3 are used, the configuration of this module
-is relevant for the OCPP communication. In this case, the charging station
-acts as a TLS client.
+Only when TLS is used, that is with security profiles 2 or 3 or with security
+profile 0 and a ``wss://`` URL, the configuration of this module is relevant
+for the OCPP communication. In this case, the charging station acts as a TLS
+client.
 
 The ``csms_ca_bundle`` config parameter specifies a path to a file containing
 trusted CSMS root certificates. The server certificate presented by the CSMS
@@ -132,7 +134,11 @@ More about CSMS, V2G, MO and MF Bundles
 * The ``mf_ca_bundle`` is used to verify firmware update files.
 
 New root certificates can be installed in the specified domain using the
-``install_ca_certificate`` command.
+``install_ca_certificate`` command. A sub-CA certificate is accepted only if
+its issuer is already in the bundle of that domain, so that it can be listed
+and deleted by its hash data. Certificates that are not CA certificates are
+rejected with ``InvalidCertificateChain``, sub-CA certificates without their
+issuer with ``NoRootCertificateInstalled``.
 
 Storage Limits and Garbage Collection
 -------------------------------------

@@ -40,12 +40,14 @@
 #include <queue>
 #include <sigslot/signal.hpp>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "ErrorHandling.hpp"
 #include "EventQueue.hpp"
 #include "IECStateMachine.hpp"
 #include "PersistentStore.hpp"
+#include "connector_lock_confirmation.hpp"
 #include "scoped_lock_timeout.hpp"
 #include "utils.hpp"
 
@@ -94,6 +96,7 @@ public:
         int sleep_before_enabling_pwm_hlc_mode_ms{0};
         utils::SessionIdType session_id_type{utils::SessionIdType::UUID};
         int hlc_charge_loop_without_energy_timeout_s{0};
+        int connector_lock_confirmation_timeout_ms{0};
     };
 
     enum class EvseState {
@@ -154,6 +157,10 @@ public:
     bool get_authorized_pnc();
     bool get_authorized_eim();
 
+    ConnectorLockConfirmation& get_connector_lock_confirmation() {
+        return connector_lock_confirmation;
+    }
+
     // this indicates the charger is done with all of its t_step_XX routines and HLC can now also start charging
     bool get_authorized_eim_ready_for_hlc();
     bool get_authorized_pnc_ready_for_hlc();
@@ -198,8 +205,13 @@ public:
     void run();
 
     void request_error_sequence();
+
+    enum class ErrorSequenceCause {
+        SlacErrorRoutine,  // requested by the SLAC module: matching failed or the link was lost
+        NoLinkAfterWakeup, // [V2G3-M07-27]: no PLC link within T_conn_max_comm after a wake-up
+    };
     // request_error_sequence() without taking the state machine mutex: for the main loop itself.
-    void request_error_sequence_internal();
+    void request_error_sequence_internal(ErrorSequenceCause cause = ErrorSequenceCause::SlacErrorRoutine);
 
     void set_matching_started(bool m);
     void set_slac_matched(bool matched);
@@ -207,6 +219,8 @@ public:
 
     void notify_currentdemand_started();
     void reset_dc_enforce_target_limits_timer();
+    // Emits signal_dc_enforce_target_limits on the next main loop iteration while charging in DC mode
+    void request_dc_enforce_target_limits();
 
     std::string evse_state_to_string(EvseState s);
 
@@ -228,10 +242,10 @@ public:
     // the caller then forwards a D-LINK_ERROR rather than a D-LINK_TERMINATE to the data link layer.
     bool dlink_terminate();
 
-    // A positive SessionStopRes was sent to the EV: remember terminate/pause and arm the
-    // CP-oscillator retain timer [V2G-DC-968] (PWM off V2G_SECC_CP_OSCILLATOR_RETAIN after the Res,
-    // independent of the EV's TCP close). The later dlink_terminate()/dlink_pause() still runs as
-    // today and applies a harmless second X1.
+    // A positive SessionStopRes was sent to the EV: remember terminate/pause and arm the timer that
+    // switches to X1 after the Res, independent of the EV's TCP close: [V2G-DC-968]
+    // V2G_SECC_CP_OSCILLATOR_RETAIN, or MCS_TERMINATE_SS3_HOLD after a terminate on an MCS connector.
+    // The later dlink_terminate()/dlink_pause() applies a harmless second X1.
     void notify_session_stop_res_sent(types::iso15118::SessionStopAction action);
 
     // The EV opened a new V2G session (application protocol negotiated).
@@ -240,6 +254,9 @@ public:
     void set_hlc_charging_active();
     void set_hlc_allow_close_contactor(bool on);
     void dc_open_contactor_request();
+    // While this returns true, Finished waits with the powermeter stop_transaction: welding detection
+    // needs the meter's voltage, and a LEM DCBM blocks for seconds while it signs the OCMF record.
+    void set_transaction_stop_hold(std::function<bool()> hold);
     void dc_renegotiation_started();
 
     void set_hlc_d20_active(bool dynamic_control_mode);
@@ -281,6 +298,11 @@ public:
         connector_type = t;
     }
 
+    // The EVSE is configured with an MCS connector (IEC 61851-23-3 timing applies).
+    void set_mcs_connector(bool mcs) {
+        mcs_connector = mcs;
+    }
+
     std::optional<types::evse_manager::StopTransactionReason> get_last_stop_transaction_reason();
 
     void cleanup_transactions_on_startup();
@@ -293,6 +315,7 @@ private:
     take_signed_meter_data(std::optional<types::units_signed::SignedMeterValue>& data);
 
     bool stop_charging_on_fatal_error_internal();
+    void handle_connector_lock_confirmation();
     std::string stop_reason_flags(bool fatal_error = false);
     float get_max_current_internal();
     float get_max_current_signalled_to_ev_internal();
@@ -312,6 +335,11 @@ private:
     bool pwm_signal_off() const;
     void note_pwm_switched_off();
     bool must_wait_in_x1_before_pwm();
+    bool stop_ends_session() const;
+    bool stop_is_evse_pause();
+    bool slac_matching_in_progress() const;
+    // The EV toggles B-C-B to validate the matching (CM_VALIDATE); such a state C is no charge request.
+    bool state_c_may_be_validation_toggle() const;
     void update_pwm_now_if_changed(float duty_cycle);
     void update_pwm_now_if_changed_ampere(float duty_cycle);
     void update_pwm_max_every_5seconds_ampere(float duty_cycle);
@@ -484,6 +512,8 @@ private:
         int hlc_charge_loop_without_energy_timeout_s{300};
     } config_context;
 
+    ConnectorLockConfirmation connector_lock_confirmation;
+
     // Used by different threads, but requires no complete state machine locking
     std::atomic<float> soft_over_current_tolerance_percent{10.};
     std::atomic<float> soft_over_current_measurement_noise_A{0.5};
@@ -537,6 +567,7 @@ private:
         // Time at which a running PWM was switched off (X1 or 100 % duty cycle). IEC 61851-1:2017 Table A.6
         // sequence 9.2 requires at least IEC_MIN_X1_BEFORE_PWM_MS in X1 before PWM is enabled again.
         std::optional<std::chrono::time_point<std::chrono::steady_clock>> pwm_switched_off_at{};
+        std::chrono::steady_clock::time_point car_requested_power_at{};
         bool min_x1_wait_logged{false};
 
         // E/F matching retries in 5 percent mode since plug-in or the last match ([V2G3-M06-07])
@@ -560,8 +591,10 @@ private:
         types::evse_manager::ChargingPausedEVSEReasons last_charging_paused_evse_reasons;
 
         // Armed by notify_session_stop_res_sent(); when it expires, the state machine switches the
-        // CP oscillator off (X1), whatever state it is in ([V2G-DC-968] retain time).
+        // CP oscillator off (X1), whatever state it is in.
         std::optional<std::chrono::time_point<std::chrono::steady_clock>> session_stop_pwm_off_deadline{};
+        // Requirement that armed session_stop_pwm_off_deadline, for the session log.
+        std::string_view session_stop_pwm_off_requirement{};
 
         // StoppingCharging was entered for a user pause (flag_paused_by_evse), even if resume_charging() has
         // cleared that flag since.
@@ -595,9 +628,12 @@ private:
     const std::unique_ptr<IECStateMachine>& bsp;
     const std::unique_ptr<ErrorHandling>& error_handling;
     const std::vector<std::unique_ptr<powermeterIntf>>& r_powermeter_billing;
+    std::function<bool()> transaction_stop_hold;
+    bool transaction_stop_held() const;
     const std::unique_ptr<PersistentStore>& store;
     std::atomic<types::evse_board_support::Connector_type> connector_type{
         types::evse_board_support::Connector_type::IEC62196Type2Cable};
+    std::atomic<bool> mcs_connector{false};
     const std::string evse_id;
 
     EventQueue<ErrorHandlingEvents> error_handling_event_queue;
@@ -613,6 +649,9 @@ private:
     // Maximum duration of a BCB toggle sequence of 1-3 BCB toggles
     static constexpr auto TT_EVSE_VALD_TOGGLE =
         std::chrono::milliseconds(3500 + 200); // We give 200 msecs tolerance to the norm values (table 3 ISO15118-3)
+    // A state C during the matching counts as a charge request once it outlasts a validation toggle
+    // (TP_EV_vald_state_duration, table 3 ISO15118-3); IEC 61851-1 Table A.6 sequence 4 allows 3 s to energize.
+    static constexpr auto VALIDATION_TOGGLE_HOLD = std::chrono::milliseconds(1000);
     static constexpr auto MAINLOOP_UPDATE_RATE = std::chrono::milliseconds(100);
     static constexpr float PWM_5_PERCENT = 0.05;
     // [V2G-DC-968] V2G_SECC_CPOscillator_Retain_Time: keep the 5% oscillator on for 1.5 s after
@@ -620,6 +659,11 @@ private:
     // in [1.5 s, 1.7 s] after the Res; with the 100 ms main-loop tick the X1 lands in
     // [deadline, deadline + 100 ms], so 1550 ms centers it with >= 50 ms margin on both sides.
     static constexpr auto V2G_SECC_CP_OSCILLATOR_RETAIN = std::chrono::milliseconds(1550);
+    // IEC 61851-23-3 Table CC.111 t109: after SessionStopRes(Terminate) the EVSE may open S S3 (X1) 5 s after
+    // sending the Res. A pause opens S S3 right after the Res (t717) and keeps V2G_SECC_CP_OSCILLATOR_RETAIN.
+    // The conformance tests of the same standard (CC.7.5.20.7 6), CC.7.5.21.7) instead expect S S3 open 2 s after
+    // the Res; if a test lab goes by those, 2000 ms is the value to use.
+    static constexpr auto MCS_TERMINATE_SS3_HOLD = std::chrono::milliseconds(5000);
     static constexpr int T_REPLUG_MS = 4000;
     // 3 seconds according to IEC61851-1
     static constexpr int T_STEP_X1 = 3000;
@@ -628,6 +672,10 @@ private:
     static constexpr int TP_MATCH_LEAVE_MS = 1000;
     // 4 seconds according to table 3 of ISO15118-3
     static constexpr int T_STEP_EF = 4000;
+    // Held on top of T_step_EF in state T_step_EF: the CP line shows state F only once the BSP has applied it, and
+    // that takes longer than the switch back to X1, so F held for exactly T_step_EF is shorter than T_step_EF at the
+    // EV ([V2G3-M07-08]: at least T_step_EF).
+    static constexpr int T_STEP_EF_MARGIN_MS = 200;
     // T_conn_max_comm, 8 s according to table 3 of ISO15118-3: after a wake-up the PLC link has to be detected
     // within it, else [V2G3-M07-27] requires state E for at least T_step_EF and a new matching process.
     static constexpr auto T_CONN_MAX_COMM = std::chrono::milliseconds(8000);
@@ -657,7 +705,8 @@ private:
     // during DC charging. This re-applies EVSE limits to the power supply even when the EV does not send
     // new target values or ignores updated limits from energy management.
     // The timer is reset whenever apply_new_target_voltage_current() is called from any source
-    // (subscribe callback, energy manager, or this periodic signal).
+    // (subscribe callback, energy manager, or this periodic signal), and expired early by
+    // request_dc_enforce_target_limits() when the power supply limits change.
     static constexpr int DC_ENFORCE_TARGET_LIMITS_INTERVAL_MS = 5000;
 
     types::evse_manager::EnableDisableSource active_enable_disable_source{

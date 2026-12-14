@@ -5,7 +5,7 @@
 
 //
 // AUTO GENERATED - MARKED REGIONS WILL BE KEPT
-// template version 3
+// template version 7
 //
 
 #include <generated/interfaces/error_history/Implementation.hpp>
@@ -48,11 +48,13 @@ private:
 
     virtual void init() override;
     virtual void ready() override;
+    void shutdown() override;
 
     // ev@3370e4dd-95f4-47a9-aaec-ea76f34a66c9:v1
     // insert your private definitions here
     void handle_global_all_errors(const Everest::error::Error& error);
     void handle_global_all_errors_cleared(const Everest::error::Error& error);
+    void handle_global_all_errors_updated(const Everest::error::Error& error);
 
     std::shared_ptr<ErrorDatabaseSqlite> db;
     // ev@3370e4dd-95f4-47a9-aaec-ea76f34a66c9:v1

@@ -53,10 +53,10 @@ safety:
     pwm_delay_ms: 0
     switchoff_delay_ms: 10
   relay_3:
-    relay_mode: "GPIO"
+    relay_mode: "PowerRelay"
     feedback_enabled: false
-    feedback_delay_ms: 10
-    feedback_inverted: false
+    feedback_delay_ms: 200
+    feedback_inverted: true
     pwm_dc: 100
     pwm_delay_ms: 0
     switchoff_delay_ms: 10
@@ -69,6 +69,14 @@ can_0:
 serial_1:
   enable: true
   local: "/dev/cb_uart"
+  # Optional owner, group (names or numeric ids) and mode of the pty behind local, set before the
+  # link is created. Without them the pty stays as the kernel creates it: owned by the user running
+  # this tool, group tty, mode 0620 or 0600, which an EVerest running as another user cannot open.
+  # Digits that are also a user or group name mean the name. A group needs a mode with it, the
+  # default one does not let the group read. Also for serial_2.
+  # owner: "everest"
+  # group: "everest"
+  # mode: "0660"
   baudrate: 115200
   stopbits: OneStopBit
   parity: None
@@ -156,10 +164,10 @@ io:
     mdns: false
     config: 32767
   gpio_8:
-    mode: "Output"
-    pulls: "PullUp"
+    mode: "WS28_LED"
+    pulls: "NoPull"
     mdns: false
-    config: 32767
+    config: 9
   gpio_9:
     mode: "Input"
     pulls: "PullUp"

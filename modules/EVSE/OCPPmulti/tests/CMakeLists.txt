@@ -34,12 +34,14 @@ target_sources(${TEST_TARGET_NAME}
     external_energy_limitsIntf_tests.cpp
     iso15118_extensionsIntf_tests.cpp
     ocpp_data_transferIntf_tests.cpp
+    remote_start_validation_tests.cpp
     reservationIntf_tests.cpp
     systemIntf_tests.cpp
 
     # general
     charge_point_config_factory_v16_tests.cpp
     custom_error_mapping_overlay_tests.cpp
+    everest_device_model_tests.cpp
     generic_ocpp_error_dispatch_tests.cpp
     generic_ocpp_tests.cpp
     generic_ocpp_v16_connector_tests.cpp
@@ -49,8 +51,10 @@ target_sources(${TEST_TARGET_NAME}
     v16_chargepoint_tests.cpp
     v16_error_convert_freeze_tests.cpp
     v16_error_dispatch_tests.cpp
+    v16_key_binder_tests.cpp
     v16_mrec_freeze_tests.cpp
     v16_variable_access_tests.cpp
+    offered_limits_tests.cpp
     v2_chargepoint_tests.cpp
     v2_mrec_freeze_tests.cpp
 
@@ -60,9 +64,11 @@ target_sources(${TEST_TARGET_NAME}
 
     ../generic_ocpp.cpp
     ../grid_support/grid_support_state.cpp
+    ../offered_limits.cpp
     ../v16_chargepoint.cpp
     ../v16_connection_config_validator.cpp
     ../v16_conversions.cpp
+    ../v16_key_binder.cpp
     ../v16_variable_access.cpp
     ../v2_chargepoint.cpp
     ../charge_point_config_factory_v16.cpp
@@ -71,6 +77,14 @@ target_sources(${TEST_TARGET_NAME}
 target_compile_definitions(${TEST_TARGET_NAME}
     PRIVATE
     UNIT_TESTS
+)
+
+# generic_ocpp.hpp pulls in the framework, the generated interfaces and libocpp, about 10 s per source
+target_precompile_headers(${TEST_TARGET_NAME}
+    PRIVATE
+    <gmock/gmock.h>
+    <gtest/gtest.h>
+    "${CMAKE_CURRENT_SOURCE_DIR}/../generic_ocpp.hpp"
 )
 
 # Relative to the WORKING_DIRECTORY, so the compile flags don't differ between build trees.
@@ -93,6 +107,7 @@ set_property(
 target_link_libraries(${TEST_TARGET_NAME}
     PRIVATE
     everest::external_energy_limits
+    everest::helpers
     everest::ocpp
     everest::ocpp_conversions
     everest::ocpp_evse_security
@@ -108,6 +123,8 @@ set(TEST_FILES_SQL
     2_up-variable_source.sql
     3_down-variable_required.sql
     3_up-variable_required.sql
+    4_down-device_model_ownership.sql
+    4_up-device_model_ownership.sql
 )
 set(TEST_FILES_JSON
     default_store.json

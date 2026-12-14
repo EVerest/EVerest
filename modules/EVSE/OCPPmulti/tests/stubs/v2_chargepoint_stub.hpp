@@ -29,7 +29,7 @@ struct Ocpp2ChargePointMock : public ocpp::v2::ChargePointInterface {
     MOCK_METHOD(void, on_network_disconnected, (ocpp::v2::OCPPInterfaceEnum ocpp_interface), (override));
     MOCK_METHOD(void, on_firmware_update_status_notification,
                 (std::int32_t request_id, const ocpp::v2::FirmwareStatusEnum& firmware_update_status,
-                 const bool disable_connectors_during_install),
+                 std::optional<bool> disable_connectors_during_install),
                 (override));
     MOCK_METHOD(void, on_session_started, (const std::int32_t evse_id, const std::int32_t connector_id), (override));
     MOCK_METHOD(ocpp::v2::Get15118EVCertificateResponse, on_get_15118_ev_certificate_request,
@@ -142,6 +142,8 @@ struct GenericChargePointCallbacksMock : public ocpp_multi::GenericChargePointCa
     MOCK_METHOD(void, cb_default_price, (const types::session_cost::DefaultPrice& messages), (override));
     MOCK_METHOD(void, cb_der_active_directives, (const std::vector<ocpp::v21::SetDERControlRequest>& active_controls),
                 (override));
+    MOCK_METHOD(void, cb_enforced_limits, (std::int32_t evse_id, const types::energy::EnforcedLimits& limits),
+                (override));
     MOCK_METHOD(void, cb_ev_info, (std::int32_t evse_id, const types::evse_manager::EVInfo& ev_info), (override));
     MOCK_METHOD(void, cb_fault_cleared_handler, (std::int32_t evse_id, const Everest::error::Error& error), (override));
     MOCK_METHOD(void, cb_fault_handler, (std::int32_t evse_id, const Everest::error::Error& error), (override));
@@ -172,6 +174,9 @@ struct GenericChargePointCallbacksMock : public ocpp_multi::GenericChargePointCa
                 (override));
     MOCK_METHOD(void, cb_powermeter_public_key_ocmf, (std::int32_t evse_id, const std::string& public_key), (override));
     MOCK_METHOD(void, cb_provide_token, (const IdToken& id_token), (override));
+    MOCK_METHOD(RemoteStartVerdict, cb_validate_remote_start, (const RemoteStartRequest& request), (override));
+    MOCK_METHOD(void, cb_remote_start_response, (bool accepted, const std::optional<ocpp::v2::StatusInfo>& status_info),
+                (override));
     MOCK_METHOD(void, cb_ready, (std::int32_t evse_id, bool ready), (override));
     MOCK_METHOD(void, cb_reservation_update, (types::reservation::ReservationUpdateStatus status), (override));
     MOCK_METHOD(ocpp::v2::ReserveNowStatusEnum, cb_reserve_now, (const ocpp::v2::ReserveNowRequest& request),

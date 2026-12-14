@@ -76,7 +76,15 @@ config:
     type: string
     default: /tmp
   session_logging_xml:
-    description: Log full XML messages for HLC
+    description: >-
+      Include full XML messages for HLC in the console output of the session log. The session log files
+      always contain the full messages.
+    type: boolean
+    default: true
+  session_logging_console:
+    description: >-
+      Also write session log entries to the EVerest log (console). If disabled, session log entries are only
+      written to the session log files and published via MQTT.
     type: boolean
     default: true
   has_ventilation:
@@ -135,6 +143,7 @@ config:
       authorized, also with ac_enforce_hlc. A running HLC session is not affected. Each retry is one error routine
       request from the SLAC module; with its reset_instead_of_fail option one request spans two TT_EVSE_SLAC_init.
       With nominal PWM or X1 ([V2G3-A09-13]), a failed matching is not retried and the PWM stays as it is.
+      A wake-up from a pause without a PLC link within T_conn_max_comm still gets its E/F step ([V2G3-M07-27]).
       If false, every failed matching is retried with E/F until the EV is unplugged, also with nominal PWM.
     type: boolean
     default: true
@@ -259,6 +268,27 @@ config:
       Set to 0 unless you really know what you are doing.
     type: integer
     default: 0
+  ev_side_voltage_source:
+    description: >-
+      Voltage measurement reported to the EV as EVSE present voltage during DC welding detection, from
+      PowerDelivery(Stop) until SessionStop. It has to be the side B voltage at the vehicle connector with the
+      EVSE contactors open (IEC 61851-23:2023 CC.7.6.17), so the selected source must measure on the EV side of
+      the EVSE output contactors; a meter or monitor between the power supply and the contactors, like the power
+      supply itself, sees only the power supply output once the contactors are open. If the selected source is
+      not connected, the next connected one in the order powermeter_car_side, over_voltage_monitor, power_supply
+      is used and a warning is printed; isolation_monitor is only used when configured. Outside welding
+      detection the power supply measurement is always reported. The over voltage monitor and the isolation
+      monitor keep running until welding detection ends. For the isolation monitor this deviates from
+      IEC 61851-23:2023 Table CC.9 t103, which requires the EVSE IMD to be disabled when side B is disabled, and
+      the EV may enable its own IMD (t104): only use it with an IMD that measures the voltage without its
+      insulation test.
+    type: string
+    enum:
+      - powermeter_car_side
+      - over_voltage_monitor
+      - isolation_monitor
+      - power_supply
+    default: powermeter_car_side
   hack_pause_imd_during_precharge:
     description: >-
       Disable IMD at the end of CableCheck and re-enable when current is flowing in CurrentDemand.
@@ -436,6 +466,18 @@ config:
       immediately. The effective delay is rounded up to the next multiple of 500 ms (timer resolution).
     type: integer
     default: 500
+    minimum: 0
+  connector_lock_confirmation_timeout_ms:
+    description: >-
+      AC sockets with a connector lock only: time in ms within which the connector lock has to report lock_state
+      Locked after a lock command. An authorized session waits for Locked: no transaction is started, PWM stays as
+      it is and an ISO 15118 authorization is not yet confirmed to the EV (it keeps getting EVSEProcessing
+      Ongoing). If the lock is not confirmed in time, the error evse_manager/ConnectorLockConfirmationTimeout is
+      raised, with or without an authorization, and ends the session. It clears on unplug, or on a later Locked
+      report outside a session. Requires a connector_lock connection to a lock that publishes lock_state; without
+      a connector_lock connection a warning is logged and the check is disabled. 0 disables the check.
+    type: integer
+    default: 0
     minimum: 0
   state_F_after_fault_ms:
     description: >-

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright Pionix GmbH and Contributors to EVerest
 # Test configuration instantiating ALL EVerest API modules so every external
 # API client (applications/utils/everest-api-client) can be exercised against
 # a running EVerest. Software-only: no hardware drivers are used; the API
@@ -59,6 +61,12 @@ active_modules:
       cfg_heartbeat_interval_ms: 5000
   display_message_api:
     module: display_message_API
+    config_module:
+      cfg_communication_check_to_s: 0
+      cfg_heartbeat_interval_ms: 5000
+  # no module in this config requires ocpp_device_model, so only m2e messages and the heartbeat are exercised
+  device_model_api:
+    module: ocpp_device_model_API
     config_module:
       cfg_communication_check_to_s: 0
       cfg_heartbeat_interval_ms: 5000

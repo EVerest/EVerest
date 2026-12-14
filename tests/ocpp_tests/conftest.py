@@ -26,7 +26,6 @@ import test_sets.everest_test_utils as everest_test_utils
 from everest.testing.core_utils.network_isolation import (
     NetworkIsolationStrategy,
     WORKER_INTERFACE_ENV,
-    WORKER_PROXY_INTERFACE_ENV,
 )
 from everest.testing.core_utils._configuration.everest_configuration_strategies.everest_configuration_strategy import (
     EverestConfigAdjustmentStrategy,
@@ -55,46 +54,13 @@ def pytest_addoption(parser):
     except ValueError:
         logging.error("Option --everest-prefix already registered, skipping duplicate registration.")
 
-    try:
-        parser.addoption(
-            "--ocpp-impl",
-            action="store",
-            default="both",
-            choices=["both", "legacy", "multi"],
-            help="Which OCPP module implementation(s) to test: 'both' (default), 'legacy' (OCPP/OCPP201), or 'multi' (OCPPmulti).",
-        )
-    except ValueError:
-        logging.error("Option --ocpp-impl already registered, skipping duplicate registration.")
-
-
-def pytest_generate_tests(metafunc):
-    if "ocpp_impl" in metafunc.fixturenames:
-        # Tests marked ocpp_multi_only / ocpp_legacy_only exercise behavior specific
-        # to one implementation (e.g. DER, variable addressing); pin them regardless
-        # of --ocpp-impl so the other variant is never collected.
-        if metafunc.definition.get_closest_marker("ocpp_multi_only"):
-            metafunc.parametrize("ocpp_impl", ["multi"])
-            return
-        if metafunc.definition.get_closest_marker("ocpp_legacy_only"):
-            metafunc.parametrize("ocpp_impl", ["legacy"])
-            return
-        selected = metafunc.config.getoption("--ocpp-impl")
-        impls = ["legacy", "multi"] if selected == "both" else [selected]
-        metafunc.parametrize("ocpp_impl", impls)
-
 
 def pytest_sessionfinish(session, exitstatus):
     pass
 
 
 @pytest.fixture
-def ocpp_impl():
-    # Overridden by pytest_generate_tests parametrization for every EVerest-booting test.
-    return "legacy"
-
-
-@pytest.fixture
-def everest_config_strategies(request, ocpp_impl, ocpp_version) -> list:
+def everest_config_strategies(request) -> list:
     strategies = []
     marker = request.node.get_closest_marker("everest_config_adaptions")
     if marker:
@@ -105,19 +71,16 @@ def everest_config_strategies(request, ocpp_impl, ocpp_version) -> list:
 
     interface = os.environ.get(WORKER_INTERFACE_ENV)
     if interface:
-        proxy_interface = os.environ.get(WORKER_PROXY_INTERFACE_ENV)
-        strategies.append(NetworkIsolationStrategy(interface, proxy_interface))
-
-    if ocpp_impl == "multi":
-        strategies.append(everest_test_utils.OCPPMultiConfigurationStrategy(ocpp_version=ocpp_version))
+        strategies.append(NetworkIsolationStrategy(interface))
 
     return strategies
 
 
 @pytest.fixture(scope="session")
-def exi_generator():
+def exi_generator(request):
     certs_path = str(Path(__file__).parent / "test_sets" / "everest-aux" / "certs")
-    return everest_test_utils.EXIGenerator(certs_path)
+    library_path = everest_test_utils.find_exi_library(request.config.getoption("--everest-prefix"))
+    return everest_test_utils.EXIGenerator(certs_path, library_path)
 
 
 @pytest.fixture

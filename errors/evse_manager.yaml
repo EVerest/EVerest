@@ -13,10 +13,14 @@ errors:
     description: Over voltage event
   - name: MREC9AuthorizationTimeout
     description: No authorization was provided within timeout after plugin
+  - name: ConnectorLockConfirmationTimeout
+    description: The connector lock did not report Locked within connector_lock_confirmation_timeout_ms after the lock command
   - name: PowermeterTransactionStartFailed
     description: Transaction could not be started at the powermeter
   - name: Inoperative
-    description: Charging is not possible. Usually caused by another error from one of the requirements.
+    description: >-
+      Charging is not possible. Usually caused by another error from one of the requirements. The EvseManager module
+      names the errors that block charging in the caused_by attribute of this error.
   - name: MREC22ResistanceFault
     description: An Isolation Monitoring Device tripped due to low resistance to the chassis during active charging.
   - name: MREC11CableCheckFault

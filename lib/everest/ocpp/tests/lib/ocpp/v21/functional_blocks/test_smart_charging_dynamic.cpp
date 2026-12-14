@@ -1479,79 +1479,26 @@ TEST_F(SmartChargingTestV21, K28_ApplyUpdate_MalformedShape_RejectsWithoutMutati
     EXPECT_EQ(stored_after.front().dynUpdateTime.value().to_rfc3339(), dyn_update_time_before);
 }
 
-// A profile that has vanished from the DB between two timer fires must not leave a stale expiry
-// deadline: when on_deadline takes the profile-gone branch it erases the profile's whole deadline
-// entry (pull and expire), so a subsequent expiry pass on the same tick cannot fire a stale
-// composite recompute. Setup: dynUpdateInterval=1s, duration=20s, dynUpdateTime in the past so the pull
-// deadline is overdue; duration window still in the future so the expire entry survives the first
-// scan. Delete the row directly so the DB lookup in the pull branch returns empty -> profile-gone.
+// Both deadlines are overdue and the profile is gone from the DB. The profile-gone branch must erase the
+// whole deadline entry, so neither a pull dispatch nor an expiry callback fires.
 TEST_F(SmartChargingTestV21, K28_OnTimerFire_ProfileGone_ErasesExpireTracking) {
     enable_dynamic_profiles(device_model);
+    EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _)).Times(0);
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
 
-    // Count dispatch_call_async invocations so we can observe timer ticks event-style instead of
-    // sleeping for a fixed wall-clock budget. Each tick on a tracked profile drives at most one
-    // dispatch attempt before the profile-gone branch erases the entry.
-    std::atomic<int> dispatch_count{0};
-    EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-            dispatch_count.fetch_add(1);
-            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-            ocpp::EnhancedMessage<MessageType> offline;
-            offline.offline = true;
-            resp.set_value(offline);
-            return resp.get_future();
-        }));
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
-
-    // Insert directly with duration set + small interval + past dynUpdateTime. Use a 1s interval
-    // so pull deadline = past_time + 1s = still in the past; expire deadline = past_time + 20s =
-    // ~10s in the future. Critical: profile must reach the timer's pull pass; if we went through
-    // add_profile, the Set path would reset dynUpdateTime to now and the pull deadline becomes 1s
-    // out.
     const auto past = ocpp::DateTime(date::utc_clock::now() - std::chrono::seconds(10));
-    auto profile = make_dynamic_profile_with_duration(DEFAULT_PROFILE_ID, /*duration=*/20, past);
+    auto profile = make_dynamic_profile_with_duration(DEFAULT_PROFILE_ID, 5, past);
     profile.dynUpdateInterval = 1;
     database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile,
                                                         ChargingLimitSourceEnumStringType::CSO);
+    ASSERT_TRUE(database_handler->delete_charging_profile(DEFAULT_PROFILE_ID));
 
-    // Count expiry-pass callback invocations. The timer's profile-gone branch must erase the
-    // expire entry before the expiry pass runs, so this stays at 0 for the full observation
-    // window. The DB row will be cleaned up by TearDown's clear_charging_profiles; no separate
-    // restoration needed.
-    std::atomic<int> callback_count{0};
-    EXPECT_CALL(set_charging_profiles_callback_mock, Call).WillRepeatedly(Invoke([&callback_count]() {
-        callback_count.fetch_add(1);
-    }));
-
-    // Seed pull + expire tracking from the persisted row, then drop the row from under the timer.
-    smart_charging.dynamic_schedule_manager->rebuild_from_db();
-    auto delete_stmt = database_handler->new_statement("DELETE FROM CHARGING_PROFILES WHERE ID = ?");
-    delete_stmt->bind_int(1, DEFAULT_PROFILE_ID);
-    ASSERT_EQ(delete_stmt->step(), SQLITE_DONE);
-
-    // Snapshot dispatch_count after the delete -- the count must stay flat afterwards because the
-    // profile-gone branch is taken before dispatch_call_async is reached.
-    const int dispatches_at_delete = dispatch_count.load();
-
-    // Observation window: timer interval is 1s, so 2.5s spans at least two ticks and gives the
-    // profile-gone branch ample wall-clock budget on a loaded CI box. We exit early if the negative
-    // event we care about (callback_count incrementing) is ever observed, so a failing test fails
-    // quickly. A passing test pays the full window; that is fine because the assertion is "nothing
-    // fires" -- absence-of-event has no positive trigger we can poll on.
-    const auto observation_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
-    while (std::chrono::steady_clock::now() < observation_deadline) {
-        if (callback_count.load() > 0) {
-            break; // Negative case: fail fast on the assertion below.
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    auto& dynamic_schedule_manager = smart_charging.dynamic_schedule_manager;
+    if (!dynamic_schedule_manager.has_value()) {
+        FAIL() << "Expected a dynamic schedule manager";
     }
-
-    EXPECT_EQ(callback_count.load(), 0)
-        << "Expiry callback fired despite profile-gone branch -- deadline entry not erased.";
-    // Sanity: dispatch_call_async must NOT have been called after the delete, because the lookup
-    // yields an empty match and the profile-gone branch erases tracking before dispatch.
-    EXPECT_EQ(dispatch_count.load(), dispatches_at_delete)
-        << "dispatch_call_async was invoked after delete -- profile-gone branch did not erase pull tracking.";
+    dynamic_schedule_manager->update_tracking(profile);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
 }
 
 // Two Dynamic profiles tagged with different chargingLimitSource metadata (CSO, EMS). Clearing

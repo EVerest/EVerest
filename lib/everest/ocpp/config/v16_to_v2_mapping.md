@@ -127,7 +127,7 @@ cross-compiling without `CMAKE_CROSSCOMPILING_EMULATOR`.
 | `CpoName` | VariableAttribute | `SecurityCtrlr` | `OrganizationName` | `Actual` |
 | `CertSigningWaitMinimum` | VariableAttribute | `SecurityCtrlr` | `CertSigningWaitMinimum` | `Actual` |
 | `CertSigningRepeatTimes` | VariableAttribute | `SecurityCtrlr` | `CertSigningRepeatTimes` | `Actual` |
-| `CertificateStoreMaxLength` | VariableAttribute | `SecurityCtrlr` | `CertificateEntries` | `Actual` |
+| `CertificateStoreMaxLength` | VariableCharacteristics | `SecurityCtrlr` | `CertificateEntries` | `maxLimit` |
 
 ## PnC Profile
 
@@ -149,6 +149,10 @@ cross-compiling without `CMAKE_CROSSCOMPILING_EMULATOR`.
 | `TimeOffsetNextTransition` | VariableAttribute | `ClockCtrlr` | `TimeOffset[NextTransition]` | `Actual` |
 
 ## Mavericks Section
+
+The keys in this section are stored in `OCPP16LegacyCtrlr`. An entry for one of them in the custom mapping file
+(`Ocpp16KeyMappingsPath`) replaces its mapping with a variable of the component configuration, except for
+`NumberOfConnectors`, `SupportedFeatureProfiles`, `MeterPublicKeys` and `DefaultPriceText`.
 
 | OCPP1.6 key | Mapping type | Component | Variable | Target field |
 | --- | --- | --- | --- | --- |
@@ -176,6 +180,7 @@ cross-compiling without `CMAKE_CROSSCOMPILING_EMULATOR`.
 | `NumberOfConnectors` | VariableAttribute | `OCPP16LegacyCtrlr` | `NumberOfConnectors` | `Actual` |
 | `ConnectorEvseIds` | VariableAttribute | `OCPP16LegacyCtrlr` | `ConnectorEvseIds` | `Actual` |
 | `RejectRemoteStartTransactionWithoutConnectorId` | VariableAttribute | `OCPP16LegacyCtrlr` | `RejectRemoteStartTransactionWithoutConnectorId` | `Actual` |
+| `BootNotificationAfterNetworkProfileSwitch` | VariableAttribute | `OCPP16LegacyCtrlr` | `BootNotificationAfterNetworkProfileSwitch` | `Actual` |
 | `RemoteStartTransactionWithoutConnectorIdFindFirst` | VariableAttribute | `OCPP16LegacyCtrlr` | `RemoteStartTransactionWithoutConnectorIdFindFirst` | `Actual` |
 | `ReportClearedErrors` | VariableAttribute | `OCPP16LegacyCtrlr` | `ReportClearedErrors` | `Actual` |
 | `SwitchSecurityProfileConnectionTimeout` | VariableAttribute | `OCPP16LegacyCtrlr` | `SwitchSecurityProfileConnectionTimeout` | `Actual` |

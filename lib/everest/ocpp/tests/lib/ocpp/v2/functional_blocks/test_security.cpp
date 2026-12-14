@@ -498,6 +498,44 @@ TEST_F(SecurityTest, sign_certificate_request_accepted) {
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate, false);
 }
 
+TEST_F(SecurityTest, sign_certificate_request_falls_back_to_charge_point_serial_number) {
+    ASSERT_TRUE(device_model_test_helper.set_variable_attribute_value_null(
+        ControllerComponentVariables::ChargeBoxSerialNumber.component.name.get(), std::nullopt, std::nullopt,
+        std::nullopt, ControllerComponentVariables::ChargeBoxSerialNumber.variable->name.get(), std::nullopt,
+        AttributeEnum::Actual));
+    device_model = device_model_test_helper.get_device_model();
+
+    const FunctionalBlockContext b{
+        this->mock_dispatcher,       *this->device_model, this->connectivity_manager,    this->evse_manager,
+        this->database_handler_mock, this->evse_security, this->component_state_manager, this->ocpp_version};
+    Security s(b, message_queue, logging, ocsp_updater, security_event_callback_mock.AsStdFunction());
+
+    this->device_model->set_value(ControllerComponentVariables::ChargePointSerialNumber.component,
+                                  ControllerComponentVariables::ChargePointSerialNumber.variable.value(),
+                                  AttributeEnum::Actual, "cpserial", "test", true);
+    this->device_model->set_value(ControllerComponentVariables::OrganizationName.component,
+                                  ControllerComponentVariables::OrganizationName.variable.value(),
+                                  AttributeEnum::Actual, "testOrganization", "test", true);
+    this->device_model->set_value(ControllerComponentVariables::ISO15118CtrlrCountryName.component,
+                                  ControllerComponentVariables::ISO15118CtrlrCountryName.variable.value(),
+                                  AttributeEnum::Actual, "testCountry", "test", true);
+    this->device_model->set_value(ControllerComponentVariables::UseTPM.component,
+                                  ControllerComponentVariables::UseTPM.variable.value(), AttributeEnum::Actual, "false",
+                                  "test", true);
+
+    ocpp::GetCertificateSignRequestResult sign_request_result;
+    sign_request_result.status = GetCertificateSignRequestStatus::Accepted;
+    sign_request_result.csr = "csr";
+
+    EXPECT_CALL(this->evse_security,
+                generate_certificate_signing_request(ocpp::CertificateSigningUseEnum::ChargingStationCertificate,
+                                                     "testCountry", "testOrganization", "cpserial", false))
+        .WillOnce(Return(sign_request_result));
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _));
+
+    s.sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate, false);
+}
+
 TEST_F(SecurityTest, sign_certificate_request_twice) {
     // When a sign certificate request is done twice and the first does not have a response yet, the second request is
     // not handled.

@@ -439,7 +439,7 @@ std::optional<json> ModuleAdapter::evse_manager_call_get_evse(const Requirement&
     types::evse_manager::Connector connector;
     connector.id = 1;
     connector.charge_mode = types::evse_manager::ChargeMode::AC;
-    connector.hlc_capable = false;
+    connector.hlc_capable = m_evse_hlc_capable;
 
     types::evse_manager::Evse evse;
     evse.id = req.index + 1;
@@ -980,8 +980,7 @@ void ModuleAdapter::error_cleared(const Everest::error::Error& error) {
     EVLOG_debug << "publish_cleared_error";
 }
 
-void ModuleAdapter::subscribe_error(const Everest::error::ErrorType& type, const Everest::error::ErrorCallback&,
-                                    const Everest::error::ErrorCallback&) {
+void ModuleAdapter::subscribe_error(const Everest::error::ErrorType& type, const Everest::error::ErrorCallback&) {
     EVLOG_debug << "Subscribe error: " << type;
 }
 
@@ -998,11 +997,12 @@ ModuleAdapter::ModuleAdapter() : m_error_type_map(std::make_shared<Everest::erro
 
     m_error_manager_req = std::make_shared<Everest::error::ErrorManagerReq>(
         m_error_type_map, m_error_database, m_supported_errors,
-        [this](const Everest::error::ErrorType& type, const Everest::error::ErrorCallback& raised,
-               const Everest::error::ErrorCallback& cleared) { subscribe_error(type, raised, cleared); });
+        [this](const Everest::error::ErrorType& type, const Everest::error::ErrorCallback& callback) {
+            subscribe_error(type, callback);
+        });
 
     m_error_manager_req_global = std::make_shared<Everest::error::ErrorManagerReqGlobal>(
-        m_error_type_map, m_error_database, [this](auto&&... args) {});
+        m_error_type_map, m_error_database, [](auto&&... args) {});
 
     m_mqtt_abstraction = std::make_shared<MqttStub>();
     m_config_client = std::make_shared<Everest::config::ConfigServiceClient>(m_mqtt_abstraction, "ocpp", m_module_names,

@@ -19,9 +19,11 @@
 
 #include <utils/date.hpp>
 
+#include <everest/conversions/iso15118/v2g_message_id.hpp>
 #include <everest/util/misc/container.hpp>
 
 #include <iso15118/config.hpp>
+#include <iso15118/d20/timeout.hpp>
 #include <iso15118/detail/d20/config_validation.hpp>
 
 #include <iso15118/io/logging.hpp>
@@ -36,6 +38,10 @@ std::mutex GEL; // Global EVerest Lock
 namespace dt = iso15118::message_20::datatypes;
 
 namespace {
+
+// Mirrors the manifest bounds of ac_close_contactor_timeout_ms, for config sources that bypass validation.
+constexpr int MIN_AC_CLOSE_CONTACTOR_TIMEOUT_MS = 100;
+constexpr int MAX_AC_CLOSE_CONTACTOR_TIMEOUT_MS = 10000;
 
 iso15118::config::TlsNegotiationStrategy convert_tls_negotiation_strategy(const std::string& strategy) {
     using Strategy = iso15118::config::TlsNegotiationStrategy;
@@ -135,7 +141,7 @@ types::iso15118::EnergyTransferMode convert_energy_transfer_mode(iso15118::share
 }
 
 // The EV reports remaining times and its departure time as seconds from now; the EVerest vars carry
-// absolute RFC3339 UTC timestamps (EvseV2G publish_dc_ev_remaining_time / publish_departure_time).
+// absolute RFC3339 UTC timestamps.
 std::string seconds_from_now_to_rfc3339(double seconds) {
     const auto offset = std::chrono::duration_cast<date::utc_clock::duration>(std::chrono::duration<double>(seconds));
     return Everest::Date::to_rfc3339(date::utc_clock::now() + offset);
@@ -709,6 +715,23 @@ void ISO15118_chargerImpl::ready() {
     setup_config.auth_timeout_eim_s = auth_timeout_seconds(mod->config.auth_timeout_eim, "auth_timeout_eim");
     setup_config.auth_timeout_pnc_s = auth_timeout_seconds(mod->config.auth_timeout_pnc, "auth_timeout_pnc");
 
+    const auto configured_contactor_timeout_ms = mod->config.ac_close_contactor_timeout_ms;
+    const auto contactor_timeout_ms = std::clamp(configured_contactor_timeout_ms, MIN_AC_CLOSE_CONTACTOR_TIMEOUT_MS,
+                                                 MAX_AC_CLOSE_CONTACTOR_TIMEOUT_MS);
+    if (contactor_timeout_ms != configured_contactor_timeout_ms) {
+        EVLOG_warning << fmt::format("Evse15118D20: ac_close_contactor_timeout_ms {} is outside [{}, {}]; using {}",
+                                     configured_contactor_timeout_ms, MIN_AC_CLOSE_CONTACTOR_TIMEOUT_MS,
+                                     MAX_AC_CLOSE_CONTACTOR_TIMEOUT_MS, contactor_timeout_ms);
+    }
+    setup_config.ac_close_contactor_timeout_ms = static_cast<uint32_t>(contactor_timeout_ms);
+    if (setup_config.ac_close_contactor_timeout_ms > iso15118::d20::TIMEOUT_AC_CONTACTOR_CLOSE) {
+        EVLOG_warning << fmt::format(
+            "Evse15118D20: ac_close_contactor_timeout_ms is {} ms, above the conformant {} ms; ISO 15118-20 AC "
+            "PowerDeliveryRes may miss the 1.5 s V2G_SECC_Msg_Performance_Time ([V2G20-861/862]) and the EV's 2 s "
+            "message timeout",
+            setup_config.ac_close_contactor_timeout_ms, iso15118::d20::TIMEOUT_AC_CONTACTOR_CLOSE);
+    }
+
     {
         // setup_config, evse_max_reactive_power and controller are written by the update_* handlers and read
         // by apply_active_der_directives under GEL, so the seed derivation and the controller construction
@@ -927,7 +950,7 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
     feedback::Callbacks callbacks;
 
     callbacks.dc_pre_charge_target_voltage = [this](float target_voltage) {
-        publish_dc_ev_target_voltage_current({target_voltage, 0});
+        publish_dc_ev_target_voltage_current({target_voltage, 0, false});
     };
 
     callbacks.notify_ev_charging_needs = [this](const dt::ServiceCategory& service_category,
@@ -1027,7 +1050,7 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
                 const auto target_voltage = dt::from_RationalNumber(scheduled_mode->target_voltage);
                 const auto target_current = dt::from_RationalNumber(scheduled_mode->target_current);
 
-                publish_dc_ev_target_voltage_current({target_voltage, target_current});
+                publish_dc_ev_target_voltage_current({target_voltage, target_current, not pre_charge_active});
 
                 // Each maximum is optional on its own (and DIN SPEC 70121 EVs commonly send voltage and
                 // current but no power limit), so publish whichever subset the EV actually sent instead
@@ -1043,7 +1066,7 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
             } else if (const auto* bpt_scheduled_mode = std::get_if<BPT_ScheduleReqControlModeDC>(dc_control_mode)) {
                 const auto target_voltage = dt::from_RationalNumber(bpt_scheduled_mode->target_voltage);
                 const auto target_current = dt::from_RationalNumber(bpt_scheduled_mode->target_current);
-                publish_dc_ev_target_voltage_current({target_voltage, target_current});
+                publish_dc_ev_target_voltage_current({target_voltage, target_current, not pre_charge_active});
 
                 if (bpt_scheduled_mode->max_charge_current or bpt_scheduled_mode->max_voltage or
                     bpt_scheduled_mode->max_charge_power) {
@@ -1266,9 +1289,11 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
         using Signal = feedback::Signal;
         switch (signal) {
         case Signal::PRE_CHARGE_STARTED:
+            pre_charge_active = true;
             publish_start_pre_charge(nullptr);
             break;
         case Signal::CHARGE_LOOP_STARTED:
+            pre_charge_active = false;
             publish_current_demand_started(nullptr);
             break;
         case Signal::SETUP_FINISHED:
@@ -1276,6 +1301,7 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
             grid_event_detector.reset();
             // Clear the prior session's negotiated DER controls; the next session renegotiates them.
             ev_selected_der_control_functions.reset();
+            pre_charge_active = false;
             publish_v2g_setup_finished(nullptr);
             break;
         case Signal::START_CABLE_CHECK:
@@ -1286,6 +1312,12 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
             break;
         case Signal::CHARGE_LOOP_FINISHED:
             publish_current_demand_finished(nullptr);
+            break;
+        case Signal::WELDING_DETECTION_STARTED:
+            publish_welding_detection(types::iso15118::WeldingDetectionPhase::Started);
+            break;
+        case Signal::WELDING_DETECTION_FINISHED:
+            publish_welding_detection(types::iso15118::WeldingDetectionPhase::Finished);
             break;
         case Signal::DC_OPEN_CONTACTOR:
             publish_dc_open_contactor(nullptr);
@@ -1305,8 +1337,7 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
             break;
         case Signal::DLINK_PAUSE:
             // A pause is not a session failure, so nothing is reported -- but the data link ends here
-            // too, so the per-session state still has to go (EvseV2G reinitialises it on every
-            // connection teardown, pause included).
+            // too, so the per-session state still has to go.
             reset_session_state();
             publish_dlink_pause(nullptr);
             break;
@@ -1321,15 +1352,14 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
     };
 
     callbacks.v2g_message = [this](const iso15118::V2gMessageType& id, const iso15118::io::StreamInputView& exi_frame) {
-        // Always tracked: hlc_session_failed derives its reason from the last message at teardown.
-        last_v2g_message = id;
-        // Published only in debug mode, mirroring EvseV2G's debugMode gate on this var. The frame is
-        // the complete V2GTP message (8-byte header + EXI payload), rendered in the same two encodings
-        // EvseV2G uses so existing log tooling can decode either one (v2g_server.cpp:275-288). xml and
-        // v2g_json stay unset: neither stack decodes the EXI back into a document.
+        // Always tracked: hlc_session_failed derives its reason from the message history at teardown.
+        hlc_message_history.record(id);
+        // Published only in debug mode. The frame is the complete V2GTP message (8-byte header + EXI
+        // payload), rendered as hex and as base64 so log tooling can decode either one. xml and
+        // v2g_json stay unset: the EXI is not decoded back into a document.
         if (debug_mode) {
             types::iso15118::V2gMessages message;
-            message.id = convert_v2g_message_type(id);
+            message.id = module::conversions::to_v2g_message_id(id);
             if (exi_frame.payload != nullptr and exi_frame.payload_len > 0) {
                 message.exi = to_hex_string(exi_frame);
                 message.exi_base64 = to_base64_string(exi_frame);
@@ -1338,7 +1368,9 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
         }
     };
 
-    // Debug only, like EvseV2G (v2g_server.cpp:467): the protocol list the EV offered in
+    callbacks.request_out_of_sequence = [this] { hlc_message_history.reject_last_request(); };
+
+    // Debug only: the protocol list the EV offered in
     // SupportedAppProtocolReq, reported whether or not the negotiation went on to succeed.
     callbacks.ev_app_protocols = [this](const iso15118::message_20::SupportedAppProtocolRequest& req) {
         if (not debug_mode) {
@@ -1357,7 +1389,7 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
     callbacks.selected_protocol = [this](const std::string& protocol) { publish_selected_protocol(protocol); };
 
     // DIN SPEC 70121 / ISO 15118-2 only; ISO 15118-20 negotiates authorization services instead and
-    // leaves this var untouched (EvseV2G iso_server.cpp:1020 parity).
+    // leaves this var untouched.
     callbacks.selected_payment_option = [this](iso15118::shared_datatypes::PaymentOption payment_option) {
         publish_selected_payment_option(payment_option == iso15118::shared_datatypes::PaymentOption::Contract
                                             ? types::iso15118::PaymentOption::Contract
@@ -1570,23 +1602,18 @@ iso15118::session::feedback::Callbacks ISO15118_chargerImpl::create_callbacks() 
 
 void ISO15118_chargerImpl::reset_session_state() {
     // Per-session state that must not leak into the following session. Run at every end of the data
-    // link, pause included: EvseV2G clears the equivalent fields from v2g_ctx_init_charging_state()
-    // (v2g_ctx.cpp:104), which connection_teardown() calls before it looks at the D-LINK action, so a
-    // paused session leaves nothing behind either.
-    last_v2g_message.reset();
+    // link, pause included, so a paused session leaves nothing behind either.
+    hlc_message_history.reset();
     last_charging_complete.reset();
     last_bulk_charging_complete.reset();
+    pre_charge_active = false;
 }
 
 void ISO15118_chargerImpl::report_hlc_session_failed() {
-    // Runs on the session loop thread from the DLINK_TERMINATE / DLINK_ERROR feedback. The data link
-    // outcome is the failure criterion: an end the EV closed regularly has SessionStopReq as its last
-    // message, which maps to no reason; every other end, including one the EVSE forced with a FAILED
-    // response, is a failure ([V2G2-539], [V2G2-727]).
-    if (last_v2g_message.has_value()) {
-        if (const auto reason = map_v2g_message_to_hlc_failed_reason(*last_v2g_message)) {
-            publish_hlc_session_failed(*reason);
-        }
+    // Runs on the session loop thread from the DLINK_TERMINATE / DLINK_ERROR feedback.
+    if (const auto reason = hlc_failed_reason_at_teardown(hlc_message_history.last_message(),
+                                                          hlc_message_history.last_message_before_session_stop())) {
+        publish_hlc_session_failed(*reason);
     }
 
     reset_session_state();
@@ -1595,14 +1622,14 @@ void ISO15118_chargerImpl::report_hlc_session_failed() {
 void ISO15118_chargerImpl::handle_setup(types::iso15118::EVSEID& evse_id,
                                         types::iso15118::SaeJ2847BidiMode& sae_j2847_mode, bool& debug_mode) {
 
-    // SAE J2847/2 is not implemented here (EvseV2G offers it). Say so rather than have EvseManager
+    // SAE J2847/2 is not implemented here. Say so rather than have EvseManager
     // wait for a sae_bidi_mode_active that never comes.
     if (sae_j2847_mode != types::iso15118::SaeJ2847BidiMode::None) {
         EVLOG_warning << "SAE J2847/2 bidirectional mode ("
                       << types::iso15118::sae_j2847bidi_mode_to_string(sae_j2847_mode)
                       << ") is not supported by this module; the SAE service is not offered";
     }
-    // debug_mode gates the v2g_messages and ev_app_protocol publishes like EvseV2G's debugMode.
+    // debug_mode gates the v2g_messages and ev_app_protocol publishes.
     this->debug_mode = debug_mode;
     if (debug_mode) {
         EVLOG_info << "debug_mode enabled: publishing v2g_messages (message id plus the raw V2GTP frame as hex "
@@ -1621,7 +1648,7 @@ void ISO15118_chargerImpl::handle_set_charging_parameters(types::iso15118::Setup
     // EVSENominalVoltage (AC) and EVSEPeakCurrentRipple / EVSECurrentRegulationTolerance /
     // EVSEEnergyToBeDelivered (DC). ISO 15118-20 carries the same information in its limit structures and
     // ignores this. EvseManager calls this at setup (AC) and on every power-supply capabilities push (DC),
-    // which may land mid-session, so a live controller is updated too (mirrors EvseV2G's handler).
+    // which may land mid-session, so a live controller is updated too.
     iso15118::d20::PhysicalValues values;
     values.ac_nominal_voltage = physical_values.ac_nominal_voltage;
     values.dc_current_regulation_tolerance = physical_values.dc_current_regulation_tolerance;
@@ -1809,7 +1836,7 @@ void ISO15118_chargerImpl::handle_authorization_response(
     }
 }
 
-void ISO15118_chargerImpl::handle_ac_contactor_closed(bool& status) {
+void ISO15118_chargerImpl::handle_contactor_closed(bool& status) {
     std::scoped_lock lock(GEL);
     if (controller) {
         controller->send_control_event(iso15118::d20::ClosedContactor{status});
@@ -1865,7 +1892,7 @@ void ISO15118_chargerImpl::handle_receipt_is_required(bool& receipt_required) {
     // CurrentDemandRes / AC ChargingStatusRes charge loop (PnC only). EvseManager calls this from its
     // own ready(), whose order vs this module's ready() (which creates the controller) is not
     // guaranteed. Store it in setup_config so a controller created later picks it up, AND update a live
-    // controller for calls that arrive after creation. (Mirrors EvseV2G's evse_v2g_data.receipt_required.)
+    // controller for calls that arrive after creation.
     std::scoped_lock lock(GEL);
     setup_config.iso2_receipt_required = receipt_required;
     if (controller) {
@@ -1890,7 +1917,7 @@ void ISO15118_chargerImpl::handle_pause_charging(bool& pause) {
 void ISO15118_chargerImpl::handle_no_energy_pause_charging(types::iso15118::NoEnergyPauseMode& mode) {
     // IEC 61851-23:2023 CC.3.5.3: no energy is available for this session. The ISO 15118-2 and DIN SPEC
     // 70121 SECC engines signal EVSENotification StopCharging in ChargeParameterDiscoveryRes and stop
-    // before starting the charge loop (EvseV2G parity). ISO 15118-20 does not act on it.
+    // before starting the charge loop. ISO 15118-20 does not act on it.
     auto pause = iso15118::d20::NoEnergyPauseMode::None;
     switch (mode) {
     case types::iso15118::NoEnergyPauseMode::PauseBeforeCableCheck:
@@ -1933,8 +1960,8 @@ bool ISO15118_chargerImpl::handle_update_supported_app_protocols(
 
     // Narrow the SupportedAppProtocol offer to the requested subset of the configured protocols (the
     // interface exists so a test setup can switch a protocol off). Kept in priority order -- ISO 15118-20,
-    // ISO 15118-2, DIN SPEC 70121 -- regardless of the order requested. Takes effect at the next session,
-    // as with EvseV2G. A protocol that is not configured cannot be switched on here.
+    // ISO 15118-2, DIN SPEC 70121 -- regardless of the order requested. Takes effect at the next session.
+    // A protocol that is not configured cannot be switched on here.
     bool all_supported{true};
     const auto requested = [&](types::iso15118::SupportedAppProtocol protocol) {
         return std::find(supported_app_protocols.app_protocols.begin(), supported_app_protocols.app_protocols.end(),
@@ -1985,8 +2012,7 @@ void ISO15118_chargerImpl::apply_supported_protocols() {
     auto offered = configured_protocol_offer;
 
     // DIN SPEC 70121 is DC only, so it must not be offered on an AC charger -- an EV picking it would only
-    // run into FAILED_WrongEnergyTransferType at ChargeParameterDiscovery. EvseV2G does the same
-    // (EvseV2G/charger/ISO15118_chargerImpl.cpp handle_update_energy_transfer_modes).
+    // run into FAILED_WrongEnergyTransferType at ChargeParameterDiscovery.
     bool din_removed{false};
     if (ac_energy_transfer_mode) {
         const auto din = std::find(offered.begin(), offered.end(), iso15118::ProtocolId::DIN70121);
@@ -2366,10 +2392,11 @@ void ISO15118_chargerImpl::handle_update_dc_present_values(
 
     float voltage = present_voltage_current.evse_present_voltage;
     float current = present_voltage_current.evse_present_current.value_or(0);
+    const bool welding_detection = present_voltage_current.welding_detection.value_or(false);
 
     std::scoped_lock lock(GEL);
     if (controller) {
-        controller->send_control_event(iso15118::d20::PresentVoltageCurrent{voltage, current});
+        controller->send_control_event(iso15118::d20::PresentVoltageCurrent{voltage, current, welding_detection});
     }
 }
 
@@ -2391,8 +2418,7 @@ void ISO15118_chargerImpl::handle_update_meter_info(types::powermeter::Powermete
 void ISO15118_chargerImpl::handle_send_error(types::iso15118::EvseError& error) {
     // Map the EvseManager error to the library's neutral EVSE error code and forward it as a control
     // event. The SECC engines stamp Malfunction / UtilityInterruptEvent (RCD -> AC RCD flag) into the DC
-    // charge responses so the EV sees the fault, and abort the session on EmergencyShutdown (mirrors
-    // EvseV2G's handle_send_error).
+    // charge responses so the EV sees the fault, and abort the session on EmergencyShutdown.
     auto code = iso15118::d20::EvseErrorCode::None;
     switch (error) {
     case types::iso15118::EvseError::Error_Contactor:
@@ -2409,7 +2435,7 @@ void ISO15118_chargerImpl::handle_send_error(types::iso15118::EvseError& error) 
         break;
     case types::iso15118::EvseError::Error_EmergencyShutdown:
     case types::iso15118::EvseError::Error_ErrorShutdown:
-        // The C++ stack has no keep-alive error shutdown (see EvseV2G); treat it as an emergency shutdown.
+        // The C++ stack has no keep-alive error shutdown; treat it as an emergency shutdown.
         code = iso15118::d20::EvseErrorCode::EmergencyShutdown;
         break;
     }

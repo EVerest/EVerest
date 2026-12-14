@@ -166,11 +166,13 @@ struct ChargePointStub : public ocpp_multi::GenericChargePointInterface {
                  const types::evse_manager::SessionEvent& session_event),
                 (override));
 
+    MOCK_METHOD(void, on_enforced_limits, (std::int32_t evse_id, const types::energy::EnforcedLimits& limits),
+                (override));
     MOCK_METHOD(void, on_fault_cleared, (std::int32_t evse_id, std::int32_t connector_id), (override));
     MOCK_METHOD(void, on_faulted, (std::int32_t evse_id, std::int32_t connector_id), (override));
     MOCK_METHOD(void, on_firmware_update_status_notification,
                 (std::int32_t request_id, ocpp::v2::FirmwareStatusEnum firmware_update_status,
-                 bool disable_connectors_during_install),
+                 std::optional<bool> disable_connectors_during_install),
                 (override));
     MOCK_METHOD(void, on_get_15118_ev_certificate_request,
                 (std::int32_t extensions_id, const ocpp::v2::Get15118EVCertificateRequest& request), (override));

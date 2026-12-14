@@ -37,7 +37,7 @@ static constexpr auto PEER_CLOSE_WAIT_MS = 500;
 static constexpr auto DLINK_SIGNAL_GRACE_MS = 300;
 static constexpr auto MIN_RESPONSE_INTERVAL_MS = 100; // minimum time between two response messages
 // ISO 15118-2 / DIN 70121: send each response this long after its request (minus processing time).
-// Some EVs' controllers crash if the SECC answers too fast (EvseV2G MAX_RES_TIME parity).
+// Some EVs' controllers crash if the SECC answers too fast.
 static constexpr auto RESPONSE_DELAY_AFTER_REQUEST_MS = 100;
 
 // DIN [V2G-DC-957], Table 75: 5 s guards the wait for the next CurrentDemandReq, against the
@@ -144,12 +144,12 @@ V2GTPReadResult read_single_v2gtp_packet(io::IConnection& connection, io::SdpPac
     return V2GTPReadResult::complete;
 }
 
-static size_t setup_response_header(uint8_t* buffer, iso15118::io::v2gtp::PayloadType payload_type, size_t size) {
+static size_t setup_response_header(uint8_t* buffer, iso15118::v2gtp::PayloadType payload_type, size_t size) {
     buffer[0] = iso15118::io::SDP_PROTOCOL_VERSION;
     buffer[1] = iso15118::io::SDP_INVERSE_PROTOCOL_VERSION;
 
     const uint16_t response_payload_type =
-        htons(static_cast<std::underlying_type_t<iso15118::io::v2gtp::PayloadType>>(payload_type));
+        htons(static_cast<std::underlying_type_t<iso15118::v2gtp::PayloadType>>(payload_type));
 
     std::memcpy(buffer + 2, &response_payload_type, sizeof(response_payload_type));
 
@@ -175,6 +175,12 @@ void PowerPath::observe(session::feedback::Signal signal) {
     case Signal::AC_OPEN_CONTACTOR:
         ac_contactor_closed = false;
         break;
+    case Signal::WELDING_DETECTION_STARTED:
+        welding_detection_running = true;
+        break;
+    case Signal::WELDING_DETECTION_FINISHED:
+        welding_detection_running = false;
+        break;
     default:
         break;
     }
@@ -194,9 +200,13 @@ std::vector<session::feedback::Signal> PowerPath::take_teardown_signals() {
         // PowerDelivery(Start) and has no close signal of its own, only DC_OPEN_CONTACTOR.
         signals.push_back(Signal::DC_OPEN_CONTACTOR);
     }
+    if (welding_detection_running) {
+        signals.push_back(Signal::WELDING_DETECTION_FINISHED);
+    }
 
     charge_loop_running = false;
     ac_contactor_closed = false;
+    welding_detection_running = false;
     return signals;
 }
 
@@ -225,7 +235,7 @@ Session::Session(std::unique_ptr<io::IConnection> connection_, session::SessionC
     };
 
     // The engines see only the EXI payload; attach the frame being dispatched so the module can
-    // publish header + payload (EvseV2G v2g_messages parity). Responses are emitted from
+    // publish header + payload as v2g_messages. Responses are emitted from
     // send_response(), which has the frame in hand.
     callbacks.v2g_message = [this, forward = callbacks_.v2g_message](const V2gMessageType& type,
                                                                      const io::StreamInputView&) {
@@ -248,7 +258,7 @@ Session::Session(std::unique_ptr<io::IConnection> connection_, session::SessionC
         vehicle_cert_hash = connection->get_vehicle_cert_hash();
         engine.emplace<D20SeccEngine>(engine_output_view(), config, pause_ctx, callbacks, timeouts,
                                       d20::EVSupportedAppProtocols{}, message_20::SupportedAppProtocol{},
-                                      vehicle_cert_hash, skip_app_protocol_negotiation);
+                                      vehicle_cert_hash, connection->is_secure(), skip_app_protocol_negotiation);
     }
 }
 
@@ -289,8 +299,16 @@ session::feedback::Signal Session::teardown_signal() const {
     // ([V2G2-727]/[V2G20-727]): per ISO 15118-3 Table 6 that also restarts matching through CP state E,
     // so the EV can retry without being unplugged, where TERMINATE would leave it stuck. DIN defines no
     // such primitive but wants the same outcome ([V2G-DC-942], NOTE at [V2G-DC-943]), so all three
-    // generations are treated alike (EvseV2G d_link_action parity).
+    // generations are treated alike.
     return Signal::DLINK_ERROR;
+}
+
+void Session::release_stale_pause_contexts() {
+    const bool paused = visit_engine([](const auto& e) { return e.is_paused(); });
+    if (unplugged or (v2g_session_established and not paused)) {
+        pause_ctx.reset();
+        d2_pause_ctx.reset();
+    }
 }
 
 void Session::finish_session() {
@@ -298,6 +316,7 @@ void Session::finish_session() {
         return;
     }
     finished_reported = true;
+    release_stale_pause_contexts();
 
     connection->close(); // idempotent; no-op if the EV already closed and the EOF path cleaned up
     open_power_path();
@@ -308,6 +327,12 @@ void Session::finish_session() {
 void Session::open_power_path() {
     for (const auto signal : power_path.take_teardown_signals()) {
         feedback.signal(signal);
+    }
+}
+
+void Session::end_welding_detection() {
+    if (power_path.welding_detection_running) {
+        feedback.signal(session::feedback::Signal::WELDING_DETECTION_FINISHED);
     }
 }
 
@@ -356,7 +381,11 @@ TimePoint const& Session::poll() {
         // Nothing has happened yet, or the connection is gone. If the V2G session is logically over,
         // complete the teardown now so the controller can reap it; this also ends the linger early.
         if (session_over()) {
-            finish_session();
+            if (dlink_signal_deadline.has_value() and now < dlink_signal_deadline.value()) {
+                next_session_event = std::min(next_session_event, dlink_signal_deadline.value());
+            } else {
+                finish_session();
+            }
         }
         return next_session_event;
     }
@@ -373,6 +402,13 @@ TimePoint const& Session::poll() {
     for (const auto timeout : timeouts.check()) {
         visit_engine([timeout](auto& e) { e.on_timeout(timeout); });
         timeouts.reset_timeout(timeout);
+        if (session_over() and not clean_session_end and not error_termination) {
+            // A timeout ended the session, an abnormal end: close without the EV-first linger and switch the CP
+            // oscillator off together with the FIN (par_SECC_CPOscillator_Shutdown_Timeout), not only with the
+            // delayed D-LINK signal.
+            error_termination = true;
+            feedback.session_stop_res_sent(session::feedback::SessionStopAction::FailedTermination);
+        }
     }
 
     // check for complete sdp packet
@@ -383,7 +419,7 @@ TimePoint const& Session::poll() {
             logf_warning("Ignoring data received after the V2G session ended");
             packet.reset();
             state.new_data = false; // reset new_data flag
-        } else if (not io::v2gtp::is_known_payload_type(packet.get_payload_type())) {
+        } else if (not v2gtp::is_known_payload_type(packet.get_payload_type())) {
             // Dropped here, after the full frame was read, so the stream stays in sync.
             logf_warning("Ignoring V2GTP packet with unknown payload type");
             packet.reset();
@@ -408,6 +444,7 @@ TimePoint const& Session::poll() {
             const bool accepted =
                 visit_engine([payload_type, &view](auto& e) { return e.on_packet(payload_type, view); });
             current_request_frame = {};
+            response_held = not visit_engine([](const auto& e) { return e.has_outgoing(); });
 
             // An ignored frame ([V2G20-800]) is no request: the timers run on as if it never arrived.
             if (accepted) {
@@ -455,9 +492,14 @@ TimePoint const& Session::poll() {
                 } else {
                     const auto took =
                         std::chrono::duration_cast<std::chrono::milliseconds>(now - last_request_rx_time.value());
-                    logf_warning("Response not ready within %d ms after the request (took %lld ms), sending "
-                                 "immediately",
-                                 RESPONSE_DELAY_AFTER_REQUEST_MS, static_cast<long long>(took.count()));
+                    if (response_held) {
+                        logf_info("Response sent %lld ms after the request, held for another module",
+                                  static_cast<long long>(took.count()));
+                    } else {
+                        logf_warning("Response not ready within %d ms after the request (took %lld ms), sending "
+                                     "immediately",
+                                     RESPONSE_DELAY_AFTER_REQUEST_MS, static_cast<long long>(took.count()));
+                    }
                     response_send_after = now;
                 }
             } else {
@@ -487,6 +529,8 @@ TimePoint const& Session::poll() {
     advance_sap_handover();
 
     if (session_over() and not finished_reported) {
+        // The welding detection phase ends with the session, not with the transport teardown below.
+        end_welding_detection();
         if (error_termination or visit_engine([](const auto& e) { return e.is_finished_with_error(); })) {
             // FIN out now ([V2G-DC-940]) but hold the D-LINK signal for DLINK_SIGNAL_GRACE_MS.
             connection->close(); // idempotent
@@ -572,8 +616,8 @@ bool Session::create_engine(const SapEngine::Negotiated& negotiated) {
         switch (negotiated.protocol_id) {
         case ProtocolId::ISO15118_20:
             engine.emplace<D20SeccEngine>(engine_output_view(), config, pause_ctx, callbacks, timeouts,
-                                          negotiated.offered_protocols, negotiated.selected_protocol,
-                                          vehicle_cert_hash);
+                                          negotiated.offered_protocols, negotiated.selected_protocol, vehicle_cert_hash,
+                                          connection->is_secure());
             return true;
         case ProtocolId::ISO15118_2:
             dlink_setup_timer_anchor = true;
@@ -633,10 +677,10 @@ void Session::handle_connection_event(io::ConnectionEvent event) {
     case Event::ACCEPTED:
         assert(state.connected == false);
         state.connected = true;
-        connection_established_time = get_current_time_point();
+        connection_accepted_time = get_current_time_point();
         logf_info("Accepted connection on port %d", connection->get_public_endpoint().port);
         // Guard the wait for the first request with the sequence timeout, so an EV that connects and
-        // sends nothing is closed rather than left open (EvseV2G parity).
+        // sends nothing is closed rather than left open.
         timeouts.start_timeout(d20::TimeoutType::SEQUENCE, d20::TIMEOUT_SEQUENCE);
         return;
 
@@ -647,6 +691,7 @@ void Session::handle_connection_event(io::ConnectionEvent event) {
 
     case Event::OPEN:
         assert(state.connected);
+        connection_established_time = get_current_time_point();
         if (const auto new_vehicle_cert_hash = connection->get_vehicle_cert_hash()) {
             logf_info("Vehicle Cert is available");
             vehicle_cert_hash = new_vehicle_cert_hash;
@@ -674,9 +719,25 @@ void Session::close() {
         return; // already closed and signaled
     }
     finished_reported = true;
+    release_stale_pause_contexts();
     connection->close();
     open_power_path();
     feedback.signal(session::feedback::Signal::DLINK_TERMINATE);
+}
+
+void Session::abort_communication_setup() {
+    if (finished_reported) {
+        return;
+    }
+    driver_stopped = true;
+    error_termination = true;
+    if (state.connected) {
+        // The FIN has to get across before SLAC leaves the logical network, but the CP oscillator goes off
+        // together with it (par_SECC_CPOscillator_Shutdown_Timeout).
+        dlink_signal_deadline = offset_time_point_by_ms(get_current_time_point(), DLINK_SIGNAL_GRACE_MS);
+        feedback.session_stop_res_sent(session::feedback::SessionStopAction::FailedTermination);
+    }
+    connection->close();
 }
 
 void Session::request_shutdown() {

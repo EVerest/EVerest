@@ -6,6 +6,11 @@
 The bridge forwards the ocpp interface var connection_status to e2m/connection_status and
 additionally derives the deprecated boolean e2m/is_connected from its connected property,
 so external consumers written against is_connected keep working unchanged.
+
+Remote starts of the CSMS that wait for a verdict are forwarded to
+e2m/remote_start_validation_request, the verdict of the application on
+m2e/remote_start_verdict is passed on, and what the CSMS was told is forwarded to
+e2m/remote_start_result.
 """
 
 import asyncio
@@ -66,6 +71,15 @@ def probe_module(everest_core: EverestCore) -> ProbeModule:
         "ProbeModuleOcpp", "monitor_and_get_variables", lambda arg: {"status": "Accepted"})
     probe_module.implement_command(
         "ProbeModuleOcppDataTransfer", "data_transfer", lambda arg: [])
+
+    probe_module.remote_start_verdicts = Queue()
+    probe_module.remote_start_verdict_used = True
+
+    def remote_start_verdict(arg):
+        probe_module.remote_start_verdicts.put(arg["verdict"])
+        return probe_module.remote_start_verdict_used
+
+    probe_module.implement_command("ProbeModuleOcpp", "remote_start_verdict", remote_start_verdict)
 
     probe_module.start()
     return probe_module
@@ -213,3 +227,98 @@ async def test_latched_var_not_yet_published_is_served_as_null(
     # the probe never publishes connection_status, so nothing is cached for either var
     for variable in ("connection_status", "is_connected"):
         assert await _get_latched_until_reply(async_api_mqtt_handler, prefix, variable) is None
+
+
+VALIDATION_REQUEST = {
+    "request_id": "4f1c2f0e-7b0a-4f5e-9d53-0a3c1c3b9a77",
+    "ocpp_version": "v201",
+    "id_token": {"value": "DEADBEEF", "type": "ISO14443"},
+    "evse_id": 1,
+    "remote_start_id": 42,
+}
+
+
+async def _publish_until_received(probe_module: ProbeModule, variable: str, value: dict, queue: Queue,
+                                  deadline: float = 15.0):
+    """Publishes the internal var until it arrives on the external topic and returns what arrived.
+
+    The internal publication is a one-shot event, so it is repeated until the bridge has
+    subscribed and forwarded it.
+    """
+    loop = asyncio.get_event_loop()
+    end = loop.time() + deadline
+    while loop.time() < end:
+        probe_module.publish_variable("ProbeModuleOcpp", variable, value)
+        try:
+            return await loop.run_in_executor(None, lambda: queue.get(timeout=0.5))
+        except Empty:
+            continue
+    raise TimeoutError(f"{variable} was not forwarded")
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_core_config("probe-ocpp-consumer.yaml")
+async def test_remote_start_validation_request_is_forwarded(
+    everest_core: EverestCore,
+    async_api_mqtt_handler: AsyncApiMqttHandler,
+    probe_module: ProbeModule,
+):
+    prefix = everest_core.mqtt_external_prefix
+    requests = await _subscribe_to_queue(
+        async_api_mqtt_handler, f"{prefix}{API_BASE}/e2m/remote_start_validation_request")
+
+    assert await _publish_until_received(
+        probe_module, "remote_start_validation_request", VALIDATION_REQUEST, requests) == VALIDATION_REQUEST
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_core_config("probe-ocpp-consumer.yaml")
+@pytest.mark.parametrize("used", [True, False])
+async def test_remote_start_verdict_is_passed_on_and_answered(
+    everest_core: EverestCore,
+    async_api_mqtt_handler: AsyncApiMqttHandler,
+    probe_module: ProbeModule,
+    used: bool,
+):
+    prefix = everest_core.mqtt_external_prefix
+    probe_module.remote_start_verdict_used = used
+    verdict = {
+        "request_id": VALIDATION_REQUEST["request_id"],
+        "status": "Rejected",
+        "status_info": {"reason_code": "SiteBusy"},
+    }
+    reply_topic = f"{API_BASE}/e2m/remote_start_verdict/reply"
+    replies = await _subscribe_to_queue(async_api_mqtt_handler, f"{prefix}{reply_topic}")
+    request = json.dumps({"headers": {"replyTo": reply_topic}, "payload": verdict})
+
+    # a verdict published before the bridge has subscribed is lost, so it is repeated
+    loop = asyncio.get_event_loop()
+    end = loop.time() + 15.0
+    reply = None
+    while reply is None and loop.time() < end:
+        await async_api_mqtt_handler.publish(f"{prefix}{API_BASE}/m2e/remote_start_verdict", request)
+        try:
+            reply = await loop.run_in_executor(None, lambda: replies.get(timeout=0.5))
+        except Empty:
+            continue
+
+    assert reply is used
+    assert await _get_from_queue(probe_module.remote_start_verdicts) == verdict
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_core_config("probe-ocpp-consumer.yaml")
+async def test_remote_start_result_is_forwarded(
+    everest_core: EverestCore,
+    async_api_mqtt_handler: AsyncApiMqttHandler,
+    probe_module: ProbeModule,
+):
+    prefix = everest_core.mqtt_external_prefix
+    results = await _subscribe_to_queue(async_api_mqtt_handler, f"{prefix}{API_BASE}/e2m/remote_start_result")
+    result = {
+        "request_id": VALIDATION_REQUEST["request_id"],
+        "status": "Rejected",
+        "status_info": {"reason_code": "ValidationTimeout"},
+    }
+
+    assert await _publish_until_received(probe_module, "remote_start_result", result, results) == result

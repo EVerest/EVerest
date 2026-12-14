@@ -165,6 +165,8 @@ void Charger::run_state_machine() {
     constexpr int max_mainloop_runs = 10;
     int mainloop_runs = 0;
 
+    handle_connector_lock_confirmation();
+
     // run over state machine loop until current_state does not change anymore
     do {
         mainloop_runs++;
@@ -208,7 +210,16 @@ void Charger::run_state_machine() {
             shared_context.switch_3ph1ph_threephase_ongoing = false;
         }
 
-        // [V2G-DC-968] V2G_SECC_CPOscillator_Retain_Time expired: switch the oscillator off now,
+        // [V2G3-M07-27] bounds the wait for the link after one wake-up. The wait goes on through ChargingPausedEVSE,
+        // which a C->B edge of the EV in PrepareCharging passes through. Every other state ends it, also basic
+        // charging at nominal PWM, which is not interrupted for the E/F step (as in [V2G3-M07-12]): a deadline left
+        // armed would fire on a later entry into PrepareCharging.
+        if (shared_context.current_state not_eq EvseState::PrepareCharging and
+            shared_context.current_state not_eq EvseState::ChargingPausedEVSE) {
+            internal_context.wakeup_link_deadline.reset();
+        }
+
+        // The X1 timer armed by notify_session_stop_res_sent() expired: switch the oscillator off now,
         // whatever state we are in. The timer is anchored at the SessionStopRes send, not at the
         // EV's TCP close. One-shot: always disarm, even if the PWM is already off (e.g. dlink_*
         // arrived first on the ISO-2 TLS path).
@@ -216,7 +227,8 @@ void Charger::run_state_machine() {
             std::chrono::steady_clock::now() >= internal_context.session_stop_pwm_off_deadline.value()) {
             internal_context.session_stop_pwm_off_deadline.reset();
             if (shared_context.pwm_running) {
-                session_log.evse(false, "CP oscillator retain time expired -> X1 [V2G-DC-968]");
+                session_log.evse(false, fmt::format("SessionStopRes X1 timer expired -> X1 [{}]",
+                                                    internal_context.session_stop_pwm_off_requirement));
                 cp_state_X1();
             }
         }
@@ -427,6 +439,10 @@ void Charger::run_state_machine() {
                     session_log.evse(false, "EIM Authorization received");
                 }
 
+                if (not connector_lock_confirmation.confirmed_or_start_wait()) {
+                    break;
+                }
+
                 // If we are restarting, the transaction may already be active
                 if (not shared_context.flag_transaction_active) {
                     if (!start_transaction()) {
@@ -559,6 +575,10 @@ void Charger::run_state_machine() {
                 // Contract / Plug and Charge
             } else if (shared_context.flag_authorized and shared_context.authorized_pnc) {
 
+                if (not connector_lock_confirmation.confirmed_or_start_wait()) {
+                    break;
+                }
+
                 if (not shared_context.flag_transaction_active) {
                     if (!start_transaction()) {
                         break;
@@ -662,7 +682,7 @@ void Charger::run_state_machine() {
                     break;
                 }
             }
-            if (time_in_current_state >= T_STEP_EF + STAY_IN_X1_AFTER_TSTEP_EF_MS) {
+            if (time_in_current_state >= T_STEP_EF + T_STEP_EF_MARGIN_MS + STAY_IN_X1_AFTER_TSTEP_EF_MS) {
                 session_log.evse(false, "Exit T_step_EF");
                 if (internal_context.t_step_EF_return_pwm == 0.) {
                     cp_state_X1();
@@ -674,7 +694,8 @@ void Charger::run_state_machine() {
                     internal_context.pwm_set_last_ampere = internal_context.t_step_EF_return_ampere;
                 }
                 shared_context.current_state = internal_context.t_step_EF_return_state;
-            } else if (time_in_current_state >= T_STEP_EF and not internal_context.t_step_ef_x1_pause) {
+            } else if (time_in_current_state >= T_STEP_EF + T_STEP_EF_MARGIN_MS and
+                       not internal_context.t_step_ef_x1_pause) {
                 internal_context.t_step_ef_x1_pause = true;
                 // stay in X1 for a little while as required by EV READY regulations
                 session_log.evse(false, "Pause in X1 for EV READY regulations");
@@ -814,7 +835,7 @@ void Charger::run_state_machine() {
                     internal_context.wakeup_link_deadline.reset();
                     session_log.evse(false, "No PLC link within T_conn_max_comm after the wake-up: E/F for "
                                             "T_step_EF, then a new matching process [V2G3-M07-27]");
-                    request_error_sequence_internal();
+                    request_error_sequence_internal(ErrorSequenceCause::NoLinkAfterWakeup);
                     break;
                 }
             }
@@ -847,15 +868,18 @@ void Charger::run_state_machine() {
                 }
 
                 // Power is available or we are in HLC, PWM is already enabled. Check if we can go to charging
-                if ((shared_context.iec_allow_close_contactor and not hlc_use_5percent_current_session) or
+                if ((shared_context.iec_allow_close_contactor and not hlc_use_5percent_current_session and
+                     not state_c_may_be_validation_toggle()) or
                     (shared_context.iec_allow_close_contactor and shared_context.hlc_allow_close_contactor and
                      hlc_use_5percent_current_session)) {
                     set_state(EvseState::Charging);
                 } else {
                     // We have power and PWM is on, but EV did not proceed to state C yet (and/or HLC is not
                     // ready)
+                    // An EV with an established data link is no legacy EV. State E/F would make SLAC leave the
+                    // logical network under its running V2G session, whose own timeouts end it in order.
                     if (not shared_context.hlc_charging_active and not shared_context.legacy_wakeup_done and
-                        time_in_current_state > LEGACY_WAKEUP_TIMEOUT) {
+                        not shared_context.dlink_established and time_in_current_state > LEGACY_WAKEUP_TIMEOUT) {
                         session_log.evse(false, "EV did not transition to state C, trying one legacy wakeup "
                                                 "according to IEC61851-1 A.5.3");
                         shared_context.legacy_wakeup_done = true;
@@ -1198,7 +1222,7 @@ void Charger::run_state_machine() {
             - switch to this state to stop charging gracefully
             - DC/AC ISO: Sends a stop request via ISO first.
             - DC/AC ISO: Sends a pause request via ISO first if the user paused the session.
-            - BC: Disables PWM
+            - BC: Disables PWM, except when the EV paused (state B) and the session continues in ChargingPausedEV
             - After that trigger to stop the charging, it waits for the EV to go to state B (it tracks if the relays
             open up).
             - If they don't after a timeout, it performs a hard stop (open relays, stop DC power supplies)
@@ -1241,9 +1265,14 @@ void Charger::run_state_machine() {
                         // Request stop via ISO protocol, EV is expected to shut down session
                         signal_hlc_stop_charging();
                     }
-                } else {
-                    cp_state_X1();
                 }
+            }
+
+            // Basic charging: a pause by the EV keeps the nominal PWM so the EV can resume from ChargingPausedEV.
+            // Switching to X1 and back would wake up an EV that went to state B because it is full.
+            if (not shared_context.hlc_charging_active and (initialize_state or shared_context.pwm_running) and
+                (stop_ends_session() or stop_is_evse_pause())) {
+                cp_state_X1();
             }
 
             if (internal_context.d20_pause_ramp_start.has_value() and not internal_context.d20_pause_notified and
@@ -1270,16 +1299,13 @@ void Charger::run_state_machine() {
             }
 
             // Those are fatal, so we can not recover without replugging.
-            if (not shared_context.flag_transaction_active or not shared_context.flag_ev_plugged_in or
-                not shared_context.flag_authorized or shared_context.flag_disable_requested) {
+            if (stop_ends_session()) {
                 set_state(EvseState::Finished);
                 break;
             }
 
-            // Charging is stopped now, move on to paused state. A pause the user lifted while it was still being
-            // stopped is still an EVSE pause: ChargingPausedEVSE resumes it, ChargingPausedEV would wait for the EV.
-            if (not power_available() or shared_context.flag_paused_by_evse or
-                internal_context.stopping_for_evse_pause or stop_charging_on_fatal_error_internal()) {
+            // Charging is stopped now, move on to paused state.
+            if (stop_is_evse_pause()) {
                 // Paused was initiated by EVSE, continue to PausedEVSE
                 shared_context.hlc_session_paused_by_evse = shared_context.hlc_charging_active;
                 set_state(EvseState::ChargingPausedEVSE);
@@ -1295,17 +1321,20 @@ void Charger::run_state_machine() {
         case EvseState::Finished:
 
             if (initialize_state) {
-                // Transaction may already be stopped when it was cancelled earlier.
-                // In that case, do not sent a second transactionFinished event.
-                if (shared_context.flag_transaction_active) {
-                    stop_transaction();
-                }
-
                 // Everything should already be off, just do it here again as a backup.
                 if (config_context.charge_mode == ChargeMode::DC) {
                     signal_dc_supply_off();
                 }
                 bsp->allow_power_on(false, types::evse_board_support::Reason::PowerOff);
+            }
+
+            // Transaction may already be stopped when it was cancelled earlier. In that case, do not send a
+            // second transactionFinished event. The stop waits while welding detection holds the powermeter
+            // (see set_transaction_stop_hold), except when the session ends anyway.
+            if (shared_context.flag_transaction_active and
+                (not transaction_stop_held() or not shared_context.flag_ev_plugged_in or
+                 shared_context.flag_disable_requested)) {
+                stop_transaction();
             }
 
             // If unplugged or a disable is pending, end the session.
@@ -1365,6 +1394,10 @@ void Charger::process_event(CPEvent cp_event) {
 }
 
 void Charger::process_cp_events_state(CPEvent cp_event) {
+    if (cp_event == CPEvent::CarRequestedPower) {
+        internal_context.car_requested_power_at = std::chrono::steady_clock::now();
+    }
+
     switch (shared_context.current_state) {
 
     case EvseState::Idle:
@@ -1393,7 +1426,7 @@ void Charger::process_cp_events_state(CPEvent cp_event) {
             signal_dc_supply_off();
             // CC.3.6 t806: the EV signals its open disconnection device with C->B and continues with
             // ChargeParameterDiscovery, so the session stays in PrepareCharging.
-            if (not shared_context.hlc_dc_renegotiation) {
+            if (not shared_context.hlc_dc_renegotiation and not slac_matching_in_progress()) {
                 shared_context.current_state = EvseState::ChargingPausedEVSE;
             }
         }
@@ -1447,6 +1480,9 @@ void Charger::process_cp_events_independent(CPEvent cp_event) {
         break;
     case CPEvent::CarUnplugged:
         shared_context.flag_ev_plugged_in = false;
+        // Not in clear_errors_on_unplug(): that also runs when raising this error re-initializes Idle, e.g. for a
+        // captive cable locked without an EV plugged in.
+        error_handling->clear_connector_lock_confirmation_timeout_error();
         break;
     case CPEvent::PowerOff:
         shared_context.contactor_open = true;
@@ -1540,6 +1576,18 @@ bool Charger::must_wait_in_x1_before_pwm() {
                                             IEC_MIN_X1_BEFORE_PWM_MS - in_x1_ms));
     }
     return true;
+}
+
+bool Charger::stop_ends_session() const {
+    return not shared_context.flag_transaction_active or not shared_context.flag_ev_plugged_in or
+           not shared_context.flag_authorized or shared_context.flag_disable_requested;
+}
+
+// A pause the user lifted while it was still being stopped is still an EVSE pause: ChargingPausedEVSE resumes it,
+// ChargingPausedEV would wait for the EV.
+bool Charger::stop_is_evse_pause() {
+    return not power_available() or shared_context.flag_paused_by_evse or internal_context.stopping_for_evse_pause or
+           stop_charging_on_fatal_error_internal();
 }
 
 void Charger::cp_state_X1() {
@@ -1668,7 +1716,6 @@ bool Charger::resume_charging() {
         return true;
     }
     return false;
-    return true;
 }
 
 // The HLC session was ended by the EV because the EVSE paused it, and the user pause has been lifted.
@@ -1978,6 +2025,8 @@ void Charger::setup(const SetupConfig& config) {
     config_context.sleep_before_enabling_pwm_hlc_mode_ms = config.sleep_before_enabling_pwm_hlc_mode_ms;
     config_context.session_id_type = config.session_id_type;
     config_context.hlc_charge_loop_without_energy_timeout_s = config.hlc_charge_loop_without_energy_timeout_s;
+    connector_lock_confirmation.set_timeout(std::chrono::milliseconds(
+        config.charge_mode == ChargeMode::AC ? config.connector_lock_confirmation_timeout_ms : 0));
 
     if (config_context.charge_mode == ChargeMode::DC) {
         shared_context.hlc_charging_active = true;
@@ -2002,6 +2051,40 @@ bool Charger::get_authorized_pnc() {
 bool Charger::get_authorized_eim() {
     Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_get_authorized_eim);
     return (shared_context.flag_authorized and not shared_context.authorized_pnc);
+}
+
+void Charger::handle_connector_lock_confirmation() {
+    switch (connector_lock_confirmation.poll()) {
+    case ConnectorLockConfirmation::Event::None:
+        return;
+    case ConnectorLockConfirmation::Event::ConfirmedAfterTimeout:
+        // Within a session the error clears on unplug; outside one, e.g. a captive cable locked without an EV
+        // plugged in, nothing else would clear it.
+        if (not shared_context.session_active) {
+            error_handling->clear_connector_lock_confirmation_timeout_error();
+        }
+        return;
+    case ConnectorLockConfirmation::Event::TimedOut:
+        break;
+    }
+
+    session_log.evse(false, "Connector lock not confirmed within timeout");
+    error_handling->raise_connector_lock_confirmation_timeout_error(
+        fmt::format("Connector lock not confirmed within {} ms", connector_lock_confirmation.timeout().count()));
+
+    // Not tied to WaitingForAuthentication: a data link error moves a waiting session through T_step_X1 and
+    // T_step_EF before it returns there.
+    const bool authorization_held_for_lock = shared_context.flag_ev_plugged_in and shared_context.flag_authorized and
+                                             not shared_context.flag_transaction_active;
+    if (not authorization_held_for_lock) {
+        return;
+    }
+    // Dropping the authorization lets the lock open again (if it only locks when authorized). The session itself
+    // ends through the raised error, which also terminates the data link of an ISO 15118 session, so stop_session()
+    // is not called here.
+    signal_simple_event(types::evse_manager::SessionEventEnum::Deauthorized);
+    shared_context.flag_authorized = false;
+    shared_context.authorized_pnc = false;
 }
 
 bool Charger::get_authorized_pnc_ready_for_hlc() {
@@ -2448,14 +2531,16 @@ void Charger::request_error_sequence() {
     request_error_sequence_internal();
 }
 
-void Charger::request_error_sequence_internal() {
+void Charger::request_error_sequence_internal(ErrorSequenceCause cause) {
     if (shared_context.current_state == EvseState::WaitingForAuthentication or
         shared_context.current_state == EvseState::PrepareCharging) {
         const bool limit_retries =
             config_context.ac_limit_slac_init_retries and config_context.charge_mode == ChargeMode::AC;
-        if (limit_retries and not hlc_use_5percent_current_session) {
+        if (cause == ErrorSequenceCause::SlacErrorRoutine and limit_retries and not hlc_use_5percent_current_session and
+            not shared_context.dlink_established) {
             // [V2G3-A09-13]: without 5 percent (nominal PWM or X1), no SLAC will be performed. Keep the PWM as it is.
-            // This also holds after the last 5 percent retry ended in X1.
+            // This also holds after the last 5 percent retry ended in X1. A wake-up without a PLC link still gets
+            // its E/F step whatever the duty cycle ([V2G3-M07-27]).
             session_log.evse(false, "No SLAC retry without 5 percent PWM");
             shared_context.dlink_established = false;
             return;
@@ -2488,6 +2573,17 @@ void Charger::request_error_sequence_internal() {
             shared_context.current_state = EvseState::T_step_EF;
             signal_slac_reset();
         }
+    } else if (shared_context.dlink_established and config_context.charge_mode == ChargeMode::AC and
+               not shared_context.hlc_charging_active and not hlc_use_5percent_current_session and
+               (shared_context.current_state == EvseState::ChargingPausedEV or
+                shared_context.current_state == EvseState::ChargingPausedEVSE)) {
+        // A data link lost while basic charging at nominal PWM is paused: the same X1 -> E/F sequence
+        // ([V2G3-M07-05]), then the pause goes on. With 5 percent the wake-up link watchdog covers the pause.
+        internal_context.t_step_EF_return_state = shared_context.current_state;
+        internal_context.t_step_EF_return_pwm = 0.;
+        internal_context.t_step_EF_return_ampere = 0.;
+        internal_context.t_step_X1_until_unmatched = true;
+        shared_context.current_state = EvseState::T_step_X1;
     }
     // SLAC has given the link up whichever state the error routine met; the next one is a new matching failure.
     shared_context.dlink_established = false;
@@ -2506,6 +2602,15 @@ void Charger::set_matching_started(bool m) {
     shared_context.matching_started = m;
 }
 
+bool Charger::slac_matching_in_progress() const {
+    return shared_context.matching_started and not shared_context.slac_matched;
+}
+
+bool Charger::state_c_may_be_validation_toggle() const {
+    return slac_matching_in_progress() and
+           std::chrono::steady_clock::now() - internal_context.car_requested_power_at < VALIDATION_TOGGLE_HOLD;
+}
+
 void Charger::set_slac_matched(bool matched) {
     Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_set_matching_started);
     shared_context.slac_matched = matched;
@@ -2517,6 +2622,10 @@ void Charger::set_slac_matched(bool matched) {
 
 void Charger::reset_dc_enforce_target_limits_timer() {
     last_dc_enforce_target_limits = std::chrono::steady_clock::now();
+}
+
+void Charger::request_dc_enforce_target_limits() {
+    last_dc_enforce_target_limits = std::chrono::steady_clock::time_point{};
 }
 
 void Charger::notify_currentdemand_started() {
@@ -2622,10 +2731,10 @@ bool Charger::dlink_terminate() {
     return true;
 }
 
-// A positive SessionStopRes was sent: start the CP oscillator retain timer [V2G-DC-968]. The PWM
-// stays on for V2G_SECC_CP_OSCILLATOR_RETAIN and is then switched off by the state machine,
-// independent of the EV's TCP close. dlink_terminate()/dlink_pause() follow later (after the TCP
-// connection is gone) and apply a harmless second X1.
+// A positive SessionStopRes was sent: arm the X1 timer. The PWM stays on for V2G_SECC_CP_OSCILLATOR_RETAIN
+// ([V2G-DC-968]), or MCS_TERMINATE_SS3_HOLD after a terminate on MCS (IEC 61851-23-3 Table CC.111 t109), and
+// is then switched off by the state machine, independent of the EV's TCP close. dlink_terminate()/dlink_pause() follow
+// later (after the TCP connection is gone) and apply a harmless second X1.
 void Charger::notify_session_stop_res_sent(types::iso15118::SessionStopAction action) {
     Everest::scoped_lock_timeout lock(state_machine_mutex,
                                       Everest::MutexDescription::Charger_notify_session_stop_res_sent);
@@ -2634,6 +2743,14 @@ void Charger::notify_session_stop_res_sent(types::iso15118::SessionStopAction ac
         return;
     }
     if (not shared_context.hlc_charging_active) {
+        const bool session_setup = shared_context.current_state == EvseState::WaitingForAuthentication or
+                                   shared_context.current_state == EvseState::PrepareCharging;
+        if (action == types::iso15118::SessionStopAction::FailedTermination and hlc_use_5percent_current_session and
+            session_setup) {
+            // The communication setup failed before a V2G session was established. The D-LINK_ERROR that runs
+            // the [V2G3-M07-05] sequence follows once the TCP close crossed the data link; its X1 starts here.
+            cp_state_X1();
+        }
         return;
     }
     shared_context.hlc_allow_close_contactor = false;
@@ -2644,9 +2761,14 @@ void Charger::notify_session_stop_res_sent(types::iso15118::SessionStopAction ac
         cp_state_X1();
         return;
     }
-    shared_context.hlc_charging_terminate_pause =
-        action == types::iso15118::SessionStopAction::Pause ? HlcTerminatePause::Pause : HlcTerminatePause::Terminate;
-    internal_context.session_stop_pwm_off_deadline = std::chrono::steady_clock::now() + V2G_SECC_CP_OSCILLATOR_RETAIN;
+    const bool pause = action == types::iso15118::SessionStopAction::Pause;
+    shared_context.hlc_charging_terminate_pause = pause ? HlcTerminatePause::Pause : HlcTerminatePause::Terminate;
+    const bool mcs_terminate = mcs_connector and not pause;
+    const std::chrono::milliseconds hold = mcs_terminate ? MCS_TERMINATE_SS3_HOLD : V2G_SECC_CP_OSCILLATOR_RETAIN;
+    internal_context.session_stop_pwm_off_requirement = mcs_terminate ? "IEC 61851-23-3 CC.111 t109" : "V2G-DC-968";
+    internal_context.session_stop_pwm_off_deadline = std::chrono::steady_clock::now() + hold;
+    session_log.evse(false,
+                     fmt::format("X1 in {} ms [{}]", hold.count(), internal_context.session_stop_pwm_off_requirement));
 }
 
 void Charger::notify_hlc_session_started_by_ev() {
@@ -2773,6 +2895,16 @@ void Charger::set_hlc_allow_close_contactor(bool on) {
     Everest::scoped_lock_timeout lock(state_machine_mutex,
                                       Everest::MutexDescription::Charger_set_hlc_allow_close_contactor);
     shared_context.hlc_allow_close_contactor = on;
+}
+
+void Charger::set_transaction_stop_hold(std::function<bool()> hold) {
+    Everest::scoped_lock_timeout lock(state_machine_mutex,
+                                      Everest::MutexDescription::Charger_set_transaction_stop_hold);
+    transaction_stop_hold = std::move(hold);
+}
+
+bool Charger::transaction_stop_held() const {
+    return transaction_stop_hold and transaction_stop_hold();
 }
 
 void Charger::dc_open_contactor_request() {

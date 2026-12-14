@@ -2,6 +2,7 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 
 #include "energyImpl.hpp"
+#include "../dc_setpoint.hpp"
 #include "random_delay/random_delay_duration.hpp"
 
 #include <everest/helpers/phase_rotation.hpp>
@@ -551,18 +552,9 @@ void energyImpl::handle_enforce_limits(types::energy::EnforcedLimits& value) {
 
         // update limit at the charger
         const auto valid_until = steady_clock::now() + seconds(value.valid_for);
-        if (limit >= 0) {
-            // import
-            mod->charger->set_max_current(limit, valid_until);
-        } else {
-            // export
-            if (mod->session_is_iso_d20_ac_bpt()) {
-                mod->charger->set_max_current(limit, valid_until);
-            } else {
-                // FIXME: we cannot discharge on PWM charging or with -2, so we fake a charging current here.
-                mod->charger->set_max_current(0, valid_until);
-            }
-        }
+        // PWM and ISO 15118-2 cannot discharge, so an export limit becomes 0 A outside AC bidirectional sessions.
+        mod->charger->set_max_current(limit >= 0 or mod->session_is_iso_d20_ac_bidirectional() ? limit : 0,
+                                      valid_until);
 
         mod->signalNrOfPhasesAvailable(mod->ac_nr_phases_active);
 
@@ -608,9 +600,9 @@ void energyImpl::handle_enforce_limits(types::energy::EnforcedLimits& value) {
                     evse_max_limits.evse_maximum_discharge_current_limit =
                         powersupply_capabilities.max_import_current_A;
 
-                    evse_min_limits.evse_minimum_current_limit = powersupply_capabilities.min_export_current_A;
+                    evse_min_limits.evse_minimum_current_limit = offered_min_export_current_A(powersupply_capabilities);
                     evse_min_limits.evse_minimum_discharge_current_limit =
-                        powersupply_capabilities.min_import_current_A;
+                        offered_min_import_current_A(powersupply_capabilities);
 
                     float total_current{0.0};
 
@@ -645,10 +637,10 @@ void energyImpl::handle_enforce_limits(types::energy::EnforcedLimits& value) {
                     evse_max_limits.evse_maximum_discharge_power_limit = powersupply_capabilities.max_import_power_W;
 
                     evse_min_limits.evse_minimum_power_limit =
-                        powersupply_capabilities.min_export_voltage_V * powersupply_capabilities.min_export_current_A;
+                        powersupply_capabilities.min_export_voltage_V * evse_min_limits.evse_minimum_current_limit;
                     evse_min_limits.evse_minimum_discharge_power_limit =
                         powersupply_capabilities.min_import_voltage_V.value_or(0.0) *
-                        powersupply_capabilities.min_import_current_A.value_or(0.0);
+                        evse_min_limits.evse_minimum_discharge_current_limit.value_or(0.0);
 
                     if (watt_leave_side >= 0) {
                         evse_max_limits.evse_maximum_power_limit =
@@ -660,6 +652,19 @@ void energyImpl::handle_enforce_limits(types::energy::EnforcedLimits& value) {
                             evse_max_limits.evse_maximum_discharge_power_limit =
                                 powersupply_capabilities.max_import_power_W;
                         }
+                    }
+
+                    // An energy limit below the minimum offered to the EV cannot be delivered: the EV is told
+                    // 0 A and 0 W, the power supply delivers 0 A (dc_export_setpoint_current())
+                    if (total_current >= 0.0 and
+                        evse_max_limits.evse_maximum_current_limit < evse_min_limits.evse_minimum_current_limit) {
+                        evse_max_limits.evse_maximum_current_limit = 0.0;
+                        evse_max_limits.evse_maximum_power_limit = 0.0;
+                    } else if (total_current < 0.0 and
+                               evse_max_limits.evse_maximum_discharge_current_limit.value() <
+                                   evse_min_limits.evse_minimum_discharge_current_limit.value_or(0.0f)) {
+                        evse_max_limits.evse_maximum_discharge_current_limit = 0.0f;
+                        evse_max_limits.evse_maximum_discharge_power_limit = 0.0f;
                     }
 
                     // Voltage limits (min & max)

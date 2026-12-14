@@ -44,6 +44,18 @@ required to handle the error. Data members include:
 - timestamp
 - uuid
 - state (active, cleared, ...)
+- optional trigger value: the value that caused this occurrence of the error,
+  e.g. the measurement that crossed a limit. It holds a single field
+  `text_repr`, the text representation of the value as the raising module
+  would print it, including a unit where one applies (e.g. `85.3 degC`). It
+  is passed on as is and never parsed by the framework. Raising an error
+  truncates `text_repr` to 2500 characters. The ErrorHistory module stores
+  it with the error.
+- optional causes: the UUIDs of the errors this error is a consequence of. A
+  module that raises an error in reaction to errors of its requirements names
+  them in `caused_by`, so that a subscriber can tell which errors led to it.
+  The framework passes the list on as is; it does not check that the errors
+  exist or are still active.
 
 Raise an error
 --------------
@@ -52,6 +64,19 @@ Each implementation of an interface can raise errors that are defined in the
 interface. There is one function `raise_error` that takes an error object as
 argument. The error object is an instance of the class `Error`. To create
 the initial error object, the `ErrorFactory` is used.
+
+Update an error
+---------------
+
+The implementation that raised an error can change what it says about it while
+the error is active. The function `update_error` takes an error object and
+updates the active error with the same `ErrorType` and `ErrorSubType`: its
+message, description, vendor_id, trigger value and causes are replaced by
+those of the given object. The error stays the same active error; its uuid,
+origin, severity and timestamp do not change. The function returns `false` and
+does nothing if no such error is active.
+
+The function is currently only available for C++ modules.
 
 Clear an error
 --------------
@@ -86,6 +111,11 @@ The function `subscribe_all_errors` takes again two callback functions as
 arguments. The first callback is called when an error of any type is raised by
 the requirement. The second callback is called when an error is cleared.
 
+In C++ modules both functions take an optional third callback, which is called
+with the updated error object when an active error is updated. A subscriber
+that passes none is not notified of updates. The error state monitor of the
+requirement holds the updated error in both cases.
+
 Subscribe globally to all errors
 --------------------------------
 
@@ -97,7 +127,8 @@ To enable this functionality, the flag `enable_global_errors` in the module's
 manifest file must be set to `true`.
 With this, the function `subscribe_global_all_errors` is added to the
 auto-generated code. This way the function can be used as the other subscribe
-functions, with two callback functions as arguments.
+functions, with two callback functions as arguments and an optional third one
+for updates.
 
 The ErrorFactory
 ----------------
@@ -110,11 +141,12 @@ interface, with correct default values.
 The `ErrorFactory` is used to create the initial error object.
 This error object can be raised as it is, or can be modified before raising.
 
-The ErrorFactory provides five signatures for the create_error function:
+The ErrorFactory provides six signatures for the create_error function:
 
 - *Default*: Takes no arguments and initializes with default values.
 - *Standard*: Requires `ErrorType`, `ErrorSubType`, and `message`.
 - *Contextual*: Extends the *standard* signature by adding either `severity`, `state`, or *both*.
+- *Triggered*: Extends the *standard* signature by adding `severity` and an optional `TriggerValue`.
 
 The ErrorStateMonitor
 ---------------------

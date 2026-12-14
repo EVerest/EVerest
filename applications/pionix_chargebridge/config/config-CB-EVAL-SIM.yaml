@@ -64,6 +64,10 @@ can_0:
 serial_1:
   enable: true
   local: "/dev/cb_uart"
+  # Optional owner, group and mode of the pty, also for serial_2: see config-CB-EVAL.yaml.
+  # owner: "everest"
+  # group: "everest"
+  # mode: "0660"
   baudrate: 115200
   stopbits: OneStopBit
   parity: None
@@ -158,10 +162,10 @@ io:
     mdns: false
     config: 32767
   gpio_8:
-    mode: "Output"
-    pulls: "PullUp"
+    mode: "WS28_LED"
+    pulls: "NoPull"
     mdns: false
-    config: 32767
+    config: 9
   gpio_9:
     mode: "Input"
     pulls: "PullUp"

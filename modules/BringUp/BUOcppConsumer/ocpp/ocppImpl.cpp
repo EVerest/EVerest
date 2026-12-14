@@ -13,6 +13,9 @@ void ocppImpl::init() {
 void ocppImpl::ready() {
 }
 
+void ocppImpl::shutdown() {
+}
+
 bool ocppImpl::handle_stop() {
     // your code for cmd stop goes here
     return true;
@@ -100,6 +103,11 @@ ocppImpl::handle_monitor_and_get_variables(std::vector<types::ocpp::ComponentVar
         requests.push_back(request);
     }
     return handle_get_variables(requests);
+}
+
+bool ocppImpl::handle_remote_start_verdict(types::ocpp::RemoteStartValidationResponse& verdict) {
+    EVLOG_info << "remote_start_verdict for request " << verdict.request_id << ": no request is waiting";
+    return false;
 }
 
 } // namespace ocpp

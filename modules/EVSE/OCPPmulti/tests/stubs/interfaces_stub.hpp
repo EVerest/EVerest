@@ -89,6 +89,11 @@ public:
     using var_cb_t =
         std::function<void(const std::string_view& interface, const std::string_view& variable, const json& data)>;
 
+    /// \brief Whether the connectors that get_evse reports are hlc_capable
+    void set_evse_hlc_capable(const bool hlc_capable) {
+        m_evse_hlc_capable = hlc_capable;
+    }
+
 private:
     using var_cb_list_t = std::list<std::pair<std::string, var_cb_t>>;
     using call_function_t = std::optional<json> (ModuleAdapter::*)(const Requirement&, const json& args);
@@ -101,6 +106,7 @@ private:
     std::shared_ptr<Everest::error::ErrorManagerReq> m_error_manager_req;
     std::shared_ptr<Everest::error::ErrorManagerReqGlobal> m_error_manager_req_global;
     std::map<std::string, call_function_t> m_call_implementations;
+
     std::shared_ptr<Everest::MQTTAbstraction> m_mqtt_abstraction;
     std::shared_ptr<Everest::config::ConfigServiceClient> m_config_client;
     std::map<std::string, std::string, std::less<>> m_module_names;
@@ -132,6 +138,7 @@ private:
     // guarded by m_cmd_response_mutex: commands may be invoked from module threads concurrently
     std::mutex m_cmd_response_mutex;
     std::list<json> m_cmd_response_list;
+    bool m_evse_hlc_capable{false};
 
 protected:
     // ------------------------------------------------------------------------
@@ -179,8 +186,7 @@ protected:
 
     void error_raised(const Everest::error::Error& error);
     void error_cleared(const Everest::error::Error& error);
-    void subscribe_error(const Everest::error::ErrorType& type, const Everest::error::ErrorCallback&,
-                         const Everest::error::ErrorCallback&);
+    void subscribe_error(const Everest::error::ErrorType& type, const Everest::error::ErrorCallback&);
 
 public:
     ModuleAdapter();
@@ -266,6 +272,7 @@ struct ocppImplStub : public ocppImplBase {
                 (override));
     MOCK_METHOD(std::vector<types::ocpp::GetVariableResult>, handle_monitor_and_get_variables,
                 (std::vector<types::ocpp::ComponentVariable> & component_variables), (override));
+    MOCK_METHOD(bool, handle_remote_start_verdict, (types::ocpp::RemoteStartValidationResponse & verdict), (override));
 };
 
 struct session_costImplStub : public session_costImplBase {
@@ -287,6 +294,11 @@ public:
     using requires_t = ocpp_multi::GenericOcppInterface::requires_t;
     using var_cb_t = ModuleAdapter::var_cb_t;
 
+    /// \brief Whether the EVSEs the evse_manager stubs report speak ISO 15118
+    void set_evse_hlc_capable(const bool hlc_capable) {
+        m_adapter.set_evse_hlc_capable(hlc_capable);
+    }
+
     auth_token_validatorImplStub p_auth_validator{&m_adapter, "auth_validator"};
     auth_token_providerImplStub p_auth_provider{&m_adapter, "auth_provider"};
     ocpp_data_transferImplStub p_data_transfer{&m_adapter, "data_transfer"};
@@ -297,6 +309,7 @@ public:
     std::vector<std::unique_ptr<charger_informationIntf>> r_charger_information;
     std::vector<std::unique_ptr<ocpp_data_transferIntf>> r_data_transfer;
     std::vector<std::unique_ptr<display_messageIntf>> r_display_message;
+    std::vector<std::unique_ptr<ocpp_device_modelIntf>> r_device_model;
     std::vector<std::unique_ptr<external_energy_limitsIntf>> r_evse_energy_sink;
     std::vector<std::unique_ptr<evse_managerIntf>> r_evse_manager;
     std::vector<std::unique_ptr<iso15118_extensionsIntf>> r_extensions_15118;
@@ -335,6 +348,12 @@ public:
         auto req = m_requirement;
         req.index = r_display_message.size();
         r_display_message.emplace_back(std::make_unique<display_messageIntf>(&m_adapter, req, module_id, std::nullopt));
+    }
+
+    void add_device_model(const std::string& module_id) {
+        auto req = m_requirement;
+        req.index = r_device_model.size();
+        r_device_model.emplace_back(std::make_unique<ocpp_device_modelIntf>(&m_adapter, req, module_id, std::nullopt));
     }
 
     void add_evse_energy_sink(const std::string& module_id, int evse) {
@@ -423,9 +442,9 @@ public:
 
 private:
     provides_t m_provides{p_auth_validator, p_auth_provider, p_data_transfer, p_ocpp_generic, p_session_cost};
-    requires_t m_requires{r_auth,         r_charger_information, r_data_transfer, r_display_message, r_evse_energy_sink,
-                          r_evse_manager, r_extensions_15118,    r_grid_support,  r_reservation,     r_security,
-                          r_system};
+    requires_t m_requires{r_auth,         r_charger_information, r_data_transfer, r_display_message,
+                          r_device_model, r_evse_energy_sink,    r_evse_manager,  r_extensions_15118,
+                          r_grid_support, r_reservation,         r_security,      r_system};
 };
 
 } // namespace stubs

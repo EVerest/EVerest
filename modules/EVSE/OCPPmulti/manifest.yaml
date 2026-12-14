@@ -54,8 +54,8 @@ config:
       connection attempt and the websocket is bound to the interface address it returns. The provider must
       answer promptly (NotSupported is acceptable); with system_API the external client must reply to
       e2m/configure_network, otherwise every connection attempt blocks until the framework command timeout.
-      If false (default), no configure_network request is sent and the connection is established like
-      with the OCPP201 module (success, no interface address).
+      If false (default), no configure_network request is sent and the connection is established without
+      an interface address.
     type: boolean
     default: false
   DeviceModelConfigPath:
@@ -90,10 +90,13 @@ config:
   Ocpp16KeyMappingsPath:
     description: >-
       OCPP 1.6
-      Optional path to a YAML file that maps further OCPP 1.6 configuration keys to device model variables.
+      Experimental: Optional path to a YAML file that maps further OCPP 1.6 configuration keys to device model
+      variables. The file format and its behavior may change without further notice.
       Relative paths are resolved against this module's share path.
       Applied both when migrating the legacy OCPP 1.6 JSON config into the device model and when
       serving the device-model-backed configuration at runtime.
+      The keys and variables it names are reserved: an external device model owner cannot declare them
+      with ocpp16_key.
       If empty, only built-in mappings are used.
     type: string
     default: ""
@@ -104,11 +107,21 @@ config:
     default: false
   EverestDeviceModelDatabasePath:
     description: >-
-      OCPP 2.0.1
-      Path to the SQLite databse for the EVerest device model. This database stores components and variables
-      like EVSE and Connector that are closely related to EVerest and therefore not owned and managed by libocpp.
+      Deprecated. Path to the EVerest device model database of earlier versions. At the first start, the module
+      takes it over into the database at DeviceModelDatabasePath and renames it to *.migrated. An empty path skips
+      the takeover.
     type: string
     default: everest_device_model_storage.db
+  FailOnDeviceModelConflicts:
+    description: >-
+      OCPP 1.6 and 2.x
+      If true, the module does not start when the device model has conflicts: a variable that the component config
+      (DeviceModelConfigPath) defines and EVerest or another runtime owner registers as well, or that two runtime
+      owners register. If false (default), such a variable keeps the definition of the component config or of the
+      owner that registered it first, and the conflicts are logged as an error at every start, so a station with an
+      outdated component config stays reachable for the CSMS.
+    type: boolean
+    default: false
   GridSupportHeartbeatS:
     description: Interval (seconds) at which the current active DER directive set is republished per EVSE. 0 disables the heartbeat.
     type: integer
@@ -158,6 +171,29 @@ config:
       legacy config's SecurityProfile in that case.
     type: integer
     default: 1
+  RemoteStartValidationEnabled:
+    description: >-
+      OCPP 1.6
+      OCPP 2.0.1
+      Experimental: the key and the behavior of the validation may change without further notice.
+      If true, every remote start request of the CSMS is published as remote_start_validation_request of the ocpp
+      interface and rejected unless a module accepts it with the command remote_start_verdict within
+      RemoteStartValidationTimeoutMs.
+      If false (default), remote starts are answered without asking.
+    type: boolean
+    default: false
+  RemoteStartValidationTimeoutMs:
+    description: >-
+      OCPP 1.6
+      OCPP 2.0.1
+      Experimental: the key and its range may change without further notice.
+      Time (milliseconds) a module has to accept or reject a remote start request of the CSMS when
+      RemoteStartValidationEnabled is true. OCPP communication is blocked while a request waits for its verdict,
+      at most for this time.
+    type: integer
+    default: 500
+    minimum: 100
+    maximum: 500
   RequestCompositeScheduleDurationS:
     description: >-
       OCPP 1.6 (called PublishChargingScheduleDurationS)
@@ -226,6 +262,10 @@ requires:
     interface: display_message
     min_connections: 0
     max_connections: 1
+  device_model:
+    interface: ocpp_device_model
+    min_connections: 0
+    max_connections: 128
   evse_energy_sink:
     interface: external_energy_limits
     min_connections: 0

@@ -14,6 +14,13 @@
 
 namespace ocpp_module_common {
 namespace conversions {
+std::optional<bool> get_disable_connectors_during_install(const types::system::FirmwareUpdateStatus& status) {
+    if (!status.firmware_update_metadata.has_value()) {
+        return std::nullopt;
+    }
+    return status.firmware_update_metadata->disable_connectors_during_install;
+}
+
 ocpp::v2::FirmwareStatusEnum to_ocpp_firmware_status_enum(const types::system::FirmwareUpdateStatusEnum status) {
     switch (status) {
     case types::system::FirmwareUpdateStatusEnum::Downloaded:
@@ -170,8 +177,8 @@ to_ocpp_meter_value(const types::powermeter::Powermeter& power_meter,
         if (energy_Wh_import_signed.total.has_value()) {
             sampled_value.signedMeterValue = to_ocpp_signed_meter_value(energy_Wh_import_signed.total.value());
             energy_Wh_import_signed_total_added = true;
+            meter_value.sampledValue.push_back(sampled_value);
         }
-        meter_value.sampledValue.push_back(sampled_value);
     }
 
     if (not energy_Wh_import_signed_total_added) {
@@ -488,6 +495,37 @@ to_ocpp_meter_value(const types::powermeter::Powermeter& power_meter,
                 if (voltage_V_signed.DC.has_value()) {
                     sampled_value.signedMeterValue = to_ocpp_signed_meter_value(voltage_V_signed.DC.value());
                 }
+            }
+            meter_value.sampledValue.push_back(sampled_value);
+        }
+    }
+
+    // Frequency
+    if (power_meter.frequency_Hz.has_value()) {
+        const auto& frequency_Hz = power_meter.frequency_Hz.value();
+        const auto& frequency_Hz_signed = power_meter.frequency_Hz_signed;
+        sampled_value =
+            to_ocpp_sampled_value(reading_context, ocpp::v2::MeasurandEnum::Frequency, "Hz", ocpp::v2::PhaseEnum::L1);
+        sampled_value.value = frequency_Hz.L1;
+        if (frequency_Hz_signed.has_value() and frequency_Hz_signed.value().L1.has_value()) {
+            sampled_value.signedMeterValue = to_ocpp_signed_meter_value(frequency_Hz_signed.value().L1.value());
+        }
+        meter_value.sampledValue.push_back(sampled_value);
+        if (frequency_Hz.L2.has_value()) {
+            sampled_value = to_ocpp_sampled_value(reading_context, ocpp::v2::MeasurandEnum::Frequency, "Hz",
+                                                  ocpp::v2::PhaseEnum::L2);
+            sampled_value.value = frequency_Hz.L2.value();
+            if (frequency_Hz_signed.has_value() and frequency_Hz_signed.value().L2.has_value()) {
+                sampled_value.signedMeterValue = to_ocpp_signed_meter_value(frequency_Hz_signed.value().L2.value());
+            }
+            meter_value.sampledValue.push_back(sampled_value);
+        }
+        if (frequency_Hz.L3.has_value()) {
+            sampled_value = to_ocpp_sampled_value(reading_context, ocpp::v2::MeasurandEnum::Frequency, "Hz",
+                                                  ocpp::v2::PhaseEnum::L3);
+            sampled_value.value = frequency_Hz.L3.value();
+            if (frequency_Hz_signed.has_value() and frequency_Hz_signed.value().L3.has_value()) {
+                sampled_value.signedMeterValue = to_ocpp_signed_meter_value(frequency_Hz_signed.value().L3.value());
             }
             meter_value.sampledValue.push_back(sampled_value);
         }
@@ -1677,6 +1715,78 @@ to_everest_set_variable_status_enum_type(const ocpp::v2::SetVariableStatusEnum s
         return types::ocpp::SetVariableStatusEnumType::RebootRequired;
     }
     throw std::out_of_range("Could not convert GetVariableStatusEnumType");
+}
+
+ocpp::v2::SetVariableStatusEnum to_ocpp_set_variable_status_enum(const types::ocpp::SetVariableStatusEnumType status) {
+    switch (status) {
+    case types::ocpp::SetVariableStatusEnumType::Accepted:
+        return ocpp::v2::SetVariableStatusEnum::Accepted;
+    case types::ocpp::SetVariableStatusEnumType::Rejected:
+        return ocpp::v2::SetVariableStatusEnum::Rejected;
+    case types::ocpp::SetVariableStatusEnumType::UnknownComponent:
+        return ocpp::v2::SetVariableStatusEnum::UnknownComponent;
+    case types::ocpp::SetVariableStatusEnumType::UnknownVariable:
+        return ocpp::v2::SetVariableStatusEnum::UnknownVariable;
+    case types::ocpp::SetVariableStatusEnumType::NotSupportedAttributeType:
+        return ocpp::v2::SetVariableStatusEnum::NotSupportedAttributeType;
+    case types::ocpp::SetVariableStatusEnumType::RebootRequired:
+        return ocpp::v2::SetVariableStatusEnum::RebootRequired;
+    }
+    throw std::out_of_range("Could not convert SetVariableStatusEnumType");
+}
+
+ocpp::v2::DataEnum to_ocpp_data_enum(const types::ocpp_device_model::DataEnum data_enum) {
+    switch (data_enum) {
+    case types::ocpp_device_model::DataEnum::string:
+        return ocpp::v2::DataEnum::string;
+    case types::ocpp_device_model::DataEnum::decimal:
+        return ocpp::v2::DataEnum::decimal;
+    case types::ocpp_device_model::DataEnum::integer:
+        return ocpp::v2::DataEnum::integer;
+    case types::ocpp_device_model::DataEnum::dateTime:
+        return ocpp::v2::DataEnum::dateTime;
+    case types::ocpp_device_model::DataEnum::boolean:
+        return ocpp::v2::DataEnum::boolean;
+    case types::ocpp_device_model::DataEnum::OptionList:
+        return ocpp::v2::DataEnum::OptionList;
+    case types::ocpp_device_model::DataEnum::SequenceList:
+        return ocpp::v2::DataEnum::SequenceList;
+    case types::ocpp_device_model::DataEnum::MemberList:
+        return ocpp::v2::DataEnum::MemberList;
+    }
+    throw std::out_of_range("Could not convert DataEnum");
+}
+
+ocpp::v2::MutabilityEnum to_ocpp_mutability_enum(const types::ocpp_device_model::MutabilityEnum mutability) {
+    switch (mutability) {
+    case types::ocpp_device_model::MutabilityEnum::ReadOnly:
+        return ocpp::v2::MutabilityEnum::ReadOnly;
+    case types::ocpp_device_model::MutabilityEnum::WriteOnly:
+        return ocpp::v2::MutabilityEnum::WriteOnly;
+    case types::ocpp_device_model::MutabilityEnum::ReadWrite:
+        return ocpp::v2::MutabilityEnum::ReadWrite;
+    }
+    throw std::out_of_range("Could not convert MutabilityEnum");
+}
+
+ocpp::v2::MonitorEnum to_ocpp_monitor_enum(const types::ocpp_device_model::MonitorEnum monitor) {
+    switch (monitor) {
+    case types::ocpp_device_model::MonitorEnum::UpperThreshold:
+        return ocpp::v2::MonitorEnum::UpperThreshold;
+    case types::ocpp_device_model::MonitorEnum::LowerThreshold:
+        return ocpp::v2::MonitorEnum::LowerThreshold;
+    case types::ocpp_device_model::MonitorEnum::Delta:
+        return ocpp::v2::MonitorEnum::Delta;
+    case types::ocpp_device_model::MonitorEnum::Periodic:
+        return ocpp::v2::MonitorEnum::Periodic;
+    case types::ocpp_device_model::MonitorEnum::PeriodicClockAligned:
+        return ocpp::v2::MonitorEnum::PeriodicClockAligned;
+    case types::ocpp_device_model::MonitorEnum::TargetDelta:
+        return ocpp::v2::MonitorEnum::TargetDelta;
+    case types::ocpp_device_model::MonitorEnum::TargetDeltaRelative:
+        return ocpp::v2::MonitorEnum::TargetDeltaRelative;
+    }
+    throw std::out_of_range("Could not convert MonitorEnum");
 }
 
 types::ocpp::ChargingSchedules

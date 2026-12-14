@@ -181,7 +181,7 @@ DinSeccEngine::DinSeccEngine(io::StreamOutputView output_view, const session::Se
     fsm(ctx.create_state<din::state::SessionSetup>()) {
 }
 
-bool DinSeccEngine::on_packet(io::v2gtp::PayloadType, const io::StreamInputView& view) {
+bool DinSeccEngine::on_packet(v2gtp::PayloadType, const io::StreamInputView& view) {
     message_exchange.set_request(std::make_unique<message_din::Variant>(view));
 
     fsm.feed(din::Event::V2GTP_MESSAGE);
@@ -193,6 +193,9 @@ void DinSeccEngine::on_control_event(const d20::ControlEvent& event) {
     // status-carrying response tells the EV to stop; the guard fails the session if the EV ignores it.
     if (const auto* stop = std::get_if<d20::StopCharging>(&event)) {
         const bool requested = static_cast<bool>(*stop);
+        if (not ctx.set_charger_stop_requested(requested)) {
+            return;
+        }
         if (requested and not stop_charging_guard_armed) {
             ctx.start_timeout(d20::TimeoutType::STOP_CHARGING, d20::TIMEOUT_STOP_CHARGING_GUARD);
             stop_charging_guard_armed = true;
@@ -200,7 +203,6 @@ void DinSeccEngine::on_control_event(const d20::ControlEvent& event) {
             ctx.stop_timeout(d20::TimeoutType::STOP_CHARGING);
             stop_charging_guard_armed = false;
         }
-        ctx.set_charger_stop_requested(requested);
         if (not requested) {
             ctx.set_charger_stop_ignored(false);
         }
@@ -236,7 +238,7 @@ void DinSeccEngine::on_control_event(const d20::ControlEvent& event) {
     }
 
     // DIN SPEC 70121 has no SECC-initiated pause -- the SECC can only ask the EV to stop. Say so rather
-    // than drop the request silently (EvseV2G parity).
+    // than drop the request silently.
     if (const auto* pause = std::get_if<d20::PauseCharging>(&event); pause and static_cast<bool>(*pause)) {
         logf_warning("A charger-initiated pause is not supported in DIN SPEC 70121; use stop_charging instead");
         return;
@@ -253,7 +255,13 @@ void DinSeccEngine::on_control_event(const d20::ControlEvent& event) {
             ctx.set_emergency_shutdown();
             ctx.start_timeout(d20::TimeoutType::EMERGENCY_SHUTDOWN, d20::TIMEOUT_EMERGENCY_SHUTDOWN_GUARD);
         }
-        return;
+        // Still fed to the FSM below: a state holding a response back (the stop waiting for the open
+        // contactor) answers at once with it, before the guard closes the connection.
+    }
+
+    // Recorded here so that every state knows it.
+    if (const auto* contactor = std::get_if<d20::ClosedContactor>(&event)) {
+        ctx.set_contactor_closed(static_cast<bool>(*contactor));
     }
 
     // Still feed the event to the FSM below, so a state parked waiting for CP State B resumes on it.
@@ -291,7 +299,7 @@ void DinSeccEngine::on_timeout(d20::TimeoutType timeout) {
     }
 
     // The EV ignored the StopCharging request: the next response is answered FAILED and ends the
-    // session (EvseV2G stop_hlc parity). An EV that sends nothing is bounded by the sequence timeout.
+    // session. An EV that sends nothing is bounded by the sequence timeout.
     // Nothing arrived that the emergency shutdown could be reported on, so close anyway.
     if (timeout == d20::TimeoutType::EMERGENCY_SHUTDOWN) {
         if (not ctx.session_stopped) {

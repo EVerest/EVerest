@@ -1,4 +1,4 @@
-.. _everest_modules_handwritten_OCPPmulti:
+.. _everest_modules_handwritten_ocppmulti:
 
 .. *******************************************
 .. OCPPmulti
@@ -8,10 +8,9 @@ This module implements and integrates OCPP within EVerest. It supports three pro
 OCPP 1.6, OCPP 2.0.1 and OCPP 2.1. A connection to a Charging Station Management System (CSMS) can be established by
 loading this module as part of the EVerest configuration. The module leverages libocpp, EVerest's OCPP library.
 
-OCPPmulti is the recommended OCPP module for new EVerest configurations. It deprecates the separate
-:ref:`OCPP <everest_modules_OCPP>` (OCPP 1.6) and :ref:`OCPP201 <everest_modules_OCPP201>` (OCPP 2.0.1 / 2.1)
-modules; see :ref:`Migrate to the Combined OCPP Module <howto-ocpp-storage-migration>` for moving an
-existing deployment.
+OCPPmulti is the OCPP module of EVerest. It replaces the separate ``OCPP`` (OCPP 1.6) and ``OCPP201``
+(OCPP 2.0.1 / 2.1) modules, which were deprecated in 2026.10.0 and are no longer part of EVerest; see
+:ref:`Migrate to the Combined OCPP Module <howto-ocpp-storage-migration>` for moving an existing deployment.
 
 In this document, **OCPP 2.x** refers to OCPP 2.0.1 and OCPP 2.1 collectively.
 
@@ -53,13 +52,13 @@ reference section of this page (taken from the module's ``manifest.yaml``). The 
 Renamed configuration keys
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Compared to the deprecated :ref:`OCPP <everest_modules_OCPP>` (1.6) module, two keys were renamed (the
-:ref:`OCPP201 <everest_modules_OCPP201>` module already uses the new names):
+Compared to the removed ``OCPP`` (1.6) module, two keys were renamed (the removed ``OCPP201`` module already
+used the new names):
 
 * ``PublishChargingScheduleIntervalS`` is now ``CompositeScheduleIntervalS``
 * ``PublishChargingScheduleDurationS`` is now ``RequestCompositeScheduleDurationS``
 
-Compared to the :ref:`OCPP201 <everest_modules_OCPP201>` module, ``CustomMrecErrorMapPath`` is replaced by
+Compared to the removed ``OCPP201`` module, ``CustomMrecErrorMapPath`` is replaced by
 the experimental ``CustomErrorMappingPath``, which takes a file in a different format (see
 :ref:`error reporting <handwritten_ocppmulti_error-reporting>`). An override ``"<error type>": "<techCode>"`` of the
 old file becomes ``"<error type>": {"v2": {"tech_code": "<techCode>"}}``.
@@ -85,23 +84,36 @@ The provider must answer promptly (``NotSupported`` is acceptable). With the :re
 module the external client must reply to ``e2m/configure_network``; a client that stays silent blocks every
 connection attempt until the request times out, so the charge point never reaches the CSMS.
 
-With the default ``false`` no request is sent and the connection is established as with the
-:ref:`OCPP201 <everest_modules_OCPP201>` module (``IFace`` handling included).
+With the default ``false`` no request is sent and the connection is established directly (``IFace`` handling
+included).
+
+.. _handwritten_ocppmulti_device-model-component-configs:
 
 Device model configuration via component configs
 =================================================
 
-The device model is the primary entry point for configuring the OCPP stack of this module. It is built from component
-config JSON files located in the directory referenced by ``DeviceModelConfigPath`` (a relative path is resolved
+The :term:`device model` is the primary entry point for configuring the OCPP stack of this module. It is built from
+:term:`component config` JSON files located in the directory referenced by ``DeviceModelConfigPath`` (a relative path is resolved
 against the ``OCPP201`` module's share directory, i.e. ``<prefix>/share/everest/modules/OCPP201/``, where the shipped
-component configs are installed). The directory contains two subdirectories:
+component configs are installed). The terms used for the device model are defined in the
+:ref:`reference-ocpp-device-model-glossary`. The directory contains two subdirectories:
 
 * ``standardized``: components and variables standardized by the OCPP specification. Usually untouched by
   integrators.
 * ``custom``: components that are custom for a specific charging station. This is where integrators add or override
-  components and variables, especially the EVSE and Connector components matching the physical setup.
+  components and variables.
 
-The component configs shipped with EVerest are installed from ``lib/everest/ocpp/config/common/component_config/``.
+The EVSE and Connector components come from the connected EVSE managers: the module registers them at runtime (see
+below), so a custom component config does not need to define them. It can add variables that EVerest does not
+register, such as ``DCInputPhaseControl`` for an EVSE. It must leave out the variables the module registers: the
+module's registration of such a variable is rejected, and the conflict is logged as an error at every start (see
+``FailOnDeviceModelConflicts``).
+
+The standardized component configs are installed from
+``lib/everest/ocpp/config/common/component_config/standardized``. The custom component configs in
+``lib/everest/ocpp/config/common/component_config/custom`` are libocpp examples for a standalone use of libocpp and
+are installed only with ``-DLIBOCPP_INSTALL_CUSTOM_COMPONENT_CONFIG=ON``. They define complete EVSE and Connector
+components; installed next to this module, each variable of them that the module registers is a conflict.
 
 Each JSON file describes one component and all of its variables:
 
@@ -128,8 +140,7 @@ applied and reported automatically.
 OCPP 1.6 configuration: two supported paths
 ===========================================
 
-Unlike the deprecated :ref:`OCPP <everest_modules_OCPP>` module, OCPP 1.6 in this module is backed by the device
-model as well. Two configuration paths are supported:
+Unlike the removed ``OCPP`` module, OCPP 1.6 in this module is backed by the device model as well. Two configuration paths are supported:
 
 **(a) Legacy OCPP 1.6 JSON config.** The classic JSON configuration (``ChargePointConfigPath``, overlaid by
 ``UserConfigPath``) can still be used. It enters the device model via a one-time migration that is enabled by setting
@@ -148,14 +159,20 @@ served from the device model at runtime.
 In both paths, the built-in mappings from OCPP 1.6 configuration keys to device model component/variable
 combinations are documented in
 `lib/everest/ocpp/config/v16_to_v2_mapping.md <https://github.com/EVerest/everest-core/blob/main/lib/everest/ocpp/config/v16_to_v2_mapping.md>`_.
-``Ocpp16KeyMappingsPath`` can point to a YAML file with custom mappings on top; it is applied both when migrating
-the legacy JSON into the device model and when serving the device-model-backed configuration at runtime. Custom
+The experimental ``Ocpp16KeyMappingsPath`` can point to a YAML file with custom mappings on top; it is applied both
+when migrating the legacy JSON into the device model and when serving the device-model-backed configuration at
+runtime. The key and the mapping file format may change without further notice, see
+:ref:`howto-ocpp-storage-migration-custom-key-mappings`. Custom
 mappings must not target the connection configuration (the ``NetworkConfiguration`` slots, the ``OCPPCommCtrlr``
 network profile selectors, or the ``SecurityCtrlr`` connection fallbacks ``Identity`` and ``BasicAuthPassword``):
-those are managed via the standardized OCPP 1.6 keys with their reboot/reconnect semantics, and a mapping file
-containing such a target is rejected at startup. OCPP 1.6
+those are managed via the standardized OCPP 1.6 keys with their reboot/reconnect semantics, and an entry with such
+a target is ignored with an error log. OCPP 1.6
 keys without a standardized device model counterpart are kept in a dedicated ``OCPP16LegacyCtrlr`` component, whose
-``NumberOfConnectors`` value is automatically patched to the actual number of connected EVSEs. This component is
+``NumberOfConnectors`` value is automatically patched to the actual number of connected EVSEs. An entry in the mapping
+file for such a key, for example ``LightIntensity``, replaces its ``OCPP16LegacyCtrlr`` variable with a variable of
+your component configuration, so that OCPP 1.6 and OCPP 2.x share the value; see
+:ref:`Share an OCPP 1.6 key with your own OCPP 2.x variable <howto-ocpp-storage-migration-share-legacy-key>` for
+the rules. This component is
 required for OCPP 2.x operation as well: the device model is shared between all supported OCPP versions so that the
 station can switch between OCPP 1.6 and OCPP 2.x seamlessly, which requires the full set of components for every
 version to be present. If ``standardized/OCPP16LegacyCtrlr.json`` is absent from ``DeviceModelConfigPath``, a
@@ -204,81 +221,49 @@ With ``DelegateNetworkConfigurationToSystem`` set to ``true``, the ``interface_a
 **configure_network** *replaces* the static ``Internal``/``IFace`` configuration key when binding the websocket -
 including clearing it when the provider answers ``Ready`` or ``NotSupported`` without an address, so ``IFace`` is
 effectively not used on successful attempts. With the default ``false`` no configure_network round-trip is performed
-and ``IFace`` is handled as in the OCPP201 module.
+and ``IFace`` binds the websocket as configured.
 
-The legacy JSON configuration backend (OCPP 1.6 without a device model, as used by the ``OCPP`` module) is
-unaffected by this and keeps the previous single-profile behavior.
+Who contributes to the device model
+===================================
 
-OCPP device model vs. EVerest device model
-==========================================
+The :term:`component configuration` is one of five contributors, which all add to the device model at every start:
 
-The module composes two device model storages behind libocpp's ``DeviceModelStorageInterface``:
+.. list-table::
+   :header-rows: 1
+   :widths: 25 45 30
 
-* The **OCPP device model** (source id ``OCPP``): the integrator-facing configuration described above. It is defined
-  by the component config JSON files and backed by libocpp's SQLite storage (``DeviceModelDatabasePath``). This is
-  the storage integrators configure.
-* The **EVerest device model** (source id ``EVEREST``): runtime telemetry that is closely related to EVerest and
-  therefore not owned and managed by libocpp. Examples: ``Available`` and ``AvailabilityState`` of the EVSE and
-  Connector components, ``Power`` of the EVSE component, and ``Available``, ``VehicleId`` and ``ProtocolAgreed`` of
-  the ``ConnectedEV`` component. It is persisted in ``EverestDeviceModelDatabasePath`` and populated by the module at
-  runtime, e.g. from power meter values and EV information reported by the connected EVSE managers.
+   * - Contributor
+     - What it adds
+     - When
+   * - :term:`component configuration`
+     - The components and variables the integrator defines in the JSON files, with their characteristics, attributes
+       and monitors
+     - Read at every start
+   * - libocpp
+     - The availability states of the station, its EVSEs and connectors
+     - Computed at runtime
+   * - EVerest modules this module is connected to
+     - The components EVerest provides: ``EVSE``, ``Connector``, ``ConnectedEV``, the DER controllers and others
+     - Reported at startup and whenever a value changes
+   * - Configuration service
+     - One component per EVerest module whose configuration the OCPP module may read
+     - Added at every start
+   * - :term:`External owners <external owner>`
+     - The components and variables that the modules connected to the ``device_model`` requirement register, such as
+       the :ref:`ocpp_device_model_API <everest_modules_handwritten_ocpp_device_model_API>`
+     - Registered at startup and at runtime, for as long as the owner holds them
 
-The ``ComposedDeviceModelStorage`` routes each variable access to its owning storage by the variable's ``source``
-field, which defaults to ``OCPP``.
+All of it is part of the device model on both protocol paths and reachable through the ``ocpp`` interface; an OCPP
+1.6 CSMS reaches only the keys that have a device model mapping. In OCPP 1.6 mode, ``monitor_variables`` on the
+``ocpp`` interface does not report the values the module reports at runtime, such as ``Power``: the 1.6 path reports
+only writes made through the OCPP stack or the ``ocpp`` interface. In OCPP 2.x mode every change is reported.
 
-The composed storage backs **both** protocol paths: in OCPP 2.x it is the device model of the libocpp
-``ChargePoint``, and in OCPP 1.6 it backs the device-model-based charge point configuration. Variables of both
-sources are therefore visible and settable through the EVerest ``ocpp`` interface (``get_variables`` /
-``set_variables``, e.g. via the ``ocpp_consumer_API`` module) regardless of the active protocol version. Note that
-an OCPP 1.6 **CSMS** still cannot address EVerest device model variables directly: ``GetConfiguration`` /
-``ChangeConfiguration`` are key-based, and only keys with a device model mapping (built-in or via
-``Ocpp16KeyMappingsPath``) reach the device model. Also note that variables of source ``EVEREST`` are updated
-by the module at runtime directly in the ``EverestDeviceModelStorage``; such updates do not trigger
-``monitor_variables`` events on the ``ocpp`` interface (in either protocol version) — only writes performed through
-the OCPP stack or the ``ocpp`` interface do. If a component/variable is defined in both storages, the EVerest
-device model takes precedence for that variable and a warning is logged at startup; the integrator is
-responsible for avoiding such overlaps.
+How the pieces are composed, in which order they arrive and what the database keeps:
 
-.. mermaid::
+.. toctree::
+   :maxdepth: 1
 
-   classDiagram
-       class DeviceModel
-       class DeviceModelStorageInterface {
-           <<interface>>
-       }
-       class ComposedDeviceModelStorage
-       class DeviceModelStorageSqlite
-       class EverestDeviceModelStorage
-       DeviceModel --> DeviceModelStorageInterface : uses
-       DeviceModelStorageInterface <|.. ComposedDeviceModelStorage
-       DeviceModelStorageInterface <|.. DeviceModelStorageSqlite
-       DeviceModelStorageInterface <|.. EverestDeviceModelStorage
-       ComposedDeviceModelStorage o-- DeviceModelStorageSqlite : source OCPP
-       ComposedDeviceModelStorage o-- EverestDeviceModelStorage : source EVEREST
-
-A ``SetVariables.req`` from the CSMS is routed as follows:
-
-.. mermaid::
-
-   sequenceDiagram
-       participant CSMS
-       participant CP as libocpp ChargePoint
-       participant Composed as ComposedDeviceModelStorage
-       participant Sqlite as DeviceModelStorageSqlite
-       participant Everest as EverestDeviceModelStorage
-
-       CSMS->>CP: SetVariables.req
-       CP->>Composed: set_variable_attribute_value(component, variable, value)
-       Composed->>Composed: get_variable_source(component, variable)
-       alt source is OCPP (default)
-           Composed->>Sqlite: set_variable_attribute_value(...)
-           Sqlite-->>Composed: SetVariableStatus
-       else source is EVEREST
-           Composed->>Everest: set_variable_attribute_value(...)
-           Everest-->>Composed: SetVariableStatus
-       end
-       Composed-->>CP: SetVariableStatus
-       CP-->>CSMS: SetVariables.conf
+   device_model
 
 Integration in EVerest
 ======================
@@ -287,8 +272,8 @@ Libocpp fulfills a large amount of protocol requirements internally, but OCPP af
 areas of a charging station's operation. The integration of libocpp with the other parts of EVerest is done by this
 module via the interfaces it provides and requires.
 
-📌 **Note:** The ``ocpp_1_6_charge_point`` interface (``main`` implementation) of the deprecated
-:ref:`OCPP <everest_modules_OCPP>` module is NOT provided by this module. The ``ocpp_generic`` interface
+📌 **Note:** The ``ocpp_1_6_charge_point`` interface (``main`` implementation) of the removed ``OCPP`` module is
+NOT provided by this module. The ``ocpp_generic`` interface
 covers the same functionality.
 
 .. _handwritten_ocppmulti_control-from-outside-everest:
@@ -308,7 +293,8 @@ described under `Configuration access`_), DataTransfer, and the stack state
 OCPPmulti publishes. Its documentation and the generated API reference it
 links to are authoritative for the exact commands, variables and payloads.
 
-The API is a trusted local integrator channel and is not rate-limited or
+The API is part of the local channel, see :ref:`Configuration access
+<handwritten_ocppmulti_configuration-access>`, and is not rate-limited or
 authenticated by OCPPmulti; expose it accordingly. Its writes are subject to
 the same validation as any other EVerest-side write, including the in-use
 network configuration protection described under
@@ -348,6 +334,61 @@ Provides: ocpp_generic
 
 Provides an API to control the OCPP service and to set and get OCPP-specific data, independently of the active
 protocol version.
+
+.. _handwritten_ocppmulti_remote-start-validation:
+
+Remote start validation
+"""""""""""""""""""""""
+
+.. warning::
+
+   The remote start validation is currently **experimental**: the configuration keys
+   ``RemoteStartValidationEnabled`` and ``RemoteStartValidationTimeoutMs``, the topics of the ``ocpp_consumer_API``
+   module and the behavior described here may change without further notice. They are exempt from the stability
+   guarantees and the deprecation period of the EVerest public API until promoted to stable (see
+   :ref:`project-experimental-components`). The module logs a warning at startup when the validation is enabled.
+
+Lets another module accept or reject a remote start of the CSMS (**RemoteStartTransaction.req** in OCPP 1.6,
+**RequestStartTransactionRequest** in OCPP 2.x) before the charging station answers it. The validation is switched
+on with the configuration key ``RemoteStartValidationEnabled``:
+
+* ``false`` (default): remote starts are answered as before.
+* ``true``: every remote start that passed the checks of the charging station itself (connector available, not
+  reserved for another token, valid charging profile) is published as **remote_start_validation_request**. The
+  request names the id token and the EVSE if the CSMS named one. A module answers with the command
+  **remote_start_verdict** and the ``request_id`` of the request. Only on ``Accepted`` the charging
+  profile is installed and the token is handed to the authorization. On ``Rejected`` the CSMS receives *Rejected*;
+  in OCPP 2.x the reason given with the verdict is sent as ``statusInfo``, in OCPP 1.6 it is only logged.
+
+With the validation switched on, a remote start is rejected with the reason ``ValidationTimeout`` whenever no
+verdict arrives within ``RemoteStartValidationTimeoutMs``, also when no module listens. **remote_start_verdict**
+returns ``false`` for a verdict that is not used: its ``request_id`` is unknown, it came too late, or the request
+already has a verdict.
+
+While a remote start waits for its verdict, the thread that handles messages of the CSMS is blocked: the charging
+station handles no other message of the CSMS, including the responses to its own requests. The wait ends with the
+verdict, at the latest after ``RemoteStartValidationTimeoutMs`` (100 to 500 ms, default 500).
+
+For every remote start that was published for validation, **remote_start_result** reports what the CSMS was told,
+with the ``request_id`` of the validation request. It is *Rejected* although the verdict was *Accepted* when the
+verdict came too late or, in OCPP 2.x, when the charging profile of the request could not be stored. In OCPP 2.x it
+is published after the response was handed over for sending, in OCPP 1.6 directly after the validation.
+
+The :ref:`ocpp_consumer_API <everest_modules_handwritten_ocpp_consumer_API>` module forwards the request, the
+verdict and the result for applications outside EVerest, on ``e2m/remote_start_validation_request``,
+``m2e/remote_start_verdict`` and ``e2m/remote_start_result``. These topics are experimental. For such an
+application the following applies in addition:
+
+* It has to answer from state it already has. It must not send a command of the API, such as
+  ``data_transfer_outgoing``, and wait for its reply before it sends the verdict: that reply cannot arrive while the
+  remote start waits for its verdict.
+* A command of the application that waits for the CSMS holds back the delivery of the application's further
+  messages until it has returned, the verdict included. A remote start that has to be validated meanwhile is
+  rejected.
+* With a ``replyTo`` header on the verdict, the application is told whether the verdict was used.
+* Neither the request nor the result is cached, so they cannot be queried with a ``get`` topic.
+* The communication check of the API module has no influence on the validation: an application that is not running
+  is noticed only by the timeout of each request.
 
 Provides: session_cost
 ^^^^^^^^^^^^^^^^^^^^^^
@@ -425,6 +466,13 @@ EVSE. Commands used include:
 Variables received include **session_event** (drives the state machine and transaction handling), **powermeter** and
 **powermeter_public_key_ocmf**, **ev_info**, **hw_capabilities**, **supported_energy_transfer_modes**,
 **waiting_for_external_ready** and **ready**.
+
+**enforced_limits** provides the ``Current.Offered`` and ``Power.Offered`` measurands in all OCPP versions; they are
+sent when the configured measurands of the meter values include them. A current limit without a power limit, the usual
+case for AC charging, is reported as ``Power.Offered`` by multiplying it with the permitted phase count and the supply
+voltage: the ``SupplyVoltage`` configuration key in OCPP 1.6, the ``SupplyVoltage`` variable in OCPP 2.x (230 V if
+unset). The supply voltage is read when the limits change, so a changed supply voltage applies with the next changed
+limit. OCPP 1.6 reports whole amperes and watts, rounded down.
 
 Requires: extensions_15118 (0-128)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -682,6 +730,8 @@ error:
      - Time the error was raised, RFC 3339
    * - ``${uuid}``
      - Unique id of the error instance
+   * - ``${trigger_value}``
+     - Value the error was raised with, from the error's ``trigger_value``; empty when the error names none
 
 Any other name, and a ``${`` without a closing ``}``, is warned about and sent as written. Substituted values are not
 scanned for placeholders again. The character limits of the OCPP fields, 255 for ``vendorId``, 500 for ``techInfo`` and
@@ -799,6 +849,8 @@ In addition, the charging station periodically (by default every seven days) upd
 certificates of the V2G certificate chain. The cached OCSP response can be used as part of the ISO 15118 TLS
 handshake with EVs. An update is attempted at every startup and then on the periodic interval.
 
+.. _handwritten_ocppmulti_configuration-access:
+
 Configuration access
 ====================
 
@@ -822,11 +874,13 @@ OCPP configuration can be read, written and monitored through three channels:
   <handwritten_ocppmulti_control-from-outside-everest>`, and its own
   documentation for the full surface and the transport details.
 
-On the two EVerest-side channels, addressing and semantics are identical,
+The two EVerest-side channels together are the *local channel*: the
+integrator's own code in the charging station, trusted by OCPPmulti, as
+opposed to the CSMS. On both, addressing and semantics are identical,
 regardless of whether OCPP 1.6 or 2.x is active. The CSMS channel
 uses whatever the active protocol version prescribes (configuration keys in
-1.6, component/variable in 2.x); the rest of this section covers the
-EVerest-side channels.
+1.6, component/variable in 2.x); the rest of this section covers the local
+channel.
 
 Reading and writing (canonical form)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -867,9 +921,15 @@ are **currently not** carried on this interface; its result has no ``statusInfo`
 in either protocol mode. A rejected write therefore has to be diagnosed from the
 module log, which names the reason code and the offending component/variable.
 
-``ReadOnly`` mutability constrains the CSMS, not these channels: ``set_variables``
-also writes ``ReadOnly`` variables, e.g. ``InternalCtrlr``/``ChargePointModel``,
-in both protocol modes. In OCPP 1.6 mode, keys whose value the stack computes stay
+``ReadOnly`` mutability constrains the CSMS, not the local channel: ``set_variables``
+also writes ``ReadOnly`` variables of the component configuration, e.g.
+``InternalCtrlr``/``ChargePointModel``, in both protocol modes. A variable that a
+runtime owner registered is written through its owner, like the CSMS writes it,
+and only when it is ``ReadWrite``: a module configuration view or DER ``Enabled``
+is written, a ``ReadOnly`` one such as ``EVSE``/``Power`` is a value the owner
+reports and is ``Rejected``, see
+:ref:`How the device model is composed <everest_modules_handwritten_OCPPmulti_device_model>`.
+In OCPP 1.6 mode, keys whose value the stack computes stay
 ``Rejected``, e.g. ``NumberOfConnectors``, ``SupportedFeatureProfiles`` or
 ``SupportedMeasurands``. ``CentralSystemURI`` is one of them: change the CSMS URL
 through ``NetworkConfiguration``/``OcppCsmsUrl`` of a slot that is not in use, as in
@@ -885,7 +945,8 @@ Addressing rules:
 
 - Standard OCPP 2.x variables: their standard component (``OCPPCommCtrlr``,
   ``SecurityCtrlr``, ...). Works for the same datum in both protocol modes.
-- 1.6-only/vendor keys: component ``OCPP16LegacyCtrlr``, variable = key name.
+- 1.6-only/vendor keys: component ``OCPP16LegacyCtrlr``, variable = key name,
+  unless the mapping file replaces the mapping of the key (see below).
 - Custom-mapped keys (station-specific YAML): the mapped component/variable
   from the mapping file.
 - The deprecation warning emitted for legacy requests names the canonical
@@ -1061,16 +1122,22 @@ above prepares a spare slot first:
   ``NetworkConfigurationPriority``, are rejected with ``PriorityNetworkConf``.
   Keep at least one slot out of the priority list so there is always a slot you
   can rewrite.
+- Writes to a slot outside the priority list are stored as they are
+  (B09.FR.23), so a complete slot can be switched between ``ws://`` and
+  ``wss://`` in either order. The slot is checked when it is added to
+  ``NetworkConfigurationPriority``.
 - A ``NetworkConfigurationPriority`` write that adds a slot without a complete
   profile, or whose URL scheme does not match its security profile (``ws://``
-  needs profile < 2, ``wss://`` needs >= 2), is rejected with
-  ``InvalidNetworkConf``. OCPP 1.6 also rejects a single-variable write that
-  would make a complete slot inconsistent, see below.
+  needs profile < 2, ``wss://`` needs profile 0 or >= 2), is rejected with
+  ``InvalidNetworkConf``. Slots that are already listed are not checked
+  again, so a write that only removes slots passes these checks.
 - In OCPP 2.x, a ``NetworkConfigurationPriority`` write is also rejected with
   ``InvalidNetworkConf`` if a listed slot has a security profile above the
   confirmed one and the certificates it needs are missing: a CSMS root
   certificate for profile 2 or 3, a ChargingStationCertificate for profile 3.
-  In OCPP 2.1, a write that only removes slots is always accepted (B09.FR.20).
+  OCPP 2.1 skips this check for a write that only removes slots (B09.FR.20);
+  OCPP 2.0.1 runs it for every listed slot. OCPP 1.6 skips it; a missing
+  certificate surfaces at connect time through slot failover.
 - Lowering a slot's ``SecurityProfile`` below the confirmed one is rejected
   with ``NoSecurityDowngrade``.
 
@@ -1082,11 +1149,11 @@ override on the active slot (B09.FR.26/27), so the new global value is what the
 next connection attempt uses - even when a legacy migration had populated the
 per-slot value. ``BasicAuthPassword`` is write-only; reads do not return it.
 
-``set_variables`` on this API may write ReadOnly variables: it is a trusted
-local integrator channel, and ReadOnly mutability models the CSMS-facing
-contract, not this API (the protection above still applies regardless of
-mutability). Some cells are nevertheless stack-owned runtime state, written on
-every successful connect; writing them here desyncs the device model from the
+``set_variables`` on this API may write ReadOnly variables: it is the local
+channel, and ReadOnly mutability models the CSMS-facing contract, not this
+API (the protection above still applies regardless of mutability). Some cells
+are nevertheless stack-owned runtime state, written on every successful
+connect; writing them here desyncs the device model from the
 connection logic. Do not write:
 
 - ``OCPPCommCtrlr``/``ActiveNetworkProfile`` - reports which slot is in use;
@@ -1114,11 +1181,6 @@ Where the protocol versions differ
   listed slot and simply skips incomplete ones. See
   :ref:`Network connection profiles (OCPP 1.6) <handwritten_ocppmulti_network-profiles-ocpp16>`
   for the details.
-- **Slot consistency.** OCPP 1.6 checks URL scheme against security profile on
-  every single-variable write to a complete slot, so the variables must be
-  written in an order that keeps the slot consistent. OCPP 2.x stores writes
-  to a slot outside the priority list as they are (B09.FR.23) and checks the
-  slot when it is added to ``NetworkConfigurationPriority``.
 - **Deprecated key-only writes.** Only in OCPP 1.6 mode, the legacy
   ``SecurityProfile`` and ``AuthorizationKey`` keys can still be written
   (empty component name); they act on the active slot and bypass the validation
@@ -1182,11 +1244,11 @@ address. This form is not accepted when OCPP 2.x is active (returns
 to canonical addressing. Requests with a non-empty component name are never
 reinterpreted as configuration keys.
 
-Behavioral difference to the legacy OCPP module
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Behavioral difference to the removed OCPP module
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The legacy ``OCPP`` module ignores ``component.name`` entirely and always
-treats ``variable.name`` as a configuration key. OCPPmulti resolves the
+The removed ``OCPP`` module ignored ``component.name`` entirely and always
+treated ``variable.name`` as a configuration key. OCPPmulti resolves the
 component: a request whose non-empty component name is not a known address
 returns ``UnknownComponent`` instead of being treated as a key, and a
 ``monitor_variables`` registration with such an address never fires.

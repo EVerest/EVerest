@@ -87,21 +87,6 @@ ParsedMessage create_external_mqtt_message(const std::string& topic, int value =
     return msg;
 }
 
-ParsedMessage create_raise_error_message(const std::string& topic, int error_code = 0) {
-    json data = {{"error_code", error_code}};
-    ParsedMessage msg;
-    msg.topic = topic;
-    msg.data = {{"msg_type", "RaiseError"}, {"data", data}};
-    return msg;
-}
-
-ParsedMessage create_clear_error_message(const std::string& topic) {
-    ParsedMessage msg;
-    msg.topic = topic;
-    msg.data = {{"msg_type", "ClearError"}, {"data", json{}}};
-    return msg;
-}
-
 class MessageHandlerFixture {
 public:
     MessageHandlerFixture() : handler(std::make_unique<MessageHandler>()) {
@@ -760,7 +745,7 @@ TEST_CASE("MessageHandler handles ExternalMQTT with wildcard topics", "[message_
 // Test: Error Message Processing
 // ============================================================================
 
-TEST_CASE("MessageHandler processes RaiseError messages", "[message_handler][error]") {
+TEST_CASE("MessageHandler processes ErrorStateUpdate messages", "[message_handler][error]") {
     MessageHandlerFixture handler;
     ExecutionTracker tracker;
 
@@ -772,7 +757,7 @@ TEST_CASE("MessageHandler processes RaiseError messages", "[message_handler][err
 
     ParsedMessage msg;
     msg.topic = "module/impl/error/critical";
-    msg.data = {{"msg_type", "RaiseError"}, {"data", {{"error_code", 500}}}};
+    msg.data = {{"msg_type", "ErrorStateUpdate"}, {"data", {{"error_code", 500}}}};
 
     handler->add(msg);
 
@@ -783,7 +768,7 @@ TEST_CASE("MessageHandler processes RaiseError messages", "[message_handler][err
     CHECK(events[0].sequence == 500);
 }
 
-TEST_CASE("MessageHandler processes ClearError messages", "[message_handler][error]") {
+TEST_CASE("MessageHandler processes ErrorStateUpdate messages without data", "[message_handler][error]") {
     MessageHandlerFixture handler;
     ExecutionTracker tracker;
 
@@ -795,7 +780,7 @@ TEST_CASE("MessageHandler processes ClearError messages", "[message_handler][err
 
     ParsedMessage msg;
     msg.topic = "module/impl/error/critical";
-    msg.data = {{"msg_type", "ClearError"}, {"data", json{}}};
+    msg.data = {{"msg_type", "ErrorStateUpdate"}, {"data", json{}}};
 
     handler->add(msg);
 
@@ -1209,6 +1194,86 @@ TEST_CASE("MessageHandler keeps a newer handler when unregistering a replaced on
 
     CHECK(old_tracker.count() == 0);
     CHECK(new_tracker.count() == 1);
+}
+
+namespace {
+
+std::shared_ptr<TypedHandler> make_tracking_config_response_handler(const std::string& id, ExecutionTracker& tracker) {
+    auto handler_func = std::make_shared<Handler>(
+        [&tracker](const std::string& topic, const json& data) { tracker.record(topic, data.value("sequence", 0)); });
+    return std::make_shared<TypedHandler>("a/response", id, HandlerType::ConfigurationResponse, handler_func);
+}
+
+} // namespace
+
+TEST_CASE("MessageHandler delivers ConfigurationResponse to the handler of its request id",
+          "[message_handler][config_response]") {
+    MessageHandlerFixture handler;
+    ExecutionTracker first;
+    ExecutionTracker second;
+    ExecutionTracker sentinel;
+
+    handler->register_handler("a/response", make_tracking_config_response_handler("id-1", first));
+    handler->register_handler("a/response", make_tracking_config_response_handler("id-2", second));
+
+    handler->add(create_message("a/response", "ConfigurationResponse", {{"id", "id-2"}, {"sequence", 2}}));
+    handler->add(create_message("a/response", "ConfigurationResponse", {{"id", "id-1"}, {"sequence", 1}}));
+    wait_for_config_responses(handler, sentinel);
+
+    REQUIRE(first.count() == 1);
+    CHECK(first.get_events()[0].sequence == 1);
+    REQUIRE(second.count() == 1);
+    CHECK(second.get_events()[0].sequence == 2);
+}
+
+TEST_CASE("MessageHandler drops a ConfigurationResponse whose request id is not pending",
+          "[message_handler][config_response]") {
+    MessageHandlerFixture handler;
+    ExecutionTracker tracker;
+    ExecutionTracker sentinel;
+
+    handler->register_handler("a/response", make_tracking_config_response_handler("id-2", tracker));
+
+    // A late response to an earlier request that already timed out
+    handler->add(create_message("a/response", "ConfigurationResponse", {{"id", "id-1"}, {"sequence", 1}}));
+    handler->add(create_message("a/response", "ConfigurationResponse", {{"id", "id-2"}, {"sequence", 2}}));
+    wait_for_config_responses(handler, sentinel);
+
+    REQUIRE(tracker.count() == 1);
+    CHECK(tracker.get_events()[0].sequence == 2);
+}
+
+TEST_CASE("MessageHandler delivers a message with an id member to the reader of its topic",
+          "[message_handler][config_response]") {
+    MessageHandlerFixture handler;
+    ExecutionTracker tracker;
+    ExecutionTracker sentinel;
+
+    handler->register_handler("a/names", make_tracking_handler(HandlerType::ConfigurationResponse, tracker));
+
+    // A topic read without request carries arbitrary data, such as the module names with a module called "id"
+    handler->add(create_message("a/names", "ConfigurationResponse", {{"id", "SomeModule"}, {"sequence", 1}}));
+    wait_for_config_responses(handler, sentinel);
+
+    REQUIRE(tracker.count() == 1);
+    CHECK(tracker.get_events()[0].sequence == 1);
+}
+
+TEST_CASE("MessageHandler does not call an unregistered ConfigurationResponse handler with id",
+          "[message_handler][config_response][unregister]") {
+    MessageHandlerFixture handler;
+    ExecutionTracker tracker;
+    ExecutionTracker sentinel;
+
+    const auto config_handler = make_tracking_config_response_handler("id-1", tracker);
+    handler->register_handler("a/response", config_handler);
+    handler->unregister_handler("a/response", config_handler);
+
+    handler->add(create_message("a/response", "ConfigurationResponse", {{"id", "id-1"}, {"sequence", 1}}));
+    handler->add(create_message("a/response", "ConfigurationResponse", {{"sequence", 2}}));
+    wait_for_config_responses(handler, sentinel);
+
+    CHECK(tracker.count() == 0);
 }
 
 TEST_CASE("MessageHandler removes only the unregistered handler from a shared topic", "[message_handler][unregister]") {

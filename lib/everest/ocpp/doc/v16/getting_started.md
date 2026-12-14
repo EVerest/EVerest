@@ -12,6 +12,8 @@ The implementation must call **event handlers** of libocpp so that the library c
 
 Your reference within libocpp to interact is a single instance to the class ocpp::v16::ChargePoint ([ChargePoint](include/ocpp/v16/charge_point.hpp)) defined in `ocpp/v16/charge_point.hpp` for OCPP 1.6.
 
+Optional string fields in the OCPP 1.6 BootNotification are omitted when their configured values are empty or absent.
+
 ### Overview of the required callbacks and events and what libocpp expects to happen
 
 The following section will give you a high level overview of how to integrate libocpp with your application. Please use the [Doxygen Documentation](#building-the-doxygen-documentation) as an additional source for the ChargePoint API.
@@ -61,6 +63,8 @@ This is defined in `v16/charge_point.hpp` and takes the following parameters:
   - a *init.sql* file which contains the database schema used by libocpp for its sqlite database
 
   - and a *profile_schemas* directory. This contains json schema files that are used to validate the libocpp config. The schemas are split up according to the OCPP1.6 feature profiles like Core, FirmwareManagement and so on. Additionally there is a schema for "Internal" configuration options (for example the ChargePointId, or CentralSystemURI). A "PnC" schema for the ISO 15118 Plug & Charge with OCPP 1.6 Application note, a "Security" schema for the OCPP 1.6 Security Whitepaper (3rd edition) and an exemplary "Custom" schema are provided as well. The Custom.json could be modified to be able to add custom configuration keys. Finally there's a Config.json schema that ties everything together
+
+`Internal.ChargeBoxSerialNumber` and `Internal.ChargePointSerialNumber` are each optional, but at least one must have a value. `ChargeBoxSerialNumber` is deprecated. The BootNotification `chargeBoxSerialNumber` and `chargePointSerialNumber` fields are populated independently from their respective configured values. The common name of a ChargingStationCertificate CSR uses `ChargeBoxSerialNumber` and falls back to `ChargePointSerialNumber` if it is not present.
 
 - user_config_path: this points to a "user config", which we call a configuration file that's merged with the config that's provided in the "config" parameter. Here you can add, remove and overwrite settings without modifying the config passed in the first parameter directly. This is also used by libocpp to persistently modify config entries that are changed by the CSMS that should persist across restarts.
 
@@ -170,6 +174,10 @@ Some general notes: the "connector" parameter of some of the callbacks refers to
 
   this callback is used in a remote start transaction to provide a token (prevalidated or not) to the authorization system
 
+- register_validate_remote_start_callback
+
+  optional. Decides whether a RemoteStartTransaction.req is accepted, after the checks of libocpp have passed and before the response is sent. The callback blocks the message handling until it returns. On Rejected no charging profile is installed and the provide token callback is not called
+
 - register_set_connection_timeout_callback
 
   used by libocpp to set the authorization or plug in connection timeout in the authorization system based on the "ConnectionTimeout" configuration key
@@ -212,18 +220,26 @@ Some general notes: the "connector" parameter of some of the callbacks refers to
 
   can be used to notify libocpp of a log status notification
 
-- on_firmware_update_status_notification(std::int32_t request_id, std::string firmware_update_status, bool disable_connectors_during_install = true)
+- on_firmware_update_status_notification(std::int32_t request_id, FirmwareStatusNotification firmware_update_status, std::optional<bool> disable_connectors_during_install = std::nullopt)
 
   can be used to notify libocpp of a firmware update status notification
 
-  Firmware status reported before the BootNotification is accepted is held until boot completes.
-  The latest pending status is sent once as a SignedFirmwareStatusNotification with its request ID,
-  or as a FirmwareStatusNotification when the request ID is -1.
-  During Pending, a firmware status trigger of the matching kind (TriggerMessage for request ID -1,
-  ExtendedTriggerMessage for a signed status) sends the held status with its
-  disable_connectors_during_install and clears it, so boot acceptance does not send it again.
-  A trigger of the other kind leaves the held status in place.
-  Terminal status returns to Idle after either path sends it.
+  disable_connectors_during_install controls whether all connectors are made unavailable for the
+  install. Left unset, connectors are disabled with the Downloaded status of an unsigned update and
+  the SignatureVerified status of a signed one. Set to false at that point, the connectors stay
+  available; a later InstallScheduled status with the flag set to true disables them after all, for
+  a system that only knows after inspecting the downloaded package whether the install needs them.
+  Once all connectors are unavailable, the all_connectors_unavailable_callback tells the system that
+  the install may proceed. Connector availability and that callback follow the status immediately
+  and do not depend on the CSMS, so an update can be installed while the charge point is offline.
+
+  Only the status message waits: firmware status reported before the BootNotification is accepted
+  is held until boot completes. The latest pending status is sent once as a
+  SignedFirmwareStatusNotification with its request ID, or as a FirmwareStatusNotification when the
+  request ID is -1. During Pending, a firmware status trigger of the matching kind (TriggerMessage
+  for request ID -1, ExtendedTriggerMessage for a signed status) sends the held status and clears
+  it, so boot acceptance does not send it again. A trigger of the other kind leaves the held status
+  in place. Terminal status returns to Idle after either path sends it.
 
 - on_meter_values(std::int32_t connector, const Powermeter& powermeter)
 

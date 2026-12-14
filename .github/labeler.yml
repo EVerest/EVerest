@@ -3,16 +3,14 @@
 # label is computed by the workflow itself, not by this file.
 #
 # Extend this file when adding a module tree or library. Labels with release
-# semantics (backport *, include-in-release, EVerestAPI *, experimental,
-# deprecation) stay manual and must not appear here.
+# semantics (backport *, no-backport, include-in-release, EVerestAPI *,
+# experimental, deprecation) stay manual and must not appear here.
 
 changed-files-labels-limit: 10
 
 OCPP:
   - changed-files:
       - any-glob-to-any-file:
-          - modules/EVSE/OCPP/**
-          - modules/EVSE/OCPP201/**
           - modules/EVSE/OCPPmulti/**
           - lib/everest/ocpp/**
           - lib/everest/ocpp_module_common/**
@@ -22,11 +20,9 @@ ISO15118:
   - changed-files:
       - any-glob-to-any-file:
           - modules/EVSE/Evse15118D20/**
-          - modules/EVSE/EvseV2G/**
-          - modules/EVSE/IsoMux/**
           - modules/EVSE/Iso15118InternetVas/**
           - modules/EVSE/StaticISO15118VASProvider/**
-          - modules/EV/PyEvJosev/**
+          - modules/EV/Ev15118/**
           - lib/everest/iso15118/**
           - lib/everest/cbv2g/**
           - applications/cbv2g_json_wrapper/**

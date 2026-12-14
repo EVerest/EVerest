@@ -88,6 +88,73 @@ back out within the delay, no lock is engaged. Set it to ``0`` to lock
 immediately. The timer checks every 500 ms, so the effective delay is rounded up
 to the next multiple of 500 ms.
 
+Connector lock confirmation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ``lock`` and ``unlock`` commands of the connector lock return immediately.
+A connector lock with feedback reports the physical state in its ``lock_state``
+variable (``Unknown``, ``Unlocked`` or ``Locked``). It can retry a failing
+lock itself and then raises ``connector_lock/ConnectorLockFailedLock`` only
+after its final retry.
+
+By default the EvseManager does not check this feedback. Set
+``connector_lock_confirmation_timeout_ms`` to a value above ``0`` to require
+the connector lock to report ``Locked`` within that time after each ``lock``
+command, and to make an authorization wait for it. This requires a
+``connector_lock`` connection; without one the EvseManager logs a warning and
+does not check the lock. It only applies to AC charging.
+
+When the lock is commanded depends on the locking rules: by default in CP state
+B right after plug-in, with ``unlock_when_deauthorized`` once the session is
+authorized, and in captive cable mode once an inserted cable is seated (see
+``keep_cable_locked_lock_delay_ms``). The timeout runs from that command,
+whether or not a session is authorized. In the default case the lock is usually
+confirmed before the authorization arrives, so there is no wait at all. An
+``unlock`` command ends the check. An authorized session that has to wait while
+no timeout is running, for example because the lock reported ``Locked`` and
+later dropped back to ``Unlocked`` or ``Unknown``, starts the timeout at that
+point. A session therefore never waits longer than the timeout.
+
+An ``unlock`` command also discards the lock state known to the EvseManager, so
+a ``Locked`` reported before it does not confirm a later ``lock`` command. The
+connector lock driver therefore has to publish ``lock_state`` at startup, on
+every change, and ``Locked`` again after a ``lock`` command that finds the lock
+already locked, for example because the preceding ``unlock`` could not open it.
+Without that report nothing changes on the driver side and the check times out
+although the lock is closed.
+
+While an authorized session waits for the lock:
+
+* It stays in ``WaitingForAuthentication`` and starts no transaction.
+* Basic charging: PWM stays off, so the EV cannot request power.
+* ISO 15118 (EIM and Plug and Charge): the authorization is not yet passed to
+  the ISO stack, so the EV keeps receiving ``EVSEProcessing=Ongoing`` in
+  ``AuthorizationRes``. In AC HLC the 5 % or X1 signalling stays unchanged.
+
+Once the lock reports ``Locked``, the session continues as if the authorization
+had just arrived. If the lock does not report ``Locked`` within the timeout, the
+EvseManager raises ``evse_manager/ConnectorLockConfirmationTimeout``. Like every
+blocking error (see `Error Handling`_), it makes the EvseManager Inoperative,
+which ends a running session with an error shutdown. A session waiting in
+``WaitingForAuthentication`` moves to ``Finished``, which also terminates the
+data link and with it an ISO 15118 session waiting for authorization. If a
+session was authorized and waiting for the lock, the EvseManager also drops the
+authorization and publishes a ``Deauthorized`` session event, so no transaction
+is started and the token is released.
+
+The error clears on unplug. Outside a session, for example a captive cable
+locked without an EV plugged in, it also clears when the lock reports
+``Locked`` later. A ``Locked`` report or a new authorization after the timeout
+does not resume the session.
+
+The EvseManager keeps the last reported lock state until the next ``unlock``
+command. A lock that stays ``Locked`` between sessions, as in captive cable
+mode, therefore needs no new report for the next session to start without
+waiting. After an ``unlock`` command, only a new ``Locked`` report confirms the
+lock, even if the lock never reported ``Unlocked`` in between.
+
+The session log shows every reported lock state and a timeout.
+
 Free service
 ------------
 
@@ -128,6 +195,69 @@ Software over-voltage supervision is always active during DC charging. The confi
 must exceed the negotiated limit before EvseManager raises ``MREC5OverVoltage``.
 Set it to ``0`` to trigger immediately once the threshold is crossed.
 
+Welding detection voltage
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+During welding detection the EV checks its contactors against the voltage the EVSE reports in
+``WeldingDetectionRes``. That has to be the side B voltage at the vehicle connector, measured with the
+EVSE contactors open, within 10 V (IEC 61851-23:2023 CC.6.3, test CC.7.6.17). A power supply measuring
+at its own output, behind the contactors, does not see it. The same holds for any meter or monitor
+wired between the power supply and the contactors: choose the source that is physically connected on
+the EV side of the EVSE output contactors, otherwise the EV is told the power supply output instead of
+the voltage at its connector.
+
+On the DC stop request the ISO module publishes ``dc_open_contactor``: EvseManager switches the DC
+power supply off and withdraws the power permissive, and the board support reports the open contactor
+(``PowerOff``), which EvseManager forwards as ``contactor_closed(false)``. The ISO module holds the
+PowerDeliveryRes until then, so that side B is disabled before the EV learns of it (IEC 61851-23:2023
+Table CC.9, t103 before t104), for at most 3 s on ISO 15118-2 and 1.4 s on DIN SPEC 70121 and
+ISO 15118-20; without the report it sends the response after that and logs a warning.
+
+The ISO module reports the phase with ``welding_detection``: ``Started`` at PowerDelivery(Stop),
+``Finished`` at SessionStop or session teardown. In between, EvseManager reports the voltage of the
+source selected by ``ev_side_voltage_source`` instead of the power supply measurement:
+
+* ``powermeter_car_side`` (default): ``voltage_V.DC`` of the car side power meter.
+* ``over_voltage_monitor``: ``voltage_measurement_V`` of the over voltage monitor.
+* ``isolation_monitor``: ``voltage_V`` of the isolation monitor.
+* ``power_supply``: the power supply measurement, as outside welding detection.
+
+If the selected source is not connected, the next connected one in the order ``powermeter_car_side``,
+``over_voltage_monitor``, ``power_supply`` is used and a warning is printed at start up. The isolation
+monitor is only used when configured. The power supply is always available.
+
+The over voltage monitor and the isolation monitor are normally stopped when the power path opens.
+If one of them is the source, that stop is deferred until the welding detection phase ends, and
+isolation faults are not evaluated meanwhile. ``Started`` arrives on its own topic and may follow the
+power path events; if no phase has started 2 s after they deferred the stop, the source is stopped. Note that IEC 61851-23:2023 Table CC.9 t103 asks for the
+EVSE IMD to be disabled when side B is disabled, and the EV may enable its own IMD (t104): use
+``isolation_monitor`` only with an IMD that can measure the voltage without its insulation test.
+
+The ISO module holds every ``WeldingDetectionRes`` until two samples of the selected source arrived
+after its request, for at most 1.4 s (1.5 s performance time), so that the reported voltage was
+measured after the request: the EV opens its contactors only after the PowerDeliveryRes and may switch
+them between two requests (CC.6.3, Table CC.9 t105 to t106). Two samples because the first one after
+the request can still have been taken just before it, a polled meter delivers a sample up to one poll
+interval after taking it. With one sample at the deadline the response carries it (logged as info),
+with none it carries the last present voltage (warning). Every publication of the source must be a new
+measurement, so a driver that polls a meter must not republish an unchanged sample (LemDCBM400600
+does not). The source should publish at 5 Hz or more (CC.6.3: at most 200 ms from measurement to
+communication); EvseManager warns once per session if it updates less often than every second. A
+meter that refreshes once per second, as the LEM DCBM 400/600 does whatever its poll interval, cannot
+meet that, and its value in the response can be up to about a second old. If ``Finished`` never
+arrives, the phase also ends on D-LINK events, a failed HLC session, the next cable check or charge
+loop, unplug, or 20 s after it started (CC.9 t104 to t107).
+
+An EVSE-initiated stop ends the powermeter transaction as soon as the contactors are open. Stopping a
+transaction blocks the LEM DCBM 400/600 for seconds while it signs the OCMF record, during which it
+publishes no voltage, so EvseManager delays the ``stop_transaction`` until the welding detection phase
+has ended (or the EV unplugged). An EV-initiated stop keeps the transaction open until unplug anyway.
+
+After a positive ``SessionStopRes`` the CP oscillator stays on for 1.5 s (DIN SPEC 70121 [V2G-DC-968]) before X1,
+independent of the EV's TCP close. With ``connector_type: cMCS`` a terminated session holds S S3 closed
+for 5 s instead (IEC 61851-23-3 Table CC.111 t109); a pause keeps the 1.5 s (t717). A ``FAILED_*``
+response switches to X1 at once ([V2G-DC-942]).
+
 Published variables
 ===================
 
@@ -160,9 +290,35 @@ variable.
 In DC charge mode, the car side power meter may publish its ``capabilities``
 (minimum measurable currents, e.g. due to calibration law accuracy limits).
 These minimum currents are merged into the DC limits advertised to the EV over
-ISO 15118 (ChargeParameterDiscovery and mid-session limit updates), but they
-never affect internal power supply control such as cable check, precharge or
-setpoint clamping.
+ISO 15118 (ChargeParameterDiscovery and mid-session limit updates). They do not
+affect cable check or precharge.
+
+During current demand, an EV target current below the minimum current offered
+to the EV in ChargeParameterDiscovery (the nominal power supply minimum if
+reported, else the power supply minimum, raised to the power meter minimum) is
+set to 0 A on the power supply, as required by IEC 61851-23:2023 CC.5.5.7. The
+EV sees that minimum truncated to the resolution of the HLC encoding, so a
+target up to 0.1 A below it counts as the minimum and gets it. The
+EV target is compared before EVSE-side maximum limits are applied to it, and
+only from the first target the EV sends during current demand on: the precharge
+target is not compared. The HLC module marks each target with its origin
+(``current_demand`` in ``DcEvTargetValues``), so this does not depend on the
+order in which ``current_demand_started`` and the target are delivered. An
+energy management limit below the offered minimum gives 0 A as well, and the EV
+is sent 0 A and 0 W as EVSE maximum limits. The EVSE maximum power limit counts
+at the present voltage: when it allows less than the offered minimum there, 0 A
+is delivered. The ramp to 0 A before an ISO 15118-20 pause counts as such a
+limit. For
+an EV target at or above that minimum, the current ramp starts at the minimum
+and the current set on the power supply is never below the power supply
+minimum.
+Outside current demand, currents below the power supply minimum are raised to
+that minimum.
+
+Power supply capabilities, external derating and power meter capabilities
+published during current demand are sent to the EV as updated limits and
+applied to the power supply setpoint within the next charger state machine
+iteration, whether or not the EV lowers its request to the new limits.
 
 
 Charging State Machine
@@ -212,7 +368,9 @@ State Transitions
 * ``WaitingForAuthentication`` -> ``PrepareCharging``: Authorized by EIM or PnC.
 * ``WaitingForAuthentication`` -> ``Finished``: Fatal error, stop requested (e.g. via
   ``request_stop_transaction`` or ``disable``), or EV unplugged.
-* ``PrepareCharging`` -> ``Charging``: Contactor close allowed.
+* ``PrepareCharging`` -> ``Charging``: Contactor close allowed. With a nominal duty cycle and a
+  SLAC matching in progress, state C closes the contactor only once it lasted 1 s or the matching ended:
+  the EV toggles B-C-B to validate the matching (CM_VALIDATE), and a toggle is no charge request.
 * ``Charging`` -> ``StoppingCharging``: Triggered by any **Stop Condition** (see below).
 * ``StoppingCharging`` -> ``Finished``: No transaction, EV unplugged, or not authorized.
 * ``Finished`` -> ``Idle``: EV unplugged.
@@ -223,6 +381,8 @@ State Transitions
 * ``ChargingPausedEV`` -> ``ChargingPausedEVSE``: No power available (AC BASIC only).
 * ``ChargingPausedEVSE`` -> ``PrepareCharging``: Power available, no EVSE pause and errors cleared.
 * ``StoppingCharging`` -> ``ChargingPausedEV``: EV-initiated pause after stop sequence.
+* ``ChargingPausedEV`` / ``ChargingPausedEVSE`` -> ``T_step_X1`` -> ``T_step_EF`` -> same pause state: an
+  established data link was lost while basic AC charging at a nominal duty cycle is paused ([V2G3-M07-05]).
 
 **ISO 15118-20 EVSE pause**
 
@@ -534,74 +694,327 @@ Do not enable this option in production.
 Error Handling
 ==============
 
-The control flow of this module can be influenced by the error implementation of its requirements. This section documents
-the side effects that can be caused by errors raised by a requirement.
+The control flow of this module is influenced by the errors of its requirements and by its own errors. An error that blocks
+charging stops a running charging session and prevents new sessions from being started. While at least one blocking error is
+active, the EvseManager is Inoperative and raises ``evse_manager/Inoperative``. Charging is possible again, and
+``evse_manager/Inoperative`` is cleared, when the last blocking error is cleared.
 
-This module subscribes to all errors of the following requirements:
+``evse_manager/Inoperative`` names the errors that block charging in its ``caused_by`` attribute, see
+:doc:`the error framework </explanation/error-framework>`, ordered by the time they were raised. Its message is the
+type of the earliest of them. When the set of blocking errors changes, ``evse_manager/Inoperative`` stays active and
+is updated: it keeps its uuid and timestamp, and its message, description, vendor id and ``caused_by`` follow the
+errors that block charging now. It is only cleared when no error blocks charging any more.
 
-* evse_manager
-* evse_board_support
-* connector_lock
-* ac_rcd
-* isolation_monitor
-* power_supply_DC
-* powermeter (if the config option fail_on_powermeter_errors is set true)
+The EvseManager subscribes to all errors of the following requirements and re-evaluates the Inoperative state on every raise
+and clear. It does the same whenever it raises or clears one of its own ``evse_manager/*`` errors.
 
-A raised error can cause the EvseManager to stop the charging session and become inoperative. Charging is not possible until the error is cleared.
-If no charging session is currently running, it will prevent sessions from being started. If a charging session is currently running and an error is raised
-this will interrupt the charging session.
+* ``bsp`` (``evse_board_support``)
+* ``hlc`` (``ISO15118_charger``)
+* ``connector_lock`` (``connector_lock``)
+* ``ac_rcd`` (``ac_rcd``)
+* ``imd`` (``isolation_monitor``)
+* ``powersupply_DC`` (``power_supply_DC``)
+* the billing powermeter (``powermeter``), only if the config option ``fail_on_powermeter_errors`` is ``true``
+* ``slac`` (``slac``)
+* ``over_voltage_monitor`` (``over_voltage_monitor``)
 
-Almost all errors that are reported from the requirements of this module cause the EvseManager to become Inoperative until the error is cleared.
-The following sections provide an overview of the errors that do **not** cause the EvseManager to become Inoperative.
+Every active error from these sources blocks charging unless its type is listed as non-blocking in the tables below. The
+decision depends only on the error type: neither the severity of an error nor the combination of active errors changes it.
+The severity only selects the kind of shutdown, see below. Errors raised by modules that are not requirements of the
+EvseManager, and errors of requirements not listed above, never make the EvseManager Inoperative.
+
+The following tables list every error type each source can raise and whether it blocks charging.
 
 evse_manager
--------------
+------------
 
-* evse_manager/Inoperative
-* evse_manager/MREC11CableCheckFault
+Errors raised by the EvseManager itself.
 
+.. list-table::
+   :header-rows: 1
+
+   * - Error type
+     - Blocks charging
+   * - ``evse_manager/Internal``
+     - yes
+   * - ``evse_manager/MREC4OverCurrentFailure``
+     - yes
+   * - ``evse_manager/MREC5OverVoltage``
+     - yes
+   * - ``evse_manager/MREC9AuthorizationTimeout``
+     - yes
+   * - ``evse_manager/ConnectorLockConfirmationTimeout``
+     - yes
+   * - ``evse_manager/PowermeterTransactionStartFailed``
+     - yes
+   * - ``evse_manager/Inoperative``
+     - no
+   * - ``evse_manager/MREC22ResistanceFault``
+     - yes
+   * - ``evse_manager/MREC11CableCheckFault``
+     - yes
+   * - ``evse_manager/VoltagePlausibilityFault``
+     - yes
+
+``evse_manager/Inoperative`` is the result of the evaluation, not a cause.
 
 evse_board_support
 ------------------
 
-* evse_board_support/MREC3HighTemperature
-* evse_board_support/MREC18CableOverTempDerate
-* evse_board_support/VendorWarning
+.. list-table::
+   :header-rows: 1
+
+   * - Error type
+     - Blocks charging
+   * - ``evse_board_support/DiodeFault``
+     - yes
+   * - ``evse_board_support/VentilationNotAvailable``
+     - yes
+   * - ``evse_board_support/BrownOut``
+     - yes
+   * - ``evse_board_support/EnergyManagement``
+     - yes
+   * - ``evse_board_support/PermanentFault``
+     - yes
+   * - ``evse_board_support/MREC2GroundFailure``
+     - yes
+   * - ``evse_board_support/MREC3HighTemperature``
+     - no
+   * - ``evse_board_support/MREC4OverCurrentFailure``
+     - yes
+   * - ``evse_board_support/MREC5OverVoltage``
+     - yes
+   * - ``evse_board_support/MREC6UnderVoltage``
+     - yes
+   * - ``evse_board_support/MREC8EmergencyStop``
+     - yes
+   * - ``evse_board_support/MREC10InvalidVehicleMode``
+     - yes
+   * - ``evse_board_support/MREC14PilotFault``
+     - yes
+   * - ``evse_board_support/MREC15PowerLoss``
+     - yes
+   * - ``evse_board_support/MREC17EVSEContactorFault``
+     - yes
+   * - ``evse_board_support/MREC18CableOverTempDerate``
+     - no
+   * - ``evse_board_support/MREC19CableOverTempStop``
+     - yes
+   * - ``evse_board_support/MREC20PartialInsertion``
+     - yes
+   * - ``evse_board_support/MREC23ProximityFault``
+     - yes
+   * - ``evse_board_support/MREC24ConnectorVoltageHigh``
+     - yes
+   * - ``evse_board_support/MREC25BrokenLatch``
+     - yes
+   * - ``evse_board_support/MREC26CutCable``
+     - yes
+   * - ``evse_board_support/TiltDetected``
+     - yes
+   * - ``evse_board_support/WaterIngressDetected``
+     - yes
+   * - ``evse_board_support/EnclosureOpen``
+     - yes
+   * - ``evse_board_support/VendorError``
+     - yes
+   * - ``evse_board_support/VendorWarning``
+     - no
+   * - ``evse_board_support/CommunicationFault``
+     - yes
+
+The ``evse_board_support`` interface can also raise the ``ac_rcd`` error types. Raised through the ``bsp`` requirement, they
+block charging exactly as they do when raised through the ``ac_rcd`` requirement:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Error type
+     - Blocks charging
+   * - ``ac_rcd/Selftest``
+     - yes
+   * - ``ac_rcd/DC``
+     - yes
+   * - ``ac_rcd/AC``
+     - yes
+   * - ``ac_rcd/MREC2GroundFailure``
+     - yes
+   * - ``ac_rcd/VendorError``
+     - yes
+   * - ``ac_rcd/VendorWarning``
+     - no
 
 connector_lock
 --------------
 
-* connector_lock/VendorWarning
+.. list-table::
+   :header-rows: 1
+
+   * - Error type
+     - Blocks charging
+   * - ``connector_lock/ConnectorLockCapNotCharged``
+     - yes
+   * - ``connector_lock/ConnectorLockUnexpectedOpen``
+     - yes
+   * - ``connector_lock/ConnectorLockUnexpectedClose``
+     - yes
+   * - ``connector_lock/ConnectorLockFailedLock``
+     - yes
+   * - ``connector_lock/ConnectorLockFailedUnlock``
+     - yes
+   * - ``connector_lock/MREC1ConnectorLockFailure``
+     - yes
+   * - ``connector_lock/VendorError``
+     - yes
+   * - ``connector_lock/VendorWarning``
+     - no
 
 ac_rcd
 ------
 
-* ac_rcd/VendorWarning
+Errors raised through the ``ac_rcd`` requirement.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Error type
+     - Blocks charging
+   * - ``ac_rcd/Selftest``
+     - yes
+   * - ``ac_rcd/DC``
+     - yes
+   * - ``ac_rcd/AC``
+     - yes
+   * - ``ac_rcd/MREC2GroundFailure``
+     - yes
+   * - ``ac_rcd/VendorError``
+     - yes
+   * - ``ac_rcd/VendorWarning``
+     - no
 
 isolation_monitor
 -----------------
 
-* isolation_monitor/VendorWarning
+.. list-table::
+   :header-rows: 1
+
+   * - Error type
+     - Blocks charging
+   * - ``isolation_monitor/DeviceFault``
+     - yes
+   * - ``isolation_monitor/CommunicationFault``
+     - yes
+   * - ``isolation_monitor/VendorError``
+     - yes
+   * - ``isolation_monitor/VendorWarning``
+     - no
 
 power_supply_DC
 ---------------
 
-* power_supply_DC/VendorWarning
+.. list-table::
+   :header-rows: 1
+
+   * - Error type
+     - Blocks charging
+   * - ``power_supply_DC/CommunicationFault``
+     - yes
+   * - ``power_supply_DC/HardwareFault``
+     - yes
+   * - ``power_supply_DC/OverTemperature``
+     - yes
+   * - ``power_supply_DC/UnderTemperature``
+     - yes
+   * - ``power_supply_DC/UnderVoltageAC``
+     - yes
+   * - ``power_supply_DC/OverVoltageAC``
+     - yes
+   * - ``power_supply_DC/UnderVoltageDC``
+     - yes
+   * - ``power_supply_DC/OverVoltageDC``
+     - yes
+   * - ``power_supply_DC/OverCurrentAC``
+     - yes
+   * - ``power_supply_DC/OverCurrentDC``
+     - yes
+   * - ``power_supply_DC/VendorError``
+     - yes
+   * - ``power_supply_DC/VendorWarning``
+     - no
 
 powermeter
 ----------
 
-Powermeter errors cause the EvseManager to become Inoperative, if fail_on_powermeter_errors is configured to true. If it is configured to false, errors from the powermeter will not cause the EvseManager to become Inoperative.
+Only the billing powermeter is evaluated: ``powermeter_car_side`` if it is connected, otherwise ``powermeter_grid_side``.
+If ``fail_on_powermeter_errors`` is ``true``, ``powermeter/CommunicationFault`` and ``powermeter/VendorError`` block
+charging. If it is ``false``, none of them do. ``powermeter/VendorWarning`` never blocks charging.
 
-* powermeter/CommunicationFault
-* powermeter/VendorError
+.. list-table::
+   :header-rows: 1
 
-Note that ``powermeter/VendorWarning`` is explicitly ignored by the EvseManager's inoperative logic (similar to other ``VendorWarning`` errors)
-and will not block charging even if ``fail_on_powermeter_errors`` is set to true. It should be used to signal non-fatal conditions such as
-high temperature warnings from the powermeter.
+   * - Error type
+     - Blocks charging
+   * - ``powermeter/CommunicationFault``
+     - yes, if ``fail_on_powermeter_errors`` is ``true``
+   * - ``powermeter/VendorError``
+     - yes, if ``fail_on_powermeter_errors`` is ``true``
+   * - ``powermeter/VendorWarning``
+     - no
+
+slac
+----
+
+.. list-table::
+   :header-rows: 1
+
+   * - Error type
+     - Blocks charging
+   * - ``generic/CommunicationFault``
+     - yes
+   * - ``generic/VendorError``
+     - yes
+   * - ``generic/VendorWarning``
+     - no
+
+ISO15118_charger
+----------------
+
+.. list-table::
+   :header-rows: 1
+
+   * - Error type
+     - Blocks charging
+   * - ``generic/CommunicationFault``
+     - yes
+   * - ``generic/VendorError``
+     - yes
+   * - ``generic/VendorWarning``
+     - no
+
+over_voltage_monitor
+--------------------
+
+.. list-table::
+   :header-rows: 1
+
+   * - Error type
+     - Blocks charging
+   * - ``over_voltage_monitor/MREC5OverVoltage``
+     - yes
+   * - ``over_voltage_monitor/DeviceFault``
+     - yes
+   * - ``over_voltage_monitor/CommunicationFault``
+     - yes
+   * - ``over_voltage_monitor/VendorError``
+     - yes
+   * - ``over_voltage_monitor/VendorWarning``
+     - no
+
+Shutdown types
+--------------
 
 When a charging session is stopped because of an error, the EvseManager differentiates between **Emergency Shutdowns** and **Error Shutdowns**. The severity of the
-error influences the type of the shudown. Emergency shutdowns are caused by errors with `Severity::High` and error shutdowns are caused by errors with `Severity::Medium` or `Severity::Low`.
+error influences the type of the shutdown. Emergency shutdowns are caused by errors with `Severity::High` and error shutdowns are caused by errors with `Severity::Medium` or `Severity::Low`.
 
 In case of an **Emergency Shutdown** the EvseManager will immediately:
 

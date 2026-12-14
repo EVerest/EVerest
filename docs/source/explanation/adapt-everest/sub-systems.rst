@@ -131,8 +131,8 @@ EvseManager. Make sure to set the “device” config option to the ethernet
 device of the PLC modem and enable the protocol generations the station
 should offer (``supported_ISO15118_2``, ``supported_DIN70121``,
 ``supported_ISO15118_20``). Leave the other options on default for now.
-The former :ref:`EvseV2G <everest_modules_EvseV2G>` module is deprecated,
-see the :ref:`migration guide <howto-iso15118-stack-migration>`.
+It replaces the former ``EvseV2G`` module, see the
+:ref:`migration guide <howto-iso15118-stack-migration>`.
 
 :ref:`EvseSecurity <everest_modules_EvseSecurity>`: 
 Handles certificates and private keys for TLS/PnC. We
@@ -331,9 +331,7 @@ OCPP sub-system
 
 Especially for public charging stations, authentication is done via a
 cloud backend instead of a simple local whitelist. For this, we use OCPP.
-The recommended module is OCPPmulti, which supports OCPP 1.6 and
-OCPP 2.x; the deprecated OCPP (1.6) and OCPP201 (2.0.1) modules can be
-used in the same way.
+The module is OCPPmulti, which supports OCPP 1.6 and OCPP 2.x.
 
 OCPP is both a token provider and a token validator.
 
@@ -375,10 +373,8 @@ OCPP requires several connections. Let's go through them step by step:
 For more detailed information about the OCPP configuration, check out the 
 following resources:
 
-- :ref:`Combined OCPP module documentation <everest_modules_OCPPmulti>` (recommended)
+- :ref:`Combined OCPP module documentation <everest_modules_OCPPmulti>`
 - :ref:`Combined OCPP module tutorial <tutorial-ocpp-combined>`
-- :ref:`OCPP1.6 module documentation <everest_modules_OCPP>` (deprecated)
-- :ref:`OCPP2.0.1 module documentation <everest_modules_OCPP201>` (deprecated)
 - :doc:`OCPP1.6 tutorial </tutorials/ocpp16>`
 - :doc:`OCPP2.0.1 tutorial </tutorials/ocpp2>`
 

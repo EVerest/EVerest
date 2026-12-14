@@ -148,8 +148,6 @@ types:
         description: Contains the hash data of the child's certificates
         type: array
         items:
-          minimum: 0
-          maximum: 4
           type: object
           $ref: /evse_security#/CertificateHashData
       public_key_algorithm:
@@ -172,7 +170,6 @@ types:
         description: the hashed certificate data for each requested certificates
         type: array
         items:
-          minimum: 0
           type: object
           $ref: /evse_security#/CertificateHashDataChain
   OCSPRequestData:
@@ -197,7 +194,6 @@ types:
         description: A list of OCSP request data
         type: array
         items:
-          minimum: 0
           type: object
           $ref: /evse_security#/OCSPRequestData
   CertificateOCSP:
@@ -255,7 +251,6 @@ types:
         description: Certificate related OCSP data, if requested
         type: array
         items:
-          minimum: 0
           type: object
           $ref: /evse_security#/CertificateOCSP
       public_key_algorithm:
@@ -294,7 +289,6 @@ types:
         description: The requested info
         type: array
         items:
-          minimum: 0
           type: object
           $ref: /evse_security#/CertificateInfo
   CertificateStoreUpdateOperation:

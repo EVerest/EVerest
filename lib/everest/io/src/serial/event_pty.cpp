@@ -9,6 +9,11 @@
 
 namespace everest::lib::io::serial {
 
+event_pty::event_pty() = default;
+
+event_pty::event_pty(utilities::file_access const& slave_access) : event_pty_base(slave_access) {
+}
+
 void event_pty::set_status_handler(cb_status const& handler) {
     m_status = handler;
 }
@@ -31,7 +36,8 @@ void event_pty::set_data_handler(cb_rx const& handler) {
 }
 
 std::string event_pty::get_slave_path() {
-    return get_raw_handler()->get_slave_path();
+    auto const& handler = get_raw_handler();
+    return handler ? handler->get_slave_path() : std::string{};
 }
 
 } // namespace everest::lib::io::serial

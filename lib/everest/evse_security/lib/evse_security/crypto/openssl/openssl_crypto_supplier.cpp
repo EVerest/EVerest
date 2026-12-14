@@ -492,10 +492,11 @@ std::string OpenSSLSupplier::x509_get_responder_url(X509Handle* handle) {
         return {};
     }
 
-    const auto ocsp = X509_get1_ocsp(x509);
+    const std::unique_ptr<STACK_OF(OPENSSL_STRING), decltype(&X509_email_free)> ocsp(X509_get1_ocsp(x509),
+                                                                                     &X509_email_free);
     std::string responder_url;
-    for (int i = 0; i < sk_OPENSSL_STRING_num(ocsp); i++) {
-        responder_url.append(sk_OPENSSL_STRING_value(ocsp, i));
+    for (int i = 0; i < sk_OPENSSL_STRING_num(ocsp.get()); i++) {
+        responder_url.append(sk_OPENSSL_STRING_value(ocsp.get(), i));
     }
 
     if (responder_url.empty()) {
@@ -578,6 +579,16 @@ bool OpenSSLSupplier::x509_is_selfsigned(X509Handle* handle) {
     }
 
     return (X509_self_signed(x509, 0) == 1);
+}
+
+bool OpenSSLSupplier::x509_is_ca(X509Handle* handle) {
+    X509* x509 = get(handle);
+
+    if (x509 == nullptr) {
+        return false;
+    }
+
+    return (X509_check_ca(x509) != 0);
 }
 
 bool OpenSSLSupplier::x509_is_equal(X509Handle* a, X509Handle* b) {

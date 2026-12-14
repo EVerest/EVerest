@@ -26,6 +26,14 @@ void handle_error_raised(data::DataStoreCharger& data, const types::json_rpc_api
     }
 }
 
+void handle_error_updated(data::DataStoreCharger& data, const types::json_rpc_api::ErrorObj& error) {
+    try {
+        data.chargererrors.update_error(error);
+    } catch (const std::runtime_error& e) {
+        EVLOG_warning << "Error while updating error in the data store: " << e.what();
+    }
+}
+
 void handle_error_cleared(data::DataStoreCharger& data, const types::json_rpc_api::ErrorObj& error) {
     try {
         data.chargererrors.clear_error(error);

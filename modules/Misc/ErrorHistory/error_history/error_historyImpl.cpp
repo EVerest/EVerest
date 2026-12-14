@@ -20,10 +20,14 @@ void error_historyImpl::init() {
         {error_filter}, [](Everest::error::ErrorPtr error) { error->state = Everest::error::State::ClearedByReboot; });
     subscribe_global_all_errors(
         [this](const Everest::error::Error& error) { this->handle_global_all_errors(error); },
-        [this](const Everest::error::Error& error) { this->handle_global_all_errors_cleared(error); });
+        [this](const Everest::error::Error& error) { this->handle_global_all_errors_cleared(error); },
+        [this](const Everest::error::Error& error) { this->handle_global_all_errors_updated(error); });
 }
 
 void error_historyImpl::ready() {
+}
+
+void error_historyImpl::shutdown() {
 }
 
 Everest::error::StateFilter convert_state_filter(types::error_history::State filter) {
@@ -96,8 +100,18 @@ error_historyImpl::handle_get_errors(types::error_history::FilterArguments& filt
         error_object.sub_type = error->sub_type;
         error_object.origin.module_id = error->origin.module_id;
         error_object.origin.implementation_id = error->origin.implementation_id;
+        if (error->origin.mapping.has_value()) {
+            error_object.origin.mapping = types::error_history::Mapping{error->origin.mapping.value().evse,
+                                                                        error->origin.mapping.value().connector};
+        }
         error_object.message = error->message;
         error_object.description = error->description;
+        if (not error->vendor_id.empty()) {
+            error_object.vendor_id = error->vendor_id;
+        }
+        if (error->trigger_value.has_value()) {
+            error_object.trigger_value = types::error_history::TriggerValue{error->trigger_value.value().text_repr};
+        }
         return error_object;
     });
     return result;
@@ -120,6 +134,16 @@ void error_historyImpl::handle_global_all_errors_cleared(const Everest::error::E
         EVLOG_error << "ErrorHistory: Error with uuid " << error.uuid.to_string() << " not found in database.";
     } else if (edited_errors > 1) {
         EVLOG_error << "ErrorHistory: Multiple errors with uuid " << error.uuid.to_string() << " found in database.";
+    }
+}
+
+void error_historyImpl::handle_global_all_errors_updated(const Everest::error::Error& error) {
+    const Everest::error::ErrorFilter error_filter{Everest::error::HandleFilter(error.uuid)};
+    const auto edited_errors = this->db->edit_errors({error_filter}, [&error](Everest::error::ErrorPtr stored) {
+        Everest::error::update_error_attributes(*stored, error);
+    });
+    if (edited_errors.empty()) {
+        EVLOG_error << "ErrorHistory: Error with uuid " << error.uuid.to_string() << " not found in database.";
     }
 }
 

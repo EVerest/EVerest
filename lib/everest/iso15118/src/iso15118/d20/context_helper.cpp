@@ -3,6 +3,7 @@
 #include <chrono>
 #include <limits>
 
+#include <iso15118/d20/power_timeline.hpp>
 #include <iso15118/detail/d20/context_helper.hpp>
 #include <iso15118/detail/helper.hpp>
 
@@ -26,8 +27,6 @@
 namespace iso15118::d20 {
 
 namespace {
-constexpr uint64_t MICROSECONDS_PER_SECOND = 1'000'000;
-
 template <typename Response> Response handle_sequence_error(const d20::Session& session) {
     Response res;
     setup_header(res.header, session);
@@ -95,6 +94,7 @@ void set_certificate_installation_placeholders(message_20::CertificateInstallati
 
 // Todo(sl): Not happy at all. Need refactoring. Only ctx.respond and Session is needed. Not the whole Context.
 void send_sequence_error(const message_20::Type req_type, d20::Context& ctx) {
+    ctx.feedback.request_out_of_sequence();
 
     if (req_type == message_20::Type::SessionSetupReq) {
         const auto res = handle_sequence_error<message_20::SessionSetupResponse>(ctx.session);

@@ -57,9 +57,6 @@ ocpp::v2::Ocpp16KeyMappings custom_mappings_fixture() {
     ocpp::v2::Ocpp16KeyMappings mappings;
     mappings.emplace("VendorBar", std::make_pair(make_component("VendorCtrlr"), make_variable("BarSetting")));
     mappings.emplace("VendorEmpty", std::make_pair(make_component("VendorCtrlr"), make_variable("EmptySetting")));
-    // two custom keys mapping to the same CV -> ambiguous reverse
-    mappings.emplace("VendorFoo", std::make_pair(make_component("VendorCtrlr"), make_variable("FooSetting")));
-    mappings.emplace("VendorFooAlias", std::make_pair(make_component("VendorCtrlr"), make_variable("FooSetting")));
     return mappings;
 }
 
@@ -342,8 +339,8 @@ TEST_F(V16VariableAccess, freeCvWithoutValueReadsEmptyAndIsWritable) {
     EXPECT_EQ(m_device_model.entry(make_component("VendorCtrlr"), make_variable("UnsetSetting")).value, "first");
 }
 
-// Mirrors the 2.x consumer path (Provisioning::set_variables, allow_read_only=true): this API is a
-// trusted local channel, so ReadOnly mutability does not reject writes in either mode.
+// Mirrors the 2.x consumer path (Provisioning::set_variables, set_local_value): this API is the local channel,
+// so ReadOnly mutability does not reject writes to the component config in either mode.
 TEST_F(V16VariableAccess, freeCvReadOnlyMutabilityIsWritableLikeThe2xConsumerPath) {
     m_device_model.add(make_component("VendorCtrlr"), make_variable("FrozenSetting"), "fixed",
                        ocpp::v2::MutabilityEnum::ReadOnly);
@@ -355,7 +352,7 @@ TEST_F(V16VariableAccess, freeCvReadOnlyMutabilityIsWritableLikeThe2xConsumerPat
     ASSERT_TRUE(results[0].monitor_value.has_value());
     EXPECT_EQ(results[0].monitor_value.value(), "thawed");
     EXPECT_EQ(m_device_model.entry(make_component("VendorCtrlr"), make_variable("FrozenSetting")).value, "thawed");
-    // still routed through set_value (with allow_read_only), never set_read_only_value
+    // still routed through set_value (with allow_read_only_update), never set_read_only_value
     EXPECT_EQ(m_device_model.set_read_only_calls(), 0);
 }
 
@@ -687,13 +684,112 @@ TEST_F(V16VariableAccess, slotSecurityProfileDowngradeBelowConfirmedIsRejected) 
         "2");
 }
 
-TEST_F(V16VariableAccess, slotUrlSchemeSecurityProfileMismatchIsRejected) {
+TEST_F(V16VariableAccess, slotOutsidePriorityIsStoredUntilItIsAdded) {
+    add_complete_network_slot(1, "wss://one", "2");
     add_complete_network_slot(2, "ws://plain", "1");
+    m_device_model.add(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority"), "1");
     auto access = make_access();
 
-    // raising the slot to security profile 2 while its URL is still ws:// yields an inconsistent profile
-    const auto results =
+    // B09.FR.23: raising the slot to security profile 2 while its URL is still ws:// leaves an inconsistent
+    // profile, which is stored because the slot is not in the priority list
+    const auto stored =
         access.set({make_set("NetworkConfiguration", "SecurityProfile", "2", std::string("2"))}, "test");
+    ASSERT_EQ(stored.size(), 1);
+    EXPECT_EQ(stored[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::RebootRequired);
+
+    // the slot is checked when it is added to the priority
+    const auto rejected = access.set({make_set("OCPPCommCtrlr", "NetworkConfigurationPriority", "1,2")}, "test");
+    ASSERT_EQ(rejected.size(), 1);
+    EXPECT_EQ(rejected[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::Rejected);
+    ASSERT_TRUE(rejected[0].result.attributeStatusInfo.has_value());
+    EXPECT_EQ(rejected[0].result.attributeStatusInfo.value().reasonCode.get(), "InvalidNetworkConf");
+    EXPECT_EQ(
+        m_device_model.entry(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority")).value,
+        "1");
+}
+
+TEST_F(V16VariableAccess, slotOutsidePrioritySwitchesUrlSchemeInEitherOrder) {
+    add_complete_network_slot(2, "ws://plain", "1");
+    add_complete_network_slot(3, "ws://plain", "1");
+    m_device_model.add(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority"), "1");
+    auto access = make_access();
+
+    // security profile first, then the URL
+    const auto profile_first =
+        access.set({make_set("NetworkConfiguration", "SecurityProfile", "2", std::string("2")),
+                    make_set("NetworkConfiguration", "OcppCsmsUrl", "wss://secure", std::string("2"))},
+                   "test");
+    // URL first, then the security profile
+    const auto url_first =
+        access.set({make_set("NetworkConfiguration", "OcppCsmsUrl", "wss://secure", std::string("3")),
+                    make_set("NetworkConfiguration", "SecurityProfile", "2", std::string("3"))},
+                   "test");
+
+    for (const auto& results : {profile_first, url_first}) {
+        ASSERT_EQ(results.size(), 2);
+        EXPECT_EQ(results[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::RebootRequired);
+        EXPECT_EQ(results[1].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::RebootRequired);
+    }
+
+    // both slots are consistent again and can be added to the priority
+    const auto priority = access.set({make_set("OCPPCommCtrlr", "NetworkConfigurationPriority", "1,2,3")}, "test");
+    ASSERT_EQ(priority.size(), 1);
+    EXPECT_EQ(priority[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::RebootRequired);
+}
+
+TEST_F(V16VariableAccess, securityProfileZeroSlotWithSecureUrlCanBeAddedToPriority) {
+    add_complete_network_slot(1, "ws://plain", "0");
+    add_complete_network_slot(2, "wss://secure", "0");
+    m_device_model.add(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority"), "1");
+    auto access = make_access();
+
+    const auto results = access.set({make_set("OCPPCommCtrlr", "NetworkConfigurationPriority", "1,2")}, "test");
+
+    ASSERT_EQ(results.size(), 1);
+    EXPECT_EQ(results[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::RebootRequired);
+    EXPECT_EQ(
+        m_device_model.entry(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority")).value,
+        "1,2");
+}
+
+TEST_F(V16VariableAccess, priorityWriteDoesNotRecheckRetainedSlots) {
+    // slot 1 is already listed although it is inconsistent; slot 3 is listed but cannot be read
+    add_complete_network_slot(1, "ws://plain", "2");
+    add_complete_network_slot(2, "wss://two", "2");
+    m_device_model.add(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority"), "1,3");
+    auto access = make_access();
+
+    // reordering and adding a consistent slot checks only the added slot
+    const auto results = access.set({make_set("OCPPCommCtrlr", "NetworkConfigurationPriority", "3,1,2")}, "test");
+
+    ASSERT_EQ(results.size(), 1);
+    EXPECT_EQ(results[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::RebootRequired);
+    EXPECT_EQ(
+        m_device_model.entry(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority")).value,
+        "3,1,2");
+}
+
+TEST_F(V16VariableAccess, priorityWriteThatOnlyRemovesSlotsIsAccepted) {
+    // B09.FR.20: slot 3 cannot be read, removing slot 1 keeps it without a check
+    add_complete_network_slot(1, "wss://one", "2");
+    m_device_model.add(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority"), "1,3");
+    auto access = make_access();
+
+    const auto results = access.set({make_set("OCPPCommCtrlr", "NetworkConfigurationPriority", "3")}, "test");
+
+    ASSERT_EQ(results.size(), 1);
+    EXPECT_EQ(results[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::RebootRequired);
+    EXPECT_EQ(
+        m_device_model.entry(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority")).value,
+        "3");
+}
+
+TEST_F(V16VariableAccess, priorityWriteWithNonIntegerTokenIsRejected) {
+    add_complete_network_slot(1, "wss://one", "2");
+    m_device_model.add(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority"), "1");
+    auto access = make_access();
+
+    const auto results = access.set({make_set("OCPPCommCtrlr", "NetworkConfigurationPriority", "1,x")}, "test");
 
     ASSERT_EQ(results.size(), 1);
     EXPECT_EQ(results[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::Rejected);
@@ -771,32 +867,6 @@ TEST_F(V16VariableAccess, unknownComponentAndVariableAreDistinguished) {
     EXPECT_FALSE(set_results[0].monitor_value.has_value());
     EXPECT_EQ(set_results[1].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::UnknownVariable);
     EXPECT_FALSE(set_results[1].monitor_value.has_value());
-}
-
-// ---- path 4: ambiguous reverse mapping ----
-
-TEST_F(V16VariableAccess, ambiguousCustomMappingIsRejected) {
-    auto access = make_access();
-
-    const auto get_results = access.get({make_get("VendorCtrlr", "FooSetting")});
-    ASSERT_EQ(get_results.size(), 1);
-    EXPECT_EQ(get_results[0].attributeStatus, ocpp::v2::GetVariableStatusEnum::Rejected);
-    ASSERT_TRUE(get_results[0].attributeStatusInfo.has_value());
-    EXPECT_EQ(get_results[0].attributeStatusInfo.value().reasonCode.get(), "AmbiguousMapping");
-    ASSERT_TRUE(get_results[0].attributeStatusInfo.value().additionalInfo.has_value());
-    EXPECT_EQ(get_results[0].attributeStatusInfo.value().additionalInfo.value().get(),
-              "Ambiguous custom key mapping; fix Ocpp16KeyMappingsPath");
-    EXPECT_EQ(m_get_keys_calls, 0);
-
-    const auto set_results = access.set({make_set("VendorCtrlr", "FooSetting", "x")}, "csms");
-    ASSERT_EQ(set_results.size(), 1);
-    EXPECT_EQ(set_results[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::Rejected);
-    ASSERT_TRUE(set_results[0].result.attributeStatusInfo.has_value());
-    EXPECT_EQ(set_results[0].result.attributeStatusInfo.value().reasonCode.get(), "AmbiguousMapping");
-    ASSERT_TRUE(set_results[0].result.attributeStatusInfo.value().additionalInfo.has_value());
-    EXPECT_EQ(set_results[0].result.attributeStatusInfo.value().additionalInfo.value().get(),
-              "Ambiguous custom key mapping; fix Ocpp16KeyMappingsPath");
-    EXPECT_TRUE(m_set_calls.empty());
 }
 
 // ---- mixed batches keep request order and legacy population semantics ----

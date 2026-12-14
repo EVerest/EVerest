@@ -16,6 +16,7 @@ namespace {
 
 using namespace ocpp_multi;
 using testing::_;
+using testing::DoAll;
 using testing::NiceMock;
 using testing::Return;
 using testing::SaveArg;
@@ -38,6 +39,16 @@ types::powermeter::Powermeter meter_value_wh(float energy_wh_import) {
     meter.timestamp = TIMESTAMP;
     meter.energy_Wh_import.total = energy_wh_import;
     return meter;
+}
+
+std::optional<ocpp::v2::SampledValue> sampled_value_of(const ocpp::v2::MeterValue& meter_value,
+                                                       ocpp::v2::MeasurandEnum measurand) {
+    for (const auto& sampled_value : meter_value.sampledValue) {
+        if (sampled_value.measurand == measurand) {
+            return sampled_value;
+        }
+    }
+    return std::nullopt;
 }
 
 types::authorization::ProvidedIdToken provided_id_token(const std::string& token,
@@ -245,15 +256,78 @@ TEST_F(ChargePointV2Test, remoteStartForwardsGroupIdToken) {
     GenericChargePointCallbacks::IdToken provided;
     EXPECT_CALL(m_callbacks, cb_provide_token(_)).WillOnce(SaveArg<0>(&provided));
 
-    const auto status = callbacks.remote_start_transaction_callback(request, true);
+    ocpp::v2::RequestStartTransactionResponse response;
+    response.status = ocpp::v2::RequestStartStopStatusEnum::Accepted;
+    callbacks.remote_start_transaction_callback(request, true, response);
 
-    EXPECT_EQ(status, ocpp::v2::RequestStartStopStatusEnum::Accepted);
     EXPECT_EQ(provided.token.idToken.get(), "TOKEN123");
     EXPECT_FALSE(provided.prevalidated);
     ASSERT_TRUE(provided.group_id_token.has_value());
     EXPECT_EQ(provided.group_id_token->idToken.get(), "PARENT456");
     EXPECT_EQ(provided.evse_id, EVSE_ID);
     EXPECT_EQ(provided.request_id, 42);
+}
+
+// RequestStartTransaction is handed to the module for validation before it is accepted
+TEST_F(ChargePointV2Test, remoteStartValidationForwardsRequestAndVerdict) {
+    auto callbacks = m_chargepoint.configure_callbacks();
+    ASSERT_TRUE(callbacks.validate_remote_start_callback.has_value());
+
+    ocpp::v2::RequestStartTransactionRequest request;
+    request.idToken.idToken = "TOKEN123";
+    request.idToken.type = "ISO14443";
+    request.groupIdToken = ocpp::v2::IdToken{};
+    request.groupIdToken->idToken = "PARENT456";
+    request.groupIdToken->type = "ISO14443";
+    request.evseId = EVSE_ID;
+    request.remoteStartId = 42;
+
+    GenericChargePointCallbacks::RemoteStartRequest forwarded;
+    GenericChargePointCallbacks::RemoteStartVerdict verdict;
+    verdict.accepted = false;
+    verdict.status_info = ocpp::v2::StatusInfo{};
+    verdict.status_info->reasonCode = "SiteBusy";
+    EXPECT_CALL(m_callbacks, cb_validate_remote_start(_)).WillOnce(DoAll(SaveArg<0>(&forwarded), Return(verdict)));
+    EXPECT_CALL(m_callbacks, cb_provide_token(_)).Times(0);
+
+    const auto result = callbacks.validate_remote_start_callback.value()(request);
+
+    EXPECT_EQ(result.status, ocpp::v2::RequestStartStopStatusEnum::Rejected);
+    ASSERT_TRUE(result.status_info.has_value());
+    EXPECT_EQ(result.status_info->reasonCode.get(), "SiteBusy");
+    EXPECT_EQ(forwarded.token.idToken.get(), "TOKEN123");
+    ASSERT_TRUE(forwarded.group_id_token.has_value());
+    EXPECT_EQ(forwarded.group_id_token->idToken.get(), "PARENT456");
+    EXPECT_EQ(forwarded.evse_id, EVSE_ID);
+    EXPECT_EQ(forwarded.remote_start_id, 42);
+}
+
+TEST_F(ChargePointV2Test, rejectedRemoteStartProvidesNoTokenAndIsReported) {
+    auto callbacks = m_chargepoint.configure_callbacks();
+
+    ocpp::v2::RequestStartTransactionResponse response;
+    response.status = ocpp::v2::RequestStartStopStatusEnum::Rejected;
+    response.statusInfo = ocpp::v2::StatusInfo{};
+    response.statusInfo->reasonCode = "InternalError";
+    std::optional<ocpp::v2::StatusInfo> reported;
+    EXPECT_CALL(m_callbacks, cb_provide_token(_)).Times(0);
+    EXPECT_CALL(m_callbacks, cb_remote_start_response(false, _)).WillOnce(SaveArg<1>(&reported));
+
+    callbacks.remote_start_transaction_callback(ocpp::v2::RequestStartTransactionRequest{}, true, response);
+
+    ASSERT_TRUE(reported.has_value());
+    EXPECT_EQ(reported->reasonCode.get(), "InternalError");
+}
+
+TEST_F(ChargePointV2Test, acceptedRemoteStartIsReported) {
+    auto callbacks = m_chargepoint.configure_callbacks();
+
+    ocpp::v2::RequestStartTransactionResponse response;
+    response.status = ocpp::v2::RequestStartStopStatusEnum::Accepted;
+    EXPECT_CALL(m_callbacks, cb_provide_token(_));
+    EXPECT_CALL(m_callbacks, cb_remote_start_response(true, _));
+
+    callbacks.remote_start_transaction_callback(ocpp::v2::RequestStartTransactionRequest{}, true, response);
 }
 
 // The configure_network callback forwards slot and profile to the module callback sink and returns its future
@@ -434,6 +508,64 @@ TEST_F(ChargePointV2Test, variableListenerMasksWriteOnlyValues) {
 
     ASSERT_TRUE(reported_value.has_value());
     EXPECT_EQ(reported_value.value(), "");
+}
+
+TEST_F(ChargePointV2Test, meterValueWithoutEnforcedLimitsHasNoOfferedMeasurands) {
+    ocpp::v2::MeterValue reported;
+    EXPECT_CALL(*m_libocpp, on_meter_value(EVSE_ID, _)).WillOnce(SaveArg<1>(&reported));
+
+    m_chargepoint.on_meter_value(EVSE_ID, std::nullopt, meter_value_wh(100.0F));
+
+    EXPECT_FALSE(sampled_value_of(reported, ocpp::v2::MeasurandEnum::Current_Offered).has_value());
+    EXPECT_FALSE(sampled_value_of(reported, ocpp::v2::MeasurandEnum::Power_Offered).has_value());
+}
+
+TEST_F(ChargePointV2Test, meterValueCarriesOfferedLimitsOfItsEvse) {
+    ocpp::v2::GetVariableResult supply_voltage;
+    supply_voltage.attributeStatus = ocpp::v2::GetVariableStatusEnum::Accepted;
+    supply_voltage.attributeValue = "240";
+    ON_CALL(*m_libocpp, get_variables(_))
+        .WillByDefault(Return(std::vector<ocpp::v2::GetVariableResult>{supply_voltage}));
+
+    types::energy::EnforcedLimits limits;
+    limits.limits_root_side.ac_max_current_A = {16.5F, "source"};
+    limits.limits_root_side.ac_max_phase_count = {3, "source"};
+    m_chargepoint.on_enforced_limits(EVSE_ID, limits);
+
+    ocpp::v2::MeterValue reported;
+    ocpp::v2::MeterValue reported_other_evse;
+    EXPECT_CALL(*m_libocpp, on_meter_value(EVSE_ID, _)).WillOnce(SaveArg<1>(&reported));
+    EXPECT_CALL(*m_libocpp, on_meter_value(EVSE_ID + 1, _)).WillOnce(SaveArg<1>(&reported_other_evse));
+
+    m_chargepoint.on_meter_value(EVSE_ID, std::nullopt, meter_value_wh(100.0F));
+    m_chargepoint.on_meter_value(EVSE_ID + 1, std::nullopt, meter_value_wh(100.0F));
+
+    const auto current = sampled_value_of(reported, ocpp::v2::MeasurandEnum::Current_Offered);
+    const auto power = sampled_value_of(reported, ocpp::v2::MeasurandEnum::Power_Offered);
+    ASSERT_TRUE(current.has_value());
+    ASSERT_TRUE(power.has_value());
+    EXPECT_FLOAT_EQ(current->value, 16.5F);
+    EXPECT_EQ(current->unitOfMeasure.value().unit, "A");
+    EXPECT_EQ(current->location, ocpp::v2::LocationEnum::Outlet);
+    EXPECT_FLOAT_EQ(power->value, 11880.0F);
+    EXPECT_EQ(power->unitOfMeasure.value().unit, "W");
+
+    EXPECT_FALSE(sampled_value_of(reported_other_evse, ocpp::v2::MeasurandEnum::Current_Offered).has_value());
+}
+
+TEST_F(ChargePointV2Test, offeredPowerFallsBackToLowVoltage) {
+    types::energy::EnforcedLimits limits;
+    limits.limits_root_side.ac_max_current_A = {10.0F, "source"};
+    limits.limits_root_side.ac_max_phase_count = {1, "source"};
+    m_chargepoint.on_enforced_limits(EVSE_ID, limits);
+
+    ocpp::v2::MeterValue reported;
+    EXPECT_CALL(*m_libocpp, on_meter_value(EVSE_ID, _)).WillOnce(SaveArg<1>(&reported));
+    m_chargepoint.on_meter_value(EVSE_ID, std::nullopt, meter_value_wh(100.0F));
+
+    const auto power = sampled_value_of(reported, ocpp::v2::MeasurandEnum::Power_Offered);
+    ASSERT_TRUE(power.has_value());
+    EXPECT_FLOAT_EQ(power->value, 2300.0F);
 }
 
 // key-only (empty component) get request is passed through unchanged; rejection comes from libocpp

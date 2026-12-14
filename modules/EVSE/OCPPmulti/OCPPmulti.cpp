@@ -50,6 +50,9 @@ bool ConfigAccess::getEnableLegacyConfigMigration() const {
 std::string ConfigAccess::getEverestDeviceModelDatabasePath() const {
     return m_config.EverestDeviceModelDatabasePath;
 }
+bool ConfigAccess::getFailOnDeviceModelConflicts() const {
+    return m_config.FailOnDeviceModelConflicts;
+}
 int ConfigAccess::getOcpp16NetworkConfigSlot() const {
     return m_config.Ocpp16NetworkConfigSlot;
 }
@@ -61,6 +64,12 @@ std::string ConfigAccess::getMessageLogPath() const {
 }
 int ConfigAccess::getMessageQueueResumeDelay() const {
     return m_config.MessageQueueResumeDelay;
+}
+bool ConfigAccess::getRemoteStartValidationEnabled() const {
+    return m_config.RemoteStartValidationEnabled;
+}
+int ConfigAccess::getRemoteStartValidationTimeoutMs() const {
+    return m_config.RemoteStartValidationTimeoutMs;
 }
 int ConfigAccess::getRequestCompositeScheduleDurationS() const {
     return m_config.RequestCompositeScheduleDurationS;

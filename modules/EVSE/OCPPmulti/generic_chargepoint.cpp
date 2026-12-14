@@ -170,6 +170,11 @@ void GenericChargePoint::on_ev_charging_needs(const ocpp::v2::NotifyEVChargingNe
     m_active_ptr->on_ev_charging_needs(request);
 }
 
+void GenericChargePoint::on_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) {
+    check_configured("on_enforced_limits");
+    m_active_ptr->on_enforced_limits(evse_id, limits);
+}
+
 void GenericChargePoint::on_event(const EventInfo& event) {
     check_configured("on_event");
     m_active_ptr->on_event(event);
@@ -270,7 +275,7 @@ void GenericChargePoint::on_faulted(std::int32_t evse_id, std::int32_t connector
 
 void GenericChargePoint::on_firmware_update_status_notification(std::int32_t request_id,
                                                                 ocpp::v2::FirmwareStatusEnum firmware_update_status,
-                                                                bool disable_connectors_during_install) {
+                                                                std::optional<bool> disable_connectors_during_install) {
     check_configured("on_firmware_update_status_notification");
     m_active_ptr->on_firmware_update_status_notification(request_id, firmware_update_status,
                                                          disable_connectors_during_install);

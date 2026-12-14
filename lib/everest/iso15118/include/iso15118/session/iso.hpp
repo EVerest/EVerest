@@ -49,7 +49,7 @@ struct SessionState {
 // The power-path state the module currently holds. A session that ends the regular way clears it
 // with PowerDelivery(Stop); one that is torn down instead -- mid-loop TCP drop, plug-out, kill --
 // never gets there, so it has to be undone explicitly, or only EvseManager's CP-event fallback is
-// left. EvseV2G does the same from connection_teardown() off its session.is_charging flag.
+// left.
 struct PowerPath {
     void observe(session::feedback::Signal);
 
@@ -58,6 +58,7 @@ struct PowerPath {
 
     bool charge_loop_running{false};
     bool ac_contactor_closed{false};
+    bool welding_detection_running{false};
 };
 
 // Owns the transport, the shared buffers and the timing rules, and delegates the protocol to the
@@ -94,22 +95,33 @@ public:
         return connection_established_time;
     }
 
-    // True until the EV has opened TCP/TLS to the endpoint announced in the SDP response. While it is,
-    // a repeated SDP request means the EV has not received the response yet.
+    // True until the TCP connection is accepted. While it is, a repeated SDP request means the EV has not
+    // received the response yet.
     bool awaiting_connection() const {
-        return not connection_established_time.has_value();
+        return not connection_accepted_time.has_value();
     }
 
     void close();
 
+    // Ends a session that did not establish within V2G_SECC_CommunicationSetup_Timeout: closes the connection
+    // right away and reports D-LINK_ERROR once the FIN had time to cross the logical network.
+    void abort_communication_setup();
+
     void request_shutdown();
 
+    void mark_unplugged() {
+        unplugged = true;
+    }
+
 private:
+    // Only a session paused by SessionStopReq is resumable ([V2G2-741], [V2G20-1541]).
+    void release_stale_pause_contexts();
     // The TCP connection may still be open while we wait for the EV to close it first.
     bool session_over() const;
     void finish_session();
     session::feedback::Signal teardown_signal() const;
     void open_power_path();
+    void end_welding_detection();
 
     std::unique_ptr<io::IConnection> connection;
 
@@ -143,12 +155,14 @@ private:
     // Only set for the duration of the on_packet() call; the packet buffer is reused afterwards.
     io::StreamInputView current_request_frame{};
 
+    std::optional<TimePoint> connection_accepted_time{std::nullopt};
     std::optional<TimePoint> connection_established_time{std::nullopt};
     bool dlink_setup_timer_anchor{false};
 
     bool driver_stopped{false};
     // The controller then drops the communication-setup timeout (is_v2g_session_established()).
     bool v2g_session_established{false};
+    bool unplugged{false};
     bool finished_reported{false};
     // Deadline for the EV-first TCP close, after which we close the connection ourselves.
     std::optional<TimePoint> connection_close_deadline{std::nullopt};
@@ -195,7 +209,10 @@ private:
     V2gMessageType last_response_type{message_20::Type::None};
     std::optional<TimePoint> last_response_tx_time; // timestamp of the last response message sent
     std::optional<TimePoint> last_request_rx_time;  // timestamp of the last request handed to the engine
-    std::optional<TimePoint> response_send_after;   // time point when the next response message can be sent
+    // The engine did not answer the last request on its own: a state holds the response until a control
+    // event or timeout (contactor, welding detection voltage), so its delay is deliberate.
+    bool response_held{false};
+    std::optional<TimePoint> response_send_after; // time point when the next response message can be sent
 };
 
 } // namespace iso15118

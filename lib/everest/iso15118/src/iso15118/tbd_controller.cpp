@@ -6,6 +6,7 @@
 #include <chrono>
 #include <fcntl.h>
 #include <unistd.h>
+#include <variant>
 
 #include <iso15118/io/connection_plain.hpp>
 #include <iso15118/io/connection_ssl.hpp>
@@ -221,6 +222,21 @@ void TbdController::service_active_session() {
             session.reset();
         }
     }
+
+    // An unplug ends any resumable session ([V2G2-744], [V2G20-2623]). Applied after the poll so that a
+    // SessionStopReq(Pause) from the same tick is answered first.
+    if (unplugged_requested.exchange(false)) {
+        if (session and session->is_v2g_session_established()) {
+            session->mark_unplugged();
+        } else {
+            pause_ctx.reset();
+            d2_pause_ctx.reset();
+        }
+    }
+}
+
+bool TbdController::has_pause_context() const {
+    return pause_ctx.has_value() or d2_pause_ctx.has_value();
 }
 
 void TbdController::loop() {
@@ -309,15 +325,6 @@ StartSessionResult TbdController::start_session(int connected_fd, const StartSes
 void TbdController::tick() {
     apply_interface_state();
 
-    if (communication_setup_timeout && communication_setup_timeout->is_reached()) {
-        logf_warning("V2G communication setup timeout (18s) expired before session was established");
-        communication_setup_timeout.reset();
-        if (sdp_server) {
-            sdp_server->set_dlink_ready(false);
-        }
-        callbacks.signal(session::feedback::Signal::DLINK_ERROR);
-    }
-
     service_active_session();
 
     if (session and communication_setup_timeout and session->is_v2g_session_established()) {
@@ -334,16 +341,17 @@ void TbdController::tick() {
         if (sdp_server) {
             sdp_server->set_dlink_ready(false);
         }
-        {
-            // The timeout is cancelled on establishment above, so any session still here has NOT established:
-            // the EV never connected (resetting closes the still-listening socket, so a late connect is refused
-            // rather than accepted), connected but sent no SupportedAppProtocolReq, or completed the handshake
-            // but sent no SessionSetupReq. For the connected cases this closes within the termination budget
-            // instead of waiting out the 60 s sequence timeout.
-            std::lock_guard<std::mutex> lock(session_mutex);
-            session.reset();
+        if (session) {
+            // The timeout is cancelled on establishment above, so the session has NOT established: the EV never
+            // connected (the still-listening socket closes, so a late connect is refused rather than accepted),
+            // connected but sent no SupportedAppProtocolReq, or completed the handshake but sent no
+            // SessionSetupReq. The session closes the connection first and reports D-LINK_ERROR itself: that
+            // signal makes SLAC leave the logical network, which the FIN has to cross before.
+            session->abort_communication_setup();
+            next_event = get_current_time_point();
+        } else {
+            callbacks.signal(session::feedback::Signal::DLINK_ERROR);
         }
-        callbacks.signal(session::feedback::Signal::DLINK_ERROR);
     }
 
     if (not session and not shutdown_active.load() and not config.enable_sdp_server and interface_bound) {
@@ -378,6 +386,11 @@ void TbdController::shutdown() {
 }
 
 void TbdController::send_control_event(const d20::ControlEvent& event) {
+    if (const auto* cp = std::get_if<d20::CpStateChanged>(&event);
+        cp != nullptr and
+        (cp->state == d20::CpState::A or cp->state == d20::CpState::E or cp->state == d20::CpState::F)) {
+        unplugged_requested.store(true);
+    }
     std::lock_guard<std::mutex> lock(session_mutex);
     if (session) {
         session->push_control_event(event);
@@ -627,10 +640,10 @@ void TbdController::handle_sdp_server_input() {
         // nothing to change
         break;
     case config::TlsNegotiationStrategy::ENFORCE_TLS:
-        request.security = io::v2gtp::Security::TLS;
+        request.security = v2gtp::Security::TLS;
         break;
     case config::TlsNegotiationStrategy::ENFORCE_NO_TLS:
-        request.security = io::v2gtp::Security::NO_TRANSPORT_SECURITY;
+        request.security = v2gtp::Security::NO_TRANSPORT_SECURITY;
         break;
     }
 
@@ -667,16 +680,16 @@ void TbdController::handle_sdp_server_input() {
         }
     };
 
-    auto connection = make_connection(request.security == io::v2gtp::Security::TLS);
+    auto connection = make_connection(request.security == v2gtp::Security::TLS);
 
-    if (not connection and request.security == io::v2gtp::Security::TLS and
+    if (not connection and request.security == v2gtp::Security::TLS and
         config.tls_negotiation_strategy == config::TlsNegotiationStrategy::ACCEPT_CLIENT_OFFER) {
         // The TLS endpoint cannot be set up (e.g. the SECC leaf certificate was deleted via OCPP). Under
         // ACCEPT_CLIENT_OFFER, answer with an unsecured endpoint rather than stay silent, so the EV can run
         // an EIM session over plain TCP -- or abort -- instead of exhausting its SDP retries against a mute
         // SECC. The session sees a plain connection, so Contract payment is not offered on this fallback.
         logf_warning("TLS endpoint could not be set up; offering the EV a plain TCP endpoint instead");
-        request.security = io::v2gtp::Security::NO_TRANSPORT_SECURITY;
+        request.security = v2gtp::Security::NO_TRANSPORT_SECURITY;
         connection = make_connection(false);
     }
 

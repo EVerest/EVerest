@@ -74,11 +74,6 @@ libcurl:
       "USE_NGHTTP2 OFF",
     ]
 
-# Josev
-Josev:
-  git: https://github.com/EVerest/ext-switchev-iso15118.git
-  git_tag: 1b3ea741ea7954bbe4288742446f33653ecb7849
-  cmake_condition: "EVEREST_ENABLE_PY_SUPPORT AND EVEREST_DEPENDENCY_ENABLED_JOSEV"
 # linux_libnfc-nci for RFID
 libnfc-nci:
   git: https://github.com/EVerest/linux_libnfc-nci.git
@@ -108,8 +103,8 @@ catch2:
 # everest/io library and mcs_evse_control
 mosquitto:
   git: https://github.com/eclipse-mosquitto/mosquitto
-  git_tag: v2.0.22
-  cmake_condition: "EVEREST_BUILD_CORE OR EVEREST_BUILD_RUNTIME"
+  git_tag: v2.0.23
+  cmake_condition: "EVEREST_BUILD_BASE OR EVEREST_BUILD_RUNTIME"
   options:
     - DOCUMENTATION OFF
     - WITH_BROKER OFF
@@ -176,7 +171,7 @@ date:
     ]
 libfmt:
   git: https://github.com/fmtlib/fmt.git
-  git_tag: 12.2.0
+  git_tag: 12.2.1
   cmake_condition: "EVEREST_BUILD_CORE"
   options:
     [

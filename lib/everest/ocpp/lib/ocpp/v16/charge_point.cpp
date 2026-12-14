@@ -204,7 +204,7 @@ void ChargePoint::on_log_status_notification(std::int32_t request_id, std::strin
 
 void ChargePoint::on_firmware_update_status_notification(std::int32_t request_id,
                                                          const FirmwareStatusNotification firmware_update_status,
-                                                         const bool disable_connectors_during_install) {
+                                                         const std::optional<bool> disable_connectors_during_install) {
     this->charge_point->on_firmware_update_status_notification(request_id, firmware_update_status,
                                                                disable_connectors_during_install);
 }
@@ -263,6 +263,11 @@ void ChargePoint::register_pause_charging_callback(const std::function<bool(std:
 
 void ChargePoint::register_resume_charging_callback(const std::function<bool(std::int32_t connector)>& callback) {
     this->charge_point->register_resume_charging_callback(callback);
+}
+
+void ChargePoint::register_validate_remote_start_callback(
+    const std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)>& callback) {
+    this->charge_point->register_validate_remote_start_callback(callback);
 }
 
 void ChargePoint::register_provide_token_callback(

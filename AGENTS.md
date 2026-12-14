@@ -7,8 +7,7 @@ CI also builds with Bazel.
 
 Libraries that once lived in separate `lib*` repositories are now in-tree under
 `lib/everest/` and are edited in place; there is no upstream repository to mirror them
-to. A few EVerest components are still external dependencies in `dependencies.yaml`,
-notably the Python Josev stack (`ext-switchev-iso15118`).
+to. A few EVerest components are still external dependencies in `dependencies.yaml`.
 
 Contributor policy (licensing, DCO, review, and the project's position on AI-generated
 contributions) is in `docs/source/project/contributing.rst`. This file covers mechanics
@@ -25,13 +24,29 @@ Docs are rendered at <https://everest.github.io>, starting with the
 Sphinx sources are under `docs/source/`: `explanation/` for concepts, `how-to-guides/`
 for recipes. Per-module docs are at `modules/<Category>/<Module>/docs/index.rst`.
 
+Deprecated and experimental public API components are recorded in
+`docs/source/project/releases/deprecations.yaml` and `experimental.yaml`; the index pages
+render these files, so a deprecation or an experimental component is an entry there.
+
 Docs are updated in the same change as the code they describe. After changing a
 module's public behavior (interface or type YAML, config keys, state machines, error
 semantics), check the module's `docs/index.rst` and any `docs/source/` page describing
 that behavior, and fix what went stale. Libraries document themselves in
 `lib/everest/<lib>/README.md` and their own doc trees (`docs/` usually, `doc/` in
 libocpp); internal library changes count too when they touch documented behavior. A
-change to build, run, test or codegen mechanics means updating this file as well.
+libocpp change that implements or fixes a numbered OCPP 2.x functional requirement also
+updates its row in `lib/everest/ocpp/doc/v2/ocpp_2x_status.md`. When
+a change to build, run, test or codegen mechanics makes this file wrong, fix it here.
+Put new detail in the docs that own it, and add a pointer here only when agents would
+otherwise miss it.
+
+Building the manual: configure with `-DEVEREST_BUILD_DOCS=ON` and build the target
+`trailbook_everest`; the site lands in `build/docs/trailbook_everest_build/<instance>/`.
+Rebuilds are incremental: Sphinx keeps its environment in `build/docs/sphinx_doctrees/`
+(delete it to force a full read), reference pages regenerate only when their own inputs
+change, and generated pages whose input disappeared are removed at configure time.
+`-DEVEREST_SKIP_BUILD_API_DOC=ON` leaves out the EVerest API reference; a stub page takes
+the place of its index so the toctree and links still resolve.
 
 ## Build
 
@@ -51,11 +66,13 @@ Pass `-j` yourself, since generator defaults are either the whole machine or a s
 job. When several agents share a host, cap the total to the core count.
 
 Dependencies are pinned in `dependencies.yaml` and fetched by edm at configure time;
-`-DDISABLE_EDM=ON` uses system packages. `ISO15118_2_GENERATE_AND_INSTALL_CERTIFICATES`
-defaults to ON, so development certificates need no extra flag.
+`-DDISABLE_EDM=ON` uses system packages. Configure generates a development ISO 15118
+PKI into the gitignored `config/certs` tree, but never with `DISABLE_EDM`, so packaging
+builds do not ship its keys; a failed generation fails configure. Conditions and
+outputs are in `cmake/assets/iso15118-pki/README.md`.
 
-To iterate faster, build one module (`cmake --build build --target OCPP201`) or skip
-heavy ones with `-DEVEREST_EXCLUDE_MODULES="EvseSlac;EvseV2G;IsoMux"`, quoting the
+To iterate faster, build one module (`cmake --build build --target OCPPmulti`) or skip
+heavy ones with `-DEVEREST_EXCLUDE_MODULES="EvseSlac;Evse15118D20"`, quoting the
 list. `cmake -LH build` lists all options; the two easiest to miss are
 `EVEREST_ENABLE_COVERAGE` and `CMAKE_RUN_CLANG_TIDY`, both OFF.
 
@@ -66,13 +83,10 @@ directory and the generated cargo config (linker, jobs) live in `build/rust_work
 cargo builds in release profile for every build type but Debug. Cross builds set
 `EVEREST_RS_TARGET_TRIPLE` and `EVEREST_RS_LINKER`; the defaults are
 `<CMAKE_SYSTEM_PROCESSOR>-unknown-linux-gnu` and `CMAKE_CXX_COMPILER`.
-`modules/Cargo.lock` pins the crates for Bazel, CMake and Yocto alike:
-after editing a Rust module's `Cargo.toml`, update it (`cargo update` in `modules/`),
-regenerate `yocto/meta-everest-common/recipes-core/everest/everest-core-crates.inc`
-with `bitbake -c update_crates everest-core`, and mirror a new zvt revision in the
-`SRCREV` of `everest-core-rust.inc` next to it. `bazel test //yocto:rust_pins_test` checks
-that manifests, lock file and recipe name the same zvt revision, and that
-`everest-core-crates.inc` fetches exactly the crates.io crates the lock pins.
+`modules/Cargo.lock` pins the crates for Bazel, CMake and Yocto alike, so editing a
+Rust module's `Cargo.toml` also means updating the lock file and the Yocto crate list,
+as `docs/source/explanation/linux-yocto/building-yocto.rst` describes.
+`bazel test //yocto:rust_pins_test` checks that they agree.
 
 The Yocto layers `yocto/<release>/meta-everest` build everest-core from this tree. Recipes
 and classes they share live in the layer `yocto/meta-everest-common`, which a
@@ -113,7 +127,7 @@ Logging is one Boost.Log config for the whole system, not per module: the manage
 install; `--log_config` overrides). Per-module verbosity is a filter in that file:
 
 ```ini
-Filter="(%Process% contains OCPP201 and %Severity% >= DEBG) or %Severity% >= INFO"
+Filter="(%Process% contains OCPPmulti and %Severity% >= DEBG) or %Severity% >= INFO"
 ```
 
 Without the `or` clause, other modules go silent. Severities: DEBG, INFO, WARN, ERRO,
@@ -136,7 +150,7 @@ CI runs the unit tests in parallel (`ctest -j "$(nproc)"` in
 `.ci/build-kit/scripts/run_unit_tests.sh`), so a test must not depend on running alone.
 Prefer port 0 and per-test temporary directories. Tests that share a fixed resource (a
 port, a file path, a PKI or database directory) get a common `RESOURCE_LOCK`, as the libtls
-and io TLS tests do with `tls_pki`; a test that must not run next to any other gets
+tests do with `tls_pki`; a test that must not run next to any other gets
 `RUN_SERIAL`, as the iso15118 tests on the fixed port 50000 do. With
 `catch_discover_tests` or `gtest_discover_tests`, set them through `PROPERTIES` so they
 apply to every discovered test. Check new tests with `ctest -j` locally.
@@ -153,12 +167,39 @@ fixtures itself but not the venv, so activate `build/venv` first:
 ```
 
 OCPP suites also need the pip packages built into the venv once:
-`everestpy_pip_install_dist`, `everest-testing_pip_install_dist` and
-`iso15118_pip_install_dist` (`cmake --build build --target <name>`).
+`everestpy_pip_install_dist` and `everest-testing_pip_install_dist`
+(`cmake --build build --target <name>`).
+
+The OCPP Plug and Charge tests load the installed `libcbv2g_json_wrapper.so`;
+keep `EVEREST_BUILD_APPLICATIONS=ON` (the default) when building their prefix.
+`tests/README.md` covers the suite prerequisites and what `test_exi_generator.py` checks.
 
 ISO 15118 has no dedicated suite. It is covered by `tests/core_tests/smoke_tests.py`
 (AC and DC end to end), CSMS-side helpers in
-`tests/ocpp_tests/test_sets/validations.py`, and `modules/EVSE/EvseV2G/tests/`.
+`tests/ocpp_tests/test_sets/validations.py`, and the unit tests of `lib/everest/iso15118`.
+
+The stdlib-only Python package `applications/himalayas_record` has unittest suites in its
+`tests/`, which run against the installed package. The Lint workflow runs them as:
+
+```bash
+python3 -m venv /tmp/himalayas && /tmp/himalayas/bin/pip install ./applications/himalayas_record
+/tmp/himalayas/bin/python -I -m unittest discover -s applications/himalayas_record/tests -v
+```
+
+Public API compatibility (`tests/compat/`, see its README): the contract diff needs no build
+and runs on every PR against the merge base, and on scheduled runs against the latest release
+tag. On a `stable/*` branch nothing but experimental components may change.
+
+```bash
+python3 tests/compat/contract/compat_contract.py check --base 2026.10.0 --tree .
+python3 -m pytest tests/compat/contract           # rule unit tests
+```
+
+What no release ships yet may change freely. A breaking change in the released public API
+is accepted only for a component that the latest release lists in `deprecations.yaml` or
+`experimental.yaml`, with the contract paths under `covers`. A deprecated component is
+removed only once the CMake project version has reached the `earliest_removal` of its
+entry.
 
 ## Architecture
 
@@ -186,7 +227,8 @@ module's manifest to a `module_id` plus that module's `implementation_id`.
 
 `ev-cli` turns `manifest.yaml`, `interfaces/*.yaml` and `types/*.yaml` into C++
 scaffolding. It lives in-tree at `applications/utils/ev-dev-tools/`, installs into the
-build venv, and templates are under `src/ev_cli/templates/`.
+build venv, and the C++ templates are under `src/ev_cli/backends/cpp/templates/`, one
+directory per output kind.
 
 A file is ev-cli-managed if it carries `// ev@<uuid>:v1` markers. Content between paired
 markers is yours; everything else is regenerated. This includes files that look
@@ -195,7 +237,7 @@ Adding a config key to a manifest means regenerating, not editing the struct.
 
 ```bash
 . build/venv/bin/activate
-ev-cli mod update <Category>/<Name> --work-dir . --build-dir build --disable-clang-format -f
+ev-cli mod update <Category>/<Name> --work-dir . --disable-clang-format -f
 cmake -S . -B build     # codegen for build/generated/ runs at configure time
 ```
 
@@ -217,12 +259,32 @@ Traps:
 `ev-cli --help` lists the available actions; `--only which` lists the files an action
 would touch.
 
+## EVerest API specs (AsyncAPI)
+
+`docs/source/reference/EVerest_API/*.yaml` feed the EVerest API client in
+`applications/utils/everest-api-client/` and, through its `everest_api.docs_cli` entry
+point, the API reference of the manual: a Sphinx page `reference/EVerestAPI/<name>.rst`
+per spec, the index page listing them, and a stylesheet and script in
+`_static/everest-api/` that `docs/conf.py.in` adds to those pages only. The docs build
+runs that generator once for all specs into the trailbook instance source directory.
+The generator validates every spec against the AsyncAPI 3.0 schema vendored in
+`everest_api/schemas/`, so a malformed spec fails the docs build. After editing a spec,
+the client or the generator, run the client's tests, which validate, load and render
+every spec, build the pages with Sphinx (`-W`, skipped without Sphinx) and check links,
+anchors and that nothing from a spec is dropped:
+
+```bash
+python3 -m pytest applications/utils/everest-api-client/tests
+```
+
 ## Code style
 
 Full C++ conventions: `docs/source/how-to-guides/c++-coding-guidelines.rst`.
 
 - clang-format, LLVM base, 4-space indent, 120 columns (`.clang-format`). CI enforces it
-  over `.hpp` and `.cpp` via `.github/workflows/job_lint.yml`. Format changed files with
+  over `.hpp` and `.cpp` via `.github/workflows/job_lint.yml`, which excludes the ev-cli
+  golden fixtures under `applications/utils/ev-dev-tools/tests/fixtures/golden`: those are
+  compared byte for byte against unformatted generator output. Format changed files with
   the version CI uses:
 
   ```bash
@@ -251,9 +313,7 @@ Full C++ conventions: `docs/source/how-to-guides/c++-coding-guidelines.rst`.
 
 | Thing | Path | Note |
 |---|---|---|
-| OCPP 1.6 module | `modules/EVSE/OCPP/` | not `OCPP16/` |
-| OCPP 2.0.1 and 2.1 | `modules/EVSE/OCPP201/` | one module serves both versions |
-| API module | `modules/API/API/` | directory name is doubled |
+| OCPP 1.6, 2.0.1 and 2.1 | `modules/EVSE/OCPPmulti/` | one module serves all versions, selected by `Mode` |
 | libocpp | `lib/everest/ocpp/` | in-tree |
 | threading helpers | `lib/everest/util/` | `monitor` for shared state; prefer over raw `std::mutex` |
 | transport and IO | `lib/everest/io/` | use its clients; prefer over raw `poll`/`epoll` |

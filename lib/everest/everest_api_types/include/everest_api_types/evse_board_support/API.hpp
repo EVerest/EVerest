@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <everest_api_types/generic/API.hpp>
+
 #include <optional>
 #include <stdint.h>
 #include <string>
@@ -69,6 +71,7 @@ struct Error {
     ErrorEnum type;
     std::optional<std::string> sub_type;
     std::optional<std::string> message;
+    std::optional<generic::TriggerValue> trigger_value;
 };
 
 enum class Connector_type {
@@ -119,6 +122,16 @@ enum class Ampacity {
 
 struct ProximityPilot {
     Ampacity ampacity;
+};
+
+enum class LockState {
+    Unknown,
+    Unlocked,
+    Locked,
+};
+
+struct LockStatus {
+    LockState lock_state;
 };
 
 } // namespace everest::lib::API::V1_0::types::evse_board_support

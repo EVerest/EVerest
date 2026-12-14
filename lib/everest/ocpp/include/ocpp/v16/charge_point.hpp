@@ -19,6 +19,7 @@
 #include <ocpp/v16/messages/GetConfiguration.hpp>
 #include <ocpp/v16/messages/GetDiagnostics.hpp>
 #include <ocpp/v16/messages/GetLog.hpp>
+#include <ocpp/v16/messages/RemoteStartTransaction.hpp>
 #include <ocpp/v16/messages/SignedUpdateFirmware.hpp>
 #include <ocpp/v16/messages/StartTransaction.hpp>
 #include <ocpp/v16/messages/StopTransaction.hpp>
@@ -103,7 +104,8 @@ public:
                                         const std::optional<std::string>& chargebox_serialnumber,
                                         const std::optional<std::string>& firmware_version);
 
-    /// \brief Allow to update the ChargePoint's modem information which will be sent in BootNotification.req
+    /// \brief Allow to update the ChargePoint's modem information. Non-empty values will be included in any sent
+    /// BootNotification.req, while empty values or std::nullopt will be omitted.
     /// Passing `std::nullopt` keeps the current existing value, i.e. does not touch the current value at all.
     /// Passing other strings replace the corresponding current value.
     void update_modem_information(const std::optional<std::string>& iccid, const std::optional<std::string>& imsi);
@@ -387,11 +389,13 @@ public:
     /// \param request_id A \p request_id of -1 indicates a FirmwareStatusNotification.req, else a
     /// SignedFirmwareUpdateStatusNotification.req .
     /// \param firmware_update_status The \p firmware_update_status
-    /// \param disable_connectors_during_install By default, all connectors will be disabled before installing the
-    /// firmware update. Setting this parameter to false will keep the connectors available during the update.
-    void on_firmware_update_status_notification(std::int32_t request_id,
-                                                const ocpp::FirmwareStatusNotification firmware_update_status,
-                                                const bool disable_connectors_during_install = true);
+    /// \param disable_connectors_during_install Whether all connectors should be made unavailable (disabled) for the
+    /// duration of the firmware install. Keep unset to use the defaults (disable connectors in the Downloaded and
+    /// SignatureVerified phases for unsigned and signed updates respectively)
+    void
+    on_firmware_update_status_notification(std::int32_t request_id,
+                                           const ocpp::FirmwareStatusNotification firmware_update_status,
+                                           const std::optional<bool> disable_connectors_during_install = std::nullopt);
 
     /// \brief This function must be called when a reservation is started at the given \p connector .
     /// \param connector
@@ -485,6 +489,14 @@ public:
     void register_provide_token_callback(
         const std::function<void(const std::string& id_token, std::vector<std::int32_t> referenced_connectors,
                                  bool prevalidated)>& callback);
+
+    /// \brief registers a \p callback function that decides whether a RemoteStartTransaction.req is accepted. It is
+    /// called after the checks of the charge point have passed and before RemoteStartTransaction.conf is sent, so it
+    /// blocks the handling of further messages until it returns. On Rejected no charging profile is installed and
+    /// the provide_token_callback is not called. Without this callback such requests are accepted.
+    /// \param callback
+    void register_validate_remote_start_callback(
+        const std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)>& callback);
 
     /// \brief registers a \p callback function that can be used to stop a transaction. Ths stop_transaction_callback is
     /// called

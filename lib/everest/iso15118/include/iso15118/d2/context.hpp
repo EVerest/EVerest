@@ -10,16 +10,17 @@
 #include <variant>
 #include <vector>
 
-#include <iso15118/io/sdp.hpp>
 #include <iso15118/io/stream_view.hpp>
 #include <iso15118/message_2/charge_parameter_discovery.hpp>
 #include <iso15118/message_2/payload_type.hpp>
 #include <iso15118/message_2/type.hpp>
 #include <iso15118/message_2/variant.hpp>
+#include <iso15118/v2gtp/sdp.hpp>
 
 #include <iso15118/d20/control_event.hpp>
 #include <iso15118/d20/timeout.hpp>
 #include <iso15118/session/feedback.hpp>
+#include <iso15118/session/welding_detection.hpp>
 
 #include "config.hpp"
 #include "evse_status.hpp"
@@ -60,7 +61,7 @@ public:
     // backend-delivered CertificateInstallationRes, and the EVCC for requests it signed itself.
     void set_raw_response(const uint8_t* data, size_t len, message_2::Type type = message_2::Type::None);
 
-    std::tuple<bool, size_t, io::v2gtp::PayloadType, message_2::Type> check_and_clear_response();
+    std::tuple<bool, size_t, v2gtp::PayloadType, message_2::Type> check_and_clear_response();
     message_2::Type peek_response_type() const {
         return response_type;
     }
@@ -74,7 +75,7 @@ private:
     const io::StreamOutputView response;
     size_t response_size{0};
     bool response_available{false};
-    io::v2gtp::PayloadType payload_type{io::v2gtp::PayloadType::SAP};
+    v2gtp::PayloadType payload_type{v2gtp::PayloadType::SAP};
     message_2::Type response_type{message_2::Type::None};
     std::any response_message;
 };
@@ -138,15 +139,18 @@ public:
     void report_ev_status(const dt::DC_EVStatus& status);
 
     // The change filter lives here rather than in the loop state, which is rebuilt around a metering
-    // receipt and would forget it (EvseV2G publish_dc_ev_target_voltage_current parity).
+    // receipt and would forget it.
     using DcSetpoint = std::tuple<double, double, std::optional<double>, std::optional<double>, std::optional<double>>;
     void report_dc_setpoint(const DcSetpoint& setpoint, const session::feedback::DcReqControlMode& mode);
 
     void set_charge_loop_started() {
         session_params.charge_loop_started = true;
     }
+    // The first CurrentDemandReq of a charge loop is always forwarded, so the module sees a current demand
+    // target even when the EV repeats the setpoint from before a renegotiation.
     void clear_charge_loop_started() {
         session_params.charge_loop_started = false;
+        last_forwarded_dc_setpoint.reset();
     }
 
     // On change only. PowerDeliveryReq carries the completion flags without the remaining times, which
@@ -165,6 +169,10 @@ public:
         evse_status.present_voltage = voltage;
         evse_status.present_current = current;
     }
+    void set_present_values(const d20::PresentVoltageCurrent& values) {
+        set_present_values(values.voltage, values.current);
+        welding_detection.observe(values);
+    }
     void set_meter_info(const dt::MeterInfo& info) {
         evse_status.latest_meter_info = info;
     }
@@ -177,8 +185,15 @@ public:
     void set_isolation_status(d20::IsolationStatus status) {
         evse_status.reported_isolation_status = status;
     }
-    void set_charger_stop_requested(bool requested) {
+    // A stop requested once the EV has ended the energy transfer itself is dropped: the EV is already
+    // terminating, so this is no EVSE-initiated stop (IEC 61851-23:2023 Table CC.9 t101). Returns whether the request
+    // applies.
+    bool set_charger_stop_requested(bool requested) {
+        if (requested and welding_detection.is_running()) {
+            return false;
+        }
         evse_status.charger_stop_requested = requested;
+        return true;
     }
     void set_cp_state(d20::CpState state) {
         evse_status.current_cp_state = state;
@@ -192,7 +207,7 @@ public:
     }
     // PowerDelivery owns the open; the engine records the close from the ClosedContactor event.
     void set_contactor_closed(bool closed) {
-        evse_status.ac_contactor_closed = closed;
+        evse_status.contactor_closed = closed;
     }
     // Opening the contactor invalidates a completed cable check (ISO 15118-2 8.7.4.3 NOTE 1).
     void invalidate_cable_check() {
@@ -210,6 +225,9 @@ public:
     }
     void set_contract_selected() {
         session_params.contract_selected = true;
+    }
+    void set_selected_vas_services(const message_20::datatypes::VasSelectedServiceList& services) {
+        session_params.selected_vas_services = services;
     }
     void set_certificate_services(bool install, bool update) {
         session_params.cert_install_selected = install;
@@ -265,6 +283,13 @@ public:
     void clear_cp_state_timeout() {
         timeouts.reset_timeout(d20::TimeoutType::CPSTATE);
     }
+    void arm_welding_voltage_timeout() {
+        timeouts.reset_timeout(d20::TimeoutType::WELDING_VOLTAGE);
+        timeouts.start_timeout(d20::TimeoutType::WELDING_VOLTAGE, d20::TIMEOUT_WELDING_VOLTAGE);
+    }
+    void clear_welding_voltage_timeout() {
+        timeouts.reset_timeout(d20::TimeoutType::WELDING_VOLTAGE);
+    }
     d20::TimeoutType const* get_active_timeout() {
         if (not current_timeout.has_value()) {
             return nullptr;
@@ -276,6 +301,7 @@ public:
     }
 
     const session::Feedback feedback;
+    session::WeldingDetectionPhase welding_detection;
     d2::SessionConfig session_config;
     std::optional<PauseContext>& pause_ctx;
 

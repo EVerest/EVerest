@@ -61,9 +61,10 @@ RemoteTransactionControl::RemoteTransactionControl(
     SmartChargingInterface* smart_charging, MeterValuesInterface& meter_values, AvailabilityInterface& availability,
     FirmwareUpdateInterface& firmware_update, SecurityInterface& security, ReservationInterface* reservation,
     ProvisioningInterface& provisioning, UnlockConnectorCallback unlock_connector_callback,
-    RemoteStartTransactionCallback remote_start_transaction_callback, StopTransactionCallback stop_transaction_callback,
-    std::atomic<RegistrationStatusEnum>& registration_status, std::atomic<UploadLogStatusEnum>& upload_log_status,
-    std::atomic<std::int32_t>& upload_log_status_id) :
+    RemoteStartTransactionCallback remote_start_transaction_callback,
+    std::optional<ValidateRemoteStartCallback> validate_remote_start_callback,
+    StopTransactionCallback stop_transaction_callback, std::atomic<RegistrationStatusEnum>& registration_status,
+    std::atomic<UploadLogStatusEnum>& upload_log_status, std::atomic<std::int32_t>& upload_log_status_id) :
     context(functional_block_context),
     transaction(transaction),
     smart_charging(smart_charging),
@@ -75,6 +76,7 @@ RemoteTransactionControl::RemoteTransactionControl(
     provisioning(provisioning),
     unlock_connector_callback(unlock_connector_callback),
     remote_start_transaction_callback(remote_start_transaction_callback),
+    validate_remote_start_callback(std::move(validate_remote_start_callback)),
     stop_transaction_callback(stop_transaction_callback),
     registration_status(registration_status),
     upload_log_status(upload_log_status),
@@ -155,43 +157,53 @@ void RemoteTransactionControl::handle_remote_start_transaction_request(Call<Requ
         } else {
             // F02: No active transaction yet and there is an available connector, so just send 'accepted'.
             response.status = RequestStartStopStatusEnum::Accepted;
-
-            this->transaction.set_remote_start_id_for_evse(evse_id, msg.idToken, msg.remoteStartId);
         }
+
+        const bool has_tx_profile =
+            is_smart_charging_enabled and msg.chargingProfile.has_value() and
+            msg.chargingProfile.value().chargingProfilePurpose == ChargingProfilePurposeEnum::TxProfile;
 
         // F01.FR.26 If a Charging Station with support for Smart Charging receives a
         // RequestStartTransactionRequest with an invalid ChargingProfile: The Charging Station SHALL respond
         // with RequestStartTransactionResponse with status = Rejected and optionally with reasonCode =
         // "InvalidProfile" or "InvalidSchedule".
-
-        if (is_smart_charging_enabled) {
-            if (msg.chargingProfile.has_value()) {
-
-                auto charging_profile = msg.chargingProfile.value();
-
-                if (charging_profile.chargingProfilePurpose == ChargingProfilePurposeEnum::TxProfile) {
-
-                    const auto add_profile_response = this->smart_charging->conform_validate_and_add_profile(
-                        msg.chargingProfile.value(), evse_id, ChargingLimitSourceEnumStringType::CSO,
-                        AddChargingProfileSource::RequestStartTransactionRequest);
-                    if (add_profile_response.status == ChargingProfileStatusEnum::Accepted) {
-                        EVLOG_debug << "Accepting SetChargingProfileRequest";
-                    } else {
-                        std::string reason_code = "Unspecified";
-                        std::string additional_info = "unknown";
-                        if (add_profile_response.statusInfo.has_value()) {
-                            const auto status_info = add_profile_response.statusInfo.value();
-                            reason_code = status_info.reasonCode;
-                            if (status_info.additionalInfo.has_value()) {
-                                additional_info = status_info.additionalInfo.value();
-                            }
-                        }
-                        EVLOG_debug << "Rejecting SetChargingProfileRequest:\n reasonCode: " << reason_code
-                                    << "\nadditionalInfo: " << additional_info;
-                        response.statusInfo = add_profile_response.statusInfo;
-                    }
-                }
+        std::optional<ChargingProfile> validated_profile;
+        if (response.status == RequestStartStopStatusEnum::Accepted and has_tx_profile) {
+            validated_profile = msg.chargingProfile.value();
+            const auto validation_result = this->smart_charging->conform_and_validate_profile_for_add(
+                validated_profile.value(), evse_id, AddChargingProfileSource::RequestStartTransactionRequest);
+            if (validation_result != ProfileValidationResultEnum::Valid) {
+                EVLOG_info << "Remote start transaction requested with an invalid charging profile: "
+                           << conversions::profile_validation_result_to_string(validation_result);
+                response.status = RequestStartStopStatusEnum::Rejected;
+                response.statusInfo = StatusInfo();
+                response.statusInfo->reasonCode =
+                    conversions::profile_validation_result_to_reason_code(validation_result);
+                response.statusInfo->additionalInfo =
+                    conversions::profile_validation_result_to_string(validation_result);
             }
+        }
+
+        if (response.status == RequestStartStopStatusEnum::Accepted and
+            !this->is_remote_start_validated(msg, response)) {
+            response.status = RequestStartStopStatusEnum::Rejected;
+        }
+
+        if (response.status == RequestStartStopStatusEnum::Accepted and validated_profile.has_value()) {
+            const auto add_profile_response = this->smart_charging->add_profile(validated_profile.value(), evse_id,
+                                                                                ChargingLimitSourceEnumStringType::CSO);
+            if (add_profile_response.status != ChargingProfileStatusEnum::Accepted) {
+                EVLOG_error << "Remote start transaction rejected, its charging profile could not be stored: "
+                            << (add_profile_response.statusInfo.has_value()
+                                    ? add_profile_response.statusInfo.value().reasonCode.get()
+                                    : "Unspecified");
+                response.status = RequestStartStopStatusEnum::Rejected;
+                response.statusInfo = add_profile_response.statusInfo;
+            }
+        }
+
+        if (response.status == RequestStartStopStatusEnum::Accepted) {
+            this->transaction.set_remote_start_id_for_evse(evse_id, msg.idToken, msg.remoteStartId);
         }
     } else {
         // F01.FR.07 RequestStartTransactionRequest does not contain an evseId. Accept the request when at least
@@ -208,7 +220,6 @@ void RemoteTransactionControl::handle_remote_start_transaction_request(Call<Requ
 
                 if (is_evse_connector_available(evse) and !is_reserved) {
                     response.status = RequestStartStopStatusEnum::Accepted;
-                    this->transaction.set_remote_start_id_for_evse(0, msg.idToken, msg.remoteStartId);
                     break;
                 }
             }
@@ -218,17 +229,19 @@ void RemoteTransactionControl::handle_remote_start_transaction_request(Call<Requ
                     "NoEvseAvailable",
                     " RequestStartTransactionRequest requested without providing an EVSE, but no EVSE is available."};
                 EVLOG_info << "Remote start transaction requested without evse id, but no evse is available.";
+            } else if (this->is_remote_start_validated(msg, response)) {
+                this->transaction.set_remote_start_id_for_evse(0, msg.idToken, msg.remoteStartId);
+            } else {
+                response.status = RequestStartStopStatusEnum::Rejected;
             }
         }
     }
 
-    if (response.status == RequestStartStopStatusEnum::Accepted) {
-        response.status = this->remote_start_transaction_callback(
-            msg, this->context.device_model.get_value<bool>(ControllerComponentVariables::AuthorizeRemoteStart));
-    }
-
     const ocpp::CallResult<RequestStartTransactionResponse> call_result(response, call.uniqueId);
     this->context.message_dispatcher.dispatch_call_result(call_result);
+
+    this->remote_start_transaction_callback(
+        msg, this->context.device_model.get_value<bool>(ControllerComponentVariables::AuthorizeRemoteStart), response);
 }
 
 void RemoteTransactionControl::handle_remote_stop_transaction_request(Call<RequestStopTransactionRequest> call) {
@@ -499,6 +512,21 @@ void RemoteTransactionControl::handle_trigger_message(Call<TriggerMessageRequest
         EVLOG_error << "Sent a TriggerMessageResponse::Accepted while not following up with a message";
         break;
     }
+}
+
+bool RemoteTransactionControl::is_remote_start_validated(const RequestStartTransactionRequest& request,
+                                                         RequestStartTransactionResponse& response) const {
+    if (!this->validate_remote_start_callback.has_value()) {
+        return true;
+    }
+    const auto result = this->validate_remote_start_callback.value()(request);
+    if (result.status == RequestStartStopStatusEnum::Accepted) {
+        return true;
+    }
+    EVLOG_info << "Remote start transaction rejected by the validate_remote_start_callback"
+               << (result.status_info.has_value() ? ": " + result.status_info.value().reasonCode.get() : "");
+    response.statusInfo = result.status_info;
+    return false;
 }
 
 ReservationCheckStatus

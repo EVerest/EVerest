@@ -5,12 +5,19 @@
 // session config and applying a mid-session control event must land on the same fields.
 #include <catch2/catch_test_macros.hpp>
 
+#include <cbv2g/iso_20/iso20_CommonMessages_Encoder.h>
+#include <iso15118/detail/cb_exi.hpp>
+
 #include <limits>
 #include <utility>
 #include <vector>
 
 #include <iso15118/detail/session/d2_secc_engine.hpp>
 #include <iso15118/detail/session/din_secc_engine.hpp>
+#include <iso15118/io/log_levels.hpp>
+#include <iso15118/io/logging.hpp>
+#include <iso15118/message/power_delivery.hpp>
+#include <iso15118/session/d20_secc_engine.hpp>
 
 using namespace iso15118;
 
@@ -385,6 +392,54 @@ SCENARIO("ISO 15118-2 SECC config mapping") {
         }
     }
 
+    GIVEN("A three-phase AC charger reporting per-phase limits") {
+        session::EvseSetupConfig setup{};
+        setup.evse_id = "DE*PNX*E12345*1";
+        // ISO 15118-20 semantics: with _L2/_L3 set, charge_power is the limit of L1.
+        setup.ac_limits.charge_power.max = m20dt::from_float(7360.0f); // 32 A at 230 V on L1
+        setup.ac_limits.charge_power_L2 =
+            d20::Limit<m20dt::RationalNumber>{.max = m20dt::from_float(7360.0f), .min = m20dt::from_float(0.0f)};
+        setup.ac_limits.charge_power_L3 =
+            d20::Limit<m20dt::RationalNumber>{.max = m20dt::from_float(7360.0f), .min = m20dt::from_float(0.0f)};
+        setup.pre20_energy_transfer_modes = {shared_datatypes::EnergyTransferMode::AC_single_phase_core,
+                                             shared_datatypes::EnergyTransferMode::AC_three_phase_core};
+        const auto cfg = make_d2_config(session::SessionConfig(setup), false);
+
+        THEN("The capability current is the per-phase limit, not a third of it") {
+            REQUIRE(cfg.ac_capability_max_current == 32.0f);
+        }
+    }
+
+    GIVEN("A three-phase AC charger reporting asymmetric per-phase limits") {
+        session::EvseSetupConfig setup{};
+        setup.evse_id = "DE*PNX*E12345*1";
+        setup.ac_limits.charge_power.max = m20dt::from_float(7360.0f); // 32 A on L1
+        setup.ac_limits.charge_power_L2 =
+            d20::Limit<m20dt::RationalNumber>{.max = m20dt::from_float(4600.0f), .min = m20dt::from_float(0.0f)};
+        setup.ac_limits.charge_power_L3 =
+            d20::Limit<m20dt::RationalNumber>{.max = m20dt::from_float(7360.0f), .min = m20dt::from_float(0.0f)};
+        setup.pre20_energy_transfer_modes = {shared_datatypes::EnergyTransferMode::AC_three_phase_core};
+        const auto cfg = make_d2_config(session::SessionConfig(setup), false);
+
+        THEN("ISO 15118-2 has one current for all phases, so it offers the weakest one") {
+            REQUIRE(cfg.ac_capability_max_current == 20.0f);
+        }
+    }
+
+    GIVEN("A single-phase AC charger reporting per-phase limits") {
+        session::EvseSetupConfig setup{};
+        setup.evse_id = "DE*PNX*E12345*1";
+        setup.ac_limits.charge_power.max = m20dt::from_float(7360.0f); // 32 A on L1
+        setup.ac_limits.charge_power_L2 =
+            d20::Limit<m20dt::RationalNumber>{.max = m20dt::from_float(0.0f), .min = m20dt::from_float(0.0f)};
+        setup.pre20_energy_transfer_modes = {shared_datatypes::EnergyTransferMode::AC_single_phase_core};
+        const auto cfg = make_d2_config(session::SessionConfig(setup), false);
+
+        THEN("Only L1 counts") {
+            REQUIRE(cfg.ac_capability_max_current == 32.0f);
+        }
+    }
+
     GIVEN("A module that only ever reported the live AC current limit") {
         session::EvseSetupConfig setup{};
         setup.evse_id = "DE*PNX*E12345*1";
@@ -476,11 +531,31 @@ SCENARIO("ISO 15118-2 SECC external VAS offers") {
     }
 }
 
+SCENARIO("ISO 15118-20 AC contactor-close timeout") {
+    session::EvseSetupConfig setup{};
+    setup.evse_id = "DE*EVR*E12345*1";
+
+    GIVEN("The default") {
+        const session::SessionConfig config(setup);
+        THEN("it keeps 100 ms of the 1.5 s PowerDelivery performance time for the response") {
+            REQUIRE(config.ac_close_contactor_timeout_ms == d20::TIMEOUT_AC_CONTACTOR_CLOSE);
+        }
+    }
+
+    GIVEN("A configured value") {
+        setup.ac_close_contactor_timeout_ms = 1800;
+        const session::SessionConfig config(setup);
+        THEN("it reaches the session config unchanged") {
+            REQUIRE(config.ac_close_contactor_timeout_ms == 1800);
+        }
+    }
+}
+
 SCENARIO("Authorization Ongoing timeouts") {
     session::EvseSetupConfig setup{};
     setup.evse_id = "DE*EVR*E12345*1";
 
-    GIVEN("The EvseV2G-compatible defaults") {
+    GIVEN("The defaults") {
         const session::SessionConfig config(setup);
         THEN("EIM waits 300 s and PnC the 55 s V2G_SECC_Ongoing_Performance_Time") {
             REQUIRE(config.auth_timeout_eim_s == 300);
@@ -508,7 +583,7 @@ SCENARIO("Authorization Ongoing timeouts") {
         }
     }
 
-    GIVEN("0, meaning wait indefinitely (EvseV2G parity)") {
+    GIVEN("0, meaning wait indefinitely") {
         setup.auth_timeout_eim_s = 0;
         setup.auth_timeout_pnc_s = 0;
         const session::SessionConfig config(setup);
@@ -528,6 +603,99 @@ SCENARIO("Authorization Ongoing timeouts") {
             REQUIRE(session::auth_timeout_to_ms(std::numeric_limits<uint32_t>::max()) == MAX_S * 1000);
         }
     }
+}
+
+TEST_CASE("ISO15118-20 SECC reports the received response type") {
+    std::array<uint8_t, 1024> output{};
+    std::array<uint8_t, 1024> input{};
+    std::optional<d20::PauseContext> pause;
+    d20::Timeouts timeouts;
+    std::vector<V2gMessageType> received;
+    session::feedback::Callbacks callbacks;
+    callbacks.v2g_message = [&](const V2gMessageType& type, const io::StreamInputView&) { received.push_back(type); };
+    D20SeccEngine engine{io::StreamOutputView{output.data(), output.size()},
+                         make_session_config({}),
+                         pause,
+                         callbacks,
+                         timeouts,
+                         {},
+                         {},
+                         std::nullopt,
+                         true};
+    message_20::PowerDeliveryResponse response{};
+    response.response_code = m20dt::ResponseCode::OK;
+    const auto size = message_20::serialize(response, io::StreamOutputView{input.data(), input.size()});
+    REQUIRE(size > 0);
+    engine.on_packet(v2gtp::PayloadType::Part20Main, io::StreamInputView{input.data(), size});
+    REQUIRE(received == std::vector<V2gMessageType>{message_20::Type::PowerDeliveryRes});
+}
+
+TEST_CASE("ISO15118-20 SECC reports a malformed frame once") {
+    std::array<uint8_t, 1024> output{};
+    const std::array<uint8_t, 1> input{0xff};
+    std::optional<d20::PauseContext> pause;
+    d20::Timeouts timeouts;
+    D20SeccEngine engine{io::StreamOutputView{output.data(), output.size()},
+                         make_session_config({}),
+                         pause,
+                         {},
+                         timeouts,
+                         {},
+                         {},
+                         std::nullopt,
+                         true};
+    std::vector<std::string> errors;
+    io::set_logging_callback([&](LogLevel level, const std::string& message) {
+        if (level == LogLevel::Error) {
+            errors.push_back(message);
+        }
+    });
+    const auto handled =
+        engine.on_packet(v2gtp::PayloadType::Part20Main, io::StreamInputView{input.data(), input.size()});
+    io::set_logging_callback([](LogLevel, const std::string&) {});
+    REQUIRE(errors.size() == 1);
+    REQUIRE(errors.front().find("decode_iso20_exiDocument failed") != std::string::npos);
+    // [V2G20-800]: an undecodable frame is ignored and the session carries on.
+    REQUIRE_FALSE(handled);
+    REQUIRE_FALSE(engine.is_finished());
+}
+
+TEST_CASE("ISO15118-20 SECC reports an unhandled request once") {
+    std::array<uint8_t, 1024> output{};
+    std::array<uint8_t, 1024> input{};
+    iso20_exiDocument doc{};
+    init_iso20_exiDocument(&doc);
+    doc.VehicleCheckInReq_isUsed = 1;
+    doc.VehicleCheckInReq.Header.SessionID.bytesLen = 8;
+    auto stream = get_exi_output_stream(io::StreamOutputView{input.data(), input.size()});
+    REQUIRE(encode_iso20_exiDocument(&stream, &doc) == 0);
+    const auto size = exi_bitstream_get_length(&stream);
+    std::vector<V2gMessageType> received;
+    session::feedback::Callbacks callbacks;
+    callbacks.v2g_message = [&](const V2gMessageType& type, const io::StreamInputView&) { received.push_back(type); };
+    std::optional<d20::PauseContext> pause;
+    d20::Timeouts timeouts;
+    D20SeccEngine engine{io::StreamOutputView{output.data(), output.size()},
+                         make_session_config({}),
+                         pause,
+                         callbacks,
+                         timeouts,
+                         {},
+                         {},
+                         std::nullopt,
+                         true};
+    std::vector<std::string> errors;
+    io::set_logging_callback([&](LogLevel level, const std::string& message) {
+        if (level == LogLevel::Error) {
+            errors.push_back(message);
+        }
+    });
+    engine.on_packet(v2gtp::PayloadType::Part20Main, io::StreamInputView{input.data(), size});
+    io::set_logging_callback([](LogLevel, const std::string&) {});
+    REQUIRE(errors.size() == 1);
+    REQUIRE(errors.front().find("chosen message type unhandled") != std::string::npos);
+    REQUIRE(received == std::vector<V2gMessageType>{message_20::Type::None});
+    REQUIRE(engine.is_finished());
 }
 
 SCENARIO("SECC charge service FreeService mapping") {

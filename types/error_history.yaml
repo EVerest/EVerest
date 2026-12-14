@@ -1,5 +1,16 @@
 description: This file contains the types for the error history interface
 types:
+  Mapping:
+    description: EVSE and optional connector an implementation is mapped to
+    type: object
+    required:
+      - evse
+    properties:
+      evse:
+        type: integer
+      connector:
+        type: integer
+    additionalProperties: false
   ImplementationIdentifier:
     description: Identifier of an implementation
     type: object
@@ -13,6 +24,9 @@ types:
       implementation_id:
         type: string
         minLength: 2
+      mapping:
+        description: EVSE and connector the implementation is mapped to; ignored when used as a filter
+        $ref: /error_history#/Mapping
   State:
     description: State of an error
     type: string
@@ -65,6 +79,19 @@ types:
       - High
       - Medium
       - Low
+  TriggerValue:
+    description: Value that caused a specific occurrence of an error, e.g. the measurement that crossed a limit
+    type: object
+    required:
+      - text_repr
+    properties:
+      text_repr:
+        description: >-
+          Text representation of the value as the raising entity would print it, including a unit where one
+          applies, e.g. `85.3 degC`. Truncated to 2500 characters when raised.
+        type: string
+        maxLength: 2500
+    additionalProperties: false
   ErrorObject:
     description: Represents an error
     type: object
@@ -102,5 +129,11 @@ types:
         minLength: 2
       state:
         $ref: /error_history#/State
+      vendor_id:
+        description: Vendor of the error type as given by the raiser of the error; absent when empty
+        type: string
+      trigger_value:
+        description: Value that caused this occurrence of the error; absent when the raising entity named none
+        $ref: /error_history#/TriggerValue
     additionalProperties: false
   

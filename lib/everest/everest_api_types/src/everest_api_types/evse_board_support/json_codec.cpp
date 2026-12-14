@@ -4,6 +4,7 @@
 #include "evse_board_support/json_codec.hpp"
 #include "evse_board_support/API.hpp"
 #include "evse_board_support/codec.hpp"
+#include "generic/json_codec.hpp"
 #include "nlohmann/json.hpp"
 #include <string>
 
@@ -380,6 +381,9 @@ void to_json(json& j, const Error& k) noexcept {
     if (k.message) {
         j["message"] = k.message.value();
     };
+    if (k.trigger_value) {
+        j["trigger_value"] = k.trigger_value.value();
+    }
 }
 
 void from_json(const json& j, Error& k) {
@@ -389,6 +393,9 @@ void from_json(const json& j, Error& k) {
     }
     if (j.contains("message")) {
         k.message.emplace(j.at("message"));
+    }
+    if (j.contains("trigger_value")) {
+        k.trigger_value.emplace(j.at("trigger_value").get<generic::TriggerValue>());
     }
 }
 
@@ -612,6 +619,51 @@ void to_json(json& j, ProximityPilot const& k) noexcept {
 
 void from_json(json const& j, ProximityPilot& k) {
     k.ampacity = j.at("ampacity");
+}
+
+void to_json(json& j, LockState const& k) noexcept {
+    switch (k) {
+    case LockState::Unknown:
+        j = "Unknown";
+        return;
+    case LockState::Unlocked:
+        j = "Unlocked";
+        return;
+    case LockState::Locked:
+        j = "Locked";
+        return;
+    }
+    j = "INVALID_VALUE__everest::lib::API::V1_0::types::evse_board_support::LockState";
+}
+
+void from_json(json const& j, LockState& k) {
+    std::string s = j;
+    if (s == "Unknown") {
+        k = LockState::Unknown;
+        return;
+    }
+    if (s == "Unlocked") {
+        k = LockState::Unlocked;
+        return;
+    }
+    if (s == "Locked") {
+        k = LockState::Locked;
+        return;
+    }
+
+    throw std::out_of_range(
+        "Provided string " + s +
+        " could not be converted to enum of type everest::lib::API::1_0::types::evse_board_support::LockState");
+}
+
+void to_json(json& j, LockStatus const& k) noexcept {
+    j = json{
+        {"lock_state", k.lock_state},
+    };
+}
+
+void from_json(json const& j, LockStatus& k) {
+    k.lock_state = j.at("lock_state");
 }
 
 } // namespace everest::lib::API::V1_0::types::evse_board_support

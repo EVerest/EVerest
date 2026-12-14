@@ -48,6 +48,18 @@ get_supported_ac_energy_transfers(const types::evse_board_support::HardwareCapab
     return energy_transfers;
 }
 
+bool is_iso_d20_ac_bidirectional(const std::optional<types::iso15118::ServiceCategory>& service) {
+    return service == types::iso15118::ServiceCategory::AC_BPT or
+           service == types::iso15118::ServiceCategory::AC_DER_IEC or
+           service == types::iso15118::ServiceCategory::AC_DER_SAE;
+}
+
+bool discharge_allowed(bool hack_allow_bpt_with_iso2, bool sae_bidi_active,
+                       const std::optional<types::iso15118::ServiceCategory>& d20_service) {
+    return hack_allow_bpt_with_iso2 or sae_bidi_active or d20_service == types::iso15118::ServiceCategory::DC_BPT or
+           is_iso_d20_ac_bidirectional(d20_service);
+}
+
 std::vector<types::iso15118::EnergyTransferMode>
 filter_allowed_energy_transfers(const std::vector<types::iso15118::EnergyTransferMode>& allowed,
                                 const std::optional<types::evse_manager::ConnectorTypeEnum>& connector_type) {

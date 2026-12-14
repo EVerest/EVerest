@@ -9,13 +9,14 @@
 
 #include <iso15118/d20/control_event.hpp>
 #include <iso15118/d20/timeout.hpp>
-#include <iso15118/io/sdp.hpp>
 #include <iso15118/io/stream_view.hpp>
 #include <iso15118/message_din/common_types.hpp>
 #include <iso15118/message_din/payload_type.hpp>
 #include <iso15118/message_din/type.hpp>
 #include <iso15118/message_din/variant.hpp>
 #include <iso15118/session/feedback.hpp>
+#include <iso15118/session/welding_detection.hpp>
+#include <iso15118/v2gtp/sdp.hpp>
 
 #include "config.hpp"
 #include "evse_status.hpp"
@@ -49,7 +50,7 @@ public:
         }
     }
 
-    std::tuple<bool, size_t, io::v2gtp::PayloadType, message_din::Type> check_and_clear_response();
+    std::tuple<bool, size_t, v2gtp::PayloadType, message_din::Type> check_and_clear_response();
     message_din::Type peek_response_type() const {
         return response_type;
     }
@@ -63,7 +64,7 @@ private:
     const io::StreamOutputView response;
     size_t response_size{0};
     bool response_available{false};
-    io::v2gtp::PayloadType payload_type{io::v2gtp::PayloadType::SAP};
+    v2gtp::PayloadType payload_type{v2gtp::PayloadType::SAP};
     message_din::Type response_type{message_din::Type::None};
     std::any response_message;
 };
@@ -159,6 +160,13 @@ public:
     void clear_cp_state_timeout() {
         timeouts.reset_timeout(d20::TimeoutType::CPSTATE);
     }
+    void arm_welding_voltage_timeout() {
+        timeouts.reset_timeout(d20::TimeoutType::WELDING_VOLTAGE);
+        timeouts.start_timeout(d20::TimeoutType::WELDING_VOLTAGE, d20::TIMEOUT_WELDING_VOLTAGE);
+    }
+    void clear_welding_voltage_timeout() {
+        timeouts.reset_timeout(d20::TimeoutType::WELDING_VOLTAGE);
+    }
 
     d20::TimeoutType const* get_active_timeout() {
         if (not current_timeout.has_value()) {
@@ -181,6 +189,7 @@ public:
     }
 
     const session::Feedback feedback;
+    session::WeldingDetectionPhase welding_detection;
 
     SessionConfig session_config;
 
@@ -189,6 +198,9 @@ public:
         return evse_status;
     }
 
+    void set_contactor_closed(bool closed) {
+        evse_status.contactor_closed = closed;
+    }
     void set_active_error(d20::EvseErrorCode code) {
         evse_status.active_error = code;
     }
@@ -198,8 +210,14 @@ public:
     void set_isolation_status(d20::IsolationStatus status) {
         evse_status.reported_isolation_status = status;
     }
-    void set_charger_stop_requested(bool requested) {
+    // A stop requested once the EV has ended the energy transfer itself is dropped: the EV is already
+    // terminating, so this is no EVSE-initiated stop ([V2G-DC-663]). Returns whether the request applies.
+    bool set_charger_stop_requested(bool requested) {
+        if (requested and welding_detection.is_running()) {
+            return false;
+        }
         evse_status.charger_stop_requested = requested;
+        return true;
     }
     void set_charger_stop_ignored(bool ignored) {
         evse_status.charger_stop_ignored = ignored;

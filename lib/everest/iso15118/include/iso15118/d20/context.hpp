@@ -14,6 +14,7 @@
 #include <iso15118/message/variant.hpp>
 #include <iso15118/session/config.hpp>
 #include <iso15118/session/feedback.hpp>
+#include <iso15118/session/welding_detection.hpp>
 
 #include "control_event.hpp"
 #include "ev_information.hpp"
@@ -26,8 +27,8 @@ class MessageExchange {
 public:
     MessageExchange(io::StreamOutputView);
 
-    void set_request(std::unique_ptr<message_20::Variant> new_request);
-    std::unique_ptr<message_20::Variant> pull_request();
+    void set_request(std::unique_ptr<message_20::RequestVariant> new_request);
+    std::unique_ptr<message_20::RequestVariant> pull_request();
     message_20::Type peek_request_type() const;
 
     template <typename MessageType> void set_response(const MessageType& msg) {
@@ -53,7 +54,7 @@ public:
     // Stages an already encoded response verbatim. False when it is empty or exceeds the output buffer.
     bool set_raw_response(const uint8_t* data, size_t len, message_20::Type type);
 
-    std::tuple<bool, size_t, io::v2gtp::PayloadType, message_20::Type> check_and_clear_response();
+    std::tuple<bool, size_t, v2gtp::PayloadType, message_20::Type> check_and_clear_response();
     bool has_response() const {
         return response_available;
     }
@@ -63,13 +64,13 @@ public:
 
 private:
     // input
-    std::unique_ptr<message_20::Variant> request{nullptr};
+    std::unique_ptr<message_20::RequestVariant> request{nullptr};
 
     // output
     const io::StreamOutputView response;
     size_t response_size{0};
     bool response_available{false};
-    io::v2gtp::PayloadType payload_type;
+    v2gtp::PayloadType payload_type;
     message_20::Type response_type;
     std::any response_message;
 };
@@ -89,7 +90,7 @@ public:
         return std::make_unique<StateType>(*this, std::forward<Args>(args)...);
     }
 
-    std::unique_ptr<message_20::Variant> pull_request();
+    std::unique_ptr<message_20::RequestVariant> pull_request();
     message_20::Type peek_request_type() const;
 
     template <typename MessageType> void respond(const MessageType& msg) {
@@ -142,6 +143,11 @@ public:
         timeouts.start_timeout(type, time_ms);
     }
 
+    // Silent if the slot is not running.
+    void clear_timeout(d20::TimeoutType type) {
+        timeouts.reset_timeout(type);
+    }
+
     d20::TimeoutType const* get_active_timeout() {
         if (not current_timeout.has_value()) {
             return nullptr;
@@ -162,6 +168,7 @@ public:
     }
 
     const session::Feedback feedback;
+    session::WeldingDetectionPhase welding_detection;
 
     Session session;
 
@@ -182,6 +189,9 @@ public:
     std::optional<UpdateDynamicModeParameters> cache_dynamic_mode_parameters;
     std::optional<AcTargetPower> cache_ac_target_power;
     std::optional<AcPresentPower> cache_ac_present_power;
+    // Survives the state change from DC_ChargeLoop into DC_WeldingDetection, whose first response would
+    // otherwise report 0 V until the next update.
+    std::optional<PresentVoltageCurrent> cache_present_values;
 
 private:
     const std::optional<ControlEvent>& current_control_event;

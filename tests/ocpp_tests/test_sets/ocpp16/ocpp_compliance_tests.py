@@ -22,6 +22,7 @@ from validations import (
     dont_validate_sign_certificate,
     validate_composite_schedule, validate_get_log,
     validate_meter_values,
+    validate_offered_limits,
     validate_remote_start_stop_transaction,
     validate_standard_start_transaction,
     validate_standard_stop_transaction,
@@ -2483,6 +2484,12 @@ async def test_sampled_meter_values(
         int(meter_value_sample_interval),
         0,
     )
+    # the limits offered to the EV while it charges
+    for msg in meter_values_messages:
+        for meter_value in msg.payload["meterValue"]:
+            assert validate_offered_limits(
+                meter_value["sampledValue"], whole_numbers=True
+            )
 
     test_utility.validation_mode = ValidationMode.EASY
 
@@ -3720,6 +3727,8 @@ async def test_offline_transaction(
 
     logging.debug("disconnect the ws connection...")
     test_controller.disconnect_websocket()
+
+    await asyncio.sleep(2)
 
     # start charging session
     test_controller.plug_in()
@@ -6708,6 +6717,36 @@ async def test_chargepoint_update_security_profile_fallback(
 @pytest.mark.csms_tls
 @pytest.mark.ocpp_config_adaptions(
     GenericOCPP16ConfigAdjustment(
+        [
+            ("Security", "SecurityProfile", 0),
+            ("Internal", "VerifyCsmsCommonName", False),
+        ]
+    ),
+    secure_websocket_central_system_uri(),
+)
+async def test_security_profile_0_with_secure_websocket(
+    central_system_v16: CentralSystem,
+    charge_point_v16: ChargePoint16,
+):
+    logging.info(
+        "######### test_security_profile_0_with_secure_websocket #########")
+
+    assert "Authorization" not in charge_point_v16._connection.request_headers
+
+    response = await charge_point_v16.get_configuration_req(key=["SecurityProfile"])
+
+    assert response.configuration_key[0]["key"] == "SecurityProfile"
+    assert response.configuration_key[0]["value"] == "0"
+
+
+@pytest.mark.everest_core_config(
+    get_everest_config_path_str("everest-config-security-profile-2.yaml")
+)
+@pytest.mark.source_certs_dir(Path(__file__).parent / "../everest-aux/certs")
+@pytest.mark.asyncio
+@pytest.mark.csms_tls
+@pytest.mark.ocpp_config_adaptions(
+    GenericOCPP16ConfigAdjustment(
         [("Internal", "VerifyCsmsCommonName", False)])
 )
 async def test_chargepoint_update_certificate(
@@ -6777,9 +6816,7 @@ async def test_chargepoint_install_certificate(
 ):
     logging.info("######### test_chargepoint_install_certificate #########")
 
-    certificate = open(
-        Path(__file__).parent.parent / test_config.certificate_info.csms_cert
-    ).read()
+    certificate = open(test_config.certificate_info.csms_root_ca).read()
 
     await charge_point_v16.install_certificate_req(
         certificate_type=CertificateUse.central_system_root_certificate,

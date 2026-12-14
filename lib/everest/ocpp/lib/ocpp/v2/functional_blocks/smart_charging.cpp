@@ -684,6 +684,22 @@ SetChargingProfileResponse SmartCharging::conform_validate_and_add_profile(Charg
     SetChargingProfileResponse response;
     response.status = ChargingProfileStatusEnum::Rejected;
 
+    const auto result = this->conform_and_validate_profile_for_add(profile, evse_id, source_of_request);
+
+    if (result == ProfileValidationResultEnum::Valid) {
+        response = this->add_profile(profile, evse_id, charging_limit_source);
+    } else {
+        response.statusInfo = StatusInfo();
+        response.statusInfo->reasonCode = conversions::profile_validation_result_to_reason_code(result);
+        response.statusInfo->additionalInfo = conversions::profile_validation_result_to_string(result);
+    }
+
+    return response;
+}
+
+ProfileValidationResultEnum
+SmartCharging::conform_and_validate_profile_for_add(ChargingProfile& profile, std::int32_t evse_id,
+                                                    AddChargingProfileSource source_of_request) {
     auto result = this->conform_and_validate_profile(profile, evse_id, source_of_request);
 
     if (result == ProfileValidationResultEnum::Valid) {
@@ -698,19 +714,7 @@ SetChargingProfileResponse SmartCharging::conform_validate_and_add_profile(Charg
         result = verify_rate_limit(profile);
     }
 
-    if (result == ProfileValidationResultEnum::Valid) {
-        // K28.FR.05: Auto-populate dynUpdateTime on accept for Dynamic profiles.
-        if (profile.chargingProfileKind == ChargingProfileKindEnum::Dynamic && !profile.dynUpdateTime.has_value()) {
-            profile.dynUpdateTime = ocpp::DateTime();
-        }
-        response = this->add_profile(profile, evse_id, charging_limit_source);
-    } else {
-        response.statusInfo = StatusInfo();
-        response.statusInfo->reasonCode = conversions::profile_validation_result_to_reason_code(result);
-        response.statusInfo->additionalInfo = conversions::profile_validation_result_to_string(result);
-    }
-
-    return response;
+    return result;
 }
 
 ProfileValidationResultEnum SmartCharging::conform_and_validate_profile(ChargingProfile& profile, std::int32_t evse_id,
@@ -1351,6 +1355,11 @@ SetChargingProfileResponse SmartCharging::add_profile(ChargingProfile& profile, 
                                                       CiString<20> charging_limit_source) {
     SetChargingProfileResponse response;
     response.status = ChargingProfileStatusEnum::Accepted;
+
+    // K28.FR.05: Auto-populate dynUpdateTime on accept for Dynamic profiles.
+    if (profile.chargingProfileKind == ChargingProfileKindEnum::Dynamic && !profile.dynUpdateTime.has_value()) {
+        profile.dynUpdateTime = ocpp::DateTime();
+    }
 
     try {
         // K01.FR.05 - replace non-ChargingStationExternalConstraints profiles if id exists.

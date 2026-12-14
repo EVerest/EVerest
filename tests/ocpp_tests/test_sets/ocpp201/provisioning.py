@@ -354,7 +354,7 @@ async def test_B08_FR_17(
     """
     B08.FR.17
     Charging Station receives a GetReportRequest with more ComponentVariableType elements than allowed by ItemsPerMessageGetReport
-    The Charging Station MAY respond with a CALLERROR(OccurenceConstraintViolation)
+    The Charging Station MAY respond with a CALLERROR(OccurenceConstraintViolation), spelt OccurrenceConstraintViolation in OCPP-J
 
     Setup set ItemsPerMessageGetReport to 2
     """
@@ -405,7 +405,7 @@ async def test_B08_FR_17(
         ],
     )
     assert await wait_for_callerror_and_validate(
-        test_utility, charge_point_v201, "OccurenceConstraintViolation"
+        test_utility, charge_point_v201, "OccurrenceConstraintViolation"
     )
 
 
@@ -1177,7 +1177,7 @@ async def test_B06_09_16(
     assert get_variables_result.attribute_status == GetVariableStatusEnumType.rejected
 
     # Charging Station receives a GetVariablesRequest with more GetVariableData elements than allowed by ItemsPerMessageGetVariables
-    # The Charging Station MAY respond with a CALLERROR(OccurenceConstraintViolation)
+    # The Charging Station MAY respond with a CALLERROR(OccurenceConstraintViolation), spelt OccurrenceConstraintViolation in OCPP-J
 
     # get the value of ItemsPerMessage
     r: call_result201.GetVariables = await charge_point_v201.get_variables_req(
@@ -1229,7 +1229,7 @@ async def test_B06_09_16(
         ]
     )
     assert await wait_for_callerror_and_validate(
-        test_utility, charge_point_v201, "OccurenceConstraintViolation"
+        test_utility, charge_point_v201, "OccurrenceConstraintViolation"
     )
 
 
@@ -1430,3 +1430,66 @@ async def test_B04(
         assert await wait_for_and_validate(
             test_utility, charge_point_v201, "Heartbeat", call.Heartbeat()
         )
+
+
+B10_PROFILE_SWITCH_ADAPTIONS = (
+    second_csms_network_profile(slot=2),
+    GenericOCPP2XConfigAdjustment(
+        [
+            (OCPP2XConfigVariableIdentifier("OCPPCommCtrlr", "NetworkConfigurationPriority", "Actual"), "1,2"),
+            (OCPP2XConfigVariableIdentifier("OCPPCommCtrlr", "NetworkProfileConnectionAttempts", "Actual"), 1),
+            (OCPP2XConfigVariableIdentifier("TxCtrlr", "TxStartPoint", "Actual"), "EVConnected"),
+        ]
+    ),
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.ocpp_version("ocpp2.0.1")
+@pytest.mark.ocpp_config_adaptions(*B10_PROFILE_SWITCH_ADAPTIONS)
+async def test_b10_fr_10_boot_notification_after_profile_switch(
+    second_csms: CentralSystem,
+    charge_point_v201: ChargePoint201,
+    central_system_v201: CentralSystem,
+    test_controller: TestController,
+    test_utility: TestUtility,
+):
+    """
+    B10.FR.10: after the connection to the CSMS behind configuration slot 1 is lost and the charging station connects
+    through slot 2 instead, without rebooting, it re-registers with a BootNotification before anything else. A
+    transaction started while offline reaches the CSMS behind slot 2 only after that BootNotification was answered.
+    """
+    await stop_csms(central_system_v201)
+    test_controller.plug_in()
+
+    charge_point_slot_2 = await second_csms.wait_for_chargepoint(timeout=120, wait_for_bootnotification=False)
+    transaction_received = await wait_for_and_validate(
+        test_utility, charge_point_slot_2, "TransactionEvent", {"eventType": "Started"}, timeout=60
+    )
+
+    assert_registered_before(charge_point_slot_2, ["TransactionEvent"], reason="Unknown")
+    assert transaction_received, "the transaction started while offline was not sent after the switch"
+
+
+@pytest.mark.asyncio
+@pytest.mark.ocpp_version("ocpp2.0.1")
+async def test_b10_reconnect_same_profile_no_boot_notification(
+    charge_point_v201: ChargePoint201,
+    central_system_v201: CentralSystem,
+    test_controller: TestController,
+):
+    """Part 4 section 5.3: reconnecting through the same network connection profile does not send a BootNotification."""
+    test_controller.disconnect_websocket()
+    await asyncio.sleep(2)
+    test_controller.connect_websocket()
+
+    charge_point_reconnected = await central_system_v201.wait_for_chargepoint(wait_for_bootnotification=False)
+    await asyncio.sleep(5)
+
+    assert received_calls(charge_point_reconnected, "BootNotification") == []
+    heartbeats = len(received_calls(charge_point_reconnected, "Heartbeat"))
+    response = await charge_point_reconnected.call(call201.TriggerMessage(
+        requested_message=MessageTriggerEnumType.heartbeat))
+    assert response.status == TriggerMessageStatusEnumType.accepted
+    assert await wait_for_received_call(charge_point_reconnected, "Heartbeat", already_received=heartbeats), (
+        "the charging station sent nothing on the reconnected connection")

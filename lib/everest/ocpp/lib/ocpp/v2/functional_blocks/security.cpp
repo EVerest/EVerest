@@ -189,6 +189,10 @@ Security::get_csr_inputs(const ocpp::CertificateSigningUseEnum& certificate_sign
     if (certificate_signing_use == ocpp::CertificateSigningUseEnum::ChargingStationCertificate) {
         common = this->context.device_model.get_optional_value<std::string>(
             ControllerComponentVariables::ChargeBoxSerialNumber);
+        if (!common.has_value()) {
+            common = this->context.device_model.get_optional_value<std::string>(
+                ControllerComponentVariables::ChargePointSerialNumber);
+        }
         organization =
             this->context.device_model.get_optional_value<std::string>(ControllerComponentVariables::OrganizationName);
         country = this->context.device_model.get_optional_value<std::string>(

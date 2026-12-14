@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 
+#include <ocpp/v2/availability_state_registration.hpp>
 #include <ocpp/v2/charge_point.hpp>
 
 #include <ocpp/common/constants.hpp>
@@ -36,6 +37,7 @@
 #include <ocpp/v2/messages/LogStatusNotification.hpp>
 #include <ocpp/v2/messages/RequestStopTransaction.hpp>
 #include <ocpp/v2/messages/TriggerMessage.hpp>
+#include <ocpp/v2/messages/UpdateFirmware.hpp>
 
 #include <optional>
 #include <stdexcept>
@@ -85,7 +87,9 @@ ChargePoint::ChargePoint(const std::map<std::int32_t, std::int32_t>& evse_connec
                          const std::string& sql_init_path, const std::string& message_log_path,
                          const std::shared_ptr<EvseSecurity> evse_security, const Callbacks& callbacks) :
     ChargePoint(
-        evse_connector_structure, std::make_shared<DeviceModel>(std::move(device_model_storage_interface)),
+        evse_connector_structure,
+        create_device_model_with_availability_states(evse_connector_structure,
+                                                     std::move(device_model_storage_interface)),
         std::make_shared<DatabaseHandler>(
             std::make_unique<everest::db::sqlite::Connection>(fs::path(core_database_path) / "cp.db"), sql_init_path),
         nullptr /* message_queue initialized in this constructor */, message_log_path, evse_security, callbacks,
@@ -120,6 +124,10 @@ void ChargePoint::start(BootReasonEnum bootreason, bool start_connecting) {
     }
 
     this->bootreason = bootreason;
+    if (not this->absent_variables_removed) {
+        this->device_model->remove_monitors_and_values_of_absent_variables();
+        this->absent_variables_removed = true;
+    }
     // Trigger all initial status notifications and callbacks related to component state
     // Should be done before sending the BootNotification.req so that the correct states can be reported
     this->component_state_manager->trigger_all_effective_availability_changed_callbacks();
@@ -183,7 +191,7 @@ void ChargePoint::on_network_disconnected(OCPPInterfaceEnum ocpp_interface) {
 
 void ChargePoint::on_firmware_update_status_notification(std::int32_t request_id,
                                                          const FirmwareStatusEnum& firmware_update_status,
-                                                         const bool disable_connectors_during_install) {
+                                                         std::optional<bool> disable_connectors_during_install) {
     this->firmware_update->on_firmware_update_status_notification(request_id, firmware_update_status,
                                                                   disable_connectors_during_install);
 }
@@ -485,9 +493,13 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
 
     // make sure number of connectors is set correctly
     const auto number_of_connectors_cv = ControllerComponentVariables::NumberOfConnectors;
-    this->device_model->set_value(number_of_connectors_cv.component, number_of_connectors_cv.variable.value(),
-                                  AttributeEnum::Actual, std::to_string(evse_connector_structure.size()),
-                                  VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL, true);
+    if (this->device_model->set_value(number_of_connectors_cv.component, number_of_connectors_cv.variable.value(),
+                                      AttributeEnum::Actual, std::to_string(evse_connector_structure.size()),
+                                      VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL,
+                                      true) != SetVariableStatusEnum::Accepted) {
+        EVLOG_warning << "Could not set " << number_of_connectors_cv.component << "."
+                      << number_of_connectors_cv.variable.value();
+    }
     this->device_model->check_integrity(evse_connector_structure);
     // One-time migration: if NetworkConnectionProfiles blob is non-empty, write into DM components and clear blob
     NetworkConfigurationComponentVariables::migrate_from_blob_if_needed(*this->device_model);
@@ -661,8 +673,16 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
 
     this->meter_values = std::make_unique<MeterValues>(*this->functional_block_context);
 
+    // The firmware update block limits the callback to once per update cycle
+    std::optional<AllConnectorsUnavailableCallback> guarded_all_connectors_unavailable_callback;
+    if (this->callbacks.all_connectors_unavailable_callback.has_value()) {
+        guarded_all_connectors_unavailable_callback = [this]() {
+            this->firmware_update->on_all_connectors_unavailable();
+        };
+    }
+
     this->availability = std::make_unique<Availability>(*functional_block_context, this->callbacks.time_sync_callback,
-                                                        this->callbacks.all_connectors_unavailable_callback);
+                                                        guarded_all_connectors_unavailable_callback);
 
     if (this->callbacks.configure_network_connection_profile_callback.has_value()) {
         this->connectivity_manager->set_configure_network_connection_profile_callback(
@@ -704,8 +724,8 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
         *this->functional_block_context, *this->transaction, this->smart_charging.get(), *this->meter_values,
         *this->availability, *this->firmware_update, *this->security, this->reservation.get(), *this->provisioning,
         this->callbacks.unlock_connector_callback, this->callbacks.remote_start_transaction_callback,
-        this->callbacks.stop_transaction_callback, this->registration_status, this->upload_log_status,
-        this->upload_log_status_id);
+        this->callbacks.validate_remote_start_callback, this->callbacks.stop_transaction_callback,
+        this->registration_status, this->upload_log_status, this->upload_log_status_id);
 
     const bool v2x_available =
         std::any_of(evse_connector_structure.begin(), evse_connector_structure.end(), [this](const auto& entry) {
@@ -725,9 +745,12 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
 
     Variable field_length = {"FieldLength"};
     field_length.instance = "Get15118EVCertificateResponse.exiResponse";
-    this->device_model->set_value(ControllerComponents::OCPPCommCtrlr, field_length, AttributeEnum::Actual,
-                                  std::to_string(ISO15118_GET_EV_CERTIFICATE_EXI_RESPONSE_SIZE),
-                                  VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL, true);
+    if (this->device_model->set_value(ControllerComponents::OCPPCommCtrlr, field_length, AttributeEnum::Actual,
+                                      std::to_string(ISO15118_GET_EV_CERTIFICATE_EXI_RESPONSE_SIZE),
+                                      VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL,
+                                      true) != SetVariableStatusEnum::Accepted) {
+        EVLOG_warning << "Could not set " << ControllerComponents::OCPPCommCtrlr << "." << field_length;
+    }
 }
 
 void ChargePoint::build_der_control_if_enabled() {
@@ -1092,6 +1115,16 @@ void ChargePoint::message_callback(const std::string& message) {
                                                         CiString<255>(message, StringTooLarge::Truncate), true,
                                                         utils::is_critical(security_event));
         return;
+    } catch (const std::exception& e) {
+        // Anything escaping this callback ends the websocket thread and with it the module
+        this->logging->central_system("Unknown", message);
+        EVLOG_error << "Exception during reception of message: " << e.what();
+        this->message_dispatcher->dispatch_call_error(CallError(MessageId("-1"), "InternalError", e.what(), json({})));
+        const auto& security_event = ocpp::security_events::INVALIDMESSAGES;
+        this->security->security_event_notification_req(CiString<50>(security_event, StringTooLarge::Truncate),
+                                                        CiString<255>(message, StringTooLarge::Truncate), true,
+                                                        utils::is_critical(security_event));
+        return;
     }
 
     if (enhanced_message.messageTypeId == MessageTypeId::UNKNOWN) {
@@ -1108,6 +1141,12 @@ void ChargePoint::message_callback(const std::string& message) {
     enhanced_message.message_size = message.size();
     auto json_message = enhanced_message.message;
     this->logging->central_system(conversions::messagetype_to_string(enhanced_message.messageType), message);
+    if (enhanced_message.messageType == MessageType::BootNotificationResponse and
+        enhanced_message.messageTypeId == MessageTypeId::CALLRESULT) {
+        // Before the response is handled, so a reconnect that sees its registration status compares against the
+        // endpoint that gave it
+        this->m_registration_endpoints.register_connected();
+    }
     try {
         if (this->registration_status == RegistrationStatusEnum::Accepted) {
             this->handle_message(enhanced_message);
@@ -1220,6 +1259,15 @@ void ChargePoint::message_callback(const std::string& message) {
             auto call_error = CallError(enhanced_message.uniqueId, "FormationViolation", e.what(), json({}));
             this->message_dispatcher->dispatch_call_error(call_error);
         }
+    } catch (const std::exception& e) {
+        // Anything escaping this callback ends the websocket thread and with it the module, e.g. a database
+        // error for a request with more ids than SQLite takes as parameters.
+        EVLOG_error << "Exception during handling of message: " << e.what();
+        if (enhanced_message.messageTypeId != MessageTypeId::CALL) {
+            return; // CALLERROR shall only follow on a CALL message
+        }
+        auto call_error = CallError(enhanced_message.uniqueId, "InternalError", e.what(), json({}));
+        this->message_dispatcher->dispatch_call_error(call_error);
     }
 }
 
@@ -1242,6 +1290,28 @@ void ChargePoint::on_websocket_connected(const int configuration_slot,
     this->message_queue->update_message_timeout(network_connection_profile.messageTimeout);
     this->device_model->set_active_message_timeout(network_connection_profile.messageTimeout,
                                                    VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL);
+    // B10.FR.10: the CSMS behind a different NetworkConnectionProfile may not know this charging station, so it
+    // registers again although it did not reboot. Until that BootNotification is accepted, queued messages are held.
+    // The connectivity manager has written the identity of the profile to SecurityCtrlr.Identity (B09.FR.16)
+    const auto identity =
+        this->device_model->get_optional_value<std::string>(ControllerComponentVariables::SecurityCtrlrIdentity)
+            .value_or("");
+    const auto registered = this->m_registration_endpoints.connect(RegistrationEndpoint{
+        configuration_slot, normalised_csms_url(network_connection_profile.ocppCsmsUrl.get(), identity)});
+    if (registered.has_value()) {
+        EVLOG_info << "Connected through configurationSlot " << configuration_slot << " ("
+                   << network_connection_profile.ocppCsmsUrl.get() << ") instead of configurationSlot "
+                   << registered->configuration_slot << " (" << registered->ocpp_csms_url
+                   << "), sending BootNotification.req to register again";
+        const bool was_accepted = this->registration_status == RegistrationStatusEnum::Accepted;
+        this->registration_status = RegistrationStatusEnum::Rejected;
+        this->message_queue->reset_registration_status();
+        if (was_accepted) {
+            this->provisioning->boot_notification_req(BootReasonEnum::Unknown);
+        } else {
+            this->provisioning->retry_boot_notification_req();
+        }
+    }
     this->message_queue->resume(this->message_queue_resume_delay);
     this->ocpp_version = ocpp_version;
     const auto time_disconnected = this->connectivity_manager->get_time_disconnected();

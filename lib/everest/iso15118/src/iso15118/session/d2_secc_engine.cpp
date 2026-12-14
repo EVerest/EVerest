@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include <iso15118/d2/state/session_setup.hpp>
@@ -29,15 +30,36 @@ bool has_dc_maxima(const d20::DcTransferLimits& dc) {
 }
 
 // update_ac_maximum_limits reports the AC charge power SUMMED OVER ALL PHASES, while both consumers
-// of the derived capability current need it PER PHASE. Dividing by the phase count here is a
-// deliberate deviation from EvseV2G, which divides by the nominal voltage alone and so over-reports
-// both values by the phase count on a three-phase charger.
+// of the derived capability current need it PER PHASE. Dividing by the nominal voltage alone would
+// over-report both values by the phase count on a three-phase charger.
 uint8_t ac_capability_phase_count(const d2::SessionConfig& out) {
     // A two-phase charger is advertised as single-phase by EvseManager's mode mapping.
     return everest::lib::util::exists(out.supported_energy_transfer_modes,
                                       m2dt::EnergyTransferMode::AC_three_phase_core)
                ? 3
                : 1;
+}
+
+// With charge_power_L2/_L3 set the d20 limits are per phase and charge_power is the L1 limit; without
+// them charge_power is the total. ISO 15118-2 has one current for all phases, so the weakest one counts.
+std::optional<float> ac_capability_current(const d20::AcTransferLimits& limits, const d2::SessionConfig& config) {
+    const auto l1 = m20dt::from_RationalNumber(limits.charge_power.max);
+    if (l1 <= 0.0f or config.ac_nominal_voltage <= 0.0f) {
+        return std::nullopt;
+    }
+    const auto phase_count = ac_capability_phase_count(config);
+    if (not limits.charge_power_L2.has_value() and not limits.charge_power_L3.has_value()) {
+        return l1 / (config.ac_nominal_voltage * phase_count);
+    }
+    auto per_phase = l1;
+    if (phase_count == 3) {
+        for (const auto* phase : {&limits.charge_power_L2, &limits.charge_power_L3}) {
+            if (phase->has_value()) {
+                per_phase = std::min(per_phase, m20dt::from_RationalNumber((*phase)->max));
+            }
+        }
+    }
+    return per_phase / config.ac_nominal_voltage;
 }
 } // namespace
 
@@ -110,9 +132,8 @@ d2::SessionConfig make_d2_config(const session::SessionConfig& config, bool tls_
     // AC nominal voltage is not in the d20 limits; it comes from set_charging_parameters and otherwise
     // stays at the 230 V default. Where the module reported no capability the live limit -- already a
     // per-phase current -- doubles as one, and with neither reported both stay 0.
-    const auto ac_power = m20dt::from_RationalNumber(config.ac_limits.charge_power.max);
-    if (ac_power > 0.0f and out.ac_nominal_voltage > 0.0f) {
-        out.ac_capability_max_current = ac_power / (out.ac_nominal_voltage * ac_capability_phase_count(out));
+    if (const auto capability = ac_capability_current(config.ac_limits, out)) {
+        out.ac_capability_max_current = *capability;
     } else if (config.iso2_ac_max_current.has_value()) {
         out.ac_capability_max_current = config.iso2_ac_max_current.value();
     }
@@ -121,7 +142,7 @@ d2::SessionConfig make_d2_config(const session::SessionConfig& config, bool tls_
     out.ac_max_current = config.iso2_ac_max_current.value_or(out.ac_capability_max_current);
 
     out.pnc_enabled = config.iso2_pnc_enabled;
-    // A Contract-only SECC is permitted (EvseV2G parity), so ExternalPayment is offered only when configured.
+    // A Contract-only SECC is permitted, so ExternalPayment is offered only when configured.
     out.eim_enabled = std::find(config.authorization_services.begin(), config.authorization_services.end(),
                                 m20dt::Authorization::EIM) != config.authorization_services.end();
     out.cert_install_service = config.cert_install_service;
@@ -230,10 +251,10 @@ D2SeccEngine::D2SeccEngine(io::StreamOutputView output_view, const session::Sess
     fsm(ctx.create_state<d2::state::SessionSetup>()) {
 }
 
-bool D2SeccEngine::on_packet(io::v2gtp::PayloadType payload_type, const io::StreamInputView& view) {
+bool D2SeccEngine::on_packet(v2gtp::PayloadType payload_type, const io::StreamInputView& view) {
     // All ISO 15118-2 messages share the single SAP payload type (0x8001); any other V2GTP payload
-    // type is ignored (EvseV2G parity).
-    if (payload_type != io::v2gtp::PayloadType::SAP) {
+    // type is ignored.
+    if (payload_type != v2gtp::PayloadType::SAP) {
         return false;
     }
     message_exchange.set_request(std::make_unique<message_2::Variant>(view));
@@ -248,6 +269,9 @@ void D2SeccEngine::on_control_event(const d20::ControlEvent& event) {
     // status-carrying response tells the EV to stop; the guard fails the session if the EV ignores it.
     if (const auto* stop = std::get_if<d20::StopCharging>(&event)) {
         const bool requested = static_cast<bool>(*stop);
+        if (not ctx.set_charger_stop_requested(requested)) {
+            return;
+        }
         if (requested and not stop_charging_guard_armed) {
             ctx.start_timeout(d20::TimeoutType::STOP_CHARGING, d20::TIMEOUT_STOP_CHARGING_GUARD);
             stop_charging_guard_armed = true;
@@ -255,7 +279,6 @@ void D2SeccEngine::on_control_event(const d20::ControlEvent& event) {
             ctx.stop_timeout(d20::TimeoutType::STOP_CHARGING);
             stop_charging_guard_armed = false;
         }
-        ctx.set_charger_stop_requested(requested);
         if (not requested) {
             ctx.charger_stop_ignored = false;
         }
@@ -288,10 +311,8 @@ void D2SeccEngine::on_control_event(const d20::ControlEvent& event) {
 
     // Re-derives the advertised capability current; the live per-phase limit is owned by UpdateAcMaxCurrent.
     if (const auto* ac_limits = std::get_if<d20::AcTransferLimits>(&event)) {
-        const auto ac_power = m20dt::from_RationalNumber(ac_limits->charge_power.max);
-        if (ac_power > 0.0f and ctx.session_config.ac_nominal_voltage > 0.0f) {
-            ctx.session_config.ac_capability_max_current =
-                ac_power / (ctx.session_config.ac_nominal_voltage * ac_capability_phase_count(ctx.session_config));
+        if (const auto capability = ac_capability_current(*ac_limits, ctx.session_config)) {
+            ctx.session_config.ac_capability_max_current = *capability;
         }
         return;
     }
@@ -325,7 +346,7 @@ void D2SeccEngine::on_control_event(const d20::ControlEvent& event) {
     }
 
     // ISO 15118-2 has no SECC-initiated pause -- the SECC can only ask the EV to stop. Say so rather
-    // than drop the request silently (EvseV2G parity).
+    // than drop the request silently.
     if (const auto* pause = std::get_if<d20::PauseCharging>(&event); pause and static_cast<bool>(*pause)) {
         logf_warning("A charger-initiated pause is not supported in ISO 15118-2; use stop_charging instead");
         return;
@@ -342,7 +363,13 @@ void D2SeccEngine::on_control_event(const d20::ControlEvent& event) {
             ctx.set_emergency_shutdown();
             ctx.start_timeout(d20::TimeoutType::EMERGENCY_SHUTDOWN, d20::TIMEOUT_EMERGENCY_SHUTDOWN_GUARD);
         }
-        return;
+        // Still fed to the FSM below: a state holding a response back (the DC stop waiting for the open
+        // contactor) answers at once with it, before the guard closes the connection.
+    }
+
+    // Recorded here so that every state knows it; AcPowerDelivery also acts on the event itself.
+    if (const auto* contactor = std::get_if<d20::ClosedContactor>(&event)) {
+        ctx.set_contactor_closed(static_cast<bool>(*contactor));
     }
 
     // Still feed the event to the FSM below, so a state parked waiting for CP State B resumes on it.
@@ -373,7 +400,7 @@ void D2SeccEngine::on_timeout(d20::TimeoutType timeout) {
     }
 
     // The EV ignored the StopCharging request: the next response is answered FAILED and ends the
-    // session (EvseV2G stop_hlc parity). An EV that sends nothing is bounded by the sequence timeout.
+    // session. An EV that sends nothing is bounded by the sequence timeout.
     // Nothing arrived that the emergency shutdown could be reported on, so close anyway.
     if (timeout == d20::TimeoutType::EMERGENCY_SHUTDOWN) {
         if (not ctx.session_stopped) {

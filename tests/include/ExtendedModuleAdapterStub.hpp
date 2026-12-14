@@ -144,10 +144,14 @@ public:
         topic += "modules/";
         topic += id;
         topic += "/config/set_request";
-        Everest::config::SetRequest req;
-        req.identifier.module_id = id;
-        req.identifier.configuration_parameter_name = name;
-        req.value = value;
+        Everest::config::SetRequest set_request;
+        set_request.identifier.module_id = id;
+        set_request.identifier.configuration_parameter_name = name;
+        set_request.value = value;
+        Everest::config::Request req;
+        req.type = Everest::config::Type::Set;
+        req.request = set_request;
+        req.id = "runtime-config-set";
         json obj = req;
         call(HandlerType::ConfigurationRequest, topic, obj);
     }
@@ -287,12 +291,12 @@ public:
         m_error_manager = std::make_shared<ErrorManagerImpl>(
             m_error_type_map, m_error_database_map, std::list<ErrorType>(), [](const Error&) {}, [](const Error&) {});
         m_error_state_monitor = std::make_shared<ErrorStateMonitor>(m_error_database_map);
-        m_error_manager_req_global = std::make_shared<ErrorManagerReqGlobal>(
-            m_error_type_map, m_error_database, [](const ErrorCallback&, const ErrorCallback&) {});
+        m_error_manager_req_global =
+            std::make_shared<ErrorManagerReqGlobal>(m_error_type_map, m_error_database, [](const ErrorCallback&) {});
         m_error_factory = std::make_shared<ErrorFactory>(m_error_type_map, m_default_origin);
         m_error_manager_req = std::make_shared<ErrorManagerReq>(
             m_error_type_map, m_error_database_map, std::list<ErrorType>(),
-            [](const ErrorType&, const ErrorCallback&, const ErrorCallback&) { std::printf("subscribe_error\n"); });
+            [](const ErrorType&, const ErrorCallback&) { std::printf("subscribe_error\n"); });
         m_config_service_client =
             std::make_shared<ConfigServiceClient>(m_mqtt, m_module_id, m_module_names, everest::config::Access{});
     }

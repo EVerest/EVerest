@@ -29,6 +29,7 @@ target_sources(everest_io
         udp/endpoint.cpp
         udp/udp_payload.cpp
         utilities/stop_watch.cpp
+        utilities/file_access.cpp
         serial/serial.cpp
         serial/pty_handler.cpp
         serial/event_pty.cpp
@@ -120,7 +121,7 @@ else()
 endif()
 
 install(TARGETS everest_io
-    EXPORT everest-core-targets
+    EXPORT everest-base-targets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}

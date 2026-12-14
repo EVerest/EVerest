@@ -10,6 +10,8 @@ info:
     the deprecation period; channels, operations and message payloads may change
     without further notice until it is promoted to stable.
 
+  x-experimental:
+    since: 2026.10.0
   license:
     name: Apache-2.0
     url: https://opensource.org/licenses/Apache-2.0
@@ -125,7 +127,10 @@ components:
             properties:
               replyTo:
                 type: string
-                description: Address to send the response to.
+                minLength: 1
+                description: >-
+                  Address to send the response to. Omit it to discard the response. An invalid address, see
+                  the EVerest API explanation, rejects the request.
       examples:
         - summary: "requesting available APIs"
           payload:
@@ -160,7 +165,10 @@ components:
             properties:
               replyTo:
                 type: string
-                description: Address to send the response to.
+                minLength: 1
+                description: >-
+                  Address to send the response to. Omit it to discard the response. An invalid address, see
+                  the EVerest API explanation, rejects the request.
       examples:
         - summary: "requesting available APIs of type {api_type}"
           payload:
