@@ -63,7 +63,7 @@ TEST(D20AcTargetTest, dc_selection_sends_nothing) {
         target.update(16.0f);
         target.select(service);
         EXPECT_TRUE(sent.empty()) << service_category_to_string(service);
-        target.update(20.0f);
+        EXPECT_EQ(target.update(20.0f), service);
         EXPECT_TRUE(sent.empty()) << service_category_to_string(service);
 
         target.select(ServiceCategory::AC);
@@ -148,9 +148,27 @@ TEST(D20AcTargetTest, export_current_left_by_a_bpt_session_is_not_sent_to_a_der_
     EXPECT_EQ(sent, std::vector<float>{-10.0f});
     target.select(ServiceCategory::AC);
     EXPECT_EQ(sent, std::vector<float>{-10.0f});
+
+    target.clear();
+    target.select(ServiceCategory::AC_BPT);
+    EXPECT_EQ(sent, (std::vector<float>{-10.0f, -10.0f}));
 }
 
-TEST(D20AcTargetTest, a_rejected_update_still_replaces_the_cached_current) {
+TEST(D20AcTargetTest, a_cached_zero_is_sent_at_selection_to_every_ac_service) {
+    for (const auto service :
+         {ServiceCategory::AC, ServiceCategory::AC_BPT, ServiceCategory::AC_DER_IEC, ServiceCategory::AC_DER_SAE}) {
+        std::vector<float> sent;
+        D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
+
+        target.update(0.0f);
+        EXPECT_TRUE(sent.empty()) << service_category_to_string(service);
+
+        target.select(service);
+        EXPECT_EQ(sent, std::vector<float>{0.0f}) << service_category_to_string(service);
+    }
+}
+
+TEST(D20AcTargetTest, a_rejected__update_still_replaces_the_cached_current) {
     std::vector<float> sent;
     D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
 
@@ -259,7 +277,8 @@ TEST(D20AcTargetTest, clear_does_not_wait_for_a_blocked_send) {
     });
     ASSERT_TRUE(gate.wait_entered());
 
-    // The send is blocked until opened, so these returning at all proves they do not wait for it.
+    // The timed_out assertions below tell a call that returned while the send was blocked from one that only
+    // returned after the gate expired.
     target.clear();
     EXPECT_FALSE(target.selected().has_value());
     EXPECT_EQ(sent.get_future().wait_for(std::chrono::milliseconds(0)), std::future_status::timeout);
