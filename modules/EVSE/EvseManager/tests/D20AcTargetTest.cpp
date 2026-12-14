@@ -56,16 +56,33 @@ TEST(D20AcTargetTest, clear_stops_sending) {
 }
 
 TEST(D20AcTargetTest, dc_selection_sends_nothing) {
-    std::vector<float> sent;
-    D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
+    for (const auto service : {ServiceCategory::DC, ServiceCategory::DC_BPT}) {
+        std::vector<float> sent;
+        D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
 
-    target.update(16.0f);
-    target.select(ServiceCategory::DC);
-    target.update(20.0f);
-    EXPECT_TRUE(sent.empty());
+        target.update(16.0f);
+        target.select(service);
+        EXPECT_TRUE(sent.empty()) << service_category_to_string(service);
+        target.update(20.0f);
+        EXPECT_TRUE(sent.empty()) << service_category_to_string(service);
 
-    target.select(ServiceCategory::AC);
-    EXPECT_EQ(sent, std::vector<float>{20.0f});
+        target.select(ServiceCategory::AC);
+        EXPECT_EQ(sent, std::vector<float>{20.0f}) << service_category_to_string(service);
+    }
+}
+
+TEST(D20AcTargetTest, ac_updates_of_any_size_are_sent_to_every_ac_service) {
+    for (const auto service :
+         {ServiceCategory::AC, ServiceCategory::AC_BPT, ServiceCategory::AC_DER_IEC, ServiceCategory::AC_DER_SAE}) {
+        std::vector<float> sent;
+        D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
+
+        target.select(service);
+        EXPECT_EQ(target.update(6.0f), service);
+        EXPECT_EQ(target.update(10.0f), service);
+        EXPECT_EQ(target.update(0.0f), service);
+        EXPECT_EQ(sent, (std::vector<float>{6.0f, 10.0f, 0.0f})) << service_category_to_string(service);
+    }
 }
 
 TEST(D20AcTargetTest, export_current_is_not_replayed_to_a_service_without_export) {
@@ -122,11 +139,15 @@ TEST(D20AcTargetTest, export_current_left_by_a_bpt_session_is_not_sent_to_a_der_
 
     target.select(ServiceCategory::AC_BPT);
     target.update(-10.0f);
+    EXPECT_EQ(sent, std::vector<float>{-10.0f});
     target.clear();
-    sent.clear();
 
     target.select(ServiceCategory::AC_DER_IEC);
-    EXPECT_TRUE(sent.empty());
+    EXPECT_EQ(sent, std::vector<float>{-10.0f});
+    target.select(ServiceCategory::AC_DER_SAE);
+    EXPECT_EQ(sent, std::vector<float>{-10.0f});
+    target.select(ServiceCategory::AC);
+    EXPECT_EQ(sent, std::vector<float>{-10.0f});
 }
 
 TEST(D20AcTargetTest, a_rejected_update_still_replaces_the_cached_current) {
@@ -174,7 +195,8 @@ TEST(D20AcTargetTest, update_reports_the_selected_service) {
     EXPECT_FALSE(target.selected().has_value());
 }
 
-// Blocks a send until open() is called or the deadline passes, so a failed expectation cannot hang a test.
+// Blocks a send until open() is called or the deadline passes, so a failed expectation cannot hang a test. The
+// calls under test must return before the gate is opened or expires, as the timeout assertions check.
 class SendGate {
 public:
     SendGate() : gate(release.get_future().share()) {
