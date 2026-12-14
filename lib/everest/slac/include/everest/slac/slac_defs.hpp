@@ -76,6 +76,7 @@ inline constexpr std::uint16_t MMTYPE_CM_ATTEN_PROFILE = 0x6084;
 // CNF = base|MODE_CNF = 0x601D. Used to reduce the transmit power of selected OFDM
 // carriers (ISO 15118-3 A.9.6, transmit-power limitation).
 inline constexpr std::uint16_t MMTYPE_CM_AMP_MAP = 0x601C;
+inline constexpr std::uint16_t MMTYPE_CM_NW_STATS = 0x6048;
 
 // CM_AMP_MAP.CNF result codes.
 inline constexpr std::uint8_t CM_AMP_MAP_CNF_RESULT_SUCCESS = 0x00;
