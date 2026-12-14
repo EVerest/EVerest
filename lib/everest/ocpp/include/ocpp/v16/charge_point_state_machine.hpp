@@ -122,6 +122,12 @@ public:
     ChargePointStatus get_state(int connector_id);
     std::optional<ErrorInfo> get_latest_error(int connector_id);
 
+    using ReportedStatusVisitor = std::function<void(ChargePointStatus status, const std::optional<ErrorInfo>& error)>;
+    /// \brief Calls \p visit with the state and the latest active error of \p connector_id . No event or error is
+    /// processed meanwhile, so a StatusNotification.req that \p visit dispatches stays in order with those of the
+    /// state machine. Does nothing for an unknown \p connector_id
+    void visit_reported_status(int connector_id, const ReportedStatusVisitor& visit);
+
     /// \brief The info of the transition that put \p connector_id into SuspendedEVSE, empty in any other state
     std::optional<CiString<50>> get_suspend_reason(int connector_id);
 

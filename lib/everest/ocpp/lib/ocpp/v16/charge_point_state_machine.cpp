@@ -422,6 +422,18 @@ std::optional<ErrorInfo> ChargePointStates::get_latest_error(int connector_id) {
     return state_machine_connector_zero->get_latest_error();
 }
 
+void ChargePointStates::visit_reported_status(int connector_id, const ReportedStatusVisitor& visit) {
+    const std::lock_guard<std::mutex> lck(state_machines_mutex);
+    if (connector_id == 0) {
+        visit(state_machine_connector_zero->get_state(), state_machine_connector_zero->get_latest_error());
+        return;
+    }
+    if (connector_id > 0 && static_cast<size_t>(connector_id) <= this->state_machines.size()) {
+        auto& state_machine = state_machines.at(connector_id - 1);
+        visit(state_machine.get_state(), state_machine.get_latest_error());
+    }
+}
+
 std::optional<CiString<50>> ChargePointStates::get_suspend_reason(int connector_id) {
     const std::lock_guard<std::mutex> lck(state_machines_mutex);
     if (connector_id > 0 && static_cast<size_t>(connector_id) <= this->state_machines.size()) {

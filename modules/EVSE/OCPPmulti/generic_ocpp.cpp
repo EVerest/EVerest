@@ -402,6 +402,14 @@ GenericOcpp::handle_change_availability(const types::ocpp::ChangeAvailabilityReq
     return to_everest_change_availability_response(result);
 }
 
+void GenericOcpp::handle_notify_info(const types::ocpp::NotifyInfoRequest& request) {
+    if (not mv_started.load()) {
+        EVLOG_warning << "ChargePoint not initialized, cannot handle notify info command";
+        return;
+    }
+    mv_charge_point.on_notify_info(request, mv_event_id_counter++);
+}
+
 void GenericOcpp::handle_monitor_variables(const std::vector<types::ocpp::ComponentVariable>& component_variables) {
     using namespace module::conversions;
 

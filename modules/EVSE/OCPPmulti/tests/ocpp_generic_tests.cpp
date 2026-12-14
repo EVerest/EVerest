@@ -646,6 +646,49 @@ TEST_F(GenericOcppProvidesTester, changeAvailabilityInoperative) {
     EXPECT_EQ(result.status, ChangeAvailabilityStatusEnumType::Accepted);
 }
 
+TEST_F(GenericOcppProvidesTester, notifyInfoIsForwardedWithItsOwnEventId) {
+    types::ocpp::NotifyInfoRequest request;
+    request.info = "maintenance at 10pm";
+    request.evse_id = 1;
+
+    std::int32_t first_event_id{-1};
+    std::int32_t second_event_id{-1};
+    EXPECT_CALL(chargepoint, on_notify_info(request, testing::_))
+        .WillOnce(testing::SaveArg<1>(&first_event_id))
+        .WillOnce(testing::SaveArg<1>(&second_event_id));
+
+    ocpp->handle_notify_info(request);
+    ocpp->handle_notify_info(request);
+    EXPECT_NE(first_event_id, second_event_id);
+}
+
+TEST(GenericOcppProvides, notifyInfoBeforeStartIsIgnored) {
+    stubs::ChargePointStub chargepoint;
+    stubs::ConfigStub config;
+    stubs::ModuleInterfaces interfaces;
+
+    interfaces.add_charger_information("info");
+    interfaces.add_data_transfer("data_transfer");
+    interfaces.add_display_message("display");
+    interfaces.add_evse_energy_sink("energy_node", 1);
+    interfaces.add_evse_manager("evse_manager_1");
+    interfaces.add_evse_manager("evse_manager_2");
+    interfaces.add_extensions_15118("iso15118_extensions");
+    interfaces.add_reservation("reservation");
+
+    chargepoint.load_store("default_store.json");
+
+    stubs::GenericOcppTester ocpp(chargepoint, interfaces.get_module_info(), config, interfaces.get_provides(),
+                                  interfaces.get_requires());
+    ocpp.init();
+
+    types::ocpp::NotifyInfoRequest request;
+    request.info = "maintenance at 10pm";
+
+    EXPECT_CALL(chargepoint, on_notify_info).Times(0);
+    ocpp.handle_notify_info(request);
+}
+
 TEST_F(GenericOcppProvidesTester, changeAvailabilityRejected) {
     using types::ocpp::ChangeAvailabilityRequest;
     using types::ocpp::ChangeAvailabilityResponse;

@@ -603,6 +603,34 @@ ChangeAvailabilityResponse_External to_external_api(ChangeAvailabilityResponse_I
     return result;
 }
 
+NotifyInfoRequest_Internal to_internal_api(NotifyInfoRequest_External const& val) {
+    NotifyInfoRequest_Internal result;
+    result.info = val.info;
+    result.evse_id = val.evse_id;
+    result.connector_id = val.connector_id;
+    result.tech_code = val.tech_code;
+    result.trigger = optToInternal(val.trigger);
+    result.variable = optToInternal(val.variable);
+    result.actual_value = val.actual_value;
+    result.component_name = val.component_name;
+    result.component_instance = val.component_instance;
+    return result;
+}
+
+NotifyInfoRequest_External to_external_api(NotifyInfoRequest_Internal const& val) {
+    NotifyInfoRequest_External result;
+    result.info = val.info;
+    result.evse_id = val.evse_id;
+    result.connector_id = val.connector_id;
+    result.tech_code = val.tech_code;
+    result.trigger = optToExternal(val.trigger);
+    result.variable = optToExternal(val.variable);
+    result.actual_value = val.actual_value;
+    result.component_name = val.component_name;
+    result.component_instance = val.component_instance;
+    return result;
+}
+
 BootNotificationResponse_Internal to_internal_api(BootNotificationResponse_External const& val) {
     BootNotificationResponse_Internal result;
     result.status = to_internal_api(val.status);

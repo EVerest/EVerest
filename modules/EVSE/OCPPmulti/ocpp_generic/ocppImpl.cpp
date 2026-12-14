@@ -43,6 +43,10 @@ ocppImpl::handle_change_availability(types::ocpp::ChangeAvailabilityRequest& req
     return mod->m_ocpp.handle_change_availability(request);
 }
 
+void ocppImpl::handle_notify_info(types::ocpp::NotifyInfoRequest& request) {
+    mod->m_ocpp.handle_notify_info(request);
+}
+
 void ocppImpl::handle_monitor_variables(std::vector<types::ocpp::ComponentVariable>& component_variables) {
     mod->m_ocpp.handle_monitor_variables(component_variables);
 }

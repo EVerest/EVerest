@@ -107,6 +107,29 @@ cmds:
         Response to ChangeAvailabilityRequest as specified in OCPP 2.0.1
       type: object
       $ref: /ocpp#/ChangeAvailabilityResponse
+  notify_info:
+    description: >-
+      Sends an informational notification with a free text to the CSMS,
+      for the whole charging station, one EVSE or one connector. It is sent once and
+      leaves the reported status and errors unchanged.
+      For OCPP1.6: A StatusNotification.req that carries the text as info and otherwise
+      repeats the current status and error fields of the connector. An EVSE is an
+      OCPP1.6 connector, so a request for an EVSE or for one of its connectors is
+      reported for the connector with the id of the EVSE.
+      For OCPP2.x: A NotifyEvent.req of type HardWiredNotification that carries the
+      text as techInfo. Unless the
+      request names a component, it is reported for the component ChargingStation,
+      EVSE or Connector, depending on what the request addresses.
+      The notification is not confirmed: a request that addresses an EVSE or connector
+      that does not exist is ignored, and unless the queueing of all messages is
+      configured, the notification is dropped while the OCPP service is starting up and
+      while the charging station is offline or has not yet been accepted by the CSMS
+      (BootNotification).
+    arguments:
+      request:
+        description: The notification to send
+        type: object
+        $ref: /ocpp#/NotifyInfoRequest
   monitor_variables:
     description: >-
       Command to start monitoring the given ComponentVariable(s), using the same

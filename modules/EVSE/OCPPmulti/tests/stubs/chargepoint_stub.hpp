@@ -98,6 +98,8 @@ struct ChargePointStub : public ocpp_multi::GenericChargePointInterface {
     MOCK_METHOD(ocpp::v2::ChangeAvailabilityResponse, on_change_availability,
                 (const ocpp::v2::ChangeAvailabilityRequest& request), (override));
     MOCK_METHOD(void, on_enabled, (std::int32_t evse_id, std::int32_t connector_id), (override));
+    MOCK_METHOD(void, on_notify_info, (const types::ocpp::NotifyInfoRequest& request, std::int32_t event_id),
+                (override));
     MOCK_METHOD(void, on_ev_charging_needs, (const ocpp::v2::NotifyEVChargingNeedsRequest& request), (override));
     MOCK_METHOD(void, on_event, (const EventInfo& events), (override));
 

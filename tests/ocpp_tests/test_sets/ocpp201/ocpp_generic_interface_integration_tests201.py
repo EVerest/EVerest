@@ -4,7 +4,7 @@
 
 """Integration tests for the generic `ocpp` interface with OCPP2.x.
 
-OCPP2.x analog of the OCPP1.6 ocpp_generic_interface_integration_tests. Currently only covers the `connection_status` var.
+OCPP2.x analog of the OCPP1.6 ocpp_generic_interface_integration_tests. Covers the `connection_status` var and a subset of the commands.
 """
 
 import asyncio
@@ -95,6 +95,89 @@ def _assert_connection_details(status):
     assert status["ocpp_version"] == EXPECTED_OCPP_VERSION
     # reported because the network connection profile of this config carries an identity
     assert status["identity"]
+
+
+async def _wait_for_notify_event(notify_event_mock, tech_info, timeout=10):
+    """Waits for a NotifyEvent.req with an event carrying the given techInfo and returns that event."""
+
+    def _event():
+        return next(
+            (
+                event
+                for call in notify_event_mock.mock_calls
+                for event in call.kwargs.get("event_data", [])
+                if event.get("tech_info") == tech_info
+            ),
+            None,
+        )
+
+    async def _await_event():
+        while _event() is None:
+            await asyncio.sleep(0.1)
+
+    await asyncio.wait_for(_await_event(), timeout=timeout)
+    return _event()
+
+
+@pytest.mark.asyncio
+@pytest.mark.ocpp_version("ocpp2.0.1")
+@pytest.mark.everest_core_config("everest-config-ocpp201-probe-module.yaml")
+@pytest.mark.inject_csms_mock
+@pytest.mark.probe_module(connections={"ocpp": [Requirement("ocpp", "ocpp_generic")]})
+class TestNotifyInfo201:
+
+    async def test_notify_info_is_reported_as_notify_event(
+        self, probe_module, central_system: CentralSystem
+    ):
+        await _connect(probe_module)
+        await central_system.wait_for_chargepoint()
+        notify_event = central_system.mock.on_notify_event
+
+        await probe_module.call_command(
+            "ocpp",
+            "notify_info",
+            {"request": {"info": "integration_test_connector_info", "evse_id": 1, "connector_id": 1}},
+        )
+        event = await _wait_for_notify_event(notify_event, "integration_test_connector_info")
+        assert event["actual_value"] == "integration_test_connector_info"
+        assert event["trigger"] == "Delta"
+        assert event["event_notification_type"] == "HardWiredNotification"
+        assert event["component"] == {"name": "Connector", "evse": {"id": 1, "connector_id": 1}}
+        assert event["variable"] == {"name": "Info"}
+        assert "cleared" not in event
+
+        # a request for an unknown EVSE is ignored: the event requested after it is the next one sent
+        await probe_module.call_command(
+            "ocpp",
+            "notify_info",
+            {"request": {"info": "integration_test_unknown_evse", "evse_id": 9}},
+        )
+        await probe_module.call_command(
+            "ocpp",
+            "notify_info",
+            {
+                "request": {
+                    "info": "integration_test_station_info",
+                    "tech_code": "INFO-1",
+                    "trigger": "Periodic",
+                    "variable": {"name": "Note"},
+                    "actual_value": "False",
+                    "component_name": "SurgeProtectionDevice",
+                }
+            },
+        )
+        event = await _wait_for_notify_event(notify_event, "integration_test_station_info")
+        assert event["tech_code"] == "INFO-1"
+        assert event["trigger"] == "Periodic"
+        assert event["event_notification_type"] == "HardWiredNotification"
+        assert event["actual_value"] == "False"
+        assert event["component"] == {"name": "SurgeProtectionDevice"}
+        assert event["variable"] == {"name": "Note"}
+        assert not any(
+            event.get("tech_info") == "integration_test_unknown_evse"
+            for call in notify_event.mock_calls
+            for event in call.kwargs.get("event_data", [])
+        )
 
 
 @pytest.mark.asyncio

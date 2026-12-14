@@ -87,6 +87,7 @@ private:
     void generate_api_cmd_change_availability();
     void generate_api_cmd_security_event();
     void generate_api_cmd_remote_start_verdict();
+    void generate_api_cmd_notify_info();
 
     void generate_api_var_security_event();
     void generate_api_var_connection_status();

@@ -269,6 +269,7 @@ struct ocppImplStub : public ocppImplBase {
                 (std::vector<types::ocpp::SetVariableRequest> & requests, std::string& source), (override));
     MOCK_METHOD(types::ocpp::ChangeAvailabilityResponse, handle_change_availability,
                 (types::ocpp::ChangeAvailabilityRequest & request), (override));
+    MOCK_METHOD(void, handle_notify_info, (types::ocpp::NotifyInfoRequest & request), (override));
     MOCK_METHOD(void, handle_monitor_variables, (std::vector<types::ocpp::ComponentVariable> & component_variables),
                 (override));
     MOCK_METHOD(std::vector<types::ocpp::GetVariableResult>, handle_monitor_and_get_variables,
