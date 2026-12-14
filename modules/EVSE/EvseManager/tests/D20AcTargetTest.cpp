@@ -83,15 +83,63 @@ TEST(D20AcTargetTest, export_current_is_not_replayed_to_a_service_without_export
     EXPECT_EQ(sent, std::vector<float>{6.0f});
 }
 
-TEST(D20AcTargetTest, export_current_is_replayed_to_an_export_service) {
-    for (const auto service : {ServiceCategory::AC_BPT, ServiceCategory::AC_DER_IEC, ServiceCategory::AC_DER_SAE}) {
+TEST(D20AcTargetTest, export_current_is_replayed_only_to_ac_bpt) {
+    for (const auto service : {ServiceCategory::AC, ServiceCategory::AC_DER_IEC, ServiceCategory::AC_DER_SAE}) {
         std::vector<float> sent;
         D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
 
         target.update(-10.0f);
         target.select(service);
-        EXPECT_EQ(sent, std::vector<float>{-10.0f}) << service_category_to_string(service);
+        EXPECT_TRUE(sent.empty()) << service_category_to_string(service);
     }
+
+    std::vector<float> sent;
+    D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
+    target.update(-10.0f);
+    target.select(ServiceCategory::AC_BPT);
+    EXPECT_EQ(sent, std::vector<float>{-10.0f});
+}
+
+TEST(D20AcTargetTest, export_current_update_is_sent_only_to_ac_bpt) {
+    for (const auto service :
+         {ServiceCategory::AC, ServiceCategory::AC_BPT, ServiceCategory::AC_DER_IEC, ServiceCategory::AC_DER_SAE}) {
+        std::vector<float> sent;
+        D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
+
+        target.select(service);
+        target.update(-10.0f);
+        if (service == ServiceCategory::AC_BPT) {
+            EXPECT_EQ(sent, std::vector<float>{-10.0f});
+        } else {
+            EXPECT_TRUE(sent.empty()) << service_category_to_string(service);
+        }
+    }
+}
+
+TEST(D20AcTargetTest, export_current_left_by_a_bpt_session_is_not_sent_to_a_der_session) {
+    std::vector<float> sent;
+    D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
+
+    target.select(ServiceCategory::AC_BPT);
+    target.update(-10.0f);
+    target.clear();
+    sent.clear();
+
+    target.select(ServiceCategory::AC_DER_IEC);
+    EXPECT_TRUE(sent.empty());
+}
+
+TEST(D20AcTargetTest, a_rejected_update_still_replaces_the_cached_current) {
+    std::vector<float> sent;
+    D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
+
+    target.select(ServiceCategory::AC);
+    target.update(6.0f);
+    target.update(-8.0f);
+    EXPECT_EQ(sent, std::vector<float>{6.0f});
+
+    target.select(ServiceCategory::AC_BPT);
+    EXPECT_EQ(sent, (std::vector<float>{6.0f, -8.0f}));
 }
 
 TEST(D20AcTargetTest, reselection_after_clear_sends_the_current_after_the_clear) {
@@ -134,7 +182,9 @@ public:
 
     void send(float ampere) {
         entered.set_value();
-        gate.wait_for(DEADLINE);
+        if (gate.wait_for(DEADLINE) != std::future_status::ready) {
+            timed_out = true;
+        }
         sent_in_gate = ampere;
     }
 
@@ -150,6 +200,7 @@ public:
 
     static constexpr std::chrono::seconds DEADLINE{10};
     float sent_in_gate{0.0f};
+    std::atomic<bool> timed_out{false};
 
 private:
     std::promise<void> release;
@@ -169,7 +220,9 @@ struct Worker {
 
     ~Worker() {
         gate.open();
-        thread.join();
+        if (thread.joinable()) {
+            thread.join();
+        }
     }
 };
 
@@ -190,6 +243,24 @@ TEST(D20AcTargetTest, clear_does_not_wait_for_a_blocked_send) {
     EXPECT_EQ(sent.get_future().wait_for(std::chrono::milliseconds(0)), std::future_status::timeout);
 
     gate.open();
+    worker.thread.join();
+    EXPECT_FALSE(gate.timed_out);
+}
+
+TEST(D20AcTargetTest, select_replay_does_not_hold_the_lock_during_its_send) {
+    SendGate gate;
+    D20AcTarget target([&gate](float ampere) { gate.send(ampere); });
+    target.update(5.0f);
+    Worker worker(gate, [&] { target.select(ServiceCategory::AC); });
+    ASSERT_TRUE(gate.wait_entered());
+
+    target.clear();
+    EXPECT_FALSE(target.selected().has_value());
+
+    gate.open();
+    worker.thread.join();
+    EXPECT_FALSE(gate.timed_out);
+    EXPECT_FLOAT_EQ(gate.sent_in_gate, 5.0f);
 }
 
 TEST(D20AcTargetTest, update_reports_the_service_it_sent_to_after_a_concurrent_clear) {
@@ -207,6 +278,8 @@ TEST(D20AcTargetTest, update_reports_the_service_it_sent_to_after_a_concurrent_c
     target.clear();
     gate.open();
     ASSERT_EQ(done.get_future().wait_for(SendGate::DEADLINE), std::future_status::ready);
+    worker.thread.join();
+    EXPECT_FALSE(gate.timed_out);
     EXPECT_EQ(reported, ServiceCategory::AC);
     EXPECT_FLOAT_EQ(gate.sent_in_gate, 5.0f);
 }

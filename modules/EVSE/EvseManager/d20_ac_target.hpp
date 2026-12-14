@@ -38,7 +38,8 @@ inline std::function<void(float)> logging_send_errors(std::function<void(float)>
 
 /// Sends the max current, signed by direction, as the target of the selected ISO 15118-20 AC service. The
 /// last one is kept for an AC service selected after it, whose first charge loop request may come before
-/// the next max current. A negative one is sent only to a service with export.
+/// the next max current. A negative one is sent only to AC_BPT: the other services never get an export target
+/// from the allocation, so a cached one must not reach them.
 ///
 /// The send may block on a command reply, so it runs on the caller's thread, outside the state mutex.
 class D20AcTarget {
@@ -91,13 +92,8 @@ private:
                s == ServiceCategory::AC_DER_SAE;
     }
 
-    static bool has_export(types::iso15118::ServiceCategory s) {
-        using types::iso15118::ServiceCategory;
-        return s == ServiceCategory::AC_BPT or s == ServiceCategory::AC_DER_IEC or s == ServiceCategory::AC_DER_SAE;
-    }
-
     static bool accepts(types::iso15118::ServiceCategory s, float ampere) {
-        return has_ac_target_values(s) and (ampere >= 0.0f or has_export(s));
+        return has_ac_target_values(s) and (ampere >= 0.0f or s == types::iso15118::ServiceCategory::AC_BPT);
     }
 
     std::mutex mutex;
