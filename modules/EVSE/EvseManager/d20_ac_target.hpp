@@ -20,7 +20,7 @@ namespace module {
 inline float ac_target_power_W(float ampere, const types::evse_board_support::HardwareCapabilities& caps,
                                double nominal_voltage) {
     const auto phase_count = ampere < 0.0f ? caps.max_phase_count_export : caps.max_phase_count_import;
-    return ampere * static_cast<float>(nominal_voltage) * phase_count;
+    return ampere * static_cast<float>(nominal_voltage) * static_cast<float>(phase_count);
 }
 
 /// Sends the max current, signed by direction, as the target of the selected ISO 15118-20 AC service. The
