@@ -326,7 +326,7 @@ public:
     void apply_keep_cable_locked();
     void send_d20_ac_target_values(float ampere);
     // Declared before charger so it outlives the signal_max_current callback.
-    D20AcTarget d20_ac_target{[this](float ampere) { send_d20_ac_target_values(ampere); }};
+    D20AcTarget d20_ac_target{logging_send_errors([this](float ampere) { send_d20_ac_target_values(ampere); })};
     // Declared last so it is destroyed first; ~Charger dereferences bsp/error_handling/store.
     std::unique_ptr<Charger> charger;
 

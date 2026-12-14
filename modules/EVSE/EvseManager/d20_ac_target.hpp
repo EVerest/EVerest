@@ -9,6 +9,7 @@
 #include <optional>
 #include <utility>
 
+#include <everest/logging.hpp>
 #include <generated/types/evse_board_support.hpp>
 #include <generated/types/iso15118.hpp>
 #include <generated/types/units.hpp>
@@ -21,6 +22,19 @@ inline float ac_target_power_W(float ampere, const types::evse_board_support::Ha
                                double nominal_voltage) {
     const auto phase_count = ampere < 0.0f ? caps.max_phase_count_export : caps.max_phase_count_import;
     return ampere * static_cast<float>(nominal_voltage) * static_cast<float>(phase_count);
+}
+
+/// Wraps a send so that a std::exception, such as a command timeout, is logged and swallowed. It then cannot
+/// escape into the caller (a variable callback worker, the Charger thread) or strand the targets queued
+/// behind the failed one.
+inline std::function<void(float)> logging_send_errors(std::function<void(float)> send) {
+    return [send = std::move(send)](float ampere) {
+        try {
+            send(ampere);
+        } catch (const std::exception& e) {
+            EVLOG_error << "Sending the ISO 15118-20 AC target " << ampere << " A failed: " << e.what();
+        }
+    };
 }
 
 /// Sends the max current, signed by direction, as the target of the selected ISO 15118-20 AC service. The

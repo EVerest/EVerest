@@ -3,8 +3,11 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <future>
+#include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -123,49 +126,205 @@ TEST(D20AcTargetTest, update_reports_the_selected_service) {
     EXPECT_FALSE(target.selected().has_value());
 }
 
-TEST(D20AcTargetTest, clear_does_not_wait_for_a_blocked_send) {
+// Holds the first send until opened. The destructor opens the gate and joins every task, so no exit path,
+// a failed expectation included, leaves a thread blocked.
+class BlockedFirstSend {
+public:
+    BlockedFirstSend() : gate(release.get_future().share()) {
+    }
+    ~BlockedFirstSend() {
+        open();
+        for (auto& task : tasks) {
+            task.wait();
+        }
+    }
+
+    void send(float ampere) {
+        if (not blocked.exchange(true)) {
+            entered.set_value();
+            gate.wait();
+        }
+        std::lock_guard lock(mutex);
+        sent.push_back(ampere);
+    }
+
+    D20AcTarget::Send sender() {
+        return [this](float ampere) { send(ampere); };
+    }
+
+    void wait_entered() {
+        ASSERT_EQ(entered.get_future().wait_for(DEADLINE), std::future_status::ready);
+    }
+
+    void open() {
+        if (not opened.exchange(true)) {
+            release.set_value();
+        }
+    }
+
+    template <typename F> std::shared_future<void> run(F&& f) {
+        tasks.push_back(std::async(std::launch::async, std::forward<F>(f)).share());
+        return tasks.back();
+    }
+
+    std::vector<float> sent_values() {
+        std::lock_guard lock(mutex);
+        return sent;
+    }
+
+    static constexpr std::chrono::seconds DEADLINE{30};
+
+private:
     std::promise<void> release;
     std::promise<void> entered;
-    auto released = release.get_future().share();
+    std::shared_future<void> gate;
+    std::atomic<bool> blocked{false};
+    std::atomic<bool> opened{false};
+    std::mutex mutex;
     std::vector<float> sent;
-    D20AcTarget target([&](float ampere) {
-        entered.set_value();
-        released.wait();
-        sent.push_back(ampere);
-    });
+    std::vector<std::shared_future<void>> tasks;
+};
+
+TEST(D20AcTargetTest, clear_does_not_wait_for_a_blocked_send) {
+    BlockedFirstSend gate;
+    D20AcTarget target(gate.sender());
 
     target.update(5.0f);
-    std::thread selecting([&target] { target.select(ServiceCategory::AC); });
-    entered.get_future().wait();
+    gate.run([&target] { target.select(ServiceCategory::AC); });
+    gate.wait_entered();
 
-    auto cleared = std::async(std::launch::async, [&target] { target.clear(); });
-    const auto status = cleared.wait_for(std::chrono::milliseconds(100));
-    release.set_value();
-    selecting.join();
-    EXPECT_EQ(status, std::future_status::ready);
+    // The send is blocked until opened, so clear() returning at all proves it does not wait for it.
+    auto cleared = gate.run([&target] { target.clear(); });
+    EXPECT_EQ(cleared.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    EXPECT_FALSE(target.selected().has_value());
+    EXPECT_TRUE(gate.sent_values().empty());
 }
 
 TEST(D20AcTargetTest, clear_drops_targets_queued_behind_a_blocked_send) {
-    std::promise<void> release;
-    std::promise<void> entered;
-    auto released = release.get_future().share();
-    std::vector<float> sent;
-    D20AcTarget target([&](float ampere) {
-        if (sent.empty()) {
-            entered.set_value();
-            released.wait();
-        }
-        sent.push_back(ampere);
-    });
+    BlockedFirstSend gate;
+    D20AcTarget target(gate.sender());
 
     target.select(ServiceCategory::AC);
-    std::thread first([&target] { target.update(5.0f); });
-    entered.get_future().wait();
-    target.update(6.0f);
+    auto first = gate.run([&target] { target.update(5.0f); });
+    gate.wait_entered();
+
+    auto second = gate.run([&target] {
+        target.update(6.0f);
+        target.clear();
+    });
+    EXPECT_EQ(second.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    gate.open();
+    EXPECT_EQ(first.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    EXPECT_EQ(gate.sent_values(), std::vector<float>{5.0f});
+}
+
+TEST(D20AcTargetTest, queued_targets_are_sent_in_order_after_a_blocked_send) {
+    BlockedFirstSend gate;
+    D20AcTarget target(gate.sender());
+
+    target.select(ServiceCategory::AC_BPT);
+    auto first = gate.run([&target] { target.update(5.0f); });
+    gate.wait_entered();
+
+    auto queued = gate.run([&target] {
+        target.update(16.0f);
+        target.update(-10.0f);
+    });
+    EXPECT_EQ(queued.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    gate.open();
+    EXPECT_EQ(first.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    EXPECT_EQ(gate.sent_values(), (std::vector<float>{5.0f, 16.0f, -10.0f}));
+}
+
+TEST(D20AcTargetTest, reselection_with_queued_targets_drops_them) {
+    BlockedFirstSend gate;
+    D20AcTarget target(gate.sender());
+
+    target.select(ServiceCategory::AC);
+    auto first = gate.run([&target] { target.update(5.0f); });
+    gate.wait_entered();
+
+    auto queued = gate.run([&target] {
+        target.update(6.0f);
+        target.update(7.0f);
+        target.select(ServiceCategory::AC);
+    });
+    EXPECT_EQ(queued.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    gate.open();
+    EXPECT_EQ(first.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    EXPECT_EQ(gate.sent_values(), (std::vector<float>{5.0f, 7.0f}));
+}
+
+TEST(D20AcTargetTest, plain_ac_reselection_drops_a_queued_export_target) {
+    BlockedFirstSend gate;
+    D20AcTarget target(gate.sender());
+
+    target.select(ServiceCategory::AC_BPT);
+    auto first = gate.run([&target] { target.update(5.0f); });
+    gate.wait_entered();
+
+    auto queued = gate.run([&target] {
+        target.update(-10.0f);
+        target.select(ServiceCategory::AC);
+    });
+    EXPECT_EQ(queued.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    gate.open();
+    EXPECT_EQ(first.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    EXPECT_EQ(gate.sent_values(), std::vector<float>{5.0f});
+}
+
+TEST(D20AcTargetTest, reselection_right_after_clear_sends_the_cached_current_again) {
+    std::vector<float> sent;
+    D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
+
+    target.select(ServiceCategory::AC);
+    target.update(5.0f);
     target.clear();
-    release.set_value();
-    first.join();
-    EXPECT_EQ(sent, std::vector<float>{5.0f});
+    target.select(ServiceCategory::AC);
+    EXPECT_EQ(sent, (std::vector<float>{5.0f, 5.0f}));
+}
+
+TEST(D20AcTargetTest, a_failed_send_does_not_strand_the_target_queued_behind_it) {
+    BlockedFirstSend gate;
+    std::atomic<bool> failed{false};
+    D20AcTarget target(module::logging_send_errors([&](float ampere) {
+        if (not failed.exchange(true)) {
+            gate.send(ampere);
+            throw std::runtime_error("CmdTimeout");
+        }
+        gate.send(ampere);
+    }));
+
+    target.select(ServiceCategory::AC);
+    auto first = gate.run([&target] { EXPECT_NO_THROW(target.update(5.0f)); });
+    gate.wait_entered();
+
+    auto second = gate.run([&target] { target.update(6.0f); });
+    EXPECT_EQ(second.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    gate.open();
+    EXPECT_EQ(first.wait_for(BlockedFirstSend::DEADLINE), std::future_status::ready);
+    EXPECT_EQ(gate.sent_values(), (std::vector<float>{5.0f, 6.0f}));
+
+    // the sender was released: the next update is sent by its own caller
+    target.update(7.0f);
+    EXPECT_EQ(gate.sent_values(), (std::vector<float>{5.0f, 6.0f, 7.0f}));
+}
+
+TEST(D20AcTargetTest, a_send_that_throws_once_does_not_block_the_next_update) {
+    std::vector<float> sent;
+    bool first = true;
+    D20AcTarget target(module::logging_send_errors([&](float ampere) {
+        if (std::exchange(first, false)) {
+            throw std::runtime_error("CmdTimeout");
+        }
+        sent.push_back(ampere);
+    }));
+
+    target.select(ServiceCategory::AC);
+    EXPECT_NO_THROW(target.update(5.0f));
+    EXPECT_TRUE(sent.empty());
+    target.update(6.0f);
+    EXPECT_EQ(sent, std::vector<float>{6.0f});
 }
 
 TEST(D20AcTargetTest, ac_target_power_scales_by_the_phases_of_the_direction) {
