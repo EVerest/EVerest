@@ -112,6 +112,9 @@ error. The module documentation lists :ref:`all placeholders <handwritten_ocppmu
 limits of 255 (``vendorId``), 500 (``techInfo``) and 50 (the others) characters apply after substitution, so leave room
 for the values; longer text is truncated.
 
+``${trigger_value}`` is the value the error was raised, updated or cleared with. Over OCPP 2.x it shows in the event
+on raise and on clear, over OCPP 1.6 on raise; the cleared OCPP 1.6 StatusNotification keeps the format of libocpp.
+
 Keep all texts and codes to printable ASCII characters, as OCPP requires for these fields.
 
 Choose where the error is reported

@@ -103,6 +103,16 @@ TEST(CustomFileErrorMappingTest, SubstitutesErrorPlaceholdersInTexts) {
               "generic/VendorError#Spd: sensor reports fault");
 }
 
+TEST(CustomFileErrorMappingTest, ClearedEventShowsTheClearTimeTriggerValue) {
+    const auto mapping = mapping_of(R"({"generic/VendorError": {"v2": {"tech_info": "${trigger_value}"}}})");
+    auto error = error_of("generic/VendorError");
+    error.trigger_value = Everest::error::TriggerValue{"70.1 degC"};
+
+    const auto event = mapping->overlay(error, to_v2_event_data(error, true, 3));
+    EXPECT_EQ(event.techInfo.value().get(), "70.1 degC");
+    EXPECT_EQ(event.cleared, true);
+}
+
 TEST(CustomFileErrorMappingTest, SubstitutesErrorPlaceholdersInCodes) {
     const auto mapping = mapping_of(R"({"generic/VendorError": {
         "v16": {"vendor_id": "${origin_module}", "vendor_error_code": "E-${sub_type}"},
