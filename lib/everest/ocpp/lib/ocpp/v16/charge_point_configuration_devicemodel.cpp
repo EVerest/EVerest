@@ -578,17 +578,6 @@ ChargePointConfigurationDeviceModel::setInternalBootNotificationAfterNetworkProf
 }
 
 ChargePointConfigurationDeviceModel::SetResult
-ChargePointConfigurationDeviceModel::setInternalUnlockOnEVSideDisconnectWhenOffline(const std::string& value) {
-    if (not getUnlockOnEVSideDisconnectWhenOffline().has_value()) {
-        return SetResult::UnknownVariable;
-    }
-    if (not isBool(value)) {
-        return SetResult::Rejected;
-    }
-    return set_value_check(*storage, resolver, keys::valid_keys::UnlockOnEVSideDisconnectWhenOffline, value);
-}
-
-ChargePointConfigurationDeviceModel::SetResult
 ChargePointConfigurationDeviceModel::setInternalRemoteStartTransactionWithoutConnectorIdFindFirst(
     const std::string& value) {
     if (not getRemoteStartTransactionWithoutConnectorIdFindFirst().has_value()) {
@@ -2194,10 +2183,6 @@ std::optional<bool> ChargePointConfigurationDeviceModel::getBootNotificationAfte
     return get_optional<bool>(*storage, resolver, keys::valid_keys::BootNotificationAfterNetworkProfileSwitch);
 }
 
-std::optional<bool> ChargePointConfigurationDeviceModel::getUnlockOnEVSideDisconnectWhenOffline() {
-    return get_optional<bool>(*storage, resolver, keys::valid_keys::UnlockOnEVSideDisconnectWhenOffline);
-}
-
 std::optional<bool> ChargePointConfigurationDeviceModel::getRemoteStartTransactionWithoutConnectorIdFindFirst() {
     return get_optional<bool>(*storage, resolver, keys::valid_keys::RemoteStartTransactionWithoutConnectorIdFindFirst);
 }
@@ -2432,10 +2417,6 @@ std::optional<KeyValue> ChargePointConfigurationDeviceModel::getBootNotification
     return get_key_value_optional(*storage, resolver, keys::valid_keys::BootNotificationAfterNetworkProfileSwitch);
 }
 
-std::optional<KeyValue> ChargePointConfigurationDeviceModel::getUnlockOnEVSideDisconnectWhenOfflineKeyValue() {
-    return get_key_value_optional(*storage, resolver, keys::valid_keys::UnlockOnEVSideDisconnectWhenOffline);
-}
-
 std::optional<KeyValue>
 ChargePointConfigurationDeviceModel::getRemoteStartTransactionWithoutConnectorIdFindFirstKeyValue() {
     return get_key_value_optional(*storage, resolver,
@@ -2559,10 +2540,6 @@ void ChargePointConfigurationDeviceModel::setRejectRemoteStartTransactionWithout
 
 void ChargePointConfigurationDeviceModel::setBootNotificationAfterNetworkProfileSwitch(bool enabled) {
     setInternalBootNotificationAfterNetworkProfileSwitch(to_string(enabled));
-}
-
-void ChargePointConfigurationDeviceModel::setUnlockOnEVSideDisconnectWhenOffline(bool enabled) {
-    setInternalUnlockOnEVSideDisconnectWhenOffline(to_string(enabled));
 }
 
 void ChargePointConfigurationDeviceModel::setRemoteStartTransactionWithoutConnectorIdFindFirst(bool find_first) {
@@ -3813,9 +3790,6 @@ std::optional<ConfigurationStatus> ChargePointConfigurationDeviceModel::set(cons
             break;
         case keys::valid_keys::BootNotificationAfterNetworkProfileSwitch:
             result = convert(setInternalBootNotificationAfterNetworkProfileSwitch(value_str));
-            break;
-        case keys::valid_keys::UnlockOnEVSideDisconnectWhenOffline:
-            result = convert(setInternalUnlockOnEVSideDisconnectWhenOffline(value_str));
             break;
         case keys::valid_keys::RemoteStartTransactionWithoutConnectorIdFindFirst:
             result = convert(setInternalRemoteStartTransactionWithoutConnectorIdFindFirst(value_str));

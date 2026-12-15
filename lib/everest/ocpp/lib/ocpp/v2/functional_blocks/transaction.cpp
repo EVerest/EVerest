@@ -184,12 +184,7 @@ void TransactionBlock::on_transaction_finished(const std::int32_t evse_id, const
         const bool unlock_on_ev_side_disconnect =
             this->context.device_model.get_optional_value<bool>(ControllerComponentVariables::UnlockOnEVSideDisconnect)
                 .value_or(false);
-        const bool unlock_when_offline =
-            this->context.device_model
-                .get_optional_value<bool>(ControllerComponentVariables::UnlockOnEVSideDisconnectWhenOffline)
-                .value_or(false) &&
-            is_offline;
-        if (unlock_on_ev_side_disconnect || unlock_when_offline) {
+        if (unlock_on_ev_side_disconnect) {
             this->unlock_connector_callback(evse_id, connector_id);
         }
     }

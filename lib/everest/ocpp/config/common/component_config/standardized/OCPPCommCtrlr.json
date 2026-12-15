@@ -327,23 +327,6 @@
       "default": true,
       "type": "boolean"
     },
-    "UnlockOnEVSideDisconnectWhenOffline": {
-      "variable_name": "UnlockOnEVSideDisconnectWhenOffline",
-      "characteristics": {
-        "supportsMonitoring": true,
-        "dataType": "boolean"
-      },
-      "attributes": [
-        {
-          "type": "Actual",
-          "mutability": "ReadWrite",
-          "value": false
-        }
-      ],
-      "description": "When set to true, the Charging Station SHALL unlock the cable on the Charging Station side when the cable is unplugged at the EV while offline, even if UnlockOnEVSideDisconnect is false.",
-      "default": false,
-      "type": "boolean"
-    },
     "WebSocketPingInterval": {
       "variable_name": "WebSocketPingInterval",
       "characteristics": {

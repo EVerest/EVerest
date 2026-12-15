@@ -1073,19 +1073,16 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_WhenSmartCharg
     charge_point_without_smart_charging->stop();
 }
 
-TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_EVDisconnected_UnlocksBasedOnConfigAndConnectivity) {
+TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_EVDisconnected_UnlocksBasedOnConfig) {
     const auto& unlock_cv = ControllerComponentVariables::UnlockOnEVSideDisconnect;
-    const auto& offline_cv = ControllerComponentVariables::UnlockOnEVSideDisconnectWhenOffline;
     const std::int32_t connector_id = 1;
     const ocpp::DateTime timestamp("2024-01-17T17:00:00");
 
     UnlockConnectorResponse unlocked_response;
     unlocked_response.status = UnlockStatusEnum::Unlocked;
 
-    // Both false, offline: must not unlock.
+    // UnlockOnEVSideDisconnect false: must not unlock.
     device_model->set_value(unlock_cv.component, unlock_cv.variable.value(), AttributeEnum::Actual, "false", "TEST",
-                            true);
-    device_model->set_value(offline_cv.component, offline_cv.variable.value(), AttributeEnum::Actual, "false", "TEST",
                             true);
     EXPECT_CALL(unlock_connector_callback_mock, Call(DEFAULT_EVSE_ID, connector_id)).Times(0);
     charge_point->on_transaction_started(DEFAULT_EVSE_ID, connector_id, "s1", timestamp, TriggerReasonEnum::Authorized,
@@ -1093,7 +1090,7 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_EVDisconnected
     charge_point->on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::EVDisconnected,
                                           TriggerReasonEnum::EVCommunicationLost, {}, {}, ChargingStateEnum::Idle);
 
-    // UnlockOnEVSideDisconnect true: must unlock.
+    // UnlockOnEVSideDisconnect true with EVDisconnected: must unlock.
     device_model->set_value(unlock_cv.component, unlock_cv.variable.value(), AttributeEnum::Actual, "true", "TEST",
                             true);
     EXPECT_CALL(unlock_connector_callback_mock, Call(DEFAULT_EVSE_ID, connector_id))
@@ -1103,41 +1100,9 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_EVDisconnected
     charge_point->on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::EVDisconnected,
                                           TriggerReasonEnum::EVCommunicationLost, {}, {}, ChargingStateEnum::Idle);
 
-    // UnlockOnEVSideDisconnect false, UnlockOnEVSideDisconnectWhenOffline true, offline: must unlock.
-    device_model->set_value(unlock_cv.component, unlock_cv.variable.value(), AttributeEnum::Actual, "false", "TEST",
-                            true);
-    device_model->set_value(offline_cv.component, offline_cv.variable.value(), AttributeEnum::Actual, "true", "TEST",
-                            true);
-    EXPECT_CALL(unlock_connector_callback_mock, Call(DEFAULT_EVSE_ID, connector_id))
-        .WillOnce(testing::Return(unlocked_response));
-    charge_point->on_transaction_started(DEFAULT_EVSE_ID, connector_id, "s3", timestamp, TriggerReasonEnum::Authorized,
-                                         MeterValue(), {}, {}, {}, {}, ChargingStateEnum::EVConnected);
-    charge_point->on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::EVDisconnected,
-                                          TriggerReasonEnum::EVCommunicationLost, {}, {}, ChargingStateEnum::Idle);
-
-    // UnlockOnEVSideDisconnect false, UnlockOnEVSideDisconnectWhenOffline true, online: must not unlock.
-    auto online_connectivity_manager = std::make_shared<::testing::NiceMock<ConnectivityManagerMock>>();
-    ON_CALL(*online_connectivity_manager, is_websocket_connected()).WillByDefault(testing::Return(true));
-    auto online_db = create_database_handler();
-    online_db->open_connection();
-    ocpp::v2::ChargePoint online_charge_point(create_evse_connector_structure(), device_model, online_db,
-                                              std::make_shared<EvseSecurityMock>(), online_connectivity_manager, "/tmp",
-                                              callbacks);
-    online_charge_point.start();
-    EXPECT_CALL(unlock_connector_callback_mock, Call(DEFAULT_EVSE_ID, connector_id)).Times(0);
-    online_charge_point.on_transaction_started(DEFAULT_EVSE_ID, connector_id, "s4", timestamp,
-                                               TriggerReasonEnum::Authorized, MeterValue(), {}, {}, {}, {},
-                                               ChargingStateEnum::EVConnected);
-    online_charge_point.on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::EVDisconnected,
-                                                TriggerReasonEnum::EVCommunicationLost, {}, {},
-                                                ChargingStateEnum::Idle);
-    online_charge_point.stop();
-
     // Non-EVDisconnected reason with UnlockOnEVSideDisconnect true: must not unlock.
-    device_model->set_value(unlock_cv.component, unlock_cv.variable.value(), AttributeEnum::Actual, "true", "TEST",
-                            true);
     EXPECT_CALL(unlock_connector_callback_mock, Call(DEFAULT_EVSE_ID, connector_id)).Times(0);
-    charge_point->on_transaction_started(DEFAULT_EVSE_ID, connector_id, "s5", timestamp, TriggerReasonEnum::Authorized,
+    charge_point->on_transaction_started(DEFAULT_EVSE_ID, connector_id, "s3", timestamp, TriggerReasonEnum::Authorized,
                                          MeterValue(), {}, {}, {}, {}, ChargingStateEnum::EVConnected);
     charge_point->on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::StoppedByEV,
                                           TriggerReasonEnum::StopAuthorized, {}, {}, ChargingStateEnum::Idle);

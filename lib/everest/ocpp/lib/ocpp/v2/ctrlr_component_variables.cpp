@@ -901,12 +901,6 @@ const RequiredComponentVariable UnlockOnEVSideDisconnect = {
         "UnlockOnEVSideDisconnect",
     }),
 };
-const ComponentVariable UnlockOnEVSideDisconnectWhenOffline = {
-    ControllerComponents::OCPPCommCtrlr,
-    std::optional<Variable>({
-        "UnlockOnEVSideDisconnectWhenOffline",
-    }),
-};
 const RequiredComponentVariable WebSocketPingInterval = {
     ControllerComponents::OCPPCommCtrlr,
     std::optional<Variable>({

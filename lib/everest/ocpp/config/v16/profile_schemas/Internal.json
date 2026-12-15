@@ -330,12 +330,6 @@
             "readOnly": false,
             "default": true
         },
-        "UnlockOnEVSideDisconnectWhenOffline": {
-            "$comment": "If set to true, the charge point unlocks the connector when the EV disconnects while offline, even if UnlockConnectorOnEVSideDisconnect is false. Defaults to false.",
-            "type": "boolean",
-            "readOnly": false,
-            "default": false
-        },
         "RemoteStartTransactionWithoutConnectorIdFindFirst": {
             "$comment": "If set to true, RemoteStartTransaction.req messages that do not contain a connectorId only reference the first connector available for remote start instead of all connectors. RejectRemoteStartTransactionWithoutConnectorId takes precedence over this key.",
             "type": "boolean",

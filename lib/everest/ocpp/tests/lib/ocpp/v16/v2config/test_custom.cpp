@@ -52,7 +52,6 @@ const std::map<std::string, std::string> expected_key_value = {
     {"SupportedCiphers13", "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"},
     {"SupportedMeasurands", "Energy.Active.Import.Register,Energy.Active.Export.Register,Power.Active.Import,Voltage,"
                             "Current.Import,Frequency,Current.Offered,Power.Offered,SoC,Temperature"},
-    {"UnlockOnEVSideDisconnectWhenOffline", "false"},
     {"UseSslDefaultVerifyPaths", "true"},
     {"VerifyCsmsAllowWildcards", "false"},
     {"VerifyCsmsCommonName", "true"},
@@ -269,27 +268,6 @@ TEST_P(Configuration, SetGetBootNotificationAfterNetworkProfileSwitch) {
     // restore the default, the JSON backend persists to the user config
     get()->setBootNotificationAfterNetworkProfileSwitch(true);
     EXPECT_EQ(get()->getBootNotificationAfterNetworkProfileSwitch(), true);
-}
-
-TEST_P(Configuration, SetGetUnlockOnEVSideDisconnectWhenOffline) {
-    using ConfigurationStatus = ocpp::v16::ConfigurationStatus;
-    ASSERT_NE(get(), nullptr);
-
-    EXPECT_EQ(get()->getUnlockOnEVSideDisconnectWhenOffline(), false);
-    auto kv = get()->get("UnlockOnEVSideDisconnectWhenOffline");
-    ASSERT_TRUE(kv);
-    EXPECT_EQ(kv.value().value, "false");
-    EXPECT_FALSE(kv.value().readonly);
-
-    EXPECT_EQ(get()->set("UnlockOnEVSideDisconnectWhenOffline", "true"), ConfigurationStatus::Accepted);
-    EXPECT_EQ(get()->getUnlockOnEVSideDisconnectWhenOffline(), true);
-
-    EXPECT_EQ(get()->set("UnlockOnEVSideDisconnectWhenOffline", "NotABool"), ConfigurationStatus::Rejected);
-    EXPECT_EQ(get()->getUnlockOnEVSideDisconnectWhenOffline(), true);
-
-    // restore the default, the JSON backend persists to the user config
-    get()->setUnlockOnEVSideDisconnectWhenOffline(false);
-    EXPECT_EQ(get()->getUnlockOnEVSideDisconnectWhenOffline(), false);
 }
 
 TEST_P(Configuration, GetAllKeyValue) {
