@@ -6,12 +6,9 @@
 namespace module {
 
 types::evse_manager::CarManufacturer get_manufacturer_from_mac(const std::string& mac) {
-    // Tesla OUIs according to http://standards-oui.ieee.org/oui.txt
+    // Tesla MA-Ls (OUIs) according to http://standards-oui.ieee.org/oui.txt
     const std::set<std::string> tesla = {
-        "0C:29:8F",
-        "4C:FC:AA",
-        "54:F8:F0",
-        "98:ED:5C",
+        "0C:29:8F", "4C:FC:AA", "54:F8:F0", "90:E6:43", "98:ED:5C", "D4:4F:14",
     };
 
     if (mac.size() < 8) {
@@ -27,7 +24,7 @@ types::evse_manager::CarManufacturer get_manufacturer_from_mac(const std::string
     }
 
     // Tesla also acquired a /28 sub-range, let's have a dedicated check for this
-    // https://mac.lc/address/DC:44:27
+    // https://maclookup.app/vendors/tesla-inc
     if (mac.substr(0, 10) == "DC:44:27:1") {
         return types::evse_manager::CarManufacturer::Tesla;
     }
