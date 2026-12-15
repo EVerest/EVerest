@@ -171,6 +171,26 @@ SCENARIO("Check ErrorDatabaseSqlite class", "[!throws]") {
                 REQUIRE(errors.front()->timestamp == stored.timestamp);
             }
         }
+        WHEN("An active error is cleared with a trigger value") {
+            std::list<Everest::error::ErrorFilter> filters = {
+                Everest::error::ErrorFilter(Everest::error::HandleFilter(test_errors[4]->uuid))};
+            const auto stored = *db.get_errors(filters).front();
+            auto cleared = stored;
+            cleared.state = Everest::error::State::ClearedByModule;
+            cleared.trigger_value = Everest::error::TriggerValue{"70.1 degC"};
+            db.edit_errors(filters, [&cleared](Everest::error::ErrorPtr error) {
+                Everest::error::take_over_cleared_error(*error, cleared);
+            });
+            THEN("The stored error is cleared and carries the trigger value") {
+                auto errors = db.get_errors(filters);
+                REQUIRE(errors.size() == 1);
+                REQUIRE(errors.front()->state == Everest::error::State::ClearedByModule);
+                REQUIRE(errors.front()->trigger_value.has_value());
+                REQUIRE(errors.front()->trigger_value.value().text_repr == "70.1 degC");
+                REQUIRE(errors.front()->message == stored.message);
+                REQUIRE(errors.front()->timestamp == stored.timestamp);
+            }
+        }
         WHEN("Edit error state") {
             std::list<Everest::error::ErrorFilter> filters = {
                 Everest::error::ErrorFilter(Everest::error::HandleFilter(test_errors[4]->uuid))};

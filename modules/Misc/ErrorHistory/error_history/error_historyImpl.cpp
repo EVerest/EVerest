@@ -125,11 +125,13 @@ void error_historyImpl::handle_global_all_errors(const Everest::error::Error& er
 void error_historyImpl::handle_global_all_errors_cleared(const Everest::error::Error& error) {
     Everest::error::HandleFilter handle_filter(error.uuid);
     Everest::error::ErrorFilter error_filter(handle_filter);
-    int edited_errors =
-        this->db
-            ->edit_errors({error_filter},
-                          [](Everest::error::ErrorPtr error) { error->state = Everest::error::State::ClearedByModule; })
-            .size();
+    int edited_errors = this->db
+                            ->edit_errors({error_filter},
+                                          [&error](Everest::error::ErrorPtr stored) {
+                                              Everest::error::take_over_cleared_error(*stored, error);
+                                              stored->state = Everest::error::State::ClearedByModule;
+                                          })
+                            .size();
     if (edited_errors == 0) {
         EVLOG_error << "ErrorHistory: Error with uuid " << error.uuid.to_string() << " not found in database.";
     } else if (edited_errors > 1) {
