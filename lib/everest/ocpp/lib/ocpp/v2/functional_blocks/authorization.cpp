@@ -106,12 +106,12 @@ ocpp::v2::Authorization::send_authorize_req(const IdToken& id_token,
         return call_result.msg;
     } catch (const EnumConversionException& e) {
         EVLOG_error << "EnumConversionException during handling of AuthorizeResponse: " << e.what();
-        auto call_error = CallError(enhanced_message.uniqueId, "FormationViolation", e.what(), json({}));
+        auto call_error = CallError(enhanced_message.uniqueId, "FormatViolation", e.what(), json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
         return std::nullopt;
     } catch (const json::exception& e) {
         EVLOG_error << "json::exception during handling of AuthorizeResponse: " << e.what();
-        auto call_error = CallError(enhanced_message.uniqueId, "FormationViolation", e.what(), json({}));
+        auto call_error = CallError(enhanced_message.uniqueId, "FormatViolation", e.what(), json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
         return std::nullopt;
     }
