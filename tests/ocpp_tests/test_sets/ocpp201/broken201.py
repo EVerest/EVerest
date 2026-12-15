@@ -34,7 +34,7 @@ async def test_invalid_payloads(
     test_utility: TestUtility,
 ):
 
-    # a payload field that is too long should trigger a FormationViolation CALLERROR
+    # a payload field that is too long should trigger a FormatViolation CALLERROR
     too_long_component_type_name_payload = call201.SetVariables(
         set_variable_data=[SetVariableDataType(attribute_value="abc", component=ComponentType(
             name="ThisIsMuchLongerThan50charactersThisIsMuchLongerThan50charactersThisIsMuchLongerThan50charactersThisIsMuchLongerThan50charactersThisIsMuchLongerThan50characters"), variable=VariableType(name="VariableName"))]
@@ -51,10 +51,10 @@ async def test_invalid_payloads(
     await send_message_without_validation(charge_point_v201, call_msg)
 
     assert await wait_for_callerror_and_validate(
-        test_utility, charge_point_v201, "FormationViolation"
+        test_utility, charge_point_v201, "FormatViolation"
     )
 
-    # a unknown action should trigger a FormationViolation CALLERROR
+    # a unknown action should trigger a FormatViolation CALLERROR
     call_msg = Call(
         unique_id=str(charge_point_v201._unique_id_generator()),
         action="ThisIsAnUnknownAction",
@@ -64,7 +64,7 @@ async def test_invalid_payloads(
     await send_message_without_validation(charge_point_v201, call_msg)
 
     assert await wait_for_callerror_and_validate(
-        test_utility, charge_point_v201, "FormationViolation"
+        test_utility, charge_point_v201, "FormatViolation"
     )
 
     # a malformed CALL should trigger a RpcFrameworkError CALLERROR
@@ -87,7 +87,7 @@ async def test_invalid_payloads(
         test_utility, charge_point_v201, "RpcFrameworkError"
     )
 
-    # a invalid payload should trigger a FormationViolation CALLERROR
+    # a invalid payload should trigger a FormatViolation CALLERROR
     call_msg = Call(
         unique_id=str(charge_point_v201._unique_id_generator()),
         action="SetVariables",
@@ -97,7 +97,7 @@ async def test_invalid_payloads(
     await send_message_without_validation(charge_point_v201, call_msg)
 
     assert await wait_for_callerror_and_validate(
-        test_utility, charge_point_v201, "FormationViolation"
+        test_utility, charge_point_v201, "FormatViolation"
     )
 
     # a CALL message without UUID, action and payload should trigger a RpcFrameworkError CALLERROR

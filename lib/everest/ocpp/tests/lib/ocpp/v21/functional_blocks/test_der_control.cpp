@@ -2292,7 +2292,7 @@ TEST_F(DERControlTest, DateTime_NonUtcOffset_ParsesToSameInstantAsUtc) {
 // Bug regression: MessageType::ReportDERControl[Response] were missing from the
 // enum and from both string conversions, which caused the outbound
 // Call<ReportDERControlRequest> following a successful GetDERControl to throw
-// inside the dispatcher and emit a FormationViolation CallError on the wire.
+// inside the dispatcher and emit a FormatViolation CallError on the wire.
 TEST(DERControlMessageType, ReportDERControl_RoundTripsThroughStringConversions) {
     EXPECT_EQ(conversions::messagetype_to_string(MessageType::ReportDERControl), "ReportDERControl");
     EXPECT_EQ(conversions::messagetype_to_string(MessageType::ReportDERControlResponse), "ReportDERControlResponse");
