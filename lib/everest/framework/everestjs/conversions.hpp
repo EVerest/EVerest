@@ -37,6 +37,7 @@ Napi::Value convertToNapiValue(const Napi::Env& env, const Everest::json& value)
 Everest::error::Error convertToError(const Napi::Value& value);
 Everest::error::ErrorType convertToErrorType(const Napi::Value& value);
 Everest::error::ErrorSubType convertToErrorSubType(const Napi::Value& value);
+Everest::error::TriggerValue convertToTriggerValue(const Napi::Value& value);
 Everest::error::Severity convertToErrorSeverity(const Napi::Value& value);
 Everest::error::State convertToErrorState(const Napi::Value& value);
 Napi::Value convertToNapiValue(const Napi::Env& env, const Everest::error::Error& error);
