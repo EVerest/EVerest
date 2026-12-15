@@ -657,7 +657,9 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
     lws_context_creation_info info;
     memset(&info, 0, sizeof(lws_context_creation_info));
 
-    info.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT;
+    // VALIDATE_UTF8: fail the connection with 1007 on a text frame that is not UTF-8 (RFC 6455 section 8.1);
+    // libwebsockets checks received text frames only with this option
+    info.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT | LWS_SERVER_OPTION_VALIDATE_UTF8;
     info.port = CONTEXT_PORT_NO_LISTEN; /* we do not run any server */
     info.protocols = protocols.data();
 

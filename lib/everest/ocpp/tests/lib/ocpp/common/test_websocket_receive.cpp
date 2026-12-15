@@ -42,6 +42,7 @@ constexpr auto TIMEOUT = 5s;
 constexpr std::uint8_t OPCODE_CONTINUATION = 0x0;
 constexpr std::uint8_t OPCODE_TEXT = 0x1;
 constexpr std::uint8_t OPCODE_CLOSE = 0x8;
+constexpr std::uint16_t CLOSE_STATUS_INVALID_PAYLOAD = 1007;
 constexpr std::uint16_t CLOSE_STATUS_MESSAGE_TOO_BIG = 1009;
 
 std::string websocket_accept(const std::string& key) {
@@ -317,6 +318,37 @@ TEST_F(WebsocketReceiveTest, MessageAtMaximumSizeIsDelivered) {
     ASSERT_TRUE(server.send_frame(OPCODE_TEXT, true, message));
 
     EXPECT_THAT(wait_for_messages(1), testing::ElementsAre(message));
+}
+
+TEST_F(WebsocketReceiveTest, NonAsciiUtf8MessageIsDelivered) {
+    connect(DEFAULT_MAX_INCOMING_MESSAGE_SIZE);
+
+    const std::string message = "[2,\"1\",\"DataTransfer\",{\"vendorId\":\"\xC3\x84\xE2\x82\xAC\"}]";
+    ASSERT_TRUE(server.send_frame(OPCODE_TEXT, true, message));
+
+    EXPECT_THAT(wait_for_messages(1), testing::ElementsAre(message));
+}
+
+TEST_F(WebsocketReceiveTest, InvalidUtf8TextFrameClosesWithInvalidPayload) {
+    connect(DEFAULT_MAX_INCOMING_MESSAGE_SIZE);
+
+    // 0xFF and 0xFE never occur in UTF-8 (RFC 3629 section 1)
+    ASSERT_TRUE(server.send_frame(OPCODE_TEXT, true, "[2,\"1\",\"\xFF\xFE\",{}]"));
+
+    EXPECT_EQ(server.wait_for_close_status(), CLOSE_STATUS_INVALID_PAYLOAD);
+    const std::lock_guard lock(messages_mutex);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(WebsocketReceiveTest, Utf8CharacterSplitAcrossFragmentsIsDelivered) {
+    connect(DEFAULT_MAX_INCOMING_MESSAGE_SIZE);
+
+    // the euro sign E2 82 AC split after its first byte
+    ASSERT_TRUE(server.send_frame(OPCODE_TEXT, false, "[2,\"1\",\"DataTransfer\",{\"vendorId\":\"\xE2"));
+    ASSERT_TRUE(server.send_frame(OPCODE_CONTINUATION, true, "\x82\xAC\"}]"));
+
+    EXPECT_THAT(wait_for_messages(1),
+                testing::ElementsAre("[2,\"1\",\"DataTransfer\",{\"vendorId\":\"\xE2\x82\xAC\"}]"));
 }
 
 TEST_F(WebsocketReceiveTest, AnnouncedOversizedFrameClosesWithMessageTooBig) {
