@@ -731,7 +731,6 @@ libocpp deviates from OCPP in these points:
   `#1994 <https://github.com/EVerest/EVerest/issues/1994>`_).
 * A variable can have two monitors of the same type and severity (N04.FR.10;
   `#3400 <https://github.com/EVerest/EVerest/issues/3400>`_): the component configuration adds a
-  declared monitor again at the next start next to the custom monitor the CSMS changed it into, and a
-  SetVariableMonitoring with an id is not checked for duplicates.
+  declared monitor again at the next start next to the custom monitor the CSMS changed it into.
 * Events queued while offline are sent once online also when their severity is above ``ActiveMonitoringLevel``
   (N07.FR.15; `#3401 <https://github.com/EVerest/EVerest/issues/3401>`_).
