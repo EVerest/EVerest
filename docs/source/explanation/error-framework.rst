@@ -48,8 +48,8 @@ required to handle the error. Data members include:
   e.g. the measurement that crossed a limit. It holds a single field
   `text_repr`, the text representation of the value as the raising module
   would print it, including a unit where one applies (e.g. `85.3 degC`). It
-  is passed on as is and never parsed by the framework. Raising an error
-  truncates `text_repr` to 2500 characters. The ErrorHistory module stores
+  is passed on as is and never parsed by the framework. Raising, updating or clearing an
+  error truncates `text_repr` to 2500 characters. The ErrorHistory module stores
   it with the error.
 - optional causes: the UUIDs of the errors this error is a consequence of. A
   module that raises an error in reaction to errors of its requirements names
@@ -91,6 +91,16 @@ overload takes the `ErrorType` as argument and clears errors with matching
 The second overload takes `ErrorType` and `ErrorSubType` as arguments.
 In this case, only the error with matching `ErrorType` and `ErrorSubType`
 is cleared.
+
+Two more overloads take an optional trigger value as additional last argument,
+one for each of these. It is the value that caused the error to be cleared,
+e.g. the measurement that dropped back below the limit, and replaces the
+trigger value of the active error in the published cleared error. If none is given and the active error has one,
+the framework logs a warning and keeps the one the error had last.
+
+Set the trigger value when raising an error. Update the error with a new
+trigger value only when the value matters to a reader, not on every change of
+the measurement. Pass the current value when clearing the error.
 
 The function `clear_all_errors_of_impl` clears all errors of the current
 implementation.

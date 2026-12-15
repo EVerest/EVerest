@@ -75,7 +75,7 @@ properties:
         description: >-
           Text representation of the value as the raising entity would print it, including a unit where one
           applies, e.g. "85.3 degC". It is passed on as is and not parsed. Truncated to 2500 characters when the
-          error is raised.
+          error is raised, updated or cleared.
         type: string
         maxLength: 2500
     additionalProperties: false

@@ -53,6 +53,14 @@ Can be done in the implementation of an interface.
         "example/ExampleErrorA"     // ErrorType
     );                              // clear_all defaults to false
 
+    // Clear the error with ErrorType "example/ExampleErrorA" and ErrorSubType "",
+    // passing the value the error went away with
+    clear_error(
+        "example/ExampleErrorA",                    // ErrorType
+        "",                                         // ErrorSubType
+        Everest::error::TriggerValue{"71.2 degC"}   // trigger value
+    );
+
     // Clear all errors of the current implementation
     clear_all_errors_of_impl();
 

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <list>
 #include <memory>
+#include <optional>
 
 namespace Everest {
 namespace error {
@@ -127,11 +128,32 @@ bool ErrorManagerImpl::update_error(const Error& error) {
 }
 
 std::list<ErrorPtr> ErrorManagerImpl::clear_error(const ErrorType& type) {
+    return clear_error(type, std::nullopt);
+}
+
+std::list<ErrorPtr> ErrorManagerImpl::clear_error(const ErrorType& type,
+                                                  const std::optional<TriggerValue>& trigger_value) {
     const ErrorSubType sub_type("");
-    return clear_error(type, sub_type);
+    return clear_error(type, sub_type, trigger_value);
 }
 
 std::list<ErrorPtr> ErrorManagerImpl::clear_error(const ErrorType& type, const ErrorSubType& sub_type) {
+    return clear_error(type, sub_type, std::nullopt);
+}
+
+std::list<ErrorPtr> ErrorManagerImpl::clear_error(const ErrorType& type, const ErrorSubType& sub_type,
+                                                  const std::optional<TriggerValue>& trigger_value) {
+    std::optional<TriggerValue> cleared_trigger_value = trigger_value;
+    if (cleared_trigger_value.has_value()) {
+        auto& text_repr = cleared_trigger_value.value().text_repr;
+        const auto prefix_size = utf8_prefix_size(text_repr, TriggerValue::text_repr_max_length);
+        if (prefix_size < text_repr.size()) {
+            EVLOG_warning << "Trigger value of error type " << type << " exceeds " << TriggerValue::text_repr_max_length
+                          << " characters, truncated.";
+            text_repr.resize(prefix_size);
+        }
+    }
+
     const std::lock_guard<std::mutex> lock(mutex);
     if (!can_be_cleared(type, sub_type)) {
         EVLOG_debug << "Error can't be cleared, because type " << type << ", sub_type " << sub_type
@@ -150,6 +172,12 @@ std::list<ErrorPtr> ErrorManagerImpl::clear_error(const ErrorType& type, const E
         return {};
     }
     const ErrorPtr error = res.front();
+    if (cleared_trigger_value.has_value()) {
+        error->trigger_value = cleared_trigger_value;
+    } else if (error->trigger_value.has_value()) {
+        EVLOG_warning << "Error type " << type << ", sub_type " << sub_type
+                      << " cleared without a trigger value although it has one, keeping the last one";
+    }
     error->state = State::ClearedByModule;
     this->publish_cleared_error(*error);
     EVLOG_info << "Cleared error of type " << type << " with sub_type " << sub_type;

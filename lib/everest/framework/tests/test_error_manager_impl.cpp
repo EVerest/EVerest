@@ -144,3 +144,113 @@ SCENARIO("Updating an active error") {
         }
     }
 }
+
+SCENARIO("Clearing an error with a trigger value") {
+    using Everest::error::Error;
+    using Everest::error::TriggerValue;
+    constexpr auto max_length = TriggerValue::text_repr_max_length;
+    std::vector<Error> cleared;
+    Everest::error::ErrorManagerImpl manager(
+        nullptr, std::make_shared<Everest::error::ErrorDatabaseMap>(), {}, [](const Error&) {},
+        [&cleared](const Error& error) { cleared.push_back(error); }, false);
+    const auto type = Everest::error::ErrorType("evse_board_support/MREC3HighTemperature");
+    const auto sub_type = Everest::error::ErrorSubType("SubType");
+
+    GIVEN("An error raised with a trigger value") {
+        manager.raise_error(make_error("23"));
+
+        WHEN("It is cleared with another trigger value") {
+            const auto result = manager.clear_error(type, sub_type, TriggerValue{"42"});
+
+            THEN("The cleared error carries the new trigger value") {
+                REQUIRE(cleared.size() == 1);
+                REQUIRE(result.size() == 1);
+                CHECK(cleared.front().trigger_value.value().text_repr == "42");
+                CHECK(cleared.front().state == Everest::error::State::ClearedByModule);
+            }
+        }
+
+        WHEN("It is cleared without a trigger value") {
+            manager.clear_error(type, sub_type);
+
+            THEN("The cleared error keeps the trigger value it was raised with") {
+                REQUIRE(cleared.size() == 1);
+                CHECK(cleared.front().trigger_value.value().text_repr == "23");
+            }
+        }
+
+        WHEN("It is cleared with a trigger value over the limit") {
+            manager.clear_error(type, sub_type, TriggerValue{std::string(max_length + 1, 'a')});
+
+            THEN("The trigger value is truncated") {
+                REQUIRE(cleared.size() == 1);
+                CHECK(cleared.front().trigger_value.value().text_repr == std::string(max_length, 'a'));
+            }
+        }
+    }
+
+    GIVEN("An error raised without a trigger value") {
+        auto error = make_error("23");
+        error.trigger_value.reset();
+        manager.raise_error(error);
+
+        WHEN("It is cleared with a trigger value") {
+            manager.clear_error(type, sub_type, TriggerValue{"42"});
+
+            THEN("The cleared error carries it") {
+                REQUIRE(cleared.size() == 1);
+                CHECK(cleared.front().trigger_value.value().text_repr == "42");
+            }
+        }
+    }
+
+    GIVEN("No active error") {
+        WHEN("An error is cleared with a trigger value") {
+            const auto result = manager.clear_error(type, sub_type, TriggerValue{"42"});
+
+            THEN("Nothing is published and nothing is returned") {
+                CHECK(cleared.empty());
+                CHECK(result.empty());
+            }
+        }
+    }
+}
+
+SCENARIO("Taking over a cleared error") {
+    using Everest::error::TriggerValue;
+    auto error = make_error("23");
+
+    GIVEN("A cleared error with a trigger value") {
+        auto cleared = make_error("42");
+        cleared.state = Everest::error::State::ClearedByModule;
+        cleared.message = "other message";
+        cleared.description = "other description";
+        cleared.uuid = Everest::error::UUID("other-uuid");
+
+        WHEN("It is taken over") {
+            Everest::error::take_over_cleared_error(error, cleared);
+
+            THEN("State and trigger value are taken over, the rest is untouched") {
+                CHECK(error.state == Everest::error::State::ClearedByModule);
+                CHECK(error.trigger_value.value().text_repr == "42");
+                CHECK(error.message == "a message");
+                CHECK(error.description == "a description");
+                CHECK(error.uuid == Everest::error::UUID("the-uuid"));
+            }
+        }
+    }
+
+    GIVEN("A cleared error without a trigger value") {
+        auto cleared = make_error("42");
+        cleared.trigger_value.reset();
+        cleared.state = Everest::error::State::ClearedByModule;
+
+        WHEN("It is taken over") {
+            Everest::error::take_over_cleared_error(error, cleared);
+
+            THEN("The trigger value is reset") {
+                CHECK_FALSE(error.trigger_value.has_value());
+            }
+        }
+    }
+}

@@ -68,6 +68,11 @@ void update_error_attributes(Error& error, const Error& update) {
     error.caused_by = update.caused_by;
 }
 
+void take_over_cleared_error(Error& error, const Error& cleared) {
+    error.state = cleared.state;
+    error.trigger_value = cleared.trigger_value;
+}
+
 Error::Error() :
     Error(UTILS_ERROR_DEFAULTS_TYPE, UTILS_ERROR_DEFAULTS_SUB_TYPE, UTILS_ERROR_DEFAULTS_MESSAGE,
           UTILS_ERROR_DEFAULTS_DESCRIPTION, UTILS_ERROR_DEFAULTS_ORIGIN, UTILS_ERROR_DEFAULTS_SEVERITY) {

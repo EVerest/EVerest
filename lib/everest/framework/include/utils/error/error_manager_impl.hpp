@@ -7,6 +7,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 
 #include <utils/error.hpp>
 
@@ -52,10 +53,30 @@ public:
     ///
     /// \brief clear_error clears an error
     /// \param type The error type to clear
+    /// \param trigger_value The value that caused the error to be cleared, truncated to
+    /// TriggerValue::text_repr_max_length characters. If empty, the trigger value of the active error is kept.
+    /// \details This function clears an error if there are not multiples sub types active.
+    ///
+    std::list<ErrorPtr> clear_error(const ErrorType& type, const std::optional<TriggerValue>& trigger_value);
+
+    ///
+    /// \brief clear_error clears an error
+    /// \param type The error type to clear
     /// \param sub_type The error sub type to clear
     /// \details This function clears a specific subtype of an error type.
     ///
     std::list<ErrorPtr> clear_error(const ErrorType& type, const ErrorSubType& sub_type);
+
+    ///
+    /// \brief clear_error clears an error
+    /// \param type The error type to clear
+    /// \param sub_type The error sub type to clear
+    /// \param trigger_value The value that caused the error to be cleared, truncated to
+    /// TriggerValue::text_repr_max_length characters. If empty, the trigger value of the active error is kept.
+    /// \details This function clears a specific subtype of an error type.
+    ///
+    std::list<ErrorPtr> clear_error(const ErrorType& type, const ErrorSubType& sub_type,
+                                    const std::optional<TriggerValue>& trigger_value);
 
     ///
     /// \brief clear_all_errors clears all errors
