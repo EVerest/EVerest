@@ -813,8 +813,12 @@ The remaining **eventData** properties are filled as follows:
   without a message, the description of the error type is sent instead.
 * ``severity`` is only reported when the ``v2`` section of the error's custom error mapping entry sets it, and only
   over OCPP 2.1. It is a static value per entry, unrelated to the severity the EVerest error is raised with.
-* ``actualValue`` is ``"true"`` when the error is raised and ``"false"`` when it is cleared. The ``cleared``
-  property is set accordingly.
+* ``actualValue`` is the ``text_repr`` of the trigger value of the error, as is and with its unit, never parsed, cut to
+  the 2500 bytes of the field without splitting a character. A cleared error reports the trigger value it was cleared
+  with, or its last one if the clear passed none. For an error without a trigger value it is ``"true"`` when the error
+  is raised and ``"false"`` when it is cleared. ``cleared`` marks the clear in both cases. The text is sent also for the
+  boolean variable ``Problem``; only a string variable fits it formally. Errors raised through the EVerest API can carry
+  a trigger value, and then their ``actualValue`` is a text instead of ``"true"`` or ``"false"``.
 * ``cause`` is only set for **evse_manager/Inoperative**. It is the ``eventId`` of the event that reported the first
   error named in its ``caused_by`` attribute, that is the earliest error that blocks charging, see
   :ref:`the EvseManager error handling <everest_modules_handwritten_EvseManager>`. The event that clears
@@ -865,8 +869,9 @@ What to know when setting ``ReportInoperativeError`` to ``false`` over OCPP 2.x:
   gaps in the ``eventId`` sequence.
 
 The ``v2`` section of the error's custom error mapping entry then replaces each of ``techCode``, ``techInfo``,
-``severity`` and the component and variable names and instances that it sets. Since ``actualValue`` is always ``"true"`` or
-``"false"``, an entry should name a boolean variable.
+``severity`` and the component and variable names and instances that it sets. Since ``actualValue`` is the trigger
+value of the error if it has one, an entry for such errors should name a string variable, and otherwise a boolean
+variable.
 
 .. _handwritten_ocppmulti_error-placeholders:
 
