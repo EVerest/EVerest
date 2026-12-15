@@ -334,7 +334,7 @@ components:
     receive_error_cleared:
       name: receive_error_cleared
       title: 'Receive cleared error'
-      summary: 'Notifies when an error is cleared'
+      summary: 'Notifies when an error is cleared. The error carries the trigger value of the clear.'
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ErrorObject'

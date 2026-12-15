@@ -64,6 +64,7 @@ void evse_board_support_API::ready() {
 
     generate_api_var_raise_error();
     generate_api_var_clear_error();
+    generate_api_var_update_error();
 
     helper.generate_api_var_communication_check(&comm_check);
     comm_check.start(config.cfg_communication_check_to_s);
@@ -183,6 +184,20 @@ void evse_board_support_API::generate_api_var_clear_error() {
     });
 }
 
+void evse_board_support_API::generate_api_var_update_error() {
+    helper.subscribe_api_topic("update_error", [=](std::string const& data) {
+        API_types_ext::Error error;
+        if (deserialize(data, error)) {
+            auto handler = make_error_handler(error);
+            if (!handler.updater()) {
+                EVLOG_debug << "update_error ignored, error is not active: " << handler.error_id;
+            }
+            return true;
+        }
+        return false;
+    });
+}
+
 evse_board_support_API::ErrorHandler evse_board_support_API::make_error_handler(API_types_ext::Error const& error) {
     using namespace API_types_ext;
     auto error_str = API_generic::trimmed(serialize(error.type));
@@ -227,7 +242,14 @@ evse_board_support_API::ErrorHandler evse_board_support_API::make_error_handler(
                                                                 Everest::error::Severity::High, trigger_value);
             p_main->raise_error(ev_error);
         };
-        result.clearer = [this, error_id, sub_type_str] { p_main->clear_error(error_id, sub_type_str); };
+        result.clearer = [this, error_id, sub_type_str, trigger_value] {
+            p_main->clear_error(error_id, sub_type_str, trigger_value);
+        };
+        result.updater = [this, sub_type_str, message_str, error_id, trigger_value]() {
+            auto ev_error = p_main->error_factory->create_error(error_id, sub_type_str, message_str,
+                                                                Everest::error::Severity::High, trigger_value);
+            return p_main->update_error(ev_error);
+        };
         break;
     case ErrorEnum::ConnectorLockCapNotCharged:
     case ErrorEnum::ConnectorLockUnexpectedOpen:
@@ -241,7 +263,14 @@ evse_board_support_API::ErrorHandler evse_board_support_API::make_error_handler(
                 error_id, sub_type_str, message_str, Everest::error::Severity::High, trigger_value);
             p_connector_lock->raise_error(ev_error);
         };
-        result.clearer = [this, error_id, sub_type_str] { p_connector_lock->clear_error(error_id, sub_type_str); };
+        result.clearer = [this, error_id, sub_type_str, trigger_value] {
+            p_connector_lock->clear_error(error_id, sub_type_str, trigger_value);
+        };
+        result.updater = [this, sub_type_str, message_str, error_id, trigger_value]() {
+            auto ev_error = p_connector_lock->error_factory->create_error(
+                error_id, sub_type_str, message_str, Everest::error::Severity::High, trigger_value);
+            return p_connector_lock->update_error(ev_error);
+        };
 
         break;
     case ErrorEnum::Selftest:
@@ -253,9 +282,17 @@ evse_board_support_API::ErrorHandler evse_board_support_API::make_error_handler(
                                                                Everest::error::Severity::High, trigger_value);
             p_rcd->raise_error(ev_error);
         };
-        result.clearer = [this, error_id, sub_type_str] { p_rcd->clear_error(error_id, sub_type_str); };
+        result.clearer = [this, error_id, sub_type_str, trigger_value] {
+            p_rcd->clear_error(error_id, sub_type_str, trigger_value);
+        };
+        result.updater = [this, sub_type_str, message_str, error_id, trigger_value]() {
+            auto ev_error = p_rcd->error_factory->create_error(error_id, sub_type_str, message_str,
+                                                               Everest::error::Severity::High, trigger_value);
+            return p_rcd->update_error(ev_error);
+        };
         break;
     }
+    result.error_id = error_id;
     return result;
 }
 

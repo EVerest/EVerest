@@ -75,6 +75,7 @@ private:
 
     void generate_api_var_raise_error();
     void generate_api_var_clear_error();
+    void generate_api_var_update_error();
 
     std::string make_error_string(ev_API_v::types::generic::Error const& error);
 

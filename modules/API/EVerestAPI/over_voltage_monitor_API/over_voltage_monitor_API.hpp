@@ -63,6 +63,7 @@ private:
     // insert your private definitions here
     void generate_api_var_raise_error();
     void generate_api_var_clear_error();
+    void generate_api_var_update_error();
     void generate_api_var_voltage_measurement_V();
 
     std::string make_error_string(API_types_ext::Error const& error);

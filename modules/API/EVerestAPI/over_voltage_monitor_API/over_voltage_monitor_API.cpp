@@ -46,6 +46,7 @@ void over_voltage_monitor_API::ready() {
 
     generate_api_var_raise_error();
     generate_api_var_clear_error();
+    generate_api_var_update_error();
 
     helper.generate_api_var_communication_check(&comm_check);
     comm_check.start(config.cfg_communication_check_to_s);
@@ -93,10 +94,26 @@ void over_voltage_monitor_API::generate_api_var_clear_error() {
         API_types_ext::Error error;
         if (deserialize(data, error)) {
             std::string error_str = make_error_string(error);
-            if (error.sub_type) {
-                p_main->clear_error(error_str, error.sub_type.value());
-            } else {
-                p_main->clear_error(error_str);
+            p_main->clear_error(error_str, error.sub_type.value_or(""), ev_API::to_trigger_value(error.trigger_value));
+            return true;
+        }
+        return false;
+    });
+}
+
+void over_voltage_monitor_API::generate_api_var_update_error() {
+    helper.subscribe_api_topic("update_error", [=](const std::string& data) {
+        API_types_ext::Error error;
+        if (deserialize(data, error)) {
+            auto sub_type_str = error.sub_type ? error.sub_type.value() : "";
+            auto message_str = error.message ? error.message.value() : "";
+            auto error_str = make_error_string(error);
+            auto severity = error.severity.value_or(API_ovm::ErrorSeverityEnum::High);
+            auto ev_error =
+                p_main->error_factory->create_error(error_str, sub_type_str, message_str, toInternalSeverity(severity),
+                                                    ev_API::to_trigger_value(error.trigger_value));
+            if (!p_main->update_error(ev_error)) {
+                EVLOG_debug << "update_error ignored, error is not active: " << error_str;
             }
             return true;
         }

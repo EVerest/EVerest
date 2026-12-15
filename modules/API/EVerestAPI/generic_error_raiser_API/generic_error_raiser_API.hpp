@@ -51,6 +51,7 @@ public:
 
     void generate_api_var_raise_error();
     void generate_api_var_clear_error();
+    void generate_api_var_update_error();
     // ev@1fce4c5e-0ab8-41bb-90f7-14277703d2ac:v1
 
 protected:
