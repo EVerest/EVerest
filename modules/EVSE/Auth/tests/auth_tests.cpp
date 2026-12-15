@@ -1938,135 +1938,225 @@ TEST_F(AuthTest, test_deauthorize_on_reswipe_interrupts_wait_for_plug_in) {
     ASSERT_FALSE(this->auth_receiver->get_authorization(1));
 }
 
-/// \brief Test that a token presented while another token waits for a plug in is validated and rejected if
-/// reject_concurrent_tokens is true, and that tokens are accepted again once the first token is assigned to an evse
-TEST_F(AuthTest, test_reject_concurrent_tokens_while_waiting_for_plug_in) {
-    this->auth_handler->set_reject_concurrent_tokens(true);
+class AuthRejectWhileWaitingTest : public AuthTest {
+protected:
+    void SetUp() override {
+        AuthTest::SetUp();
+        this->auth_handler->set_reject_tokens_while_waiting_for_plug_in(true);
+        this->auth_handler->init_evse(3, 2, {Connector(1, types::evse_manager::ConnectorTypeEnum::cCCS2)});
+        this->auth_receiver->add_evse_index(2);
+        EXPECT_CALL(mock_publish_token_validation_status_callback, Call(_, _)).Times(testing::AnyNumber());
+    }
 
+    void expect_status(const ProvidedIdToken& token, TokenValidationStatus status) {
+        EXPECT_CALL(mock_publish_token_validation_status_callback,
+                    Call(Field(&ProvidedIdToken::id_token, token.id_token), status));
+    }
+
+    // Returns a future that becomes ready once \p token is accepted. The handler publishes Accepted while it holds
+    // its mutex and releases the mutex only in the wait for a plug in, so every later call sees the token waiting.
+    std::future<void> expect_accepted(const ProvidedIdToken& token) {
+        auto accepted = std::make_shared<std::promise<void>>();
+        EXPECT_CALL(mock_publish_token_validation_status_callback,
+                    Call(Field(&ProvidedIdToken::id_token, token.id_token), TokenValidationStatus::Accepted))
+            .WillOnce(testing::InvokeWithoutArgs([accepted]() { accepted->set_value(); }));
+        return accepted->get_future();
+    }
+
+    std::thread present_and_wait_for_plug_in(const ProvidedIdToken& token, TokenHandlingResult& result) {
+        auto accepted = this->expect_accepted(token);
+        std::thread processing([this, token, &result]() { result = this->auth_handler->on_token(token); });
+        EXPECT_EQ(accepted.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+        return processing;
+    }
+
+    void plug_in(int evse_id) {
+        this->auth_handler->handle_session_event(
+            evse_id, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+    }
+};
+
+/// \brief Test that a valid token is rejected while another token waits for a plug in at the same evses, and that it
+/// is accepted once the waiting token is assigned to an evse
+TEST_F(AuthRejectWhileWaitingTest, test_token_for_awaited_evses_is_rejected) {
     const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
     const ProvidedIdToken token_b = get_provided_token(VALID_TOKEN_2, std::vector<int32_t>{1, 2});
-    const ProvidedIdToken token_b_evse_2 = get_provided_token(VALID_TOKEN_2, std::vector<int32_t>{2});
-
-    for (const auto status :
-         {TokenValidationStatus::Processing, TokenValidationStatus::Accepted, TokenValidationStatus::UsedToStart}) {
-        EXPECT_CALL(mock_publish_token_validation_status_callback,
-                    Call(Field(&ProvidedIdToken::id_token, token_a.id_token), status));
-    }
-    {
-        testing::InSequence seq;
-        EXPECT_CALL(mock_publish_token_validation_status_callback,
-                    Call(Field(&ProvidedIdToken::id_token, token_b.id_token), TokenValidationStatus::Processing));
-        EXPECT_CALL(mock_publish_token_validation_status_callback,
-                    Call(Field(&ProvidedIdToken::id_token, token_b.id_token), TokenValidationStatus::Rejected));
-        EXPECT_CALL(mock_publish_token_validation_status_callback,
-                    Call(Field(&ProvidedIdToken::id_token, token_b.id_token), TokenValidationStatus::Processing));
-        EXPECT_CALL(mock_publish_token_validation_status_callback,
-                    Call(Field(&ProvidedIdToken::id_token, token_b.id_token), TokenValidationStatus::Accepted));
-        EXPECT_CALL(mock_publish_token_validation_status_callback,
-                    Call(Field(&ProvidedIdToken::id_token, token_b.id_token), TokenValidationStatus::UsedToStart));
-    }
+    this->expect_status(token_b, TokenValidationStatus::Rejected);
 
     TokenHandlingResult result_a;
-    std::thread t1([this, token_a, &result_a]() { result_a = this->auth_handler->on_token(token_a); });
-
-    // let token A reach the wait for a plug in, which is shorter than CONNECTION_TIMEOUT
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    std::thread processing_a = this->present_and_wait_for_plug_in(token_a, result_a);
 
     EXPECT_TRUE(this->auth_handler->on_token(token_b) == TokenHandlingResult::REJECTED);
 
-    this->auth_handler->handle_session_event(
-        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
-    t1.join();
-
+    this->plug_in(1);
+    processing_a.join();
     ASSERT_TRUE(result_a == TokenHandlingResult::USED_TO_START_TRANSACTION);
     ASSERT_TRUE(this->auth_receiver->get_authorization(0));
     ASSERT_FALSE(this->auth_receiver->get_authorization(1));
 
-    ASSERT_TRUE(this->auth_handler->on_token(token_b_evse_2) == TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_handler->on_token(token_b) == TokenHandlingResult::USED_TO_START_TRANSACTION);
     ASSERT_TRUE(this->auth_receiver->get_authorization(1));
 }
 
-/// \brief Test that a token presented while another token is still being validated is rejected without validation if
-/// reject_concurrent_tokens is true
-TEST_F(AuthTest, test_reject_concurrent_tokens_while_validating) {
-    this->auth_handler->set_reject_concurrent_tokens(true);
-
-    std::promise<void> validation_entered;
-    std::promise<void> validation_released;
-    std::shared_future<void> released = validation_released.get_future().share();
-    std::atomic<int> validations_of_token_b{0};
-    this->auth_handler->register_validate_token_callback(
-        [&validation_entered, released, &validations_of_token_b](const ProvidedIdToken& provided_token) {
-            if (provided_token.id_token.value == VALID_TOKEN_1) {
-                validation_entered.set_value();
-                released.wait();
-            } else {
-                validations_of_token_b++;
-            }
-            ValidationResult result;
-            result.authorization_status = AuthorizationStatus::Accepted;
-            return std::vector<ValidationResult>{result};
-        });
-
-    const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1});
+/// \brief Test that a token referencing a single evse is rejected if another token waits for a plug in at this evse
+TEST_F(AuthRejectWhileWaitingTest, test_token_for_single_awaited_evse_is_rejected) {
+    const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
     const ProvidedIdToken token_b = get_provided_token(VALID_TOKEN_2, std::vector<int32_t>{2});
-
-    for (const auto status :
-         {TokenValidationStatus::Processing, TokenValidationStatus::Accepted, TokenValidationStatus::UsedToStart}) {
-        EXPECT_CALL(mock_publish_token_validation_status_callback,
-                    Call(Field(&ProvidedIdToken::id_token, token_a.id_token), status));
-    }
-    EXPECT_CALL(mock_publish_token_validation_status_callback,
-                Call(Field(&ProvidedIdToken::id_token, token_b.id_token), TokenValidationStatus::Rejected));
+    this->expect_status(token_b, TokenValidationStatus::Rejected);
 
     TokenHandlingResult result_a;
-    std::thread t1([this, token_a, &result_a]() { result_a = this->auth_handler->on_token(token_a); });
-    ASSERT_EQ(validation_entered.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    std::thread processing_a = this->present_and_wait_for_plug_in(token_a, result_a);
 
     EXPECT_TRUE(this->auth_handler->on_token(token_b) == TokenHandlingResult::REJECTED);
-    EXPECT_EQ(validations_of_token_b, 0);
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
 
-    validation_released.set_value();
-    this->auth_handler->handle_session_event(
-        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
-    t1.join();
+    this->plug_in(1);
+    processing_a.join();
+    ASSERT_TRUE(result_a == TokenHandlingResult::USED_TO_START_TRANSACTION);
+}
 
+/// \brief Test that a token is accepted if it references none of the evses another token waits for a plug in at
+TEST_F(AuthRejectWhileWaitingTest, test_token_for_other_evse_is_accepted) {
+    const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    const ProvidedIdToken token_b = get_provided_token(VALID_TOKEN_2, std::vector<int32_t>{3});
+
+    TokenHandlingResult result_a;
+    std::thread processing_a = this->present_and_wait_for_plug_in(token_a, result_a);
+
+    EXPECT_TRUE(this->auth_handler->on_token(token_b) == TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(2));
+
+    this->plug_in(1);
+    processing_a.join();
+    ASSERT_TRUE(result_a == TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+}
+
+/// \brief Test that a token of the same group is rejected like any other token if deauthorize_on_reswipe is false
+TEST_F(AuthRejectWhileWaitingTest, test_token_of_same_group_is_rejected) {
+    const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    const ProvidedIdToken token_b = get_provided_token(VALID_TOKEN_3, std::vector<int32_t>{1, 2});
+    this->expect_status(token_b, TokenValidationStatus::Rejected);
+
+    TokenHandlingResult result_a;
+    std::thread processing_a = this->present_and_wait_for_plug_in(token_a, result_a);
+
+    EXPECT_TRUE(this->auth_handler->on_token(token_b) == TokenHandlingResult::REJECTED);
+
+    this->plug_in(1);
+    processing_a.join();
     ASSERT_TRUE(result_a == TokenHandlingResult::USED_TO_START_TRANSACTION);
     ASSERT_TRUE(this->auth_receiver->get_authorization(0));
     ASSERT_FALSE(this->auth_receiver->get_authorization(1));
 }
 
-/// \brief Test that a token sharing the parent id with a token that waits for a plug in is not rejected if
-/// reject_concurrent_tokens is true, so it withdraws the pending authorization
-TEST_F(AuthTest, test_reject_concurrent_tokens_allows_same_group_while_waiting_for_plug_in) {
-    this->auth_handler->set_reject_concurrent_tokens(true);
+/// \brief Test that a token of the same group still withdraws the authorization of the waiting token if
+/// deauthorize_on_reswipe is true
+TEST_F(AuthRejectWhileWaitingTest, test_token_of_same_group_withdraws_waiting_token) {
     this->auth_handler->set_deauthorize_on_reswipe(true);
 
     const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
     const ProvidedIdToken token_b = get_provided_token(VALID_TOKEN_3, std::vector<int32_t>{1, 2});
-
-    for (const auto status :
-         {TokenValidationStatus::Processing, TokenValidationStatus::Accepted, TokenValidationStatus::Withdrawn}) {
-        EXPECT_CALL(mock_publish_token_validation_status_callback,
-                    Call(Field(&ProvidedIdToken::id_token, token_a.id_token), status));
-    }
-    for (const auto status : {TokenValidationStatus::Processing, TokenValidationStatus::Withdrawn}) {
-        EXPECT_CALL(mock_publish_token_validation_status_callback,
-                    Call(Field(&ProvidedIdToken::id_token, token_b.id_token), status));
-    }
+    this->expect_status(token_a, TokenValidationStatus::Withdrawn);
+    this->expect_status(token_b, TokenValidationStatus::Withdrawn);
 
     TokenHandlingResult result_a;
-    std::thread t1([this, token_a, &result_a]() { result_a = this->auth_handler->on_token(token_a); });
-
-    // let token A reach the wait for a plug in, which is shorter than CONNECTION_TIMEOUT
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    std::thread processing_a = this->present_and_wait_for_plug_in(token_a, result_a);
 
     EXPECT_TRUE(this->auth_handler->on_token(token_b) == TokenHandlingResult::WITHDRAWN);
-    t1.join();
+    processing_a.join();
 
     ASSERT_TRUE(result_a == TokenHandlingResult::WITHDRAWN);
     ASSERT_FALSE(this->auth_receiver->get_authorization(0));
     ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief Test that a master pass token still withdraws the authorization of a waiting token
+TEST_F(AuthRejectWhileWaitingTest, test_master_pass_withdraws_waiting_token) {
+    this->auth_handler->set_master_pass_group_id(PARENT_ID_TOKEN);
+
+    const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_2, std::vector<int32_t>{1, 2});
+    const ProvidedIdToken master_pass_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    this->expect_status(token_a, TokenValidationStatus::Withdrawn);
+    this->expect_status(master_pass_token, TokenValidationStatus::Withdrawn);
+
+    TokenHandlingResult result_a;
+    std::thread processing_a = this->present_and_wait_for_plug_in(token_a, result_a);
+
+    EXPECT_TRUE(this->auth_handler->on_token(master_pass_token) == TokenHandlingResult::WITHDRAWN);
+    processing_a.join();
+
+    ASSERT_TRUE(result_a == TokenHandlingResult::WITHDRAWN);
+}
+
+/// \brief Test that a token still stops its transaction while another token waits for a plug in
+TEST_F(AuthRejectWhileWaitingTest, test_token_stops_transaction_while_other_token_waits) {
+    const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{2, 3});
+    const ProvidedIdToken token_b = get_provided_token(VALID_TOKEN_2, std::vector<int32_t>{1});
+    const ProvidedIdToken token_b_all_evses = get_provided_token(VALID_TOKEN_2);
+    this->expect_status(token_b, TokenValidationStatus::UsedToStop);
+    EXPECT_CALL(mock_stop_transaction_callback, Call(0, _));
+
+    ASSERT_TRUE(this->auth_handler->on_token(token_b) == TokenHandlingResult::USED_TO_START_TRANSACTION);
+    this->plug_in(1);
+    this->auth_handler->handle_session_event(1, get_transaction_started_event(token_b));
+
+    TokenHandlingResult result_a;
+    std::thread processing_a = this->present_and_wait_for_plug_in(token_a, result_a);
+
+    EXPECT_TRUE(this->auth_handler->on_token(token_b_all_evses) == TokenHandlingResult::USED_TO_STOP_TRANSACTION);
+
+    this->plug_in(2);
+    processing_a.join();
+    ASSERT_TRUE(result_a == TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief Test that tokens are validated in parallel and that of two tokens for the same evses the one that is
+/// accepted first waits for the plug in
+TEST_F(AuthRejectWhileWaitingTest, test_first_accepted_token_waits_for_plug_in) {
+    std::promise<void> validation_of_a_entered;
+    std::promise<void> validation_of_b_entered;
+    std::promise<void> release_a;
+    std::promise<void> release_b;
+    std::shared_future<void> a_released = release_a.get_future().share();
+    std::shared_future<void> b_released = release_b.get_future().share();
+    this->auth_handler->register_validate_token_callback([&validation_of_a_entered, &validation_of_b_entered,
+                                                          a_released,
+                                                          b_released](const ProvidedIdToken& provided_token) {
+        if (provided_token.id_token.value == VALID_TOKEN_1) {
+            validation_of_a_entered.set_value();
+            a_released.wait();
+        } else {
+            validation_of_b_entered.set_value();
+            b_released.wait();
+        }
+        ValidationResult result;
+        result.authorization_status = AuthorizationStatus::Accepted;
+        return std::vector<ValidationResult>{result};
+    });
+
+    const ProvidedIdToken token_a = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    const ProvidedIdToken token_b = get_provided_token(VALID_TOKEN_2, std::vector<int32_t>{1, 2});
+    this->expect_status(token_a, TokenValidationStatus::Rejected);
+    auto b_accepted = this->expect_accepted(token_b);
+
+    TokenHandlingResult result_a;
+    TokenHandlingResult result_b;
+    std::thread processing_a([this, token_a, &result_a]() { result_a = this->auth_handler->on_token(token_a); });
+    ASSERT_EQ(validation_of_a_entered.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    std::thread processing_b([this, token_b, &result_b]() { result_b = this->auth_handler->on_token(token_b); });
+    ASSERT_EQ(validation_of_b_entered.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+
+    release_b.set_value();
+    ASSERT_EQ(b_accepted.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    release_a.set_value();
+    processing_a.join();
+    ASSERT_TRUE(result_a == TokenHandlingResult::REJECTED);
+
+    this->plug_in(1);
+    processing_b.join();
+    ASSERT_TRUE(result_b == TokenHandlingResult::USED_TO_START_TRANSACTION);
 }
 
 /// \brief Test that swiping a different token with the same parent id withdraws an authorization without transaction

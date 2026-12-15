@@ -52,12 +52,14 @@ The following flow diagram gives a simplified overview of how an incoming token 
     The processing of each authorization request and the respective validation runs in an individual thread. This 
     allows the parallel processing of authorization requests.
 
-    If ``reject_concurrent_tokens`` is true, a token presented while another token is still being validated is rejected
-    immediately, without validation. Once the other token is accepted and waits for a plug in to be assigned to an
-    EVSE, a further token is validated. It is rejected unless it shares its id token or parent id
-    token (group id) with the waiting token or is a master pass token, so it can still withdraw the pending
-    authorization or stop transactions. This is useful for charging stations with multiple EVSEs and a shared
-    authorization interface, to make sure that a token is assigned to an EVSE before the next token is accepted.
+    If ``reject_tokens_while_waiting_for_plug_in`` is true, at most one accepted token waits for a plug in per EVSE.
+    While an accepted token waits for a plug in, a further valid token that could be assigned to one of the same EVSEs
+    is rejected. Tokens are still validated in parallel: of two tokens presented shortly after each other, the one
+    that is accepted first waits for the plug in.
+    Tokens that reference only other EVSEs, stop a transaction or withdraw an authorization are not affected. This is
+    useful for charging stations with multiple EVSEs and a shared authorization interface, to make sure that a token
+    is assigned to an EVSE before the next token is accepted. The option only applies to the selection algorithms
+    ``PlugEvents`` and ``PlugEventsLIFO``.
 
 Integration in EVerest
 ======================

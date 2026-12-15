@@ -103,17 +103,20 @@ config:
       A master pass token always withdraws pending authorizations, independent of this option.
     type: boolean
     default: false
-  reject_concurrent_tokens:
+  reject_tokens_while_waiting_for_plug_in:
     description: >-
-      Boolean value describing the handling of a token that is presented while another token is still being processed.
+      Boolean value describing the handling of a valid token while another token has been accepted and waits for a
+      plug in to be assigned to an EVSE.
 
-      If true, a token presented while another token is still being validated is rejected immediately, without
-      validation, and the token_validation_status var reports Rejected. A token presented while another token has
-      been accepted and waits for a plug in to be assigned to an EVSE is validated. The new token is rejected
-      unless it shares its id token or parent id token (group id) with the waiting token or is a master pass token.
-      Processing of the first token continues unaffected. Presenting the token that is being processed again is not
-      affected.
-      If false, tokens are processed in parallel.
+      If true, the token is rejected if it could be assigned to one of the EVSEs the other token waits at. This
+      keeps the assignment of tokens to plug ins unambiguous, e.g. on a charging station with several EVSEs and a
+      shared RFID reader. Tokens that reference only other EVSEs are not affected, neither are tokens that stop a
+      transaction or withdraw an authorization.
+      The EVSEs stay blocked for other tokens until the plug in or for at most connection_timeout seconds.
+      If false, several tokens can wait for a plug in at the same EVSEs.
+
+      Only applies to the selection algorithms PlugEvents and PlugEventsLIFO, since no token waits for a plug in
+      with FindFirst.
     type: boolean
     default: false
 provides:
