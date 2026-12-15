@@ -180,6 +180,7 @@ namespace ocpp::v16::keys {
     mapping(StopTransactionIfUnlockNotSupported, StopTransactionIfUnlockNotSupported) \
     mapping(RejectRemoteStartTransactionWithoutConnectorId, RejectRemoteStartTransactionWithoutConnectorId) \
     mapping(BootNotificationAfterNetworkProfileSwitch, BootNotificationAfterNetworkProfileSwitch) \
+    mapping(UnlockOnEVSideDisconnectWhenOffline, UnlockOnEVSideDisconnectWhenOffline) \
     mapping(RemoteStartTransactionWithoutConnectorIdFindFirst, RemoteStartTransactionWithoutConnectorIdFindFirst) \
     mapping(MeterPublicKeys, MeterPublicKeys) \
     mapping(DisableSecurityEventNotifications, DisableSecurityEventNotifications) \
@@ -255,6 +256,7 @@ namespace ocpp::v16::keys {
     key(Internal, AllowChargingProfileWithoutStartSchedule) \
     key(Internal, AuthorizeConnectorZeroOnConnectorOne) \
     key(Internal, BootNotificationAfterNetworkProfileSwitch) \
+    key(Internal, UnlockOnEVSideDisconnectWhenOffline) \
     key(Internal, ChargeBoxSerialNumber) \
     key(Internal, ChargePointModel) \
     key(Internal, ChargePointSerialNumber) \

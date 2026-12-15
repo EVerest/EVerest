@@ -106,6 +106,7 @@ public:
     virtual std::optional<bool> getQueueAllMessages() = 0;
     virtual std::optional<bool> getRejectRemoteStartTransactionWithoutConnectorId() = 0;
     virtual std::optional<bool> getBootNotificationAfterNetworkProfileSwitch() = 0;
+    virtual std::optional<bool> getUnlockOnEVSideDisconnectWhenOffline() = 0;
     virtual std::optional<bool> getRemoteStartTransactionWithoutConnectorIdFindFirst() = 0;
     virtual std::optional<bool> getReportClearedErrors() = 0;
     virtual std::optional<int> getMessageQueueSizeThreshold() = 0;
@@ -169,6 +170,7 @@ public:
     virtual std::optional<KeyValue> getQueueAllMessagesKeyValue() = 0;
     virtual std::optional<KeyValue> getRejectRemoteStartTransactionWithoutConnectorIdKeyValue() = 0;
     virtual std::optional<KeyValue> getBootNotificationAfterNetworkProfileSwitchKeyValue() = 0;
+    virtual std::optional<KeyValue> getUnlockOnEVSideDisconnectWhenOfflineKeyValue() = 0;
     virtual std::optional<KeyValue> getRemoteStartTransactionWithoutConnectorIdFindFirstKeyValue() = 0;
     virtual std::optional<KeyValue> getReportClearedErrorsKeyValue() = 0;
     virtual std::optional<KeyValue> getSeccLeafSubjectCommonNameKeyValue() = 0;
@@ -188,6 +190,7 @@ public:
     virtual void setOcspRequestInterval(std::int32_t ocsp_request_interval) = 0;
     virtual void setRejectRemoteStartTransactionWithoutConnectorId(bool reject) = 0;
     virtual void setBootNotificationAfterNetworkProfileSwitch(bool enabled) = 0;
+    virtual void setUnlockOnEVSideDisconnectWhenOffline(bool enabled) = 0;
     virtual void setRemoteStartTransactionWithoutConnectorIdFindFirst(bool find_first) = 0;
     virtual void setReportSuspendedEVSEReasonChange(bool report_suspended_evse_reason_change) = 0;
     virtual void setRetryBackoffRandomRange(std::int32_t retry_backoff_random_range) = 0;
@@ -459,7 +462,7 @@ public:
     /// aborts cleanly before the ChargePoint is initialized.
     ///
     /// The default implementation is a no-op (the JSON-backed class validates at construction time).
-    virtual void check_integrity(int32_t expected_number_of_connectors){};
+    virtual void check_integrity(int32_t expected_number_of_connectors) {};
 
     /// \brief force-writes a Custom key's value, bypassing its readOnly flag. Intended for
     /// internal/backend-driven updates only (e.g. a hardware event pushing a fresh value)

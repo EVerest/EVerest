@@ -492,6 +492,9 @@ public:
     std::optional<bool> getBootNotificationAfterNetworkProfileSwitch() override;
     void setBootNotificationAfterNetworkProfileSwitch(bool enabled) override;
     std::optional<KeyValue> getBootNotificationAfterNetworkProfileSwitchKeyValue() override;
+    std::optional<bool> getUnlockOnEVSideDisconnectWhenOffline() override;
+    void setUnlockOnEVSideDisconnectWhenOffline(bool enabled) override;
+    std::optional<KeyValue> getUnlockOnEVSideDisconnectWhenOfflineKeyValue() override;
 
     std::optional<bool> getRemoteStartTransactionWithoutConnectorIdFindFirst() override;
     void setRemoteStartTransactionWithoutConnectorIdFindFirst(bool find_first) override;

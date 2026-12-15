@@ -4756,8 +4756,11 @@ void ChargePointImpl::stop_transaction(std::int32_t connector, Reason reason, st
     auto energyWhStamped = transaction->get_stop_energy_wh();
 
     if (reason == Reason::EVDisconnected) {
-        // unlock connector
-        if (this->configuration.getUnlockConnectorOnEVSideDisconnect() && this->unlock_connector_callback != nullptr) {
+        const bool is_offline = not this->connectivity_manager->is_websocket_connected();
+        const bool unlock_when_offline =
+            this->configuration.getUnlockOnEVSideDisconnectWhenOffline().value_or(false) && is_offline;
+        if ((this->configuration.getUnlockConnectorOnEVSideDisconnect() || unlock_when_offline) &&
+            this->unlock_connector_callback != nullptr) {
             this->unlock_connector_callback(connector);
         }
     }

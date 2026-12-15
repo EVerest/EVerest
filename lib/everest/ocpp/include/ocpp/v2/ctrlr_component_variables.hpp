@@ -23,7 +23,7 @@ class DeviceModelVariablesInterface;
 ///
 struct RequiredComponentVariable : ComponentVariable {
     /// \brief Constructor
-    RequiredComponentVariable() : required_for({OcppProtocolVersion::v201, OcppProtocolVersion::v21}){};
+    RequiredComponentVariable() : required_for({OcppProtocolVersion::v201, OcppProtocolVersion::v21}) {};
 
     ///
     /// \brief RequiredComponentVariable
@@ -258,6 +258,7 @@ extern const RequiredComponentVariable RetryBackOffRandomRange;
 extern const RequiredComponentVariable RetryBackOffRepeatTimes;
 extern const RequiredComponentVariable RetryBackOffWaitMinimum;
 extern const RequiredComponentVariable UnlockOnEVSideDisconnect;
+extern const ComponentVariable UnlockOnEVSideDisconnectWhenOffline;
 extern const RequiredComponentVariable WebSocketPingInterval;
 extern const ComponentVariable ReservationCtrlrAvailable;
 extern const ComponentVariable ReservationCtrlrEnabled;

@@ -6,6 +6,7 @@
 #include <everest/util/async/monitor.hpp>
 
 #include <ocpp/v2/message_handler.hpp>
+#include <ocpp/v2/messages/UnlockConnector.hpp>
 
 namespace ocpp::v2 {
 struct FunctionalBlockContext;
@@ -23,6 +24,8 @@ using TransactionEventResponseCallback = std::function<void(
 using StopTransactionCallback =
     std::function<RequestStartStopStatusEnum(const std::int32_t evse_id, const ReasonEnum& stop_reason)>;
 using PauseChargingCallback = std::function<void(const std::int32_t evse_id)>;
+using UnlockConnectorCallback =
+    std::function<UnlockConnectorResponse(const std::int32_t evse_id, const std::int32_t connector_id)>;
 
 class TransactionInterface : public MessageHandlerInterface {
 public:
@@ -89,7 +92,7 @@ public:
                      PauseChargingCallback pause_charging_callback,
                      std::optional<TransactionEventCallback> transaction_event_callback,
                      std::optional<TransactionEventResponseCallback> transaction_event_response_callback,
-                     ResetCallback reset_callback);
+                     ResetCallback reset_callback, UnlockConnectorCallback unlock_connector_callback = nullptr);
     void handle_message(const ocpp::EnhancedMessage<MessageType>& message) override;
     void on_transaction_started(const std::int32_t evse_id, const std::int32_t connector_id,
                                 const std::string& session_id, const DateTime& timestamp,
@@ -129,6 +132,7 @@ private:
     std::optional<TransactionEventCallback> transaction_event_callback;
     std::optional<TransactionEventResponseCallback> transaction_event_response_callback;
     ResetCallback reset_callback;
+    UnlockConnectorCallback unlock_connector_callback;
 
     /// \brief Written by the message-handler thread (handle_remote_start_transaction_request), read and
     /// erased by the EVerest module thread (on_authorized / on_charging_state_changed via transaction_event_req).

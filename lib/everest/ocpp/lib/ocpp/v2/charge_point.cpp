@@ -709,7 +709,8 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
         *this->functional_block_context, *this->message_queue, *this->authorization, *this->availability,
         this->smart_charging.get(), *this->tariff_and_cost, this->callbacks.stop_transaction_callback,
         this->callbacks.pause_charging_callback, this->callbacks.transaction_event_callback,
-        this->callbacks.transaction_event_response_callback, this->callbacks.reset_callback);
+        this->callbacks.transaction_event_response_callback, this->callbacks.reset_callback,
+        this->callbacks.unlock_connector_callback);
 
     this->provisioning = std::make_unique<Provisioning>(
         *this->functional_block_context, *this->message_queue, this->ocsp_updater, *this->availability,

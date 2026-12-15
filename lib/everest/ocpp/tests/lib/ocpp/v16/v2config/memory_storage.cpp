@@ -46,6 +46,7 @@ const std::map<std::string, std::string> required_vars_internal = {
     {"VerifyCsmsAllowWildcards", "false"},
     {"ReportSuspendedEVSEReasonChange", "false"},
     {"BootNotificationAfterNetworkProfileSwitch", "true"},
+    {"UnlockOnEVSideDisconnectWhenOffline", "false"},
     {"MaxMessageSize", "65000"},
     {"MaxIncomingMessageSize", "4194304"},
     {"MaxCompositeScheduleDuration", "31536000"},

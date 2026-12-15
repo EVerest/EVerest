@@ -2522,6 +2522,34 @@ std::optional<KeyValue> ChargePointConfiguration::getBootNotificationAfterNetwor
     return enabled_opt;
 }
 
+std::optional<bool> ChargePointConfiguration::getUnlockOnEVSideDisconnectWhenOffline() {
+    std::optional<bool> enabled = std::nullopt;
+    if (this->config["Internal"].contains("UnlockOnEVSideDisconnectWhenOffline")) {
+        enabled.emplace(this->config["Internal"]["UnlockOnEVSideDisconnectWhenOffline"]);
+    }
+    return enabled;
+}
+
+void ChargePointConfiguration::setUnlockOnEVSideDisconnectWhenOffline(bool enabled) {
+    if (this->getUnlockOnEVSideDisconnectWhenOffline() != std::nullopt) {
+        this->config["Internal"]["UnlockOnEVSideDisconnectWhenOffline"] = enabled;
+        this->setInUserConfig("Internal", "UnlockOnEVSideDisconnectWhenOffline", enabled);
+    }
+}
+
+std::optional<KeyValue> ChargePointConfiguration::getUnlockOnEVSideDisconnectWhenOfflineKeyValue() {
+    std::optional<KeyValue> enabled_opt = std::nullopt;
+    auto enabled = this->getUnlockOnEVSideDisconnectWhenOffline();
+    if (enabled != std::nullopt) {
+        KeyValue kv;
+        kv.key = "UnlockOnEVSideDisconnectWhenOffline";
+        kv.readonly = false;
+        kv.value.emplace(ocpp::conversions::bool_to_string(enabled.value()));
+        enabled_opt.emplace(kv);
+    }
+    return enabled_opt;
+}
+
 std::optional<bool> ChargePointConfiguration::getRemoteStartTransactionWithoutConnectorIdFindFirst() {
     std::optional<bool> find_first = std::nullopt;
     if (this->config["Internal"].contains("RemoteStartTransactionWithoutConnectorIdFindFirst")) {
@@ -3470,6 +3498,9 @@ std::optional<KeyValue> ChargePointConfiguration::get(const CiString<50>& key) {
     if (key == "BootNotificationAfterNetworkProfileSwitch") {
         return this->getBootNotificationAfterNetworkProfileSwitchKeyValue();
     }
+    if (key == "UnlockOnEVSideDisconnectWhenOffline") {
+        return this->getUnlockOnEVSideDisconnectWhenOfflineKeyValue();
+    }
     if (key == "RemoteStartTransactionWithoutConnectorIdFindFirst") {
         return this->getRemoteStartTransactionWithoutConnectorIdFindFirstKeyValue();
     }
@@ -4324,6 +4355,15 @@ std::optional<ConfigurationStatus> ChargePointConfiguration::set(const CiString<
         }
         if (isBool(value.get())) {
             this->setBootNotificationAfterNetworkProfileSwitch(ocpp::conversions::string_to_bool(value.get()));
+        } else {
+            return ConfigurationStatus::Rejected;
+        }
+    } else if (key == "UnlockOnEVSideDisconnectWhenOffline") {
+        if (!this->getUnlockOnEVSideDisconnectWhenOffline().has_value()) {
+            return ConfigurationStatus::NotSupported;
+        }
+        if (isBool(value.get())) {
+            this->setUnlockOnEVSideDisconnectWhenOffline(ocpp::conversions::string_to_bool(value.get()));
         } else {
             return ConfigurationStatus::Rejected;
         }
