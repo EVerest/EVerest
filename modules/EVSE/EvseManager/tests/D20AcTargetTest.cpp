@@ -100,24 +100,23 @@ TEST(D20AcTargetTest, export_current_is_not_replayed_to_a_service_without_export
     EXPECT_EQ(sent, std::vector<float>{6.0f});
 }
 
-TEST(D20AcTargetTest, export_current_is_replayed_only_to_ac_bpt) {
-    for (const auto service : {ServiceCategory::AC, ServiceCategory::AC_DER_IEC, ServiceCategory::AC_DER_SAE}) {
+TEST(D20AcTargetTest, export_current_is_replayed_only_to_ac_bidirectional_services) {
+    for (const auto service :
+         {ServiceCategory::AC, ServiceCategory::AC_BPT, ServiceCategory::AC_DER_IEC, ServiceCategory::AC_DER_SAE}) {
         std::vector<float> sent;
         D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
 
         target.update(-10.0f);
         target.select(service);
-        EXPECT_TRUE(sent.empty()) << service_category_to_string(service);
+        if (service == ServiceCategory::AC) {
+            EXPECT_TRUE(sent.empty());
+        } else {
+            EXPECT_EQ(sent, std::vector<float>{-10.0f}) << service_category_to_string(service);
+        }
     }
-
-    std::vector<float> sent;
-    D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
-    target.update(-10.0f);
-    target.select(ServiceCategory::AC_BPT);
-    EXPECT_EQ(sent, std::vector<float>{-10.0f});
 }
 
-TEST(D20AcTargetTest, export_current_update_is_sent_only_to_ac_bpt) {
+TEST(D20AcTargetTest, export_current_update_is_sent_only_to_ac_bidirectional_services) {
     for (const auto service :
          {ServiceCategory::AC, ServiceCategory::AC_BPT, ServiceCategory::AC_DER_IEC, ServiceCategory::AC_DER_SAE}) {
         std::vector<float> sent;
@@ -125,15 +124,15 @@ TEST(D20AcTargetTest, export_current_update_is_sent_only_to_ac_bpt) {
 
         target.select(service);
         target.update(-10.0f);
-        if (service == ServiceCategory::AC_BPT) {
-            EXPECT_EQ(sent, std::vector<float>{-10.0f});
+        if (service == ServiceCategory::AC) {
+            EXPECT_TRUE(sent.empty());
         } else {
-            EXPECT_TRUE(sent.empty()) << service_category_to_string(service);
+            EXPECT_EQ(sent, std::vector<float>{-10.0f}) << service_category_to_string(service);
         }
     }
 }
 
-TEST(D20AcTargetTest, export_current_left_by_a_bpt_session_is_not_sent_to_a_der_session) {
+TEST(D20AcTargetTest, export_current_left_by_a_bpt_session_is_sent_to_a_der_session_but_not_to_ac) {
     std::vector<float> sent;
     D20AcTarget target([&sent](float ampere) { sent.push_back(ampere); });
 
@@ -143,15 +142,13 @@ TEST(D20AcTargetTest, export_current_left_by_a_bpt_session_is_not_sent_to_a_der_
     target.clear();
 
     target.select(ServiceCategory::AC_DER_IEC);
-    EXPECT_EQ(sent, std::vector<float>{-10.0f});
-    target.select(ServiceCategory::AC_DER_SAE);
-    EXPECT_EQ(sent, std::vector<float>{-10.0f});
-    target.select(ServiceCategory::AC);
-    EXPECT_EQ(sent, std::vector<float>{-10.0f});
-
-    target.clear();
-    target.select(ServiceCategory::AC_BPT);
     EXPECT_EQ(sent, (std::vector<float>{-10.0f, -10.0f}));
+    target.clear();
+    target.select(ServiceCategory::AC_DER_SAE);
+    EXPECT_EQ(sent, (std::vector<float>{-10.0f, -10.0f, -10.0f}));
+    target.clear();
+    target.select(ServiceCategory::AC);
+    EXPECT_EQ(sent, (std::vector<float>{-10.0f, -10.0f, -10.0f}));
 }
 
 TEST(D20AcTargetTest, a_cached_zero_is_sent_at_selection_to_every_ac_service) {

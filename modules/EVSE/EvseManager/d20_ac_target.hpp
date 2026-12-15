@@ -14,6 +14,8 @@
 #include <generated/types/iso15118.hpp>
 #include <generated/types/units.hpp>
 
+#include "energy_transfer_modes.hpp"
+
 namespace module {
 
 /// The AC target power for a max current signed by direction (see Charger::set_max_current): an export
@@ -38,8 +40,8 @@ inline std::function<void(float)> logging_send_errors(std::function<void(float)>
 
 /// Sends the max current, signed by direction, as the target of the selected ISO 15118-20 AC service. The
 /// last one is kept for an AC service selected after it, whose first charge loop request may come before
-/// the next max current. A negative one is sent only to AC_BPT: the other services never get an export target
-/// from the allocation, so a cached one must not reach them.
+/// the next max current. A negative one is sent only to the AC bidirectional services (AC_BPT, AC_DER_IEC,
+/// AC_DER_SAE), the ones the allocation passes an export current for; plain AC never gets one.
 ///
 /// The send may block on a command reply, so it runs on the caller's thread, outside the state mutex.
 class D20AcTarget {
@@ -93,7 +95,7 @@ private:
     }
 
     static bool accepts(types::iso15118::ServiceCategory s, float ampere) {
-        return has_ac_target_values(s) and (ampere >= 0.0f or s == types::iso15118::ServiceCategory::AC_BPT);
+        return has_ac_target_values(s) and (ampere >= 0.0f or is_iso_d20_ac_bidirectional(s));
     }
 
     std::mutex mutex;
