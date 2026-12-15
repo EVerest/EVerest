@@ -146,7 +146,6 @@ operations:
     description: >-
       Direction: Module to EVerest. Update an active error: message and trigger value are replaced; ignored if the
       error is not active.
-    description: 'Direction: Module to EVerest'
 
   receive_heartbeat:
     title: 'Receive heartbeat'
