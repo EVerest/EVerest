@@ -1114,6 +1114,33 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_EVDisconnected
                                          MeterValue(), {}, {}, {}, {}, ChargingStateEnum::EVConnected);
     charge_point->on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::EVDisconnected,
                                           TriggerReasonEnum::EVCommunicationLost, {}, {}, ChargingStateEnum::Idle);
+
+    // UnlockOnEVSideDisconnect false, UnlockOnEVSideDisconnectWhenOffline true, online: must not unlock.
+    auto online_connectivity_manager = std::make_shared<::testing::NiceMock<ConnectivityManagerMock>>();
+    ON_CALL(*online_connectivity_manager, is_websocket_connected()).WillByDefault(testing::Return(true));
+    auto online_db = create_database_handler();
+    online_db->open_connection();
+    ocpp::v2::ChargePoint online_charge_point(create_evse_connector_structure(), device_model, online_db,
+                                              std::make_shared<EvseSecurityMock>(), online_connectivity_manager, "/tmp",
+                                              callbacks);
+    online_charge_point.start();
+    EXPECT_CALL(unlock_connector_callback_mock, Call(DEFAULT_EVSE_ID, connector_id)).Times(0);
+    online_charge_point.on_transaction_started(DEFAULT_EVSE_ID, connector_id, "s4", timestamp,
+                                               TriggerReasonEnum::Authorized, MeterValue(), {}, {}, {}, {},
+                                               ChargingStateEnum::EVConnected);
+    online_charge_point.on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::EVDisconnected,
+                                                TriggerReasonEnum::EVCommunicationLost, {}, {},
+                                                ChargingStateEnum::Idle);
+    online_charge_point.stop();
+
+    // Non-EVDisconnected reason with UnlockOnEVSideDisconnect true: must not unlock.
+    device_model->set_value(unlock_cv.component, unlock_cv.variable.value(), AttributeEnum::Actual, "true", "TEST",
+                            true);
+    EXPECT_CALL(unlock_connector_callback_mock, Call(DEFAULT_EVSE_ID, connector_id)).Times(0);
+    charge_point->on_transaction_started(DEFAULT_EVSE_ID, connector_id, "s5", timestamp, TriggerReasonEnum::Authorized,
+                                         MeterValue(), {}, {}, {}, {}, ChargingStateEnum::EVConnected);
+    charge_point->on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::StoppedByEV,
+                                          TriggerReasonEnum::StopAuthorized, {}, {}, ChargingStateEnum::Idle);
 }
 
 // on_der_alarm must no-op (not dereference null) when no DER component exists and der_control is unbuilt.

@@ -52,6 +52,7 @@ const std::map<std::string, std::string> expected_key_value = {
     {"SupportedCiphers13", "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"},
     {"SupportedMeasurands", "Energy.Active.Import.Register,Energy.Active.Export.Register,Power.Active.Import,Voltage,"
                             "Current.Import,Frequency,Current.Offered,Power.Offered,SoC,Temperature"},
+    {"UnlockOnEVSideDisconnectWhenOffline", "false"},
     {"UseSslDefaultVerifyPaths", "true"},
     {"VerifyCsmsAllowWildcards", "false"},
     {"VerifyCsmsCommonName", "true"},
