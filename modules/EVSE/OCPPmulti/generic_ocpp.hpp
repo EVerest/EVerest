@@ -347,6 +347,7 @@ public:
 
     void cb_error_cleared_handler(const Everest::error::Error& error);
     void cb_error_handler(const Everest::error::Error& error);
+    void cb_error_updated_handler(const Everest::error::Error& error);
 
     // ------------------------------------------------------------------------
     // general purpose
@@ -374,6 +375,7 @@ protected:
     }
 
     EventInfo convert_error(const Everest::error::Error& error, bool cleared);
+    EventInfo convert_error_update(const Everest::error::Error& error);
 
     void init_check_energy_sink();
     void init_custom_error_mapping();

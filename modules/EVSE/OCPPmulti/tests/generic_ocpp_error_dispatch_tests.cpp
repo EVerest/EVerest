@@ -31,6 +31,7 @@ using ::testing::Field;
 using ::testing::InSequence;
 
 constexpr const char* INOPERATIVE = "evse_manager/Inoperative";
+constexpr const char* VENDOR_WARNING = "evse_board_support/VendorWarning";
 constexpr const char* MREC_ERROR = "evse_board_support/MREC2GroundFailure";
 
 Everest::error::Error make_error(const std::string& type, std::optional<Mapping> mapping,
@@ -351,6 +352,51 @@ TEST_F(GenericOcppMalformedMappingFile, StartsWithTheBuiltInMapping) {
     EXPECT_EQ(ocpp->custom_error_mapping(), nullptr);
 }
 
+Everest::error::Error make_warning_with_value(const std::string& value, const std::string& uuid = "warning-uuid-1") {
+    auto error = make_error(VENDOR_WARNING, Mapping(1, 1), uuid);
+    error.trigger_value = Everest::error::TriggerValue{value};
+    return error;
+}
+
+// updates of errors other than Inoperative reach the charge point as events of their own
+TEST_F(GenericOcppErrorDispatch, UpdatedErrorIsPassedOnAsUpdateEvent) {
+    capture_events();
+
+    auto error = make_warning_with_value("85 degC");
+    ocpp->cb_error_handler(error);
+    error.trigger_value = Everest::error::TriggerValue{"90 degC"};
+    ocpp->cb_error_updated_handler(error);
+
+    ASSERT_EQ(events.size(), 2U);
+    EXPECT_TRUE(events[1].event_updated);
+    EXPECT_FALSE(events[1].event_cleared);
+    EXPECT_EQ(events[1].event_id, events[0].event_id + 1);
+    EXPECT_EQ(events[1].evse_id, 1);
+    EXPECT_FALSE(events[1].cause_event_id.has_value());
+    ASSERT_TRUE(events[1].error->trigger_value.has_value());
+    EXPECT_EQ(events[1].error->trigger_value->text_repr, "90 degC");
+    EXPECT_GT(events[1].error->timestamp, error.timestamp);
+}
+
+TEST_F(GenericOcppErrorDispatch, UpdatedInoperativeViaGlobalHandlerIsDropped) {
+    EXPECT_CALL(chargepoint, on_event(_)).Times(0);
+
+    ocpp->cb_error_updated_handler(make_error(INOPERATIVE, Mapping(1, 1)));
+}
+
+// the raise keeps its event id, so an Inoperative caused by the updated error still names the raise
+TEST_F(GenericOcppErrorDispatch, UpdateKeepsTheEventIdOfTheRaise) {
+    capture_events();
+
+    const auto warning = make_warning_with_value("85 degC");
+    ocpp->cb_error_handler(warning);
+    ocpp->cb_error_updated_handler(warning);
+    ocpp->cb_fault_handler(1, make_inoperative("inoperative-uuid", {warning.uuid.uuid}));
+
+    ASSERT_EQ(events.size(), 3U);
+    EXPECT_EQ(events[2].cause_event_id, events[0].event_id);
+}
+
 // same setup as stubs::GenericOcppProvidesTester, but stops after init(): errors raised before
 // start() are queued
 class GenericOcppNotStarted : public testing::Test {
@@ -442,6 +488,21 @@ TEST_F(GenericOcppErrorQueue, QueuedInoperativeViaGlobalHandlerIsNotQueued) {
     start();
 
     EXPECT_TRUE(events.empty());
+}
+
+TEST_F(GenericOcppErrorQueue, QueuedUpdateIsReplayedAfterTheRaise) {
+    auto error = make_warning_with_value("85 degC");
+    ocpp->cb_error_handler(error);
+    error.trigger_value = Everest::error::TriggerValue{"90 degC"};
+    ocpp->cb_error_updated_handler(error);
+    EXPECT_TRUE(events.empty());
+
+    start();
+
+    ASSERT_EQ(events.size(), 2U);
+    EXPECT_FALSE(events[0].event_updated);
+    EXPECT_TRUE(events[1].event_updated);
+    EXPECT_EQ(events[1].error->trigger_value->text_repr, "90 degC");
 }
 
 // the queue is kept per EVSE and replayed in EVSE order, not in arrival order

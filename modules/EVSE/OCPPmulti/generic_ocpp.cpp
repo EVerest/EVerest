@@ -511,6 +511,18 @@ GenericOcpp::EventInfo GenericOcpp::convert_error(const Everest::error::Error& e
     return event_data;
 }
 
+GenericOcpp::EventInfo GenericOcpp::convert_error_update(const Everest::error::Error& error) {
+    using namespace module;
+
+    EventInfo event_data{};
+    event_data.evse_id = get_component_from_error(error).evse.value_or(ocpp::v2::EVSE{0}).id;
+    event_data.error = error;
+    event_data.error->timestamp = Everest::error::Error::time_point::clock::now();
+    event_data.event_updated = true;
+    event_data.event_id = mv_event_id_counter++;
+    return event_data;
+}
+
 // NotifyEvent.req can name a single cause, and only an event the module reported
 std::optional<std::int32_t> GenericOcpp::cause_event_id_of(const ErrorEventIds& ids,
                                                            const std::vector<Everest::error::UUID>& causes) {
@@ -1344,6 +1356,18 @@ void GenericOcpp::cb_error_handler(const Everest::error::Error& error) {
     // handled by specific evse_manager error handler
     if (error.type != EVSE_MANAGER_INOPERATIVE_ERROR) {
         auto event_data = convert_error(error, false);
+        if (!enqueue_if_not_started(event_data.evse_id, event_data)) {
+            mv_charge_point.on_event(event_data);
+        }
+    }
+}
+
+void GenericOcpp::cb_error_updated_handler(const Everest::error::Error& error) {
+    using namespace module;
+
+    // handled by specific evse_manager error handler
+    if (error.type != EVSE_MANAGER_INOPERATIVE_ERROR) {
+        auto event_data = convert_error_update(error);
         if (!enqueue_if_not_started(event_data.evse_id, event_data)) {
             mv_charge_point.on_event(event_data);
         }
