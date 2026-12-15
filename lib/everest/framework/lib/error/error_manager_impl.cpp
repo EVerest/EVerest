@@ -34,6 +34,23 @@ std::size_t utf8_prefix_size(const std::string& str, std::size_t max_chars) {
     }
     return str.size();
 }
+
+/// Truncates the text representation of \p trigger_value to TriggerValue::text_repr_max_length code points
+/// \returns true if it was truncated
+bool truncate_trigger_value(std::optional<TriggerValue>& trigger_value, const ErrorType& type) {
+    if (not trigger_value.has_value()) {
+        return false;
+    }
+    auto& text_repr = trigger_value.value().text_repr;
+    const auto prefix_size = utf8_prefix_size(text_repr, TriggerValue::text_repr_max_length);
+    if (prefix_size >= text_repr.size()) {
+        return false;
+    }
+    EVLOG_warning << "Trigger value of error type " << type << " exceeds " << TriggerValue::text_repr_max_length
+                  << " characters, truncated.";
+    text_repr.resize(prefix_size);
+    return true;
+}
 } // namespace
 
 ErrorManagerImpl::ErrorManagerImpl(std::shared_ptr<ErrorTypeMap> error_type_map_,
@@ -60,17 +77,10 @@ ErrorManagerImpl::ErrorManagerImpl(std::shared_ptr<ErrorTypeMap> error_type_map_
 }
 
 void ErrorManagerImpl::raise_error(const Error& error) {
-    if (error.trigger_value.has_value()) {
-        const auto& text_repr = error.trigger_value.value().text_repr;
-        const auto prefix_size = utf8_prefix_size(text_repr, TriggerValue::text_repr_max_length);
-        if (prefix_size < text_repr.size()) {
-            EVLOG_warning << "Trigger value of error type " << error.type << " exceeds "
-                          << TriggerValue::text_repr_max_length << " characters, truncated.";
-            Error truncated = error;
-            truncated.trigger_value.value().text_repr.resize(prefix_size);
-            raise_error(truncated);
-            return;
-        }
+    Error truncated = error;
+    if (truncate_trigger_value(truncated.trigger_value, error.type)) {
+        raise_error(truncated);
+        return;
     }
     if (validate_error_types) {
         if (std::find(allowed_error_types.begin(), allowed_error_types.end(), error.type) ==
@@ -99,15 +109,7 @@ void ErrorManagerImpl::raise_error(const Error& error) {
 
 bool ErrorManagerImpl::update_error(const Error& error) {
     Error update = error;
-    if (update.trigger_value.has_value()) {
-        auto& text_repr = update.trigger_value.value().text_repr;
-        const auto prefix_size = utf8_prefix_size(text_repr, TriggerValue::text_repr_max_length);
-        if (prefix_size < text_repr.size()) {
-            EVLOG_warning << "Trigger value of error type " << error.type << " exceeds "
-                          << TriggerValue::text_repr_max_length << " characters, truncated.";
-            text_repr.resize(prefix_size);
-        }
-    }
+    truncate_trigger_value(update.trigger_value, error.type);
 
     const std::lock_guard<std::mutex> lock(mutex);
     const std::list<ErrorFilter> filters = {ErrorFilter(TypeFilter(error.type)),
@@ -143,23 +145,14 @@ std::list<ErrorPtr> ErrorManagerImpl::clear_error(const ErrorType& type, const E
 
 std::list<ErrorPtr> ErrorManagerImpl::clear_error(const ErrorType& type, const ErrorSubType& sub_type,
                                                   const std::optional<TriggerValue>& trigger_value) {
-    std::optional<TriggerValue> cleared_trigger_value = trigger_value;
-    if (cleared_trigger_value.has_value()) {
-        auto& text_repr = cleared_trigger_value.value().text_repr;
-        const auto prefix_size = utf8_prefix_size(text_repr, TriggerValue::text_repr_max_length);
-        if (prefix_size < text_repr.size()) {
-            EVLOG_warning << "Trigger value of error type " << type << " exceeds " << TriggerValue::text_repr_max_length
-                          << " characters, truncated.";
-            text_repr.resize(prefix_size);
-        }
-    }
-
     const std::lock_guard<std::mutex> lock(mutex);
     if (!can_be_cleared(type, sub_type)) {
         EVLOG_debug << "Error can't be cleared, because type " << type << ", sub_type " << sub_type
                     << " is not active.";
         return {};
     }
+    std::optional<TriggerValue> cleared_trigger_value = trigger_value;
+    truncate_trigger_value(cleared_trigger_value, type);
     const std::list<ErrorFilter> filters = {ErrorFilter(TypeFilter(type)), ErrorFilter(SubTypeFilter(sub_type))};
     std::list<ErrorPtr> res = database->remove_errors(filters);
     if (res.size() > 1) {
