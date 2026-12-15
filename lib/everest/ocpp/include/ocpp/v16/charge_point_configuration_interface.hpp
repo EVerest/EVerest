@@ -462,7 +462,7 @@ public:
     /// aborts cleanly before the ChargePoint is initialized.
     ///
     /// The default implementation is a no-op (the JSON-backed class validates at construction time).
-    virtual void check_integrity(int32_t expected_number_of_connectors) {};
+    virtual void check_integrity(int32_t expected_number_of_connectors){};
 
     /// \brief force-writes a Custom key's value, bypassing its readOnly flag. Intended for
     /// internal/backend-driven updates only (e.g. a hardware event pushing a fresh value)
