@@ -180,6 +180,15 @@ void YetiSimulator::init() {
                 EVLOG_error << "No known ErrorTarget";
             }
         });
+
+    mqtt.subscribe("everest_external/nodered/" + std::to_string(config.connector_id) + "/carsim/cable_ampacity",
+                   [this](const std::string& payload) {
+                       try {
+                           handle_cable_ampacity(types::board_support_common::string_to_ampacity(payload));
+                       } catch (const std::out_of_range&) {
+                           EVLOG_error << "Ignoring unknown cable ampacity: " << payload;
+                       }
+                   });
 }
 
 void YetiSimulator::ready() {
@@ -189,6 +198,11 @@ void YetiSimulator::ready() {
     invoke_ready(*p_ev_board_support);
     invoke_ready(*p_rcd);
     invoke_ready(*p_connector_lock);
+
+    if (is_socket_outlet()) {
+        // A socket BSP reports the plug presence once at startup
+        p_board_support->publish_ac_pp_ampacity({cable_ampacity.load()});
+    }
 
     module_state->pubCnt = 0;
 
@@ -468,6 +482,7 @@ void YetiSimulator::simulation_statemachine() {
 
         // Table A.6: Sequence 1.1 Plug-in
         if (module_state->last_state == state::State::STATE_A) {
+            warn_if_socket_is_empty();
             module_state->simplified_mode = false;
             // Fix a race-condition between resetting powermeter parameters and reporting powermeter to the EvseManager
             // back.
@@ -480,6 +495,7 @@ void YetiSimulator::simulation_statemachine() {
     case state::State::STATE_C:
         // Table A.6: Sequence 1.2 Plug-in
         if (module_state->last_state == state::State::STATE_A) {
+            warn_if_socket_is_empty();
             module_state->simplified_mode = true;
         }
 
@@ -498,6 +514,7 @@ void YetiSimulator::simulation_statemachine() {
     case state::State::STATE_D:
         // Table A.6: Sequence 1.2 Plug-in (w/ventilation)
         if (module_state->last_state == state::State::STATE_A) {
+            warn_if_socket_is_empty();
             module_state->simplified_mode = true;
         }
 
@@ -746,6 +763,29 @@ void YetiSimulator::reset_powermeter() const {
         module_state->export_watt_hr.L3 = 0;
     }
     module_state->powermeter_sim_last_time_stamp = 0;
+}
+
+bool YetiSimulator::is_socket_outlet() const {
+    return config.connector_type == types::evse_board_support::connector_type_to_string(
+                                        types::evse_board_support::Connector_type::IEC62196Type2Socket);
+}
+
+void YetiSimulator::handle_cable_ampacity(const types::board_support_common::Ampacity ampacity) {
+    if (not is_socket_outlet()) {
+        EVLOG_warning << "Ignoring cable ampacity " << ampacity << ": connector_type " << config.connector_type
+                      << " is no socket outlet";
+        return;
+    }
+    if (cable_ampacity.exchange(ampacity) not_eq ampacity) {
+        p_board_support->publish_ac_pp_ampacity({ampacity});
+    }
+}
+
+void YetiSimulator::warn_if_socket_is_empty() const {
+    if (is_socket_outlet() and cable_ampacity == types::board_support_common::Ampacity::None) {
+        EVLOG_warning << "EV connected to an empty socket outlet: the EvseManager waits for a cable, publish its "
+                         "Ampacity to carsim/cable_ampacity";
+    }
 }
 
 types::board_support_common::ProximityPilot YetiSimulator::read_pp_ampacity() const {
