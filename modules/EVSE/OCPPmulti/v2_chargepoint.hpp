@@ -7,7 +7,9 @@
 #include "ocpp_module_common_aliases.hpp"
 #include "offered_limits.hpp"
 
+#include <map>
 #include <optional>
+#include <string>
 
 #include <everest/conversions/ocpp/evse_security_ocpp.hpp>
 #include <everest/ocpp_module_common/device_model/device_model_registrations.hpp>
@@ -32,8 +34,12 @@ private:
     // written from command threads (register_variable_listener), read from libocpp callback thread
     everest::lib::util::monitor<listener_t> m_variable_listener;
     OfferedLimitsCache m_offered_limits;
+    // the last EventData sent for each active error, by error uuid; on_event is called from several threads
+    everest::lib::util::monitor<std::map<std::string, ocpp::v2::EventData>> m_reported_errors;
 
     void check_configured(const std::string_view& fn);
+    void report_error(const EventInfo& event);
+    void report_error_update(const EventInfo& event);
     /// \brief Ends the registrations with the device model and destroys the charge point, before the device model is
     /// replaced or destroyed. The registrations end first: the device model keeps the variable listeners of the charge
     /// point, which a value reported afterwards would reach after its destruction.

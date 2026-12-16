@@ -827,10 +827,14 @@ The remaining **eventData** properties are filled as follows:
   when **evse_manager/Inoperative** is raised is skipped in favour of the next one named. ``cause`` is left out if
   none of the named errors was reported, for example because **evse_manager/Inoperative** reaches the module before
   its cause, or because it names no cause.
+* An update of an error, for example to a new trigger value, is reported with a **NotifyEvent.req** of its own: a new
+  ``eventId``, ``cleared`` set to ``false``, ``timestamp`` the time of the update, and the custom error mapping applied
+  again. It is only sent if one of ``actualValue``, ``techCode``, ``techInfo``, ``severity``, the component or the
+  variable differs from the last event reported for that error, and only for an error whose raise was reported. An
+  update that is not sent still uses up an ``eventId``, which leaves a gap in the ``eventId`` sequence.
 * An update of **evse_manager/Inoperative**, which the EvseManager makes when the set of errors that block charging
-  changes, is not reported: OCPP 2.x has no message for an event that changed. ``cause`` therefore names the earliest
-  error that blocked charging when **evse_manager/Inoperative** was raised. The errors that block charging are
-  reported as events of their own.
+  changes, is not reported. ``cause`` therefore names the earliest error that blocked charging when
+  **evse_manager/Inoperative** was raised. The errors that block charging are reported as events of their own.
 
 With the module config ``ReportInoperativeError`` set to ``false``, no **NotifyEvent.req** is sent for
 **evse_manager/Inoperative**, neither when it is raised nor when it is cleared, because the errors that block charging
