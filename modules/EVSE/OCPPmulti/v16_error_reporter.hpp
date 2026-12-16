@@ -33,6 +33,10 @@ namespace ocpp_multi {
 /// held, and is reported and cleared when its hold time has passed. An error that is still active when its fault ends
 /// is held back as well, so that it is not reported if its clear is only on its way.
 ///
+/// When an error other than evse_manager/Inoperative is updated, its report and the faults it is the cause of are
+/// updated where the fields they are reported with changed. A held error takes over the update and is reported with it
+/// when its hold time has passed.
+///
 /// libocpp forgets its errors when it is started. Between reset() and replay() the errors are only tracked, so that
 /// libocpp is never told of an error it is about to forget, or that the reporter no longer accounts for.
 class V16ErrorReporter {
@@ -53,7 +57,7 @@ public:
     void raise(std::int32_t evse_id, const Everest::error::Error& error, const Mode& mode, const raised_t& raised,
                const cleared_t& cleared);
     /// \brief Takes over the attributes an active error was updated with
-    /// \param updated reports the changed fields of an error libocpp knows
+    /// \param updated reports the changed fields of an error or fault libocpp knows
     void update(std::int32_t evse_id, const Everest::error::Error& error, const Mode& mode, const raised_t& raised,
                 const raised_t& updated, const cleared_t& cleared);
     void clear(std::int32_t evse_id, const Everest::error::Error& error, const Mode& mode, const raised_t& raised,
@@ -101,6 +105,8 @@ private:
 
     void forget_reports(State& state);
     void report(State& state, std::int32_t evse_id, const Everest::error::Error& error, const raised_t& raised);
+    void update_reports(State& state, const Everest::error::Error& previous, const Everest::error::Error& error,
+                        const raised_t& updated);
     /// \param changed_fields reports the fields of an evse_manager/Inoperative whose fields changed, null if they did
     ///                       not
     void raise_inoperative(State& state, std::int32_t evse_id, const Everest::error::Error& inoperative,

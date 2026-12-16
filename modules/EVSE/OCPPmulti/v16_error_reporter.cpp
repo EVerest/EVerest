@@ -6,6 +6,7 @@
 #include <everest/ocpp_module_common/error_handling.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -129,15 +130,23 @@ void V16ErrorReporter::update(std::int32_t evse_id, const Error& error, const Mo
     const auto& uuid = error.uuid.uuid;
     const auto active = state->active.find(uuid);
     const auto raised_on_evse_id = active != state->active.end() ? active->second.evse_id : evse_id;
-    const bool fields_changed =
-        active != state->active.end() and reports_differ(m_convert(active->second.error), m_convert(error));
+    const auto previous =
+        active != state->active.end() ? std::optional<Error>(active->second.error) : std::optional<Error>();
     state->active.insert_or_assign(uuid, ActiveError{raised_on_evse_id, error});
-
-    // the fields of every other error are reported once, when it is raised
-    if (state->suspended or !is_inoperative(error)) {
+    if (state->suspended) {
         return;
     }
-    raise_inoperative(*state, raised_on_evse_id, error, mode, fields_changed ? &updated : nullptr, raised, cleared);
+
+    if (is_inoperative(error)) {
+        const bool fields_changed =
+            previous.has_value() and reports_differ(m_convert(previous.value()), m_convert(error));
+        raise_inoperative(*state, raised_on_evse_id, error, mode, fields_changed ? &updated : nullptr, raised, cleared);
+        return;
+    }
+    // libocpp knows nothing of an error that was not raised
+    if (previous.has_value()) {
+        update_reports(*state, previous.value(), error, updated);
+    }
 }
 
 void V16ErrorReporter::clear(std::int32_t evse_id, const Error& error, const Mode& mode, const raised_t& raised,
@@ -251,6 +260,41 @@ void V16ErrorReporter::forget_reports(State& state) {
 void V16ErrorReporter::report(State& state, std::int32_t evse_id, const Error& error, const raised_t& raised) {
     raised(evse_id, m_convert(error));
     state.reported.insert_or_assign(error.uuid.uuid, evse_id);
+}
+
+void V16ErrorReporter::update_reports(State& state, const Error& previous, const Error& error,
+                                      const raised_t& updated) {
+    const auto& uuid = error.uuid.uuid;
+    const auto held = std::find_if(state.held.begin(), state.held.end(), [&uuid](const HeldError& entry) {
+        return entry.error.uuid.uuid == uuid and entry.cleared == nullptr;
+    });
+    if (held != state.held.end()) {
+        held->error = error;
+        return;
+    }
+
+    const auto reported = state.reported.find(uuid);
+    if (reported != state.reported.end()) {
+        const auto info = m_convert(error);
+        if (reports_differ(m_convert(previous), info)) {
+            updated(reported->second, info);
+        }
+    }
+
+    for (const auto& [evse_id, faults] : state.faults) {
+        const auto fault = faults.find(uuid);
+        if (fault == faults.end()) {
+            continue;
+        }
+        auto info = m_convert_cause(error);
+        if (!reports_differ(m_convert_cause(previous), info)) {
+            continue;
+        }
+        info.is_fault = true;
+        info.uuid = fault->second;
+        info.timestamp = fault_timestamp();
+        updated(evse_id, info);
+    }
 }
 
 void V16ErrorReporter::raise_inoperative(State& state, std::int32_t evse_id, const Error& inoperative, const Mode& mode,

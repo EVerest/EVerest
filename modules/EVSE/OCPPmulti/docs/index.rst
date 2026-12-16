@@ -656,6 +656,13 @@ as follows:
 The ``v16`` section of the error's custom error mapping entry then replaces each of ``errorCode``, ``vendorId``,
 ``vendorErrorCode`` and ``info`` that it sets.
 
+An update of an error, for example to a new trigger value that the custom error mapping reports through
+``${trigger_value}``, is converted again and reported with a **StatusNotification.req** of its own, whose
+``timestamp`` is the time of the update. It is only sent if one of ``errorCode``, ``vendorId``, ``vendorErrorCode``
+or ``info`` differs from the last report of that error, and only for an error that was reported; an error that is
+still held back, see below, is reported with the fields of its latest update. The updated error thereby becomes the
+latest error of its connector. Updates of **evse_manager/Inoperative** are described below.
+
 A connector is reported as **Faulted** exactly while **evse_manager/Inoperative** is active for its EVSE. An error
 that makes the EVSE inoperative is called a blocking error below. The module config ``ReportInoperativeError``
 selects how a blocking error and the **Faulted** status reach the CSMS:
@@ -751,10 +758,10 @@ status **Faulted** if that changes these fields. The two messages of one event c
      -
      -
 
-Each blocking error is reported once, with status **Faulted**. ``errorCode``, ``vendorId`` and ``vendorErrorCode``
-are converted as described above, including the custom error mapping entry of the error. ``info`` is the ``info`` of
-that entry if it sets one, and otherwise ``caused_by:`` followed by the type of the error, cut to the 50 characters of
-the field. **evse_manager/Inoperative** is not reported.
+Each blocking error is reported with status **Faulted**, again when an update changes its fields. ``errorCode``,
+``vendorId`` and ``vendorErrorCode`` are converted as described above, including the custom error mapping entry of the
+error. ``info`` is the ``info`` of that entry if it sets one, and otherwise ``caused_by:`` followed by the type of the
+error, cut to the 50 characters of the field. **evse_manager/Inoperative** is not reported.
 
 What to know about the hold time ``ErrorReportHoldTimeMs``, which only applies while ``ReportInoperativeError`` is
 ``false``:
@@ -922,8 +929,8 @@ error:
      - Unique id of the error instance
    * - ``${trigger_value}``
      - Value the error was raised, updated or cleared with, from the error's ``trigger_value``; empty when the error
-       names none. Over OCPP 2.x it shows in the event on raise and on clear, over OCPP 1.6 on raise; the cleared
-       OCPP 1.6 StatusNotification keeps the format of libocpp
+       names none. Over OCPP 2.x it shows in the event on raise, update and clear, over OCPP 1.6 on raise and
+       update; the cleared OCPP 1.6 StatusNotification keeps the format of libocpp
 
 Any other name, and a ``${`` without a closing ``}``, is warned about and sent as written. Substituted values are not
 scanned for placeholders again. The character limits of the OCPP fields, 255 for ``vendorId``, 500 for ``techInfo`` and
