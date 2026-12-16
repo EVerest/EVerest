@@ -164,7 +164,8 @@ Result SessionSetup::feed(Event ev) {
 
         // Sequence Error
         const message_20::Type req_type = variant->get_type();
-        send_sequence_error(req_type, m_ctx);
+        // No SessionID has been assigned before the SessionSetupRes, so the header carries zeroes.
+        send_sequence_error(req_type, m_ctx, message_20::datatypes::SessionId{});
 
         m_ctx.session_stopped = true;
         return {};
