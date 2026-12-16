@@ -14,6 +14,7 @@ Introduction
 The EVerestAPI is designed to remain as stable as possible across different releases of EVerest.
 It provides JSON-encoded data access via MQTT. The API serves as a stable extension point for applications
 developed outside the EVerest framework that need to exchange data with it.
+For an example of such an application, see :ref:`htg_matter_everest_bridge`.
 
 Architecture
 ============
