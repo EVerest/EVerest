@@ -105,6 +105,8 @@ public:
 
     void set_keep_cable_locked(bool enabled);
 
+    void set_unlock_on_ev_side_disconnect(bool unlock);
+
     void set_ev_simplified_mode_evse_limit(bool l) {
         ev_simplified_mode_evse_limit = l;
     }
@@ -185,6 +187,8 @@ private:
     std::atomic_bool is_locked{false};
     std::atomic_bool should_be_locked{false};
     std::atomic_bool force_unlocked{false};
+    std::atomic_bool unlock_on_ev_side_disconnect{true};
+    std::atomic_bool hold_lock_on_ev_disconnect{false};
 
     std::atomic_bool enabled{false};
     std::atomic_bool relais_on{false};

@@ -216,6 +216,7 @@ struct GenericChargePointCallbacksMock : public ocpp_multi::GenericChargePointCa
                 (override));
     MOCK_METHOD(ocpp::v2::UnlockConnectorResponse, cb_unlock_connector,
                 (std::int32_t evse_id, std::int32_t connector_id), (override));
+    MOCK_METHOD(void, cb_set_unlock_on_ev_side_disconnect, (std::int32_t evse_id, bool unlock), (override));
     MOCK_METHOD(bool, cb_update_allowed_energy_transfer_modes,
                 (const std::vector<ocpp::v2::EnergyTransferModeEnum>& allowed_energy_transfer_modes,
                  const ocpp::CiString<36>& transaction_id),

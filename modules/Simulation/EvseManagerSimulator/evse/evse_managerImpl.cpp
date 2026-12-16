@@ -81,6 +81,11 @@ bool evse_managerImpl::handle_force_unlock(int& connector_id) {
     return true;
 }
 
+bool evse_managerImpl::handle_set_unlock_on_ev_side_disconnect(bool& unlock) {
+    (void)unlock;
+    return true;
+}
+
 bool evse_managerImpl::handle_external_ready_to_start_charging() {
     publish_ready(true);
     return true;

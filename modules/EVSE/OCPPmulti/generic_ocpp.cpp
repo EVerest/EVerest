@@ -1999,6 +1999,12 @@ ocpp::v2::UnlockConnectorResponse GenericOcpp::cb_unlock_connector(std::int32_t 
     return response;
 }
 
+void GenericOcpp::cb_set_unlock_on_ev_side_disconnect(std::int32_t evse_id, bool unlock) {
+    if (evse_id > 0 && static_cast<std::size_t>(evse_id) <= mv_requires.evse_manager.size()) {
+        mv_requires.evse_manager.at(evse_id - 1)->call_set_unlock_on_ev_side_disconnect(unlock);
+    }
+}
+
 bool GenericOcpp::cb_update_allowed_energy_transfer_modes(
     const std::vector<ocpp::v2::EnergyTransferModeEnum>& allowed_energy_transfer_modes,
     const ocpp::CiString<36>& transaction_id) {

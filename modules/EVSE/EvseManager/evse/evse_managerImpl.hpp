@@ -28,7 +28,7 @@ class evse_managerImpl : public evse_managerImplBase {
 public:
     evse_managerImpl() = delete;
     evse_managerImpl(Everest::ModuleAdapter* ev, const Everest::PtrContainer<EvseManager>& mod, Conf& config) :
-        evse_managerImplBase(ev, "evse"), mod(mod), config(config){};
+        evse_managerImplBase(ev, "evse"), mod(mod), config(config) {};
 
     // ev@8ea32d28-373f-4c90-ae5e-b4fcc74e2a61:v1
     // insert your public definitions here
@@ -49,6 +49,7 @@ protected:
     virtual bool handle_resume_charging() override;
     virtual bool handle_stop_transaction(types::evse_manager::StopTransactionRequest& request) override;
     virtual bool handle_force_unlock(int& connector_id) override;
+    virtual bool handle_set_unlock_on_ev_side_disconnect(bool& unlock) override;
     virtual bool handle_external_ready_to_start_charging() override;
     virtual void handle_set_plug_and_charge_configuration(
         types::evse_manager::PlugAndChargeConfiguration& plug_and_charge_configuration) override;

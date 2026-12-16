@@ -971,4 +971,43 @@ TEST_F(CpStateFTest, pwm_request_reenables_automatic_reset) {
         << "after a PWM request the A event should reset the CP state again";
 }
 
+TEST_F(CpStateFTest, unlock_on_ev_side_disconnect_false_holds_lock_until_force_unlock) {
+    auto sm = create_state_machine();
+    int lock_calls = 0;
+    int unlock_calls = 0;
+    sm->signal_lock.connect([&]() { ++lock_calls; });
+    sm->signal_unlock.connect([&]() { ++unlock_calls; });
+
+    sm->set_unlock_on_ev_side_disconnect(false);
+    sm->set_pp_ampacity({types::board_support_common::Ampacity::A_32});
+    sm->set_authorized(true);
+    bsp.raise_event(Event::B);
+    ASSERT_GT(lock_calls, 0);
+    const int unlocks_before = unlock_calls;
+
+    bsp.raise_event(Event::A);
+    EXPECT_EQ(unlock_calls, unlocks_before) << "lock must remain engaged on EV-side disconnect while PP > 0";
+
+    sm->connector_force_unlock();
+    EXPECT_GT(unlock_calls, unlocks_before) << "force_unlock must release the held lock";
+}
+
+TEST_F(CpStateFTest, unlock_on_ev_side_disconnect_true_unlocks_on_ev_disconnect) {
+    auto sm = create_state_machine();
+    int lock_calls = 0;
+    int unlock_calls = 0;
+    sm->signal_lock.connect([&]() { ++lock_calls; });
+    sm->signal_unlock.connect([&]() { ++unlock_calls; });
+
+    sm->set_unlock_on_ev_side_disconnect(true);
+    sm->set_pp_ampacity({types::board_support_common::Ampacity::A_32});
+    sm->set_authorized(true);
+    bsp.raise_event(Event::B);
+    ASSERT_GT(lock_calls, 0);
+    const int unlocks_before = unlock_calls;
+
+    bsp.raise_event(Event::A);
+    EXPECT_GT(unlock_calls, unlocks_before) << "lock must unlock on EV-side disconnect when enabled";
+}
+
 } // namespace
