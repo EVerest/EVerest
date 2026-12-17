@@ -46,6 +46,8 @@ void evse_securityImpl::init() {
     this->evse_security = std::make_unique<evse_security::EvseSecurity>(
         file_paths, private_key_password, max_fs_usage_bytes, max_fs_certificate_store_entries, csr_expiry,
         garbage_collect_time, cert_profiles_mode);
+    
+    this->evse_security->scan_certificates_for_profile_compliance();
 }
 
 void evse_securityImpl::ready() {
