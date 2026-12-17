@@ -49,6 +49,13 @@ reference section of this page (taken from the module's ``manifest.yaml``). The 
 (``ChargePointConfigPath``, ``UserConfigPath``, ``EnableLegacyConfigMigration``, ``Ocpp16KeyMappingsPath``,
 ``Ocpp16NetworkConfigSlot``) are described in context in the OCPP 1.6 configuration section below.
 
+Message log directory
+^^^^^^^^^^^^^^^^^^^^^
+
+At startup, OCPPmulti creates ``MessageLogPath`` including any missing parent directories.
+If the directory cannot be created, the module logs an error and continues starting.
+File logging to that path will be unavailable while the path is inaccessible.
+
 Renamed configuration keys
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 

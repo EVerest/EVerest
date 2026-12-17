@@ -28,6 +28,7 @@
 #include <boost/msm/front/states.hpp>
 
 #include <chrono>
+#include <optional>
 
 namespace everest::lib::slac::msm {
 
@@ -118,32 +119,36 @@ struct Lumissil : public CheckLink {
         CheckLink::on_entry(e, fsm);
     }
 };
+// A Qualcomm modem keeps its vendor LINK_STATUS flag set while it runs its logical network alone, so
+// the flag neither ends WaitForLink after TT_match_join ([V2G3-A09-104]) nor reports a loss in
+// Matched ([V2G3-M07-03]). The link counts as up while the modem lists another station in its AVLN
+// (HomePlug AV CM_NW_STATS).
 struct Qualcomm : public CheckLink {
-    template <class Fsm, class Evt> bool is_link_status_message(Evt const& e, Fsm&) {
-        const auto mmtype = e.payload.get_mmtype();
-        return mmtype == (defs::qualcomm::MMTYPE_LINK_STATUS | defs::MMTYPE_MODE_CNF);
+    // nullopt: not a CM_NW_STATS.CNF; otherwise whether another station is in the AVLN.
+    template <class Fsm, class Evt> std::optional<bool> peer_present(Evt const& e, Fsm&) {
+        if (e.payload.get_mmtype() != (defs::MMTYPE_CM_NW_STATS | defs::MMTYPE_MODE_CNF)) {
+            return std::nullopt;
+        }
+        auto const cnf = e.payload.template payload_as<messages::cm_nw_stats_cnf>();
+        if (not cnf.has_value()) {
+            return std::nullopt;
+        }
+        return cnf->num_stas > 0;
     }
 
     template <class Fsm, class Evt> bool link_status_cnf(Evt const& e, Fsm& fsm) {
-        if (not is_link_status_message(e, fsm)) {
-            return false;
-        }
-        auto const link_status_msg = e.payload.template payload_as<messages::qualcomm::link_status_cnf>();
-        return link_status_msg.has_value() && (link_status_msg->link_status == defs::D_LINK_STATUS_LINKED);
+        return peer_present(e, fsm).value_or(false);
     }
 
     template <class Fsm, class Evt> bool is_link_status_neg(Evt const& e, Fsm& fsm) {
-        if (not is_link_status_message(e, fsm)) {
-            return false;
-        }
-        auto const link_status_msg = e.payload.template payload_as<messages::qualcomm::link_status_cnf>();
-        return link_status_msg.has_value() && (link_status_msg->link_status != defs::D_LINK_STATUS_LINKED);
+        auto const present = peer_present(e, fsm);
+        return present.has_value() and not present.value();
     }
 
     template <class Fsm> void link_status_req(Fsm& fsm) {
-        messages::qualcomm::link_status_req link_status_req{};
-        if (not fsm.ctx->send_slac_message(fsm.ctx->slac_config.plc_peer_mac, link_status_req)) {
-            fsm.ctx->log_warn("Failed to send LINK_STATUS.REQ to SLAC peer");
+        messages::cm_nw_stats_req req{};
+        if (not fsm.ctx->send_slac_message(fsm.ctx->slac_config.plc_peer_mac, req)) {
+            fsm.ctx->log_warn("Failed to send CM_NW_STATS.REQ to SLAC peer");
         }
     }
     template <class Event, class Fsm> void on_entry(Event const& e, Fsm& fsm) {

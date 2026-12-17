@@ -456,6 +456,7 @@ SessionEvent_External to_external_api(SessionEvent_Internal const& val) {
     result.transaction_finished = optToExternal(val.transaction_finished);
     result.charging_paused_evse = optToExternal(val.charging_paused_evse);
     result.charging_state_changed_event = optToExternal(val.charging_state_changed_event);
+    result.authorization_event = optToExternal(val.authorization_event);
     result.source = optToExternal(val.source);
     result.reservation = optToExternal(val.reservation);
     return result;

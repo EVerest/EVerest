@@ -31,6 +31,8 @@ void Auth::init() {
         this->config.deauthorize_on_reswipe, this->info.id, (!this->r_kvs.empty() ? this->r_kvs.at(0).get() : nullptr));
     this->auth_handler->set_selection_triggers(
         conversions::string_to_selection_triggers(this->config.selection_triggers));
+    this->auth_handler->set_reject_tokens_while_waiting_for_plug_in(
+        this->config.reject_tokens_while_waiting_for_plug_in);
 
     for (const auto& token_provider : this->r_token_provider) {
         token_provider->subscribe_provided_token([this](ProvidedIdToken provided_token) {

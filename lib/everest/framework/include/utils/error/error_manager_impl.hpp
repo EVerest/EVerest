@@ -22,7 +22,8 @@ public:
 
     ErrorManagerImpl(std::shared_ptr<ErrorTypeMap> error_type_map, std::shared_ptr<ErrorDatabase> error_database,
                      std::list<ErrorType> allowed_error_types, PublishErrorFunc publish_raised_error,
-                     PublishErrorFunc publish_cleared_error, const bool validate_error_types = true);
+                     PublishErrorFunc publish_cleared_error, const bool validate_error_types = true,
+                     PublishErrorFunc publish_updated_error = nullptr);
 
     ///
     /// \brief raise_error raises an error
@@ -31,6 +32,15 @@ public:
     /// and is allowed to be raised.
     ///
     void raise_error(const Error& error);
+
+    ///
+    /// \brief update_error updates the active error with the type and sub type of \p error
+    /// \param error The attributes to update the active error with
+    /// \return true if such an error is active
+    /// \details The message, description, vendor_id, trigger_value and caused_by of the active error are replaced by
+    /// those of \p error. The error stays active and keeps its uuid, origin, severity and timestamp.
+    ///
+    bool update_error(const Error& error);
 
     ///
     /// \brief clear_error clears an error
@@ -73,6 +83,7 @@ private:
 
     PublishErrorFunc publish_raised_error;
     PublishErrorFunc publish_cleared_error;
+    PublishErrorFunc publish_updated_error;
 
     const bool validate_error_types;
 };

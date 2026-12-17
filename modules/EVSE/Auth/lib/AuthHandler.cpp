@@ -484,6 +484,13 @@ TokenHandlingResult AuthHandler::handle_token(ProvidedIdToken& provided_token, s
                     return TokenHandlingResult::REJECTED;
                 }
 
+                if (this->reject_tokens_while_waiting_for_plug_in &&
+                    this->is_token_waiting_for_plug_in(referenced_evses)) {
+                    EVLOG_info << "Rejecting token " << everest::helpers::redact(provided_token.id_token.value)
+                               << " because another token is waiting for a plug in at a referenced evse";
+                    return TokenHandlingResult::REJECTED;
+                }
+
                 if (validation_result.parent_id_token.has_value()) {
                     provided_token.parent_id_token = validation_result.parent_id_token.value();
                 }
@@ -643,6 +650,19 @@ bool AuthHandler::is_authorization_pending(const ProvidedIdToken& provided_id_to
             !token_in_process->second.withdrawn &&
             this->references_any_evse(token_in_process->second.token, referenced_evses)) ||
            this->is_authorized_without_transaction(provided_id_token.id_token, referenced_evses);
+}
+
+bool AuthHandler::is_token_waiting_for_plug_in(const std::vector<int>& evse_ids) {
+    return std::any_of(this->tokens_in_process.begin(), this->tokens_in_process.end(), [&evse_ids](const auto& entry) {
+        const auto& token_in_process = entry.second;
+        if (token_in_process.withdrawn) {
+            return false;
+        }
+        const auto& awaited_evses = token_in_process.awaited_evses;
+        return std::any_of(awaited_evses.begin(), awaited_evses.end(), [&evse_ids](const int evse_id) {
+            return std::find(evse_ids.begin(), evse_ids.end(), evse_id) != evse_ids.end();
+        });
+    });
 }
 
 bool AuthHandler::references_any_evse(const ProvidedIdToken& provided_id_token, const std::vector<int>& evse_ids) {
@@ -825,12 +845,20 @@ AuthHandler::SelectEvseResult AuthHandler::select_evse(const std::vector<int>& s
         if (select_plugged_in_evse() == -1) {
             // no EV has been plugged in yet at the referenced evses
             EVLOG_debug << "No evse in authorization queue. Waiting for a plug in...";
+            const auto token_in_process = this->tokens_in_process.find(id_token);
+            if (token_in_process != this->tokens_in_process.end()) {
+                token_in_process->second.awaited_evses = selected_evses;
+            }
             // blocks until respective plugin for evse occurred or until timeout
-            if (!this->cv.wait_for(lk, std::chrono::seconds(this->connection_timeout),
-                                   [this, selected_evses, id_token, select_plugged_in_evse] {
-                                       return select_plugged_in_evse() != -1 ||
-                                              this->is_authorization_withdrawn(selected_evses, id_token);
-                                   })) {
+            const bool plugged_in_or_withdrawn = this->cv.wait_for(
+                lk, std::chrono::seconds(this->connection_timeout),
+                [this, selected_evses, id_token, select_plugged_in_evse] {
+                    return select_plugged_in_evse() != -1 || this->is_authorization_withdrawn(selected_evses, id_token);
+                });
+            if (token_in_process != this->tokens_in_process.end()) {
+                token_in_process->second.awaited_evses.clear();
+            }
+            if (!plugged_in_or_withdrawn) {
                 result.status = SelectEvseReturnStatus::TimeOut;
                 return result;
             }
@@ -1382,6 +1410,11 @@ void AuthHandler::set_stop_transaction_on_reswipe(bool stop_transaction_on_reswi
 void AuthHandler::set_deauthorize_on_reswipe(bool deauthorize_on_reswipe) {
     std::lock_guard<std::mutex> lk(this->event_mutex);
     this->deauthorize_on_reswipe = deauthorize_on_reswipe;
+}
+
+void AuthHandler::set_reject_tokens_while_waiting_for_plug_in(bool reject_tokens_while_waiting_for_plug_in) {
+    std::lock_guard<std::mutex> lk(this->event_mutex);
+    this->reject_tokens_while_waiting_for_plug_in = reject_tokens_while_waiting_for_plug_in;
 }
 
 void AuthHandler::register_notify_evse_callback(

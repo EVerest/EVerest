@@ -95,8 +95,9 @@ struct ModuleAdapterStub : public Everest::ModuleAdapter {
         return std::make_shared<Everest::error::ErrorManagerReq>(
             std::make_shared<Everest::error::ErrorTypeMap>(), std::make_shared<Everest::error::ErrorDatabaseMap>(),
             std::list<Everest::error::ErrorType>(),
-            [](const Everest::error::ErrorType&, const Everest::error::ErrorCallback&,
-               const Everest::error::ErrorCallback&) { std::printf("subscribe_error\n"); });
+            [](const Everest::error::ErrorType&, const Everest::error::ErrorCallback&) {
+                std::printf("subscribe_error\n");
+            });
     }
     virtual std::shared_ptr<Everest::error::ErrorStateMonitor> get_error_state_monitor_req_fn(const Requirement&) {
         std::printf("get_error_state_monitor_req_fn\n");
@@ -160,8 +161,9 @@ struct QuietModuleAdapterStub : public ModuleAdapterStub {
         return std::make_shared<Everest::error::ErrorManagerReq>(
             std::make_shared<Everest::error::ErrorTypeMap>(), std::make_shared<Everest::error::ErrorDatabaseMap>(),
             std::list<Everest::error::ErrorType>(),
-            [](const Everest::error::ErrorType&, const Everest::error::ErrorCallback&,
-               const Everest::error::ErrorCallback&) { std::printf("subscribe_error\n"); });
+            [](const Everest::error::ErrorType&, const Everest::error::ErrorCallback&) {
+                std::printf("subscribe_error\n");
+            });
     }
     std::shared_ptr<Everest::error::ErrorStateMonitor> get_error_state_monitor_req_fn(const Requirement&) override {
         return std::make_shared<Everest::error::ErrorStateMonitor>(

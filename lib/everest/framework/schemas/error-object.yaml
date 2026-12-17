@@ -79,4 +79,12 @@ properties:
         type: string
         maxLength: 2500
     additionalProperties: false
+  caused_by:
+    description: >-
+      UUIDs of the errors this error is a consequence of; absent when the raising entity named none. The errors
+      are not checked for existence.
+    type: array
+    items:
+      type: string
+      minLength: 2
 additionalProperties: false
