@@ -5,6 +5,10 @@
 #include <everest/conversions/evse_security/conversions.hpp>
 #include <everest_api_types/telemetry/json_codec.hpp>
 
+#ifdef LIBEVSE_SECURITY_CTL
+#include <ctl/sync.hpp>
+#endif
+
 namespace module {
 namespace main {
 

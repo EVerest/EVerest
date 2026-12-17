@@ -16,6 +16,12 @@ target_link_libraries(${MODULE_NAME}
         everest::evse_security
         everest::evse_security_conversions
 )
+
+if(TARGET everest::evse_security_ctl)
+    target_link_libraries(${MODULE_NAME} PRIVATE everest::evse_security_ctl)
+    target_compile_definitions(${MODULE_NAME} PRIVATE LIBEVSE_SECURITY_CTL)
+endif()
+
 # ev@bcc62523-e22b-41d7-ba2f-825b493a3c97:v1
 
 target_sources(${MODULE_NAME}

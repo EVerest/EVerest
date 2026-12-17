@@ -70,6 +70,9 @@ public:
                                   const std::vector<X509Handle*>& untrusted_subcas, bool allow_future_certificates,
                                   const std::optional<fs::path> dir_path, const std::optional<fs::path> file_path);
 
+    /// @brief Serialises the certificate as DER (used for embedding in other structures)
+    static bool x509_to_der(X509Handle* handle, std::vector<std::uint8_t>& out_der);
+
     /// @brief Checks if the private key is consistent with the provided handle
     static KeyValidationResult x509_check_private_key(X509Handle* handle, std::string private_key,
                                                       std::optional<std::string> password);
