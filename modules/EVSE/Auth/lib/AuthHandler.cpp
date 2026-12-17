@@ -54,8 +54,8 @@ std::set<SelectionTrigger> string_to_selection_triggers(const std::string& trigg
 
         if (name == "EVConnected") {
             result.insert(SelectionTrigger::EVConnected);
-        } else if (name == "CableInserted") {
-            result.insert(SelectionTrigger::CableInserted);
+        } else if (name == "EVSECableInserted") {
+            result.insert(SelectionTrigger::EVSECableInserted);
         } else if (not name.empty()) {
             EVLOG_warning << "Ignoring unknown selection trigger: " << name;
         }
@@ -1163,12 +1163,12 @@ void AuthHandler::handle_session_event(const int evse_id, const SessionEvent& ev
             }
         }
     } break;
-    case SessionEventEnum::CableInserted:
-        if (this->selection_triggers.count(SelectionTrigger::CableInserted) > 0) {
+    case SessionEventEnum::EVSECableInserted:
+        if (this->selection_triggers.count(SelectionTrigger::EVSECableInserted) > 0) {
             this->handle_cable_inserted(evse_id, lk);
         }
         break;
-    case SessionEventEnum::CableRemoved:
+    case SessionEventEnum::EVSECableRemoved:
         this->handle_cable_removed(evse_id, lk);
         break;
     case SessionEventEnum::TransactionStarted: {
@@ -1339,7 +1339,7 @@ void AuthHandler::handle_cable_inserted(const int evse_id, std::unique_lock<std:
         return;
     }
 
-    EVLOG_info << "Plug in registered for evse#" << evse_id << " (trigger: CableInserted)";
+    EVLOG_info << "Plug in registered for evse#" << evse_id << " (trigger: EVSECableInserted)";
     this->register_plug_in(evse_id);
 }
 
@@ -1363,7 +1363,7 @@ void AuthHandler::handle_cable_removed(const int evse_id, std::unique_lock<std::
     evse->cable_inserted = false;
 
     // The SessionFinished of the EV session ends the plug in
-    if (this->selection_triggers.count(SelectionTrigger::CableInserted) == 0 or evse->transaction_active) {
+    if (this->selection_triggers.count(SelectionTrigger::EVSECableInserted) == 0 or evse->transaction_active) {
         return;
     }
 
@@ -1385,7 +1385,7 @@ void AuthHandler::handle_cable_removed(const int evse_id, std::unique_lock<std::
     evse->plugged_in = false;
     evse->plug_in_timeout = false;
     this->plug_in_queue.remove_if([evse_id](int value) { return value == evse_id; });
-    EVLOG_info << "Plug in removed for evse#" << evse_id << " (trigger: CableRemoved)";
+    EVLOG_info << "Plug in removed for evse#" << evse_id << " (trigger: EVSECableRemoved)";
 }
 
 void AuthHandler::set_master_pass_group_id(const std::string& master_pass_group_id) {

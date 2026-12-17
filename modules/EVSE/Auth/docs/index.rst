@@ -163,12 +163,12 @@ algorithms above and for the plug-in timeout (``plug_in_timeout_enabled``). It i
 
 * ``EVConnected`` (default): a ``SessionStarted`` event with reason ``EVConnected``, i.e. an EV was connected
   (CP state B).
-* ``CableInserted``: a ``CableInserted`` event, i.e. a cable was plugged into the EVSE socket, detected through the
-  proximity pilot. This lets a user plug the cable into the socket, then present a token, and only then connect the
-  EV. The plug-in ends when the cable is removed (``CableRemoved``), even if no EV was ever connected. EvseManagers
-  with a fixed cable or in captive cable mode (``keep_cable_locked``) never send ``CableInserted``.
+* ``EVSECableInserted``: an ``EVSECableInserted`` event, i.e. a cable was plugged into the EVSE socket, detected
+  through the proximity pilot. This lets a user plug the cable into the socket, then present a token, and only then
+  connect the EV. The plug-in ends when the cable is removed (``EVSECableRemoved``), even if no EV was ever connected.
+  EvseManagers with a fixed cable or in captive cable mode (``keep_cable_locked``) never send ``EVSECableInserted``.
 
-With ``CableInserted``, the timeouts (``connection_timeout``) follow the order in which cable, EV and token arrive:
+With ``EVSECableInserted``, the timeouts (``connection_timeout``) follow the order in which cable, EV and token arrive:
 
 .. list-table::
    :header-rows: 1
@@ -199,11 +199,11 @@ With ``CableInserted``, the timeouts (``connection_timeout``) follow the order i
 The plug-in timeout only runs with ``plug_in_timeout_enabled`` and more than one EVSE.
 
 With an EVSE socket the cable is always inserted before an EV can be connected. If the ``SessionStarted`` event of
-the EV connection still arrives before ``CableInserted``, it registers the plug-in (with ``EVConnected`` set) and the
-following ``CableInserted`` is ignored. A cable inserted into an EVSE with an active transaction is ignored as well.
+the EV connection still arrives before ``EVSECableInserted``, it registers the plug-in (with ``EVConnected`` set) and the
+following ``EVSECableInserted`` is ignored. A cable inserted into an EVSE with an active transaction is ignored as well.
 
-With ``CableInserted`` alone, EVSEs with a fixed cable or in captive cable mode, and an EV connected to a cable that
-stayed in the socket after the previous session, never produce a plug-in. Use ``EVConnected,CableInserted`` unless
+With ``EVSECableInserted`` alone, EVSEs with a fixed cable or in captive cable mode, and an EV connected to a cable that
+stayed in the socket after the previous session, never produce a plug-in. Use ``EVConnected,EVSECableInserted`` unless
 that is intended.
 
 Unknown values are ignored with a warning; if no valid value remains, ``EVConnected`` is used.

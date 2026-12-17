@@ -1916,8 +1916,8 @@ void Charger::cleanup_transactions_on_startup() {
 
 void Charger::cable_presence_changed(bool inserted) {
     Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_cable_presence_changed);
-    signal_simple_event(inserted ? types::evse_manager::SessionEventEnum::CableInserted
-                                 : types::evse_manager::SessionEventEnum::CableRemoved);
+    signal_simple_event(inserted ? types::evse_manager::SessionEventEnum::EVSECableInserted
+                                 : types::evse_manager::SessionEventEnum::EVSECableRemoved);
 }
 
 std::optional<types::units_signed::SignedMeterValue> Charger::get_stop_signed_meter_value() {

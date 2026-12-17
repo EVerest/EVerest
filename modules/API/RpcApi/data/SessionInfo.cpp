@@ -110,9 +110,9 @@ void SessionInfoStore::update_state(const types::evse_manager::SessionEvent even
         [[fallthrough]];
     case Event::SwitchingPhases:
         [[fallthrough]];
-    case Event::CableInserted:
+    case Event::EVSECableInserted:
         [[fallthrough]];
-    case Event::CableRemoved:
+    case Event::EVSECableRemoved:
         [[fallthrough]];
     default:
         break;

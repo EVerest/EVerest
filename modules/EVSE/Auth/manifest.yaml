@@ -14,7 +14,7 @@ config:
       UserInput: Placeholder, not yet implemented
       PlugEvents, PlugEventsLIFO and FindFirst use plug in events. Which session events count as a plug in is set by
       selection_triggers: by default only an EV being connected (EVConnected). Set it to e.g.
-      "EVConnected,CableInserted" to also count inserting a cable into the EVSE socket as a plug in.
+      "EVConnected,EVSECableInserted" to also count inserting a cable into the EVSE socket as a plug in.
     type: string
     default: FindFirst
   selection_triggers:
@@ -23,7 +23,7 @@ config:
       the PlugEvents, PlugEventsLIFO and FindFirst selection algorithms and starts the plug in timeout (see
       plug_in_timeout_enabled). The following values can be combined:
       EVConnected: SessionStarted event with reason EVConnected, i.e. an EV was connected (CP state B)
-      CableInserted: CableInserted event, i.e. a cable was plugged into the EVSE socket, detected through the proximity
+      EVSECableInserted: EVSECableInserted event, i.e. a cable was plugged into the EVSE socket, detected through the proximity
       pilot. Never signaled with a fixed cable. A plug in registered this way ends when the cable is removed.
       Connecting the EV to the cable restarts the plug in timeout instead of registering a second plug in.
       The plug in timeout of the cable keeps running and withdraws the authorization when it expires. 

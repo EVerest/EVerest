@@ -67,8 +67,8 @@ enum class SessionEventEnum {
     PluginTimeout,
     SwitchingPhases,
     SessionResumed,
-    CableInserted,
-    CableRemoved,
+    EVSECableInserted,
+    EVSECableRemoved,
 };
 
 enum class PauseChargingEVSEReasonEnum {

@@ -51,7 +51,7 @@ enum class TokenHandlingResult {
 // Session events that count as a plug in for the selection algorithms and the plug in timeout
 enum class SelectionTrigger {
     EVConnected,
-    CableInserted
+    EVSECableInserted
 };
 
 namespace conversions {

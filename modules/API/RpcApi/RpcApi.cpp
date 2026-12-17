@@ -86,8 +86,8 @@ void RpcApi::ready() {
 void RpcApi::check_evse_session_event(data::DataStoreEvse& evse_data,
                                       const types::evse_manager::SessionEvent& session_event) {
     // Cable events carry no EVSE state change
-    if (session_event.event == types::evse_manager::SessionEventEnum::CableInserted or
-        session_event.event == types::evse_manager::SessionEventEnum::CableRemoved) {
+    if (session_event.event == types::evse_manager::SessionEventEnum::EVSECableInserted or
+        session_event.event == types::evse_manager::SessionEventEnum::EVSECableRemoved) {
         return;
     }
 

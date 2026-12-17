@@ -326,11 +326,11 @@ void to_json(json& j, SessionEventEnum const& k) noexcept {
     case SessionEventEnum::SessionResumed:
         j = "SessionResumed";
         return;
-    case SessionEventEnum::CableInserted:
-        j = "CableInserted";
+    case SessionEventEnum::EVSECableInserted:
+        j = "EVSECableInserted";
         return;
-    case SessionEventEnum::CableRemoved:
-        j = "CableRemoved";
+    case SessionEventEnum::EVSECableRemoved:
+        j = "EVSECableRemoved";
         return;
     }
 
@@ -419,12 +419,12 @@ void from_json(json const& j, SessionEventEnum& k) {
         k = SessionEventEnum::SessionResumed;
         return;
     }
-    if (s == "CableInserted") {
-        k = SessionEventEnum::CableInserted;
+    if (s == "EVSECableInserted") {
+        k = SessionEventEnum::EVSECableInserted;
         return;
     }
-    if (s == "CableRemoved") {
-        k = SessionEventEnum::CableRemoved;
+    if (s == "EVSECableRemoved") {
+        k = SessionEventEnum::EVSECableRemoved;
         return;
     }
 

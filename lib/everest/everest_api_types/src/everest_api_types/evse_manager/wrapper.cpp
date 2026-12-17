@@ -263,10 +263,10 @@ SessionEventEnum_Internal to_internal_api(SessionEventEnum_External const& val) 
         return TarT::SwitchingPhases;
     case SrcT::SessionResumed:
         return TarT::SessionResumed;
-    case SrcT::CableInserted:
-        return TarT::CableInserted;
-    case SrcT::CableRemoved:
-        return TarT::CableRemoved;
+    case SrcT::EVSECableInserted:
+        return TarT::EVSECableInserted;
+    case SrcT::EVSECableRemoved:
+        return TarT::EVSECableRemoved;
     }
 
     throw std::out_of_range(
@@ -318,10 +318,10 @@ SessionEventEnum_External to_external_api(SessionEventEnum_Internal const& val) 
         return TarT::SwitchingPhases;
     case SrcT::SessionResumed:
         return TarT::SessionResumed;
-    case SrcT::CableInserted:
-        return TarT::CableInserted;
-    case SrcT::CableRemoved:
-        return TarT::CableRemoved;
+    case SrcT::EVSECableInserted:
+        return TarT::EVSECableInserted;
+    case SrcT::EVSECableRemoved:
+        return TarT::EVSECableRemoved;
     }
 
     throw std::out_of_range(
