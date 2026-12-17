@@ -15,6 +15,7 @@
 #include <ocpp/v2/functional_blocks/functional_block_context.hpp>
 #include <ocpp/v2/message_dispatcher.hpp>
 #include <ocpp/v2/notify_report_requests_splitter.hpp>
+#include <ocpp/v2/offline_tracker.hpp>
 
 #include <ocpp/v2/functional_blocks/authorization.hpp>
 #include <ocpp/v2/functional_blocks/availability.hpp>
@@ -136,6 +137,12 @@ void ChargePoint::start(BootReasonEnum bootreason, bool start_connecting) {
     this->provisioning->boot_notification_req(bootreason);
     // call clear_invalid_charging_profiles when system boots
     this->clear_invalid_charging_profiles();
+
+    // K01.FR.101: profiles with maxOfflineDuration also expire when the station restarts while offline
+    this->offline_tracker->restore();
+    if (this->smart_charging != nullptr) {
+        this->smart_charging->on_connection_lost();
+    }
 
     if (start_connecting && !this->connectivity_manager->is_websocket_connected()) {
         this->connectivity_manager->connect();
@@ -577,6 +584,7 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
             std::bind(&ChargePoint::on_websocket_connection_failed, this, std::placeholders::_1));
     }
     this->connectivity_manager->set_logging(this->logging);
+    this->offline_tracker = std::make_unique<OfflineTracker>(*this->database_handler, *this->connectivity_manager);
 
     if (this->message_queue == nullptr) {
         std::set<v2::MessageType> message_types_discard_for_queueing;
@@ -1318,6 +1326,7 @@ void ChargePoint::on_websocket_connected(const int configuration_slot,
     if (this->smart_charging != nullptr && time_disconnected.time_since_epoch() != 0s) {
         this->smart_charging->on_connection_restored(std::chrono::steady_clock::now() - time_disconnected);
     }
+    this->offline_tracker->on_connected();
     if (this->registration_status == RegistrationStatusEnum::Accepted) {
         this->connectivity_manager->confirm_successful_connection();
 
@@ -1362,6 +1371,7 @@ void ChargePoint::on_websocket_disconnected(const int configuration_slot,
     this->message_queue->pause();
 
     this->security->stop_certificate_expiration_check_timers();
+    this->offline_tracker->on_disconnected();
     if (this->smart_charging != nullptr) {
         this->smart_charging->on_connection_lost();
     }

@@ -36,6 +36,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 
 static const ocpp::v2::AddChargingProfileSource DEFAULT_REQUEST_TO_ADD_PROFILE_SOURCE =
@@ -1217,6 +1218,73 @@ TEST_F(ChargePointConstructorTestFixtureV2, StopKeepsConnectionCallbacksArmed) {
 
     // Verify while still alive: destruction is the only disarm site.
     ::testing::Mock::VerifyAndClearExpectations(connectivity_manager.get());
+}
+
+namespace {
+// Records the start of the offline period like ConnectivityManager: only while none is recorded
+void track_time_disconnected(ConnectivityManagerMock& connectivity_manager,
+                             std::shared_ptr<std::atomic<std::chrono::steady_clock::time_point>> time_disconnected) {
+    ON_CALL(connectivity_manager, is_websocket_connected()).WillByDefault(::testing::Return(false));
+    ON_CALL(connectivity_manager, get_time_disconnected()).WillByDefault([time_disconnected] {
+        return time_disconnected->load();
+    });
+    ON_CALL(connectivity_manager, restore_time_disconnected(::testing::_))
+        .WillByDefault([time_disconnected](std::chrono::steady_clock::time_point time) {
+            auto expected = std::chrono::steady_clock::time_point{};
+            time_disconnected->compare_exchange_strong(expected, time);
+        });
+}
+
+// Profile 24 with maxOfflineDuration and invalidAfterOfflineDuration, profile 25 without maxOfflineDuration
+void insert_offline_profiles(DatabaseHandler& database_handler) {
+    auto flagged =
+        SmartChargingTestUtils::get_charging_profile_from_file("singles/ChargingStationMaxProfile_24_Ampere.json");
+    flagged.maxOfflineDuration = 600;
+    flagged.invalidAfterOfflineDuration = true;
+    database_handler.insert_or_update_charging_profile(0, flagged);
+    auto unlimited =
+        SmartChargingTestUtils::get_charging_profile_from_file("singles/ChargingStationMaxProfile_24_Ampere.json");
+    unlimited.id = 25;
+    unlimited.stackLevel = 1;
+    database_handler.insert_or_update_charging_profile(0, unlimited);
+}
+
+std::set<std::int32_t> stored_profile_ids(DatabaseHandler& database_handler) {
+    std::set<std::int32_t> ids;
+    for (const auto& profile : database_handler.get_all_charging_profiles()) {
+        ids.insert(profile.id);
+    }
+    return ids;
+}
+
+bool wait_for_profile_ids(DatabaseHandler& database_handler, const std::set<std::int32_t>& expected) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (stored_profile_ids(database_handler) != expected) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+}
+} // namespace
+
+// K01.FR.101: an offline period stored before the restart continues at start
+TEST_F(ChargePointConstructorTestFixtureV2, StartContinuesStoredOfflinePeriod) {
+    configure_callbacks_with_mocks();
+    auto connectivity_manager = std::make_shared<::testing::NiceMock<ConnectivityManagerMock>>();
+    track_time_disconnected(*connectivity_manager,
+                            std::make_shared<std::atomic<std::chrono::steady_clock::time_point>>());
+    ocpp::v2::ChargePoint charge_point(evse_connector_structure, device_model, database_handler, evse_security,
+                                       connectivity_manager, TEMP_OUTPUT_PATH, callbacks);
+    insert_offline_profiles(*database_handler);
+    database_handler->set_offline_since(DateTime(DateTime().to_time_point() - std::chrono::hours(1)));
+    ASSERT_EQ(stored_profile_ids(*database_handler), (std::set<std::int32_t>{24, 25}));
+
+    charge_point.start(BootReasonEnum::PowerUp, false);
+
+    EXPECT_TRUE(wait_for_profile_ids(*database_handler, {25}));
+    charge_point.stop();
 }
 
 namespace {

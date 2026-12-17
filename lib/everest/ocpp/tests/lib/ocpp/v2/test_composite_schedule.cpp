@@ -1485,6 +1485,29 @@ TEST_F(SmartChargingTestV21, OfflineDuration_TimerDeletesAtDeadline) {
     EXPECT_TRUE(database_handler->get_all_charging_profiles().empty());
 }
 
+// K01.FR.101: an offline period that started before a restart, and before the epoch of the steady clock
+TEST_F(SmartChargingTestV21, OfflineDuration_PeriodStartedBeforeSteadyClockEpochDeletesAtOnce) {
+    auto profile = SmartChargingTestUtils::get_charging_profile_from_file(
+        "offline_duration/invalid_after_offline_duration/TxProfile_invalid_after_offline_duration.json");
+    profile.maxOfflineDuration = 600;
+    profile.invalidAfterOfflineDuration = true;
+    database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    const auto now = std::chrono::steady_clock::now();
+    const auto disconnected = now - now.time_since_epoch() - std::chrono::hours(1);
+    ON_CALL(connectivity_manager, get_time_disconnected()).WillByDefault(testing::Return(disconnected));
+
+    auto notified = std::make_shared<std::promise<void>>();
+    auto notification = notified->get_future();
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call()).Times(1).WillOnce([this, notified] {
+        EXPECT_TRUE(database_handler->get_all_charging_profiles().empty());
+        notified->set_value();
+    });
+    smart_charging.on_connection_lost();
+
+    ASSERT_EQ(notification.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_TRUE(database_handler->get_all_charging_profiles().empty());
+}
+
 TEST_F(SmartChargingTestV21, OfflineDuration_TimerKeepsReusableProfile) {
     auto profile = SmartChargingTestUtils::get_charging_profile_from_file(
         "offline_duration/invalid_after_offline_duration/TxProfile_invalid_after_offline_duration.json");

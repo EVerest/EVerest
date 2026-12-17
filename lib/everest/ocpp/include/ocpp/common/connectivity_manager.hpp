@@ -144,6 +144,13 @@ public:
     ///
     virtual std::chrono::time_point<std::chrono::steady_clock> get_time_disconnected() const = 0;
 
+    /// @brief Set the time the websocket has been disconnected to a time before this process started, for example
+    /// one kept across a restart. Has no effect while connected or once a disconnection has been recorded. Must not
+    /// be called while a connection attempt can complete concurrently.
+    /// @param time_disconnected The start of the offline period on the steady clock, may be before its epoch
+    ///
+    virtual void restore_time_disconnected(std::chrono::time_point<std::chrono::steady_clock> time_disconnected) = 0;
+
     /// \brief Connect to the websocket
     /// \param configuration_slot Optional the network_profile_slot to connect to. std::nullopt will select the slot
     /// internally.
@@ -302,6 +309,7 @@ public:
     std::vector<int> get_network_connection_slots() const override;
     bool is_websocket_connected() override;
     std::chrono::time_point<std::chrono::steady_clock> get_time_disconnected() const override;
+    void restore_time_disconnected(std::chrono::time_point<std::chrono::steady_clock> time_disconnected) override;
     void connect(std::optional<std::int32_t> network_profile_slot = std::nullopt) override;
     void disconnect() override;
     void disarm_connection_callbacks() override;

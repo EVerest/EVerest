@@ -93,6 +93,7 @@ if(LIBOCPP_ENABLE_V2)
             ocpp/v2/ocpp16_component_config_patcher.cpp
             ocpp/v2/ocpp16_key_mappings.cpp
             ocpp/v2/notify_report_requests_splitter.cpp
+            ocpp/v2/offline_tracker.cpp
             ocpp/v2/message_queue.cpp
             ocpp/v2/ocpp_enums.cpp
             ocpp/v2/profile.cpp
