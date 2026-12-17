@@ -6,6 +6,7 @@
 #include "generic_chargepoint_interface.hpp"
 #include "ocpp/v2/ocpp_types.hpp"
 #include "offered_limits.hpp"
+#include "v16_error_reporter.hpp"
 #include "v16_key_binder.hpp"
 #include "v16_variable_access.hpp"
 
@@ -35,6 +36,10 @@ private:
     ocpp_module_common::device_model::DeviceModelRegistrations m_device_model_registrations;
     std::optional<V16VariableAccess> m_variable_access;
     std::unique_ptr<ocpp::v16::ChargePoint> m_charge_point;
+    // after m_charge_point: held errors are reported to it
+    V16ErrorReporter m_error_reporter{
+        [this](const Everest::error::Error& error) { return convert_error(error); },
+        [this](const Everest::error::Error& error) { return convert_blocking_error(error); }};
     ocpp_multi::GenericChargePointCallbacks* m_callbacks_ptr{nullptr};
 
     // written from command threads (register_variable_listener), read from libocpp callback thread
@@ -77,6 +82,7 @@ private:
     /// listeners of the destroyed charge point.
     void end_device_model_registrations() {
         m_device_model_registrations.end();
+        m_error_reporter.reset();
         m_charge_point.reset();
     }
     void configure_callbacks();
@@ -245,9 +251,16 @@ public:
 protected:
     // Access for unit tests
     ocpp::v16::ErrorInfo convert_error(const Everest::error::Error& error);
+    /// \returns the fields \p error is reported with as the fault of its EVSE: info names it as the cause unless its
+    ///          custom error mapping entry sets info
+    ocpp::v16::ErrorInfo convert_blocking_error(const Everest::error::Error& error);
     using error_raised_t = std::function<void(std::int32_t, const ocpp::v16::ErrorInfo&)>;
     using error_cleared_t = std::function<void(std::int32_t, const std::string&)>;
-    void dispatch_error_event(const EventInfo& event, const error_raised_t& raised, const error_cleared_t& cleared);
+    void dispatch_error_event(const EventInfo& event, const error_raised_t& raised, const error_raised_t& updated,
+                              const error_cleared_t& cleared);
+    /// \brief Reports the active errors again: libocpp forgets its errors when it is started
+    void replay_errors();
+    V16ErrorReporter::Mode error_report_mode() const;
 };
 
 } // namespace ocpp_multi

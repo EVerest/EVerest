@@ -43,10 +43,12 @@ void expect_same_error_info(const ocpp::v16::ErrorInfo& actual, const ocpp::v16:
 class ChargePointV16ErrorDispatch : public ChargePointV16ErrorTest {
 protected:
     MockFunction<void(std::int32_t, const ocpp::v16::ErrorInfo&)> m_raised;
+    MockFunction<void(std::int32_t, const ocpp::v16::ErrorInfo&)> m_updated;
     MockFunction<void(std::int32_t, const std::string&)> m_cleared;
 
     void dispatch(const GenericChargePointInterface::EventInfo& event) {
-        m_chargepoint.dispatch_error_event(event, m_raised.AsStdFunction(), m_cleared.AsStdFunction());
+        m_chargepoint.dispatch_error_event(event, m_raised.AsStdFunction(), m_updated.AsStdFunction(),
+                                           m_cleared.AsStdFunction());
     }
 
     void expect_raised_with_converted_info(const Everest::error::Error& error) {
