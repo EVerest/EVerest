@@ -667,6 +667,13 @@ void ChargePointV2::on_event(const EventInfo& event) {
     if (!event.error or event.event_updated) {
         return;
     }
+    // an Inoperative that names no cause stays the only event that explains the fault of its EVSE
+    const auto reported_by_its_causes = event.error->type == ocpp_module_common::EVSE_MANAGER_INOPERATIVE_ERROR and
+                                        !event.error->caused_by.empty() and
+                                        m_callbacks_ptr->report_causes_of_inoperative();
+    if (reported_by_its_causes) {
+        return;
+    }
 
     m_charge_point->on_event({convert_error(event)});
 }
