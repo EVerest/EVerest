@@ -479,7 +479,8 @@ protected:
                                        const ocpp::v2::TransactionEventResponse& transaction_event_response,
                                        const std::optional<std::string>& transaction_id,
                                        const ocpp::DateTime& timestamp) override;
-    ocpp::v2::UnlockConnectorResponse cb_unlock_connector(std::int32_t evse_id, std::int32_t connector_id) override;
+    std::optional<types::evse_manager::ForceUnlockResult> cb_unlock_connector(std::int32_t evse_id,
+                                                                              std::int32_t connector_id) override;
     bool cb_update_allowed_energy_transfer_modes(
         const std::vector<ocpp::v2::EnergyTransferModeEnum>& allowed_energy_transfer_modes,
         const ocpp::CiString<36>& transaction_id) override;

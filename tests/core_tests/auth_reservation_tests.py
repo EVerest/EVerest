@@ -35,7 +35,7 @@ EVSE_MANAGER_COMMANDS = {
     "pause_charging": False,
     "resume_charging": False,
     "stop_transaction": False,
-    "force_unlock": False,
+    "force_unlock": "NotSupported",
     "external_ready_to_start_charging": False,
     "set_plug_and_charge_configuration": None,
     "update_allowed_energy_transfer_modes": "Rejected",

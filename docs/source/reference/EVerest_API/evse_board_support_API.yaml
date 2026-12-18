@@ -559,7 +559,8 @@ components:
       name: receive_unlock
       title: 'Receive signal to unlock'
       summary: >-
-        Unlock connector lock. (e.g. normal unlock or enforced by OCPP)
+        Unlock connector lock. (e.g. normal unlock or enforced by OCPP) EVerest does not wait for a reply.
+        Clients with lock feedback report the result with lock_state.
       contentType: application/json
       payload: {}
     send_lock_state:
@@ -569,8 +570,10 @@ components:
         Physical state of the connector lock as reported by its feedback. Optional: send it only if the
         hardware has lock feedback. If sent, send it once at startup and on every change. Also send Locked
         again after a lock command if the lock is already locked, e.g. because a preceding unlock command
-        could not open it: EvseManager discards the state it knows on an unlock command.
-        EvseManager can be configured to wait for Locked before it authorizes a session.
+        could not open it: EvseManager discards the state it knows on an unlock command. For the same reason
+        send Unlocked again after an unlock command if the lock is already unlocked.
+        EvseManager can be configured to wait for Locked before it authorizes a session, and for Unlocked
+        before it answers an unlock connector request.
       contentType: application/json
       payload:
         $ref: '#/components/schemas/LockStatus'

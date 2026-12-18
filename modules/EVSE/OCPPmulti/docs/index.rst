@@ -462,7 +462,11 @@ EVSE. Commands used include:
 * **get_evse** to get the EVSE id of each connection at startup
 * **pause_charging** / **resume_charging** to control charging on CSMS request
 * **stop_transaction** to stop a transaction (e.g. on a remote stop request)
-* **force_unlock** to force the unlock of a connector on an **UnlockConnector.req**
+* **force_unlock** to force the unlock of a connector on an **UnlockConnector.req**. The response is sent
+  when the command returns, which the EvseManager can delay until the connector lock confirmed the unlock (see its
+  ``connector_unlock_confirmation_timeout_ms``). The result ``Unlocked`` maps to **Unlocked** and ``UnlockFailed``
+  to **UnlockFailed**. ``NotSupported`` (no connector lock) maps to **NotSupported** in OCPP 1.6 and to
+  **UnlockFailed** in OCPP 2.x, which has no such status
 * **enable_disable** to set the EVSE (in)operative, e.g. on a **ChangeAvailability.req** (called with OCPP's
   mid-range priority of 5000)
 * **update_allowed_energy_transfer_modes** to apply energy transfer modes allowed by the CSMS

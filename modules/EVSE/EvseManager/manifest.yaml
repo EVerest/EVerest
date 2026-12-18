@@ -468,6 +468,20 @@ config:
     type: integer
     default: 0
     minimum: 0
+  connector_unlock_confirmation_timeout_ms:
+    description: >-
+      Time in ms the force_unlock command (e.g. triggered by OCPP UnlockConnector) waits for the connector
+      lock to report lock_state Unlocked after the unlock command. The command returns Unlocked as soon as the lock
+      reports it and UnlockFailed if it does not within this time or raises ConnectorLockFailedUnlock; the
+      EvseManager raises no error. If a transaction is running, the time it takes to stop it and open the relays
+      counts as well. Requires a connector_lock connection to a
+      lock that publishes lock_state, also when an unlock command finds it already unlocked. 0 disables the wait:
+      the command then returns Unlocked once the unlock is commanded. Keep it below the response timeout of the
+      CSMS.
+    type: integer
+    default: 0
+    minimum: 0
+    maximum: 60000
   state_F_after_fault_ms:
     description: >-
       Set state F after any fault that stops charging for the specified time in ms while in Charging mode (CX->F(300ms)->C1/B1).

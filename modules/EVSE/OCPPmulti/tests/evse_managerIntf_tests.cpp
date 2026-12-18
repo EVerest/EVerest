@@ -45,6 +45,7 @@
 #include "ocpp/v2/ocpp_enums.hpp"
 #include "ocpp/v2/ocpp_types.hpp"
 #include "stubs/generic_ocpp_stub.hpp"
+#include "v16_conversions.hpp"
 
 namespace {
 using namespace stubs;
@@ -133,10 +134,7 @@ TEST_F(GenericOcppRequiresTester, callEnableDisableInvalidEvse) {
 }
 
 TEST_F(GenericOcppRequiresTester, callForceUnlock) {
-    // call_force_unlock() used in cb_unlock_connector
-
-    using ocpp::v2::UnlockConnectorResponse;
-    using ocpp::v2::UnlockStatusEnum;
+    using types::evse_manager::ForceUnlockResult;
 
     // there are 2 EVSE Managers - check routing to the correct manager
     std::vector<json> received_0;
@@ -148,24 +146,17 @@ TEST_F(GenericOcppRequiresTester, callForceUnlock) {
         "evse_manager", "call_force_unlock", 1,
         [&received_1](const auto&, const auto&, const auto& data) { received_1.push_back(data); });
 
-    interfaces->add_cmd_result("true"_json);
-    auto result = ocpp->cb_unlock_connector(1, 1);
-    // UnlockStatusEnum status;
-    // std::optional<StatusInfo> statusInfo;
-    // std::optional<CustomData> customData;
-    EXPECT_EQ(result.status, UnlockStatusEnum::Unlocked);
+    interfaces->add_cmd_result(R"("Unlocked")"_json);
+    EXPECT_EQ(ocpp->cb_unlock_connector(1, 1), ForceUnlockResult::Unlocked);
 
-    interfaces->add_cmd_result("false"_json);
-    result = ocpp->cb_unlock_connector(1, 1);
-    EXPECT_EQ(result.status, UnlockStatusEnum::UnlockFailed);
+    interfaces->add_cmd_result(R"("UnlockFailed")"_json);
+    EXPECT_EQ(ocpp->cb_unlock_connector(1, 1), ForceUnlockResult::UnlockFailed);
 
-    interfaces->add_cmd_result("true"_json);
-    result = ocpp->cb_unlock_connector(2, 1);
-    EXPECT_EQ(result.status, UnlockStatusEnum::Unlocked);
+    interfaces->add_cmd_result(R"("NotSupported")"_json);
+    EXPECT_EQ(ocpp->cb_unlock_connector(2, 1), ForceUnlockResult::NotSupported);
 
-    // interfaces->add_cmd_result("true"_json);
-    result = ocpp->cb_unlock_connector(3, 1);
-    EXPECT_EQ(result.status, UnlockStatusEnum::UnknownConnector);
+    EXPECT_EQ(ocpp->cb_unlock_connector(3, 1), std::nullopt);
+    EXPECT_EQ(ocpp->cb_unlock_connector(0, 1), std::nullopt);
 
     ASSERT_EQ(received_0.size(), 2);
     EXPECT_EQ(received_0[0], R"({"connector_id":1})"_json);
@@ -173,6 +164,17 @@ TEST_F(GenericOcppRequiresTester, callForceUnlock) {
 
     ASSERT_EQ(received_1.size(), 1);
     EXPECT_EQ(received_1[0], R"({"connector_id":1})"_json);
+}
+
+TEST(ForceUnlockV16Conversion, keepsUnlockFailedApartFromNotSupported) {
+    using ocpp::v16::UnlockStatus;
+    using ocpp_multi::v16_conversions::convert;
+    using types::evse_manager::ForceUnlockResult;
+
+    EXPECT_EQ(convert(std::optional{ForceUnlockResult::Unlocked}), UnlockStatus::Unlocked);
+    EXPECT_EQ(convert(std::optional{ForceUnlockResult::UnlockFailed}), UnlockStatus::UnlockFailed);
+    EXPECT_EQ(convert(std::optional{ForceUnlockResult::NotSupported}), UnlockStatus::NotSupported);
+    EXPECT_EQ(convert(std::optional<ForceUnlockResult>{}), UnlockStatus::NotSupported);
 }
 
 TEST_F(GenericOcppRequiresTester, callGetEvse) {

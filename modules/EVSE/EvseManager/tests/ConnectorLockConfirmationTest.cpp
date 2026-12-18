@@ -5,6 +5,8 @@
 
 #include "connector_lock_confirmation.hpp"
 
+#include <thread>
+
 namespace {
 using module::ConnectorLockConfirmation;
 using Event = ConnectorLockConfirmation::Event;
@@ -141,6 +143,104 @@ TEST_F(ConnectorLockConfirmationTest, NewLockCommandAfterTimeoutTimesOutAgain) {
     lock.lock_commanded(t0 + 10s);
 
     EXPECT_EQ(lock.poll(t0 + 15s), Event::TimedOut);
+}
+
+TEST_F(ConnectorLockConfirmationTest, UnlockWaitReturnsOnceUnlockedIsReported) {
+    lock.lock_state_reported(LockState::Locked);
+    const auto before = lock.unlock_command_count();
+    lock.unlock_commanded();
+
+    std::thread reporter([this] {
+        std::this_thread::sleep_for(20ms);
+        lock.lock_state_reported(LockState::Unlocked);
+    });
+
+    EXPECT_TRUE(lock.wait_for_unlock_confirmation(before, 10s));
+    reporter.join();
+}
+
+TEST_F(ConnectorLockConfirmationTest, UnlockWaitSeesUnlockedReportedBeforeTheWait) {
+    const auto before = lock.unlock_command_count();
+    lock.unlock_commanded();
+    lock.lock_state_reported(LockState::Unlocked);
+
+    EXPECT_TRUE(lock.wait_for_unlock_confirmation(before, 0ms));
+}
+
+TEST_F(ConnectorLockConfirmationTest, UnlockWaitTimesOutWhileLocked) {
+    const auto before = lock.unlock_command_count();
+    lock.unlock_commanded();
+    lock.lock_state_reported(LockState::Locked);
+
+    EXPECT_FALSE(lock.wait_for_unlock_confirmation(before, 20ms));
+}
+
+TEST_F(ConnectorLockConfirmationTest, UnlockedReportedBeforeTheUnlockCommandDoesNotConfirmIt) {
+    lock.lock_state_reported(LockState::Unlocked);
+    const auto before = lock.unlock_command_count();
+    lock.unlock_commanded();
+
+    EXPECT_FALSE(lock.wait_for_unlock_confirmation(before, 20ms));
+}
+
+TEST_F(ConnectorLockConfirmationTest, UnlockedDoesNotConfirmAnUnlockThatIsNotCommandedYet) {
+    lock.unlock_commanded();
+    lock.lock_state_reported(LockState::Unlocked);
+    lock.lock_commanded(t0);
+    const auto before = lock.unlock_command_count();
+
+    EXPECT_FALSE(lock.wait_for_unlock_confirmation(before, 20ms));
+}
+
+TEST_F(ConnectorLockConfirmationTest, UnlockWaitCoversAnUnlockCommandedDuringTheWait) {
+    lock.lock_state_reported(LockState::Locked);
+    const auto before = lock.unlock_command_count();
+
+    std::thread reporter([this] {
+        std::this_thread::sleep_for(20ms);
+        lock.unlock_commanded();
+        lock.lock_state_reported(LockState::Unlocked);
+    });
+
+    EXPECT_TRUE(lock.wait_for_unlock_confirmation(before, 10s));
+    reporter.join();
+}
+
+TEST_F(ConnectorLockConfirmationTest, UnlockFailureEndsTheWait) {
+    const auto before = lock.unlock_command_count();
+    lock.unlock_commanded();
+
+    std::thread reporter([this] {
+        std::this_thread::sleep_for(20ms);
+        lock.unlock_failure_reported();
+    });
+
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_FALSE(lock.wait_for_unlock_confirmation(before, 10s));
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 5s);
+    reporter.join();
+}
+
+TEST_F(ConnectorLockConfirmationTest, UnlockFailureBeforeTheUnlockCommandDoesNotEndTheWait) {
+    lock.unlock_failure_reported();
+    const auto before = lock.unlock_command_count();
+    lock.unlock_commanded();
+
+    std::thread reporter([this] {
+        std::this_thread::sleep_for(20ms);
+        lock.lock_state_reported(LockState::Unlocked);
+    });
+
+    EXPECT_TRUE(lock.wait_for_unlock_confirmation(before, 10s));
+    reporter.join();
+}
+
+TEST_F(ConnectorLockConfirmationTest, UnlockWaitIgnoresTheLockTimeoutSetting) {
+    lock.set_timeout(0ms);
+    const auto before = lock.unlock_command_count();
+    lock.unlock_commanded();
+
+    EXPECT_FALSE(lock.wait_for_unlock_confirmation(before, 20ms));
 }
 
 } // namespace
