@@ -309,6 +309,10 @@ each of these functions will have a small note what the Session Event was and wh
 
   Notify libocpp of an error
 
+- on_info
+
+  Send an informational StatusNotification.req that carries a text and leaves status and errors unchanged
+
 - on_reservation_start
 
   Notifies libocpp that a reservation has started

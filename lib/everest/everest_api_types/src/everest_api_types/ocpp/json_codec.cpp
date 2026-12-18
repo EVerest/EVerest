@@ -495,6 +495,32 @@ void from_json(const json& j, ChangeAvailabilityResponse& k) {
     set_obj_optional(status_info);
 }
 
+void to_json(json& j, NotifyInfoRequest const& k) noexcept {
+    j = json{
+        {"info", k.info},
+    };
+    set_json_optional(evse_id);
+    set_json_optional(connector_id);
+    set_json_optional(tech_code);
+    set_json_optional(trigger);
+    set_json_optional(variable);
+    set_json_optional(actual_value);
+    set_json_optional(component_name);
+    set_json_optional(component_instance);
+}
+
+void from_json(const json& j, NotifyInfoRequest& k) {
+    set_obj(info);
+    set_obj_optional(evse_id);
+    set_obj_optional(connector_id);
+    set_obj_optional(tech_code);
+    set_obj_optional(trigger);
+    set_obj_optional(variable);
+    set_obj_optional(actual_value);
+    set_obj_optional(component_name);
+    set_obj_optional(component_instance);
+}
+
 void to_json(json& j, BootNotificationResponse const& k) noexcept {
     j = json{
         {"status", k.status},

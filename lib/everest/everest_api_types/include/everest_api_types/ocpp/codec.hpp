@@ -43,6 +43,7 @@ create_serialize_interface(OperationalStatusEnumType);
 create_serialize_interface(ChangeAvailabilityStatusEnumType);
 create_serialize_interface(ChangeAvailabilityRequest);
 create_serialize_interface(ChangeAvailabilityResponse);
+create_serialize_interface(NotifyInfoRequest);
 create_serialize_interface(BootNotificationResponse);
 create_serialize_interface(OcppTransactionEvent);
 create_serialize_interface(MonitorVariableRequestList);

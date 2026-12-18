@@ -753,6 +753,79 @@ types:
         description: Detailed status information.
         type: object
         $ref: /ocpp#/StatusInfoType
+  NotifyInfoRequest:
+    description: >-
+      Request to send an informational notification with a free text to the CSMS: a
+      StatusNotification.req in OCPP1.6, a NotifyEvent.req in OCPP2.x. Without evse_id
+      it addresses the whole charging station, with evse_id that EVSE, and with
+      evse_id and connector_id that connector.
+    type: object
+    additionalProperties: false
+    required:
+      - info
+    properties:
+      info:
+        description: >-
+          The text to report.
+          For OCPP1.6: Sent as info, truncated to 50 characters.
+          For OCPP2.x: Sent as techInfo, and as actualValue unless actual_value is given.
+          EVerest counts bytes towards the limits of the OCPP fields: a character outside
+          ASCII counts as the bytes of its UTF-8 encoding.
+          OCPP1.6 allows only printable ASCII characters in info. The text is sent as given.
+        type: string
+        minLength: 1
+        maxLength: 500
+      evse_id:
+        description: Id of the EVSE the notification is about. Omit it for the whole charging station
+        type: integer
+        minimum: 1
+      connector_id:
+        description: Id of the connector of the EVSE the notification is about. Requires evse_id
+        type: integer
+        minimum: 1
+      tech_code:
+        description: >-
+          For OCPP2.x: Sent as techCode.
+          For OCPP1.6: Ignored.
+        type: string
+        minLength: 1
+        maxLength: 50
+      trigger:
+        description: >-
+          For OCPP2.x: Sent as trigger. Defaults to Delta.
+          For OCPP1.6: Ignored.
+        type: string
+        $ref: /ocpp#/EventTriggerEnum
+      variable:
+        description: >-
+          For OCPP2.x: The variable of the component the event is reported for.
+          Defaults to a variable named Info, which is not part of the device model.
+          For OCPP1.6: Ignored.
+        type: object
+        $ref: /ocpp#/Variable
+      actual_value:
+        description: >-
+          For OCPP2.x: The value of the variable, sent as actualValue. Defaults to info.
+          The device model is left unchanged.
+          For OCPP1.6: Ignored.
+        type: string
+        maxLength: 2500
+      component_name:
+        description: >-
+          For OCPP2.x: Name of the component the event is reported for, located at the
+          addressed charging station, EVSE or connector. Defaults to ChargingStation,
+          EVSE or Connector, depending on what the request addresses.
+          For OCPP1.6: Ignored.
+        type: string
+        minLength: 1
+        maxLength: 50
+      component_instance:
+        description: >-
+          For OCPP2.x: Instance of the component.
+          For OCPP1.6: Ignored.
+        type: string
+        minLength: 1
+        maxLength: 50
   RegistrationStatus:
     description: Indicates whether the Charging Station has been registered within the OCPP CSMS
     type: string

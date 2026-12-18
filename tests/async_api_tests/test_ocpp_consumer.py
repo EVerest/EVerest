@@ -81,6 +81,13 @@ def probe_module(everest_core: EverestCore) -> ProbeModule:
 
     probe_module.implement_command("ProbeModuleOcpp", "remote_start_verdict", remote_start_verdict)
 
+    probe_module.notify_info_requests = Queue()
+
+    def notify_info(arg):
+        probe_module.notify_info_requests.put(arg["request"])
+
+    probe_module.implement_command("ProbeModuleOcpp", "notify_info", notify_info)
+
     probe_module.start()
     return probe_module
 
@@ -322,3 +329,38 @@ async def test_remote_start_result_is_forwarded(
     }
 
     assert await _publish_until_received(probe_module, "remote_start_result", result, results) == result
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_core_config("probe-ocpp-consumer.yaml")
+async def test_notify_info_is_forwarded(
+    everest_core: EverestCore,
+    async_api_mqtt_handler: AsyncApiMqttHandler,
+    probe_module: ProbeModule,
+):
+    prefix = everest_core.mqtt_external_prefix
+    payload = {
+        "info": "Maintenance scheduled for 22:00",
+        "evse_id": 1,
+        "connector_id": 1,
+        "tech_code": "INFO-1",
+        "trigger": "Periodic",
+        "variable": {"name": "Note", "instance": "front"},
+        "actual_value": "False",
+        "component_name": "SurgeProtectionDevice",
+        "component_instance": "left",
+    }
+
+    # a request published before the bridge has subscribed is lost, so it is repeated
+    loop = asyncio.get_event_loop()
+    end = loop.time() + 15.0
+    forwarded = None
+    while forwarded is None and loop.time() < end:
+        await async_api_mqtt_handler.publish(f"{prefix}{API_BASE}/m2e/notify_info", json.dumps(payload))
+        try:
+            forwarded = await loop.run_in_executor(
+                None, lambda: probe_module.notify_info_requests.get(timeout=0.5))
+        except Empty:
+            continue
+
+    assert forwarded == payload
