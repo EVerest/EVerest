@@ -237,6 +237,13 @@ def probe_module(
     implement_command(
         module,
         skip_implementation,
+        "ProbeModuleConnectorA",
+        "set_unlock_on_ev_side_disconnect",
+        lambda arg: True,
+    )
+    implement_command(
+        module,
+        skip_implementation,
         "ProbeModuleIso15118Extensions",
         "set_get_certificate_response",
         lambda arg: None,
@@ -337,6 +344,13 @@ def probe_module(
         skip_implementation,
         "ProbeModuleConnectorB",
         "force_unlock",
+        lambda arg: True,
+    )
+    implement_command(
+        module,
+        skip_implementation,
+        "ProbeModuleConnectorB",
+        "set_unlock_on_ev_side_disconnect",
         lambda arg: True,
     )
     implement_command(

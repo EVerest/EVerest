@@ -23,12 +23,15 @@
 #include <unistd.h>
 
 namespace ocpp::v2 {
-TransactionBlock::TransactionBlock(
-    const FunctionalBlockContext& functional_block_context, MessageQueue<v2::MessageType>& message_queue,
-    AuthorizationInterface& authorization, AvailabilityInterface& availability, SmartChargingInterface* smart_charging,
-    TariffAndCostInterface& tariff_and_cost, StopTransactionCallback stop_transaction_callback,
-    PauseChargingCallback pause_charging_callback, std::optional<TransactionEventCallback> transaction_event_callback,
-    std::optional<TransactionEventResponseCallback> transaction_event_response_callback, ResetCallback reset_callback) :
+TransactionBlock::TransactionBlock(const FunctionalBlockContext& functional_block_context,
+                                   MessageQueue<v2::MessageType>& message_queue, AuthorizationInterface& authorization,
+                                   AvailabilityInterface& availability, SmartChargingInterface* smart_charging,
+                                   TariffAndCostInterface& tariff_and_cost,
+                                   StopTransactionCallback stop_transaction_callback,
+                                   PauseChargingCallback pause_charging_callback,
+                                   std::optional<TransactionEventCallback> transaction_event_callback,
+                                   std::optional<TransactionEventResponseCallback> transaction_event_response_callback,
+                                   ResetCallback reset_callback, UnlockConnectorCallback unlock_connector_callback) :
     context(functional_block_context),
     message_queue(message_queue),
     authorization(authorization),
@@ -40,6 +43,7 @@ TransactionBlock::TransactionBlock(
     transaction_event_callback(transaction_event_callback),
     transaction_event_response_callback(transaction_event_response_callback),
     reset_callback(reset_callback),
+    unlock_connector_callback(unlock_connector_callback),
     reset_scheduled(false) {
 }
 
@@ -170,10 +174,20 @@ void TransactionBlock::on_transaction_finished(const std::int32_t evse_id, const
     const std::optional<IdToken> transaction_id_token =
         trigger_reason == ocpp::v2::TriggerReasonEnum::StopAuthorized ? id_token : std::nullopt;
 
+    const std::int32_t connector_id = enhanced_transaction->connector_id;
     const bool is_offline = !this->context.connectivity_manager.is_websocket_connected();
     this->transaction_event_req(TransactionEventEnum::Ended, timestamp, enhanced_transaction->get_transaction(),
                                 trigger_reason, enhanced_transaction->get_seq_no(), std::nullopt, std::nullopt,
                                 transaction_id_token, meter_values, std::nullopt, is_offline, std::nullopt);
+
+    if (reason == ReasonEnum::EVDisconnected && this->unlock_connector_callback != nullptr) {
+        const bool unlock_on_ev_side_disconnect =
+            this->context.device_model.get_optional_value<bool>(ControllerComponentVariables::UnlockOnEVSideDisconnect)
+                .value_or(false);
+        if (unlock_on_ev_side_disconnect) {
+            this->unlock_connector_callback(evse_id, connector_id);
+        }
+    }
 
     // I05.FR.02: When offline, the CSMS response with totalCost will not arrive, so show the fallback message.
     if (is_offline) {

@@ -101,6 +101,17 @@ cmds:
         It does not reflect the success/failure of the actual unlocking.
         If unlocking fails, the connector_lock interface shall raise an error asynchronously.
       type: boolean
+  set_unlock_on_ev_side_disconnect:
+    description: >-
+      Configure whether the connector is unlocked automatically when the EV
+      disconnects while the cable remains plugged on the charging station side.
+    arguments:
+      unlock:
+        description: True to unlock on EV-side disconnect, false to keep locked until force_unlock.
+        type: boolean
+    result:
+      description: Returns true if the setting was applied.
+      type: boolean
   external_ready_to_start_charging:
     description: >-
       There are situations where another module needs to do some initialization after evse manager is in principle ready to start charging.

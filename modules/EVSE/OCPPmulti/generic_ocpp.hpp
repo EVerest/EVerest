@@ -480,6 +480,7 @@ protected:
                                        const std::optional<std::string>& transaction_id,
                                        const ocpp::DateTime& timestamp) override;
     ocpp::v2::UnlockConnectorResponse cb_unlock_connector(std::int32_t evse_id, std::int32_t connector_id) override;
+    void cb_set_unlock_on_ev_side_disconnect(std::int32_t evse_id, bool unlock) override;
     bool cb_update_allowed_energy_transfer_modes(
         const std::vector<ocpp::v2::EnergyTransferModeEnum>& allowed_energy_transfer_modes,
         const ocpp::CiString<36>& transaction_id) override;
