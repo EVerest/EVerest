@@ -206,6 +206,10 @@ With ``EVSECableInserted`` alone, EVSEs with a fixed cable or in captive cable m
 stayed in the socket after the previous session, never produce a plug-in. Use ``EVConnected,EVSECableInserted`` unless
 that is intended.
 
+When cable is inserted into an EVSE without connecting the EV and the ``EVSECableInserted`` is enabled, the reported 
+CSMS state will still be ``Available``. This might cause an inconsistency if a new reservation request is made, 
+as it will be rejected with ``Occupied``. 
+
 Unknown values are ignored with a warning; if no valid value remains, ``EVConnected`` is used.
 
 Connector State Machine

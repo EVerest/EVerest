@@ -28,6 +28,8 @@ config:
       Connecting the EV to the cable restarts the plug in timeout instead of registering a second plug in.
       The plug in timeout of the cable keeps running and withdraws the authorization when it expires. 
       Removing the cable before the transaction starts withdraws it.
+      When only a cable is connected to the EVSE and EVSECableInserted is enabled, the reported CSMS state will still 
+      be Available. This might cause an inconsistency if a new reservation request is made, as it will be rejected with Occupied.
       Unknown values are ignored; an empty list falls back to EVConnected.
     type: string
     default: EVConnected
