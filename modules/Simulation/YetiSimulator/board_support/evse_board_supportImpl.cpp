@@ -29,6 +29,7 @@ void evse_board_supportImpl::init() {
 
 void evse_board_supportImpl::ready() {
     auto capabilities = set_default_capabilities(mod->config.max_current_A_import, mod->config.min_current_A_import);
+    capabilities.connector_type = types::evse_board_support::string_to_connector_type(mod->config.connector_type);
     if (mod->config.caps_min_current_A >= 0) {
         capabilities.min_current_A_import = mod->config.caps_min_current_A;
         capabilities.min_current_A_export = mod->config.caps_min_current_A;

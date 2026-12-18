@@ -21,6 +21,7 @@
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
 #include "util/errors.hpp"
 #include "util/state.hpp"
+#include <atomic>
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
 
 namespace module {
@@ -40,6 +41,7 @@ struct Conf {
     double min_current_A_import;
     int caps_min_current_A;
     int caps_max_current_A;
+    std::string connector_type;
 };
 
 class YetiSimulator : public Everest::ModuleBase {
@@ -137,6 +139,15 @@ private:
     [[nodiscard]] types::board_support_common::ProximityPilot read_pp_ampacity() const;
 
     void publish_event(state::State event);
+
+    [[nodiscard]] bool is_socket_outlet() const;
+    // Input of the external MQTT topic carsim/cable_ampacity: the ampacity of the cable in the socket outlet, None
+    // for an empty socket.
+    void handle_cable_ampacity(types::board_support_common::Ampacity ampacity);
+    void warn_if_socket_is_empty() const;
+
+    // Not part of module_state: disabling the EV simulation resets that, the cable stays in the socket.
+    std::atomic<types::board_support_common::Ampacity> cable_ampacity{types::board_support_common::Ampacity::None};
     // ev@211cfdbe-f69a-4cd6-a4ec-f8aaa3d1b6c8:v1
 };
 

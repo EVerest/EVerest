@@ -147,6 +147,16 @@ class EverestTestController(TestController):
             f"{self._mqtt_external_prefix}everest_external/nodered/{connector_id}/carsim/error",
             json.dumps(clear_error_payload))
 
+    def insert_cable(self, ampacity="A_32", connector_id=1):
+        self._publish_cable_ampacity(ampacity, connector_id)
+
+    def remove_cable(self, connector_id=1):
+        self._publish_cable_ampacity("None", connector_id)
+
+    def _publish_cable_ampacity(self, ampacity, connector_id):
+        self._mqtt_client.publish(
+            f"{self._mqtt_external_prefix}everest_external/nodered/{connector_id}/carsim/cable_ampacity", ampacity)
+
     def publish(self, topic, payload):
         self._mqtt_client.publish(topic, payload)
 
