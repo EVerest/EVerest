@@ -9,6 +9,8 @@
 #include <chrono>
 #include <cstddef>
 #include <optional>
+#include <set>
+#include <utility>
 #include <vector>
 
 namespace module {
@@ -43,10 +45,8 @@ public:
     void mark_loop(std::size_t begin_idx, std::size_t end_idx);
 
 private:
-    struct Slot {
-        CurveStep step;
-        bool pending{true};
-    };
+    // (at, index): due order, ties in insertion order.
+    using PendingKey = std::pair<std::chrono::milliseconds, std::size_t>;
 
     void arm_next(FsmContext& ctx);
     // The pending step due earliest, the lowest index among those due together.
@@ -63,7 +63,11 @@ private:
     void dispatch(std::size_t idx, FsmContext& ctx);
 
     // Fired steps stay in place, so indices handed to mark_loop stay valid.
-    std::vector<Slot> m_steps;
+    std::vector<CurveStep> m_steps;
+    // Pending steps outside the loop body.
+    std::set<PendingKey> m_pending;
+    // Pending steps of the loop body; each is due m_loop_shift after its `at`.
+    std::set<PendingKey> m_loop_pending;
     std::chrono::steady_clock::time_point m_start_at{};
     std::optional<std::size_t> m_loop_start_idx;
     std::optional<std::size_t> m_loop_end_idx;
