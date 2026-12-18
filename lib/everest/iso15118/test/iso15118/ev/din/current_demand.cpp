@@ -187,6 +187,30 @@ SCENARIO("DIN 70121 EV CurrentDemand leaves the loop on an EV stop request") {
     REQUIRE(primed.take_requests().get<message_din::PowerDeliveryRequest>().has_value());
 }
 
+// IEC 61851-23 Table CC.13 t401-t405: a request after an EV emergency shutdown carries EVReady false.
+// [V2G-DC-428]: an EV that skips welding detection sends SessionStopReq after PowerDeliveryRes.
+SCENARIO("DIN 70121 EV CurrentDemand ends the session at once on an emergency shutdown") {
+    const ev::feedback::Callbacks callbacks{};
+    PrimedState<State> primed{callbacks, seed_params, by_power_delivery_start};
+
+    primed.helper.latch(ev::d20::EmergencyShutdown{});
+    primed.feed(ev::din::Event::CONTROL_MESSAGE);
+
+    const auto requests = primed.take_requests();
+    REQUIRE(requests.types() == std::vector<message_din::Type>{message_din::Type::PowerDeliveryReq});
+    const auto stop = requests.get<message_din::PowerDeliveryRequest>();
+    REQUIRE(stop->ready_to_charge_state == false);
+    REQUIRE(stop->dc_ev_power_delivery_parameter->dc_ev_status.ev_ready == false);
+
+    message_din::PowerDeliveryResponse accepted{};
+    accepted.header = header();
+    accepted.response_code = dt::ResponseCode::OK;
+    primed.handle_response(accepted);
+    primed.feed(ev::din::Event::V2GTP_MESSAGE);
+    REQUIRE(primed.fsm.get_current_state_id() == StateID::SessionStop);
+    REQUIRE(primed.take_requests().types() == std::vector<message_din::Type>{message_din::Type::SessionStopReq});
+}
+
 SCENARIO("DIN 70121 EV CurrentDemand leaves the loop on an EV pause request") {
     const ev::feedback::Callbacks callbacks{};
     PrimedState<State> primed{callbacks, seed_params};

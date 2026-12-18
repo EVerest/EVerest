@@ -50,6 +50,8 @@ struct ConnectorLockFault {
     std::string code;
     std::string explanation;
 };
-using ControlEvent = std::variant<StopCharging, PauseCharging, CpState, AcPowerPermission, ConnectorLockFault>;
+struct EmergencyShutdown {};
+using ControlEvent =
+    std::variant<StopCharging, PauseCharging, CpState, AcPowerPermission, ConnectorLockFault, EmergencyShutdown>;
 
 } // namespace iso15118::ev::d20

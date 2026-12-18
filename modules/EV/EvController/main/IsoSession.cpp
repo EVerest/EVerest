@@ -412,6 +412,10 @@ void IsoSession::stop_charging() {
     end(&iso15118::ev::Controller::request_stop);
 }
 
+void IsoSession::emergency_shutdown() {
+    end(&iso15118::ev::Controller::emergency_shutdown);
+}
+
 void IsoSession::abort_charging() {
     end(&iso15118::ev::Controller::terminate);
 }
