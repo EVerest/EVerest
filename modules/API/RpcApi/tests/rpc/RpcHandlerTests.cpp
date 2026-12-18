@@ -285,6 +285,31 @@ TEST_F(RpcHandlerTest, ChargePointGetActiveErrorsReq) {
 }
 
 // Test: Connect to WebSocket server and send EVSE.Infos request with valid and invalid index
+// an active error can be updated while it stays the same error
+TEST_F(RpcHandlerTest, UpdatedErrorReplacesTheActiveError) {
+    types::json_rpc_api::ErrorObj error;
+    error.origin.module_id = "evse_manager_1";
+    error.origin.implementation_id = "evse";
+    error.message = "first cause";
+    error.description = "first cause";
+    error.uuid = "7db8758b-194d-48e1-99af-c8f0b1d2e3f4";
+    error.severity = types::json_rpc_api::Severity::High;
+    error.timestamp = "2025-01-01T12:00:00Z";
+    error.type = "evse_manager/Inoperative";
+    helpers::handle_error_raised(data_store, error);
+
+    auto updated = error;
+    updated.message = "second cause";
+    updated.description = "first cause, second cause";
+    helpers::handle_error_updated(data_store, updated);
+
+    const auto errors = data_store.chargererrors.get_data().value();
+    ASSERT_EQ(errors.size(), 1);
+    EXPECT_EQ(errors.front().uuid, error.uuid);
+    EXPECT_EQ(errors.front().message, "second cause");
+    EXPECT_EQ(errors.front().description, "first cause, second cause");
+}
+
 TEST_F(RpcHandlerTest, EvseGetEVSEInfosReq) {
     WebSocketTestClient client("localhost", test_port);
     ASSERT_TRUE(client.connect());

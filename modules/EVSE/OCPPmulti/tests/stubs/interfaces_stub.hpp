@@ -186,8 +186,7 @@ protected:
 
     void error_raised(const Everest::error::Error& error);
     void error_cleared(const Everest::error::Error& error);
-    void subscribe_error(const Everest::error::ErrorType& type, const Everest::error::ErrorCallback&,
-                         const Everest::error::ErrorCallback&);
+    void subscribe_error(const Everest::error::ErrorType& type, const Everest::error::ErrorCallback&);
 
 public:
     ModuleAdapter();

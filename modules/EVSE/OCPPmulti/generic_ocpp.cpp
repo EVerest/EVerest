@@ -18,9 +18,11 @@
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <utils/exceptions.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <future>
+#include <iterator>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -37,6 +39,7 @@ constexpr const auto TX_START_POINT_VAR_NAME = "TxStartPoint";
 constexpr const auto TX_STOP_POINT_VAR_NAME = "TxStopPoint";
 
 constexpr std::int32_t LOWEST_SETPOINT_PRIORITY = 1000;
+constexpr std::size_t RECENTLY_CLEARED_ERRORS = 32;
 constexpr std::int32_t HIGHEST_SETPOINT_PRIORITY = 0;
 
 class DeviceModelConnection : public module::device_model::DeviceModelOwnerConnection {
@@ -476,15 +479,61 @@ GenericOcpp::handle_monitor_and_get_variables(const std::vector<types::ocpp::Com
 // ----------------------------------------------------------------------------
 // internal methods
 
-GenericOcpp::EventInfo GenericOcpp::convert_error(const Everest::error::Error& error) {
+GenericOcpp::EventInfo GenericOcpp::convert_error(const Everest::error::Error& error, bool cleared) {
     using namespace module;
 
     EventInfo event_data{};
-    event_data.event_id = mv_event_id_counter++;
     event_data.evse_id = get_component_from_error(error).evse.value_or(ocpp::v2::EVSE{0}).id;
     event_data.error = error;
-    event_data.event_cleared = true;
+    event_data.event_cleared = cleared;
+
+    auto ids = mv_error_event_ids.handle();
+    const auto& uuid = error.uuid.uuid;
+    if (cleared) {
+        event_data.event_id = mv_event_id_counter++;
+        const auto raised = ids->raised.find(uuid);
+        if (raised != ids->raised.end()) {
+            ids->recently_cleared.emplace_back(uuid, raised->second);
+            if (ids->recently_cleared.size() > RECENTLY_CLEARED_ERRORS) {
+                ids->recently_cleared.pop_front();
+            }
+            ids->raised.erase(raised);
+        }
+        const auto cause = ids->cause_of_inoperative.find(uuid);
+        if (cause != ids->cause_of_inoperative.end()) {
+            event_data.cause_event_id = cause->second;
+            ids->cause_of_inoperative.erase(cause);
+        }
+        return event_data;
+    }
+
+    event_data.event_id = mv_event_id_counter++;
+    ids->raised.insert_or_assign(uuid, event_data.event_id);
+
+    if (error.type == EVSE_MANAGER_INOPERATIVE_ERROR) {
+        event_data.cause_event_id = cause_event_id_of(*ids, error.caused_by);
+        if (event_data.cause_event_id.has_value()) {
+            ids->cause_of_inoperative.insert_or_assign(uuid, event_data.cause_event_id.value());
+        }
+    }
     return event_data;
+}
+
+// NotifyEvent.req can name a single cause, and only an event the module reported
+std::optional<std::int32_t> GenericOcpp::cause_event_id_of(const ErrorEventIds& ids,
+                                                           const std::vector<Everest::error::UUID>& causes) {
+    for (const auto& cause : causes) {
+        const auto raised = ids.raised.find(cause.uuid);
+        if (raised != ids.raised.end()) {
+            return raised->second;
+        }
+        const auto cleared = std::find_if(ids.recently_cleared.begin(), ids.recently_cleared.end(),
+                                          [&cause](const auto& entry) { return entry.first == cause.uuid; });
+        if (cleared != ids.recently_cleared.end()) {
+            return cleared->second;
+        }
+    }
+    return std::nullopt;
 }
 
 void GenericOcpp::init_custom_error_mapping() {
@@ -557,12 +606,10 @@ void GenericOcpp::init() {
 
     // was originally in ready()
     const auto log_path = mv_config.getMessageLogPath();
-    if (!fs::exists(log_path)) {
-        try {
-            fs::create_directory(log_path);
-        } catch (const fs::filesystem_error& ex) {
-            EVLOG_AND_THROW(ex);
-        }
+    try {
+        fs::create_directories(log_path);
+    } catch (const fs::filesystem_error& ex) {
+        EVLOG_error << "Cannot create MessageLogPath '" << log_path << "': " << ex.what();
     }
 
     init_check_energy_sink();
@@ -814,8 +861,10 @@ void GenericOcpp::init_evse_subscribe() {
         evse->subscribe_enforced_limits([this, evse_id](const auto& limits) { cb_enforced_limits(evse_id, limits); });
         auto fault_handler = [this, evse_id](const auto& error) { cb_fault_handler(evse_id, error); };
         auto fault_cleared_handler = [this, evse_id](const auto& error) { cb_fault_cleared_handler(evse_id, error); };
+        auto fault_updated_handler = [this, evse_id](const auto& error) { cb_fault_updated_handler(evse_id, error); };
         // A permanent fault from the evse requirement indicates that the evse should move to faulted state
-        evse->subscribe_error(EVSE_MANAGER_INOPERATIVE_ERROR, fault_handler, fault_cleared_handler);
+        evse->subscribe_error(EVSE_MANAGER_INOPERATIVE_ERROR, fault_handler, fault_cleared_handler,
+                              fault_updated_handler);
     }
 
     std::int32_t extensions_id = 0;
@@ -975,10 +1024,12 @@ void GenericOcpp::visit_impl(std::int32_t evse_id, const types::evse_manager::Se
 void GenericOcpp::visit_impl(std::int32_t evse_id, const EventInfo& event) {
     EVLOG_debug << "Processing queued error event for evse_id: " << evse_id << ": "
                 << (event.error ? event.error->type : std::string{"<no error>"})
-                << (event.event_cleared ? " (cleared)" : " (raised)");
+                << (event.event_updated   ? " (updated)"
+                    : event.event_cleared ? " (cleared)"
+                                          : " (raised)");
     mv_charge_point.on_event(event);
 
-    if (event.error) {
+    if (event.error and !event.event_updated) {
         // We do only report inoperative errors as faults
         if (event.error->type == module::EVSE_MANAGER_INOPERATIVE_ERROR) {
             if (evse_id <= 0) {
@@ -1288,8 +1339,7 @@ void GenericOcpp::cb_error_cleared_handler(const Everest::error::Error& error) {
 
     // handled by specific evse_manager error handler
     if (error.type != EVSE_MANAGER_INOPERATIVE_ERROR) {
-        auto event_data = convert_error(error);
-        event_data.event_cleared = true;
+        auto event_data = convert_error(error, true);
         if (!enqueue_if_not_started(event_data.evse_id, event_data)) {
             mv_charge_point.on_event(event_data);
         }
@@ -1301,8 +1351,7 @@ void GenericOcpp::cb_error_handler(const Everest::error::Error& error) {
 
     // handled by specific evse_manager error handler
     if (error.type != EVSE_MANAGER_INOPERATIVE_ERROR) {
-        auto event_data = convert_error(error);
-        event_data.event_cleared = false;
+        auto event_data = convert_error(error, false);
         if (!enqueue_if_not_started(event_data.evse_id, event_data)) {
             mv_charge_point.on_event(event_data);
         }
@@ -1340,21 +1389,31 @@ void GenericOcpp::cb_ev_info(std::int32_t evse_id, const types::evse_manager::EV
 void GenericOcpp::cb_fault_cleared_handler(std::int32_t evse_id, const Everest::error::Error& error) {
     using namespace module;
 
-    auto event_data = convert_error(error);
+    auto event_data = convert_error(error, true);
     event_data.evse_id = evse_id;
-    event_data.event_cleared = true;
     if (!enqueue_if_not_started(evse_id, event_data)) {
         mv_charge_point.on_event(event_data);
         mv_charge_point.on_fault_cleared(evse_id, get_connector_id_from_error(error));
     }
 }
 
+// the EVSE stays faulted, and the update is no event of its own
+void GenericOcpp::cb_fault_updated_handler(std::int32_t evse_id, const Everest::error::Error& error) {
+    EventInfo event_data{};
+    event_data.evse_id = evse_id;
+    event_data.error = error;
+    event_data.event_cleared = false;
+    event_data.event_updated = true;
+    if (!enqueue_if_not_started(evse_id, event_data)) {
+        mv_charge_point.on_event(event_data);
+    }
+}
+
 void GenericOcpp::cb_fault_handler(std::int32_t evse_id, const Everest::error::Error& error) {
     using namespace module;
 
-    auto event_data = convert_error(error);
+    auto event_data = convert_error(error, false);
     event_data.evse_id = evse_id;
-    event_data.event_cleared = false;
     if (!enqueue_if_not_started(evse_id, event_data)) {
         mv_charge_point.on_event(event_data);
         mv_charge_point.on_faulted(evse_id, get_connector_id_from_error(error));
@@ -2158,6 +2217,14 @@ void GenericOcpp::cb_waiting_for_external_ready(std::int32_t evse_id, bool ready
 
 std::shared_ptr<const module::custom_error_mapping::CustomFileErrorMapping> GenericOcpp::custom_error_mapping() const {
     return mv_custom_error_mapping;
+}
+
+bool GenericOcpp::report_causes_of_inoperative() const {
+    return !mv_config.getReportInoperativeError();
+}
+
+std::chrono::milliseconds GenericOcpp::error_report_hold_time() const {
+    return std::chrono::milliseconds(mv_config.getErrorReportHoldTimeMs());
 }
 
 void GenericOcpp::transaction_add(std::int32_t evse_id,

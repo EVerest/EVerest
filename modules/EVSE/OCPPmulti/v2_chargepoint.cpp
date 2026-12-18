@@ -700,7 +700,15 @@ void ChargePointV2::on_enforced_limits(std::int32_t evse_id, const types::energy
 
 void ChargePointV2::on_event(const EventInfo& event) {
     check_configured("on_event");
-    if (!event.error) {
+    // OCPP 2.x has no message for an event that changed
+    if (!event.error or event.event_updated) {
+        return;
+    }
+    // an Inoperative that names no cause stays the only event that explains the fault of its EVSE
+    const auto reported_by_its_causes = event.error->type == ocpp_module_common::EVSE_MANAGER_INOPERATIVE_ERROR and
+                                        !event.error->caused_by.empty() and
+                                        m_callbacks_ptr->report_causes_of_inoperative();
+    if (reported_by_its_causes) {
         return;
     }
 
@@ -750,6 +758,7 @@ void ChargePointV2::on_notify_info(const types::ocpp::NotifyInfoRequest& request
 ocpp::v2::EventData ChargePointV2::convert_error(const EventInfo& event) {
     const auto& error = event.error.value();
     auto event_data = ocpp_module_common::to_v2_event_data(error, event.event_cleared, event.event_id);
+    event_data.cause = event.cause_event_id;
     // the configured mapping file only overrides single fields of the built-in result
     const auto custom = m_callbacks_ptr->custom_error_mapping();
     return custom != nullptr ? custom->overlay(error, std::move(event_data)) : event_data;

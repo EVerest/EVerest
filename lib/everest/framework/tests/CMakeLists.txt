@@ -18,6 +18,7 @@ target_sources(${TEST_TARGET_NAME} PRIVATE
     test_database_migration_files.cpp
     test_error_json.cpp
     test_error_manager_impl.cpp
+    test_error_manager_req.cpp
     test_everest_external_mqtt.cpp
     test_everest_incoming_data.cpp
     test_filesystem_helpers.cpp
@@ -71,6 +72,7 @@ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/valid_config_custom_prefix)
 file(RENAME ${CMAKE_CURRENT_BINARY_DIR}/valid_config_custom_prefix_tmp ${CMAKE_CURRENT_BINARY_DIR}/valid_config_custom_prefix/usr)
 file(RENAME ${CMAKE_CURRENT_BINARY_DIR}/valid_config_custom_prefix/usr/etc ${CMAKE_CURRENT_BINARY_DIR}/valid_config_custom_prefix/etc)
 setup_test_directory(valid_module_config TESTValidManifest test_interface)
+setup_test_directory(module_id_expansion TESTValidManifest test_interface)
 setup_test_directory(valid_module_config_userconfig TESTValidManifest test_interface
     CONFIG valid_module_config_config.yaml
     USER_CONFIG valid_module_config_userconfig.yaml

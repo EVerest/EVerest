@@ -75,6 +75,8 @@ public:
 
     bool handle_event(FSMEvent event, const ocpp::DateTime timestamp, const std::optional<CiString<50>>& info);
     bool handle_error(const ErrorInfo& error_info);
+    /// \brief Replaces the fields of the active error with the uuid of \p error_info and reports them
+    bool handle_error_updated(const ErrorInfo& error_info);
     bool handle_error_cleared(const std::string uuid);
     bool handle_all_errors_cleared();
     void trigger_status_notification();
@@ -114,6 +116,7 @@ public:
     void submit_event(const int connector_id, FSMEvent event, const ocpp::DateTime& timestamp,
                       const std::optional<CiString<50>>& info = std::nullopt);
     void submit_error(const int connector_id, const ErrorInfo& error_info);
+    void submit_error_updated(const int connector_id, const ErrorInfo& error_info);
     void submit_error_cleared(const int connector_id, const std::string uuid);
     void submit_all_errors_cleared(const std::int32_t connector_id);
     void trigger_status_notification(const int connector_id);

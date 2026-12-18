@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <utils/date.hpp>
 #include <utils/types.hpp>
@@ -93,7 +94,13 @@ struct Error {
     State state;
     /// unset when the raising entity named no value
     std::optional<TriggerValue> trigger_value;
+    /// the errors this error is a consequence of; empty when the raising entity named none
+    std::vector<UUID> caused_by;
 };
+
+/// \brief Replaces the attributes of \p error that describe it by those of \p update: message, description,
+/// vendor_id, trigger_value and caused_by. What identifies the error stays.
+void update_error_attributes(Error& error, const Error& update);
 
 using ErrorHandle = UUID;
 using ErrorPtr = std::shared_ptr<Error>;

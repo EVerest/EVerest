@@ -149,6 +149,28 @@ SCENARIO("Check ErrorDatabaseSqlite class", "[!throws]") {
                 REQUIRE(errors.front()->type == "new_type");
             }
         }
+        WHEN("An active error is updated") {
+            std::list<Everest::error::ErrorFilter> filters = {
+                Everest::error::ErrorFilter(Everest::error::HandleFilter(test_errors[4]->uuid))};
+            const auto stored = *db.get_errors(filters).front();
+            auto update = stored;
+            update.message = "updated message";
+            update.description = "updated description";
+            update.vendor_id = "updated vendor";
+            db.edit_errors(filters, [&update](Everest::error::ErrorPtr error) {
+                Everest::error::update_error_attributes(*error, update);
+            });
+            THEN("The stored error describes itself as updated and is otherwise unchanged") {
+                auto errors = db.get_errors(filters);
+                REQUIRE(errors.size() == 1);
+                REQUIRE(errors.front()->message == "updated message");
+                REQUIRE(errors.front()->description == "updated description");
+                REQUIRE(errors.front()->vendor_id == "updated vendor");
+                REQUIRE(errors.front()->type == stored.type);
+                REQUIRE(errors.front()->state == stored.state);
+                REQUIRE(errors.front()->timestamp == stored.timestamp);
+            }
+        }
         WHEN("Edit error state") {
             std::list<Everest::error::ErrorFilter> filters = {
                 Everest::error::ErrorFilter(Everest::error::HandleFilter(test_errors[4]->uuid))};
