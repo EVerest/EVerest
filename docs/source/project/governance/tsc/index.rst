@@ -39,8 +39,9 @@ Committee Members
 - (Chief Architect) Piet Gömpel [Pionix] (`@Pietfried <https://github.com/Pietfried>`_)
 - Moritz Barsnick [Chargebyte] (`@barsnick <https://github.com/barsnick>`_)
 - Holger Rapp [qwello] (`@SirVer <https://github.com/SirVer>`_)
+- Craig Rodine [Independent]
 
-**Last updated: 2026-11-26**
+**Last updated: 2026-12-18**
 
 .. toctree::
     :hidden:
