@@ -2034,123 +2034,128 @@ void ISO15118_chargerImpl::apply_supported_protocols() {
 
 void ISO15118_chargerImpl::handle_update_energy_transfer_modes(
     std::vector<types::iso15118::EnergyTransferMode>& supported_energy_transfer_modes) {
+    {
+        std::scoped_lock lock(GEL);
 
-    std::scoped_lock lock(GEL);
+        std::vector<dt::ServiceCategory> services;
+        bool has_ac{false};
 
-    std::vector<dt::ServiceCategory> services;
-    bool has_ac{false};
-
-    for (const auto& mode : supported_energy_transfer_modes) {
-        switch (mode) {
-        case types::iso15118::EnergyTransferMode::AC_single_phase_core:
-        case types::iso15118::EnergyTransferMode::AC_two_phase:
-        case types::iso15118::EnergyTransferMode::AC_three_phase_core:
-            services.push_back(dt::ServiceCategory::AC);
-            has_ac = true;
-            break;
-        case types::iso15118::EnergyTransferMode::AC_BPT:
-        case types::iso15118::EnergyTransferMode::AC_BPT_DER:
-            services.push_back(dt::ServiceCategory::AC_BPT);
-            has_ac = true;
-            break;
-        case types::iso15118::EnergyTransferMode::AC_DER_IEC:
-            services.push_back(dt::ServiceCategory::AC_DER_IEC);
-            has_ac = true;
-            break;
-        case types::iso15118::EnergyTransferMode::AC_DER_SAE:
-            services.push_back(dt::ServiceCategory::AC_DER_SAE);
-            has_ac = true;
-            break;
-        case types::iso15118::EnergyTransferMode::DC:
-        case types::iso15118::EnergyTransferMode::DC_core:
-        case types::iso15118::EnergyTransferMode::DC_extended:
-        case types::iso15118::EnergyTransferMode::DC_combo_core:
-        case types::iso15118::EnergyTransferMode::DC_unique:
-            services.push_back(dt::ServiceCategory::DC);
-            break;
-        case types::iso15118::EnergyTransferMode::DC_BPT:
-            services.push_back(dt::ServiceCategory::DC_BPT);
-            break;
-        case types::iso15118::EnergyTransferMode::DC_ACDP:
-            services.push_back(dt::ServiceCategory::DC_ACDP);
-            break;
-        case types::iso15118::EnergyTransferMode::DC_ACDP_BPT:
-            services.push_back(dt::ServiceCategory::DC_ACDP_BPT);
-            break;
-        case types::iso15118::EnergyTransferMode::WPT:
-            services.push_back(dt::ServiceCategory::WPT);
-            break;
-        case types::iso15118::EnergyTransferMode::MCS:
-            services.push_back(dt::ServiceCategory::MCS);
-            break;
-        case types::iso15118::EnergyTransferMode::MCS_BPT:
-            services.push_back(dt::ServiceCategory::MCS_BPT);
-            break;
+        for (const auto& mode : supported_energy_transfer_modes) {
+            switch (mode) {
+            case types::iso15118::EnergyTransferMode::AC_single_phase_core:
+            case types::iso15118::EnergyTransferMode::AC_two_phase:
+            case types::iso15118::EnergyTransferMode::AC_three_phase_core:
+                services.push_back(dt::ServiceCategory::AC);
+                has_ac = true;
+                break;
+            case types::iso15118::EnergyTransferMode::AC_BPT:
+            case types::iso15118::EnergyTransferMode::AC_BPT_DER:
+                services.push_back(dt::ServiceCategory::AC_BPT);
+                has_ac = true;
+                break;
+            case types::iso15118::EnergyTransferMode::AC_DER_IEC:
+                services.push_back(dt::ServiceCategory::AC_DER_IEC);
+                has_ac = true;
+                break;
+            case types::iso15118::EnergyTransferMode::AC_DER_SAE:
+                services.push_back(dt::ServiceCategory::AC_DER_SAE);
+                has_ac = true;
+                break;
+            case types::iso15118::EnergyTransferMode::DC:
+            case types::iso15118::EnergyTransferMode::DC_core:
+            case types::iso15118::EnergyTransferMode::DC_extended:
+            case types::iso15118::EnergyTransferMode::DC_combo_core:
+            case types::iso15118::EnergyTransferMode::DC_unique:
+                services.push_back(dt::ServiceCategory::DC);
+                break;
+            case types::iso15118::EnergyTransferMode::DC_BPT:
+                services.push_back(dt::ServiceCategory::DC_BPT);
+                break;
+            case types::iso15118::EnergyTransferMode::DC_ACDP:
+                services.push_back(dt::ServiceCategory::DC_ACDP);
+                break;
+            case types::iso15118::EnergyTransferMode::DC_ACDP_BPT:
+                services.push_back(dt::ServiceCategory::DC_ACDP_BPT);
+                break;
+            case types::iso15118::EnergyTransferMode::WPT:
+                services.push_back(dt::ServiceCategory::WPT);
+                break;
+            case types::iso15118::EnergyTransferMode::MCS:
+                services.push_back(dt::ServiceCategory::MCS);
+                break;
+            case types::iso15118::EnergyTransferMode::MCS_BPT:
+                services.push_back(dt::ServiceCategory::MCS_BPT);
+                break;
+            }
         }
+
+        // Several modes collapse to one -20 service category (AC_single_phase_core and AC_three_phase_core are both
+        // AC); the phase choice is offered per ServiceDetail parameter set from the AC connectors instead.
+        std::vector<dt::ServiceCategory> unique_services;
+        for (const auto service : services) {
+            if (std::find(unique_services.begin(), unique_services.end(), service) == unique_services.end()) {
+                unique_services.push_back(service);
+            }
+        }
+        services = std::move(unique_services);
+
+        setup_config.supported_energy_services = services;
+
+        // The ISO 15118-2 / DIN SPEC 70121 engines advertise the configured modes verbatim, so they keep the
+        // distinctions the -20 service categories above collapse (DC_core vs DC_extended, DC_combo_core,
+        // DC_unique). Modes that only exist in ISO 15118-20 (BPT, WPT, MCS, DER, ...) have no pre-20
+        // counterpart and are left out; the plain "DC" of a -20-style config means DC_extended.
+        std::vector<iso15118::shared_datatypes::EnergyTransferMode> pre20_modes;
+        for (const auto& mode : supported_energy_transfer_modes) {
+            using Pre20 = iso15118::shared_datatypes::EnergyTransferMode;
+            std::optional<Pre20> converted;
+            switch (mode) {
+            case types::iso15118::EnergyTransferMode::AC_single_phase_core:
+                converted = Pre20::AC_single_phase_core;
+                break;
+            case types::iso15118::EnergyTransferMode::AC_three_phase_core:
+                converted = Pre20::AC_three_phase_core;
+                break;
+            case types::iso15118::EnergyTransferMode::DC:
+            case types::iso15118::EnergyTransferMode::DC_extended:
+                converted = Pre20::DC_extended;
+                break;
+            case types::iso15118::EnergyTransferMode::DC_core:
+                converted = Pre20::DC_core;
+                break;
+            case types::iso15118::EnergyTransferMode::DC_combo_core:
+                converted = Pre20::DC_combo_core;
+                break;
+            case types::iso15118::EnergyTransferMode::DC_unique:
+                converted = Pre20::DC_unique;
+                break;
+            default:
+                break;
+            }
+            if (converted.has_value() and
+                std::find(pre20_modes.begin(), pre20_modes.end(), converted.value()) == pre20_modes.end()) {
+                pre20_modes.push_back(converted.value());
+            }
+        }
+        setup_config.pre20_energy_transfer_modes = pre20_modes;
+
+        ac_energy_transfer_mode = has_ac;
+        apply_supported_protocols();
+
+        // AC_DER_IEC and AC_DER_SAE typically appear here for the first time, long after ready().
+        update_der_limits_locked();
+
+        if (controller) {
+            controller->update_energy_modes(services);
+            controller->update_pre20_energy_transfer_modes(pre20_modes);
+        }
+
+        setup_steps_done.set(SetupStep::ENERGY_SERVICE);
     }
 
-    // Several modes collapse to one -20 service category (AC_single_phase_core and AC_three_phase_core are both
-    // AC); the phase choice is offered per ServiceDetail parameter set from the AC connectors instead.
-    std::vector<dt::ServiceCategory> unique_services;
-    for (const auto service : services) {
-        if (std::find(unique_services.begin(), unique_services.end(), service) == unique_services.end()) {
-            unique_services.push_back(service);
-        }
-    }
-    services = std::move(unique_services);
-
-    setup_config.supported_energy_services = services;
-
-    // The ISO 15118-2 / DIN SPEC 70121 engines advertise the configured modes verbatim, so they keep the
-    // distinctions the -20 service categories above collapse (DC_core vs DC_extended, DC_combo_core,
-    // DC_unique). Modes that only exist in ISO 15118-20 (BPT, WPT, MCS, DER, ...) have no pre-20
-    // counterpart and are left out; the plain "DC" of a -20-style config means DC_extended.
-    std::vector<iso15118::shared_datatypes::EnergyTransferMode> pre20_modes;
-    for (const auto& mode : supported_energy_transfer_modes) {
-        using Pre20 = iso15118::shared_datatypes::EnergyTransferMode;
-        std::optional<Pre20> converted;
-        switch (mode) {
-        case types::iso15118::EnergyTransferMode::AC_single_phase_core:
-            converted = Pre20::AC_single_phase_core;
-            break;
-        case types::iso15118::EnergyTransferMode::AC_three_phase_core:
-            converted = Pre20::AC_three_phase_core;
-            break;
-        case types::iso15118::EnergyTransferMode::DC:
-        case types::iso15118::EnergyTransferMode::DC_extended:
-            converted = Pre20::DC_extended;
-            break;
-        case types::iso15118::EnergyTransferMode::DC_core:
-            converted = Pre20::DC_core;
-            break;
-        case types::iso15118::EnergyTransferMode::DC_combo_core:
-            converted = Pre20::DC_combo_core;
-            break;
-        case types::iso15118::EnergyTransferMode::DC_unique:
-            converted = Pre20::DC_unique;
-            break;
-        default:
-            break;
-        }
-        if (converted.has_value() and
-            std::find(pre20_modes.begin(), pre20_modes.end(), converted.value()) == pre20_modes.end()) {
-            pre20_modes.push_back(converted.value());
-        }
-    }
-    setup_config.pre20_energy_transfer_modes = pre20_modes;
-
-    ac_energy_transfer_mode = has_ac;
-    apply_supported_protocols();
-
-    // AC_DER_IEC and AC_DER_SAE typically appear here for the first time, long after ready().
-    update_der_limits_locked();
-
-    if (controller) {
-        controller->update_energy_modes(services);
-        controller->update_pre20_energy_transfer_modes(pre20_modes);
-    }
-
-    setup_steps_done.set(SetupStep::ENERGY_SERVICE);
+    // The advertised DER services may have changed; re-apply DER directives that arrived before. Must run after GEL
+    // is released (GEL is non-recursive and apply_active_der_directives snapshots it internally).
+    apply_active_der_directives();
 }
 
 void ISO15118_chargerImpl::handle_update_ac_max_current(double& max_current) {
