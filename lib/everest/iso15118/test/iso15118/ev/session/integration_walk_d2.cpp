@@ -1164,6 +1164,26 @@ TEST_CASE("d2_shutdown_ends_a_held_lock_fault") {
     CHECK(fx->captured.size() == before);
 }
 
+TEST_CASE("d2_charger_stop_ends_a_held_lock_fault") {
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = true;
+    auto fx =
+        make_fixture({ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121}, params,
+                     message_20::datatypes::ServiceCategory::DC, std::nullopt, std::nullopt, {}, {5ms, 1000ms}, false);
+    walk_sap(*fx, 2, 3);
+    walk_eim_to_authorization(*fx, dt::EnergyTransferMode::DC_extended);
+    step<message_2::ChargeParameterDiscoveryRequest>(*fx, "Authorization -> ChargeParameterDiscovery",
+                                                     authorization_res());
+    step<message_2::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", dc_cpd_res());
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    auto res = cable_check_res(dt::EVSEProcessing::Ongoing);
+    res.dc_evse_status.notification = dt::EVSENotification::StopCharging;
+    const auto req = step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop", res);
+    CHECK(req.charging_session == dt::ChargingSession::Terminate);
+}
+
 TEST_CASE("d2_lock_fault_in_pre_charge_is_not_held") {
     auto params = walk_params();
     params.test_lock_fault_in_cable_check = true;
@@ -1179,5 +1199,28 @@ TEST_CASE("d2_lock_fault_in_pre_charge_is_not_held") {
     fx->session.deliver_control_event(
         ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
     fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
-    step<message_2::SessionStopRequest>(*fx, "PreCharge -> SessionStop", pre_charge_res());
+    const auto stop = step<message_2::PowerDeliveryRequest>(*fx, "PreCharge -> PowerDelivery(Stop)", pre_charge_res());
+    CHECK(stop.charge_progress == dt::ChargeProgress::Stop);
+    step<message_2::SessionStopRequest>(*fx, "PowerDelivery(Stop) -> SessionStop",
+                                        ok2<message_2::PowerDeliveryResponse>());
+}
+
+// [V2G2-587]: the SECC rejects a SessionStopReq after PreChargeRes, so the EV stops through PowerDelivery.
+TEST_CASE("d2_charger_stop_in_pre_charge_stops_through_power_delivery") {
+    auto fx =
+        make_fixture({ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121}, walk_params(),
+                     message_20::datatypes::ServiceCategory::DC, std::nullopt, std::nullopt, {}, {5ms, 1000ms}, false);
+    walk_sap(*fx, 2, 3);
+    walk_eim_to_authorization(*fx, dt::EnergyTransferMode::DC_extended);
+    step<message_2::ChargeParameterDiscoveryRequest>(*fx, "Authorization -> ChargeParameterDiscovery",
+                                                     authorization_res());
+    step<message_2::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", dc_cpd_res());
+    step<message_2::PreChargeRequest>(*fx, "CableCheck -> PreCharge", cable_check_res(dt::EVSEProcessing::Finished));
+    auto res = pre_charge_res();
+    res.dc_evse_status.notification = dt::EVSENotification::StopCharging;
+    const auto stop = step<message_2::PowerDeliveryRequest>(*fx, "PreCharge -> PowerDelivery(Stop)", res);
+    CHECK(stop.charge_progress == dt::ChargeProgress::Stop);
+    const auto end = step<message_2::SessionStopRequest>(*fx, "PowerDelivery(Stop) -> SessionStop",
+                                                         ok2<message_2::PowerDeliveryResponse>());
+    CHECK(end.charging_session == dt::ChargingSession::Terminate);
 }
