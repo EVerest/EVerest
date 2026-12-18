@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -274,20 +275,62 @@ SCENARIO("ISO15118-2 EV session setup transitions send the successor's first req
 
     GIVEN("ServiceDiscovery offering no usable payment option") {
         auto pred = D2Predecessor::of<state::ServiceDiscovery>();
-        const auto sent = pred.transitions_to(StateID::SessionStop, service_discovery_ok(false, true));
-        const auto req = sent.get<message_2::SessionStopRequest>();
-        REQUIRE(req.has_value());
-        REQUIRE(req->charging_session == dt::ChargingSession::Terminate);
+        pred.stops_without_request(service_discovery_ok(false, true));
+    }
+}
+
+SCENARIO("ISO15118-2 EV closes on a stop or pause latched before PowerDelivery(Start)") {
+    const bool pause = GENERATE(false, true);
+    const auto latch = [pause](D2StateHelper& helper) {
+        helper.latch(pause ? ev::d20::ControlEvent{ev::d20::PauseCharging{true}}
+                           : ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    };
+    const auto latch_contract = [&latch](D2StateHelper& helper) {
+        seed_contract(helper);
+        latch(helper);
+    };
+    const auto latch_charge_service = [&latch](D2StateHelper& helper) {
+        seed_charge_service(helper);
+        latch(helper);
+    };
+    std::optional<D2Predecessor> pred;
+
+    GIVEN("SessionSetup") {
+        pred.emplace(D2Predecessor::make<state::SessionSetup>(ev::params::EvSessionParams{}, false, latch));
+        pred->ctx.set_session_id(dt::SessionId{});
+        auto res = d2_ok<message_2::SessionSetupResponse>();
+        res.response_code = ResponseCode::OK_NewSessionEstablished;
+        pred->stops_without_request(res);
+    }
+    GIVEN("ServiceDiscovery") {
+        pred.emplace(D2Predecessor::make<state::ServiceDiscovery>(ev::params::EvSessionParams{}, false, latch));
+        pred->stops_without_request(service_discovery_ok(true, false));
+    }
+    GIVEN("PaymentServiceSelection") {
+        pred.emplace(D2Predecessor::make<state::PaymentServiceSelection>(ev::params::EvSessionParams{}, false,
+                                                                         latch_charge_service));
+        pred->stops_without_request(d2_ok<message_2::PaymentServiceSelectionResponse>());
+    }
+    GIVEN("PaymentDetails") {
+        pred.emplace(D2Predecessor::make<state::PaymentDetails>(ev::params::EvSessionParams{}, false, latch_contract));
+        pred->stops_without_request(d2_ok<message_2::PaymentDetailsResponse>());
+    }
+    GIVEN("Authorization") {
+        pred.emplace(D2Predecessor::make<state::Authorization>(ev::params::EvSessionParams{}, false, latch));
+        pred->stops_without_request(authorization_finished());
+    }
+    GIVEN("DC ChargeParameterDiscovery") {
+        pred.emplace(D2Predecessor::make<state::ChargeParameterDiscovery>(ev::params::EvSessionParams{}, false, latch));
+        pred->stops_without_request(charge_parameter_discovery_finished());
+    }
+    GIVEN("CableCheck") {
+        pred.emplace(D2Predecessor::of<state::ChargeParameterDiscovery>());
+        pred->transitions_to(StateID::CableCheck, charge_parameter_discovery_finished());
+        latch(*pred->helper);
+        pred->stops_without_request(cable_check_finished());
     }
 
-    GIVEN("a stop latched before PowerDelivery(Start)") {
-        auto pred = D2Predecessor::of<state::ServiceDiscovery>();
-        pred.ctx.set_pause_charging_requested(true);
-        const auto sent = pred.transitions_to(StateID::SessionStop, service_discovery_ok(true, false));
-        const auto req = sent.get<message_2::SessionStopRequest>();
-        REQUIRE(req.has_value());
-        REQUIRE(req->charging_session == dt::ChargingSession::Pause);
-    }
+    REQUIRE(pred->ctx.is_session_paused() == pause);
 }
 
 SCENARIO("ISO15118-2 EV payment transitions send the successor's first request") {

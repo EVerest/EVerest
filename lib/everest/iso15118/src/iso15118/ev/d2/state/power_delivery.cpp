@@ -168,9 +168,10 @@ void PowerDelivery::enter() {
 
 Result PowerDelivery::feed(Event ev) {
     if (ev == Event::CONTROL_MESSAGE and m_ctx.has_request() and std::holds_alternative<Start>(m_phase)) {
-        // DC Start follows PreCharge, where the SECC still waits. dc_power_on is out, so this is an ordinary Stop.
-        auto stop = is_dc_mode(m_ctx.params().energy_transfer_mode) ? stop_after_pre_charge<Stop>(m_ctx, false)
-                                                                    : stop_before_start(m_ctx);
+        // The SECC still waits for PowerDeliveryReq. DC: dc_power_on is out, so this is an ordinary Stop.
+        auto stop = is_dc_mode(m_ctx.params().energy_transfer_mode)
+                        ? stop_through_power_delivery<Stop>(m_ctx, false)
+                        : stop_through_power_delivery<StopBeforeStart>(m_ctx, false);
         if (stop)
             return std::move(*stop);
     }

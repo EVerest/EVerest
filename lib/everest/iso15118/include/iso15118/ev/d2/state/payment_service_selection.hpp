@@ -37,10 +37,10 @@ private:
 };
 
 // Requests certificate service details when installation is needed; otherwise selects payment.
-BasePointerType to_service_detail_or_payment_selection(Context& ctx);
+Result to_service_detail_or_payment_selection(Context& ctx);
 
-// Sends PaymentServiceSelectionReq, or SessionStopReq if no offered payment option is usable, and
-// creates the state awaiting the response.
-BasePointerType to_payment_service_selection(Context& ctx);
+// Sends PaymentServiceSelectionReq and creates the state awaiting the response, or closes the
+// session if no offered payment option is usable.
+Result to_payment_service_selection(Context& ctx);
 
 } // namespace iso15118::ev::d2::state

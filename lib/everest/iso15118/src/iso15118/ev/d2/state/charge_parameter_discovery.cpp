@@ -120,7 +120,7 @@ Result ChargeParameterDiscovery::feed(Event ev) {
     if (m_waiting_power) {
         if (ev != Event::CONTROL_MESSAGE)
             return Result::ignored();
-        if (auto stop = stop_before_start(m_ctx))
+        if (auto stop = stop_through_power_delivery<PowerDelivery::StopBeforeStart>(m_ctx, false))
             return std::move(*stop);
         if (m_ctx.ac_power_permitted())
             return to_power_delivery(m_ctx, PowerDelivery::Start{});
@@ -136,20 +136,30 @@ Result ChargeParameterDiscovery::feed(Event ev) {
         return Result::stopping();
     }
 
-    auto notification = dt::EVSENotification::None;
-    if (is_dc_mode(m_ctx.params().energy_transfer_mode)) {
+    const bool is_dc = is_dc_mode(m_ctx.params().energy_transfer_mode);
+    bool charger_requests_stop = false;
+    if (is_dc) {
         if (res->dc_evse_charge_parameter.has_value()) {
-            notification = res->dc_evse_charge_parameter->dc_evse_status.notification;
+            charger_requests_stop = evse_requests_stop(res->dc_evse_charge_parameter->dc_evse_status);
         }
     } else if (res->ac_evse_charge_parameter.has_value()) {
-        notification = res->ac_evse_charge_parameter->ac_evse_status.notification;
-    }
-    if (auto stop = charger_stop_before_start(m_ctx, notification)) {
-        return std::move(*stop);
+        charger_requests_stop =
+            res->ac_evse_charge_parameter->ac_evse_status.notification == dt::EVSENotification::StopCharging;
     }
 
     const auto result = charge_parameter_discovery::handle_response(*res);
+    if (result.sa_schedule_tuple_id.has_value()) {
+        m_ctx.set_sa_schedule_tuple_id(result.sa_schedule_tuple_id.value());
+    }
 
+    if (not is_dc and result.finished and result.valid) {
+        if (auto stop = stop_through_power_delivery<PowerDelivery::StopBeforeStart>(m_ctx, charger_requests_stop)) {
+            return std::move(*stop);
+        }
+    }
+    if (auto stop = charger_stop_before_start(m_ctx, charger_requests_stop)) {
+        return std::move(*stop);
+    }
     if (auto stop = stop_before_start(m_ctx)) {
         return std::move(*stop);
     }
@@ -165,12 +175,8 @@ Result ChargeParameterDiscovery::feed(Event ev) {
         return Result::stopping();
     }
 
-    if (result.sa_schedule_tuple_id.has_value()) {
-        m_ctx.set_sa_schedule_tuple_id(result.sa_schedule_tuple_id.value());
-    }
     m_ctx.evse_info.selected_pmax_schedule = result.selected_pmax_schedule;
 
-    const bool is_dc = is_dc_mode(m_ctx.params().energy_transfer_mode);
     if (is_dc and result.dc_limits.has_value()) {
         report_dc_limits(m_ctx, result.dc_limits.value());
     }

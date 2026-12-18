@@ -104,7 +104,7 @@ public:
     bool is_session_stopped() const {
         return session_stopped;
     }
-    // SessionStop(Pause) acknowledged.
+    // The session ended paused, by SessionStop(Pause) or an error stop before PowerDelivery(Start).
     void pause_session() {
         session_stopped = true;
         session_paused = true;

@@ -78,7 +78,7 @@ std::optional<config::Payment> select_payment(const Context& ctx, const Contract
 
 } // namespace
 
-BasePointerType to_service_detail_or_payment_selection(Context& ctx) {
+Result to_service_detail_or_payment_selection(Context& ctx) {
     ctx.feedback.selection_phase(config::Phase::Payment2);
     const auto availability = contract_availability(ctx, ctx.evse_info.certificate_service_offered);
     if (availability.requires_installation() && select_payment(ctx, availability) == config::Payment::Contract) {
@@ -90,13 +90,13 @@ BasePointerType to_service_detail_or_payment_selection(Context& ctx) {
     return to_payment_service_selection(ctx);
 }
 
-BasePointerType to_payment_service_selection(Context& ctx) {
+Result to_payment_service_selection(Context& ctx) {
     const auto availability = contract_availability(ctx, ctx.evse_info.certificate_installation_offered);
     const auto option = select_payment(ctx, availability);
     if (!option) {
         ctx.feedback.no_match({config::Mismatch::NoCommonPayment, ProtocolId::ISO15118_2});
-        logf_error("No common usable payment option; stopping the session");
-        return to_session_stop(ctx, session::StopReason::EvStop);
+        logf_error("No common usable payment option; closing the session");
+        return error_stop(ctx, session::StopReason::EvStop);
     }
     ctx.pnc.contract_selected = option == config::Payment::Contract;
     const bool install = ctx.pnc.contract_selected && availability.requires_installation();
