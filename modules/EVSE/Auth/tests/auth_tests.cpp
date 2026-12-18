@@ -20,6 +20,7 @@
 
 using ::testing::_;
 using ::testing::AllOf;
+using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Field;
 using ::testing::Invoke;
@@ -1139,7 +1140,7 @@ TEST_F(AuthTest, test_authorization_at_cable_plug_in_times_out_without_plug_in_t
     ASSERT_FALSE(this->auth_receiver->get_authorization(1));
 }
 
-/// \brief Removing the cable withdraws an authorization held by the cable plug in
+/// \brief Removing the cable withdraws an authorization held by the cable plug in and reports the token as Withdrawn
 TEST_F(AuthTest, test_cable_removed_withdraws_held_authorization) {
     this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
     EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(0));
@@ -1148,6 +1149,10 @@ TEST_F(AuthTest, test_cable_removed_withdraws_held_authorization) {
 
     const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
     expect_used_to_start(provided_token);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(AllOf(Field(&ProvidedIdToken::id_token, provided_token.id_token),
+                           Field(&ProvidedIdToken::connectors, Optional(ElementsAre(1)))),
+                     TokenValidationStatus::Withdrawn));
 
     ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
     this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableRemoved));
@@ -1177,13 +1182,18 @@ TEST_F(AuthTest, test_cable_inserted_after_waiting_token_starts_authorization_ti
     ASSERT_FALSE(this->auth_receiver->get_authorization(0));
 }
 
-/// \brief A cable inserted at an authorized EVSE replaces the authorization timeout by the plug in timeout
+/// \brief A cable inserted at an authorized EVSE replaces the authorization timeout by the plug in timeout, which
+/// reports the token as TimedOut when it withdraws the authorization
 TEST_F(AuthTest, test_cable_inserted_replaces_authorization_timeout) {
     this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
     EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(0));
 
     const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1});
     expect_used_to_start(provided_token);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(AllOf(Field(&ProvidedIdToken::id_token, provided_token.id_token),
+                           Field(&ProvidedIdToken::connectors, Optional(ElementsAre(1)))),
+                     TokenValidationStatus::TimedOut));
 
     ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
     std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));

@@ -1293,6 +1293,7 @@ void AuthHandler::start_plug_in_timeout(const int evse_id) {
             EVLOG_info << "Plug In timeout for evse#" << evse_id << ". Replug required for this EVSE";
             this->withdraw_authorization_callback(this->evses.at(evse_id)->evse_index);
             if (this->evses.at(evse_id)->cable_holds_authorization) {
+                this->publish_authorization_status(*this->evses.at(evse_id), TokenValidationStatus::TimedOut);
                 this->evses.at(evse_id)->identifier.reset();
                 this->evses.at(evse_id)->cable_holds_authorization = false;
             }
@@ -1369,6 +1370,7 @@ void AuthHandler::handle_cable_removed(const int evse_id, std::unique_lock<std::
     if (evse->cable_holds_authorization and evse->identifier.has_value()) {
         EVLOG_info << "Cable removed from evse#" << evse_id
                    << " before the EV was connected, withdrawing authorization";
+        this->publish_authorization_status(*evse, TokenValidationStatus::Withdrawn);
         evse->identifier.reset();
         this->withdraw_authorization_callback(evse->evse_index);
     }
@@ -1463,6 +1465,19 @@ void AuthHandler::register_publish_token_validation_status_callback(
 void AuthHandler::publish_token_validation_status(const ProvidedIdToken& token, TokenValidationStatus status,
                                                   const std::vector<MessageContent>& tariff_messages) {
     this->publish_token_validation_status_callback(token, status, tariff_messages);
+}
+
+void AuthHandler::publish_authorization_status(const EVSEContext& evse, TokenValidationStatus status) {
+    if (not evse.identifier.has_value()) {
+        return;
+    }
+    const auto& identifier = evse.identifier.value();
+    ProvidedIdToken provided_token;
+    provided_token.id_token = identifier.id_token;
+    provided_token.authorization_type = identifier.type;
+    provided_token.parent_id_token = identifier.parent_id_token;
+    provided_token.connectors = std::vector<int32_t>{evse.evse_id};
+    this->publish_token_validation_status(provided_token, status);
 }
 
 WithdrawAuthorizationResult AuthHandler::handle_withdraw_authorization(const WithdrawAuthorizationRequest& request) {

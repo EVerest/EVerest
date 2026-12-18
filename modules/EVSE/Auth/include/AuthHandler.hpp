@@ -374,6 +374,9 @@ private:
     void publish_token_validation_status(const ProvidedIdToken& token, TokenValidationStatus status,
                                          const std::vector<MessageContent>& tariff_messages = {});
 
+    /// \brief Publishes \p status for the token that currently authorizes \p evse, if any.
+    void publish_authorization_status(const EVSEContext& evse, TokenValidationStatus status);
+
     std::vector<int> get_referenced_evses(const ProvidedIdToken& provided_token);
     int used_for_transaction(const std::vector<int>& evse_ids, const std::string& id_token);
     bool is_token_already_in_process(const ProvidedIdToken& provided_id_token,
