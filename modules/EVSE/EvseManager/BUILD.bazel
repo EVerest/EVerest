@@ -38,6 +38,7 @@ cc_test(
     srcs = [
         # Test sources
         "tests/BspCapabilitiesStoreTest.cpp",
+        "tests/D20AcTargetTest.cpp",
         "tests/EventQueueTest.cpp",
         "tests/ErrorHandlingTest.cpp",
         "tests/IECStateMachineTest.cpp",
@@ -54,6 +55,7 @@ cc_test(
         "IECStateMachine.cpp",
         "backtrace.cpp",
         "cable_check/PowerSupplyMeasurementWaiter.cpp",
+        "energy_transfer_modes.cpp",
         "over_voltage/OverVoltageMonitor.cpp",
         "voltage_plausibility/VoltagePlausibilityMonitor.cpp",
         "welding_detection/WeldingDetectionVoltage.cpp",
