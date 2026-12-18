@@ -481,7 +481,7 @@ config:
     type: integer
     default: 0
     minimum: 0
-    maximum: 60000
+    maximum: 30000
   state_F_after_fault_ms:
     description: >-
       Set state F after any fault that stops charging for the specified time in ms while in Charging mode (CX->F(300ms)->C1/B1).
