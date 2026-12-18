@@ -8,11 +8,13 @@
 #include <everest/util/async/monitor.hpp>
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 
 namespace module {
 
-/// Tracks whether the connector lock confirmed the last lock command by reporting Locked within a timeout.
+/// Tracks whether the connector lock confirmed the last lock command by reporting Locked within a timeout, and
+/// lets a caller wait for the confirmation of an unlock command.
 /// Thread-safe: lock commands arrive while the IECStateMachine holds its own lock, lock states from the
 /// connector_lock driver and queries from the Charger and the HLC handlers.
 class ConnectorLockConfirmation {
@@ -47,6 +49,19 @@ public:
         auto s = state.handle();
         s->pending_since.reset();
         s->lock_state = LockState::Unknown;
+        s->unlock_failed = false;
+        ++s->unlock_commands;
+        state.notify_all();
+    }
+
+    std::uint64_t unlock_command_count() const {
+        return state.handle()->unlock_commands;
+    }
+
+    /// The connector lock reported that it could not unlock.
+    void unlock_failure_reported() {
+        state.handle()->unlock_failed = true;
+        state.notify_all();
     }
 
     /// The last reported state is kept until the next unlock command: a lock that stays Locked between sessions,
@@ -54,6 +69,7 @@ public:
     void lock_state_reported(LockState lock_state) {
         auto s = state.handle();
         s->lock_state = lock_state;
+        state.notify_all();
         if (lock_state != LockState::Locked) {
             return;
         }
@@ -79,6 +95,22 @@ public:
             s->pending_since = now;
         }
         return false;
+    }
+
+    /// Blocks until the lock answered an unlock command issued after unlock_commands_before was read: true for
+    /// Unlocked, false for a reported unlock failure or when max_wait expires. Read the count before triggering
+    /// the unlock, which may be commanded only later, e.g. once the relays are open.
+    bool wait_for_unlock_confirmation(std::uint64_t unlock_commands_before, std::chrono::milliseconds max_wait) {
+        auto s = state.handle();
+        const auto unlocked = [&s, unlock_commands_before] {
+            return s->unlock_commands != unlock_commands_before and s->lock_state == LockState::Unlocked;
+        };
+        s.wait_for(
+            [&s, &unlocked, unlock_commands_before] {
+                return unlocked() or (s->unlock_commands != unlock_commands_before and s->unlock_failed);
+            },
+            max_wait);
+        return unlocked();
     }
 
     /// Reports each timeout, and a Locked report after a timeout, exactly once.
@@ -109,6 +141,8 @@ private:
         std::chrono::milliseconds timeout{0};
         LockState lock_state{LockState::Unknown};
         std::optional<Clock::time_point> pending_since;
+        std::uint64_t unlock_commands{0};
+        bool unlock_failed{false};
         bool timed_out{false};
         bool confirmed_after_timeout{false};
     };

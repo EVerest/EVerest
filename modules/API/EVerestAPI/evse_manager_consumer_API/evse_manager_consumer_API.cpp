@@ -195,7 +195,8 @@ void evse_manager_consumer_API::generate_api_cmd_force_unlock() {
         std::optional<std::string> reply_to;
         int payload{};
         if (deserialize_request(data, reply_to, payload)) {
-            auto result = r_evse_manager->call_force_unlock(payload);
+            const bool result =
+                r_evse_manager->call_force_unlock(payload) == types::evse_manager::ForceUnlockResult::Unlocked;
             mqtt_v.publish_reply(reply_to, result);
             return true;
         }

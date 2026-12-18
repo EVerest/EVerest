@@ -7,14 +7,17 @@ cmds:
       via the lock_state variable, retry internally if needed, and raise ConnectorLockFailedLock only after the
       final retry failed.
   unlock:
-    description: Unlock connector lock (e.g. normal unlock or enforced by OCPP)
+    description: >-
+      Unlock connector lock (e.g. normal unlock or enforced by OCPP). The command returns immediately.
+      Implementations with lock feedback report the result via the lock_state variable.
 vars:
   lock_state:
     description: >-
       Physical state of the connector lock. Optional: publish it only if the hardware has lock feedback.
       If published, publish it once at startup and on every change. Also publish Locked again after a lock
       command if the lock is already locked, e.g. because a preceding unlock command could not open it:
-      a consumer may discard the state it knows on an unlock command.
+      a consumer may discard the state it knows on an unlock command. For the same reason publish Unlocked again
+      after an unlock command if the lock is already unlocked.
     type: string
     $ref: /connector_lock#/LockState
 errors:

@@ -134,6 +134,11 @@ void EvseManager::init() {
                          "the lock. Not waiting for a connector lock confirmation.";
     }
 
+    if (config.connector_unlock_confirmation_timeout_ms > 0 and r_connector_lock.empty()) {
+        EVLOG_warning << "connector_unlock_confirmation_timeout_ms is set, but no connector_lock is connected to "
+                         "confirm the unlock. force_unlock reports NotSupported.";
+    }
+
     if (!config.connector_type.empty()) {
         try {
             connector_type = types::evse_manager::string_to_connector_type_enum(config.connector_type);
@@ -427,6 +432,12 @@ void EvseManager::ready() {
             charger->get_connector_lock_confirmation().unlock_commanded();
             r_connector_lock[0]->call_unlock();
         });
+        r_connector_lock[0]->subscribe_error(
+            "connector_lock/ConnectorLockFailedUnlock",
+            [this](const Everest::error::Error&) {
+                charger->get_connector_lock_confirmation().unlock_failure_reported();
+            },
+            [](const Everest::error::Error&) {});
     }
 
     // Now incoming hardware capabilities can be processed

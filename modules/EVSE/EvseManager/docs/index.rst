@@ -155,6 +155,40 @@ lock, even if the lock never reported ``Unlocked`` in between.
 
 The session log shows every reported lock state and a timeout.
 
+Connector unlock confirmation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ``force_unlock`` command unlocks the connector on request, for example for
+an OCPP ``UnlockConnector``. It stops a running transaction with the reason
+``UnlockCommand`` and unlocks the connector once the relays are open. Its
+result is ``Unlocked``, ``UnlockFailed`` or ``NotSupported`` (no connector
+lock).
+
+By default the command does not check the lock feedback and returns
+``Unlocked`` as soon as the unlock is commanded. Set
+``connector_unlock_confirmation_timeout_ms`` to a value above ``0`` to make it
+wait for the connector lock to report ``Unlocked``. Only a report that follows
+the ``unlock`` command counts. The command then returns ``Unlocked`` as soon as
+that report arrives. It returns ``UnlockFailed`` if the report does not arrive
+within the timeout, or as soon as the connector lock raises
+``connector_lock/ConnectorLockFailedUnlock`` after the ``unlock`` command. An
+error that is already active when the ``unlock`` is commanded does not end the
+wait. The EvseManager raises no error itself; reporting a lock that cannot open
+stays with the connector lock driver.
+
+The timeout starts when the command arrives. If a transaction is running, the
+time to stop it and open the relays is part of it. Choose a value below the
+response timeout of the CSMS, because the OCPP response is only sent when the
+command returns.
+
+As described above, an ``unlock`` command discards the lock state known to the
+EvseManager. The connector lock driver therefore has to publish ``Unlocked``
+again after an ``unlock`` command that finds the lock already unlocked.
+Without that report the command returns ``UnlockFailed`` although the lock is
+open. The option is independent of ``connector_lock_confirmation_timeout_ms``
+and of the charge mode; it only needs a ``connector_lock`` connection to a lock
+that publishes ``lock_state``.
+
 DC Configuration
 ----------------
 

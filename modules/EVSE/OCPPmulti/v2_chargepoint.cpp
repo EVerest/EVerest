@@ -430,8 +430,18 @@ ocpp::v2::Callbacks ChargePointV2::configure_callbacks() {
         m_callbacks_ptr->cb_connector_effective_operative_status(args...);
     };
     callbacks.pause_charging_callback = [this](auto&&... args) { m_callbacks_ptr->cb_pause_charging(args...); };
-    callbacks.unlock_connector_callback = [this](auto&&... args) {
-        return m_callbacks_ptr->cb_unlock_connector(args...);
+    callbacks.unlock_connector_callback = [this](std::int32_t evse_id, std::int32_t connector_id) {
+        using types::evse_manager::ForceUnlockResult;
+        ocpp::v2::UnlockConnectorResponse response;
+        const auto result = m_callbacks_ptr->cb_unlock_connector(evse_id, connector_id);
+        if (not result.has_value()) {
+            response.status = ocpp::v2::UnlockStatusEnum::UnknownConnector;
+        } else if (result.value() == ForceUnlockResult::Unlocked) {
+            response.status = ocpp::v2::UnlockStatusEnum::Unlocked;
+        } else {
+            response.status = ocpp::v2::UnlockStatusEnum::UnlockFailed;
+        }
+        return response;
     };
     callbacks.is_reservation_for_token_callback = [this](auto evse_id, const auto& idToken, const auto& groupIdToken) {
         return m_callbacks_ptr->cb_is_reservation_for_token(evse_id, idToken, groupIdToken);

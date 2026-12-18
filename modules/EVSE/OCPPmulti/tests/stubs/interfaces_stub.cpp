@@ -361,16 +361,11 @@ std::optional<json> ModuleAdapter::evse_manager_call_force_unlock(const Requirem
     //      connector_id:
     //        description: Specifies the ID of the connector that should be unlocked
     //        type: integer
-    //    result:
-    //      description: >-
-    //        Returns true if unlocking command was accepted, or false if it is not supported.
-    //        It does not reflect the success/failure of the actual unlocking.
-    //        If unlocking fails, the connector_lock interface shall raise an error asynchronously.
-    //      type: boolean
+    //    result: /evse_manager#/ForceUnlockResult
 
     EVLOG_debug << "Call call_force_unlock: " << args.dump();
     publish_fn("evse_manager", "call_force_unlock", req.index, args);
-    auto result = get_cmd_response("false"_json);
+    auto result = get_cmd_response(R"("NotSupported")"_json);
     if (result) {
         EVLOG_debug << "result:                 " << result.value().dump();
     }

@@ -2577,7 +2577,10 @@ components:
           minimum: 0
           maximum: 100
     ForceUnlockReply:
-      description: "Returns true if unlocking sequence was successfully executed"
+      description: >-
+        Returns true if the unlock was commanded. If EVerest is configured to wait for the confirmation of the
+        connector lock, the reply is sent only then: true once the lock confirmed the unlock, false if it did
+        not confirm it in time. Also returns false if there is no connector lock.
       type: boolean
     ForceUnlockRequest:
       description: "Specifies the ID of the connector that should be unlocked"
