@@ -481,6 +481,9 @@ TokenHandlingResult AuthHandler::handle_token(ProvidedIdToken& provided_token, s
                 }
 
                 int evse_id = select_evse_result.evse_id.value();
+                if (select_evse_result.waited_for_plug_in) {
+                    provided_token.authorized_before_plug_in = true;
+                }
                 EVLOG_debug << "Selected evse#" << evse_id
                             << " for token: " << everest::helpers::redact(provided_token.id_token.value);
                 std::optional<std::string> parent_id_token;
@@ -804,7 +807,8 @@ AuthHandler::SelectEvseResult AuthHandler::select_evse(const std::vector<int>& s
 
         // locks all referenced evses for this request. Subsequent requests referencing one or more of the locked
         // evses are blocked until handle_token returns
-        if (select_plugged_in_evse() == -1) {
+        const bool waited_for_plug_in = (select_plugged_in_evse() == -1);
+        if (waited_for_plug_in) {
             // no EV has been plugged in yet at the referenced evses
             EVLOG_debug << "No evse in authorization queue. Waiting for a plug in...";
             const auto token_in_process = this->tokens_in_process.find(id_token);
@@ -832,6 +836,7 @@ AuthHandler::SelectEvseResult AuthHandler::select_evse(const std::vector<int>& s
         } else {
             result.status = SelectEvseReturnStatus::EvseSelected;
             result.evse_id = select_plugged_in_evse();
+            result.waited_for_plug_in = waited_for_plug_in;
         }
 
         return result;
