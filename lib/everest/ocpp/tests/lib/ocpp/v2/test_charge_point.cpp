@@ -1287,6 +1287,27 @@ TEST_F(ChargePointConstructorTestFixtureV2, StartContinuesStoredOfflinePeriod) {
     charge_point.stop();
 }
 
+// K01.FR.102: after a restart whose offline duration stays unknown, the reconnect deletes the flagged profile
+TEST_F(ChargePointConstructorTestFixtureV2, ReconnectAfterRestartWithUnknownOfflineDurationDeletesFlaggedProfile) {
+    configure_callbacks_with_mocks();
+    auto connectivity_manager = std::make_shared<::testing::NiceMock<ConnectivityManagerMock>>();
+    track_time_disconnected(*connectivity_manager,
+                            std::make_shared<std::atomic<std::chrono::steady_clock::time_point>>());
+    ocpp::v2::ChargePoint charge_point(evse_connector_structure, device_model, database_handler, evse_security,
+                                       connectivity_manager, TEMP_OUTPUT_PATH, callbacks);
+    insert_offline_profiles(*database_handler);
+    database_handler->set_offline_since(DateTime(DateTime().to_time_point() + std::chrono::hours(2)));
+
+    charge_point.start(BootReasonEnum::PowerUp, false);
+
+    // Invalid while offline, but deleted only once the duration exceeds maxOfflineDuration
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_EQ(stored_profile_ids(*database_handler), (std::set<std::int32_t>{24, 25}));
+    charge_point.on_websocket_connected(1, NetworkConnectionProfile{}, OcppProtocolVersion::v21);
+    EXPECT_TRUE(wait_for_profile_ids(*database_handler, {25}));
+    charge_point.stop();
+}
+
 namespace {
 RegisteredComponent make_extension_component() {
     RegisteredComponent registered;

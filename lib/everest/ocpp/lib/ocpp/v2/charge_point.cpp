@@ -139,9 +139,14 @@ void ChargePoint::start(BootReasonEnum bootreason, bool start_connecting) {
     this->clear_invalid_charging_profiles();
 
     // K01.FR.101: profiles with maxOfflineDuration also expire when the station restarts while offline
-    this->offline_tracker->restore();
+    const auto offline_duration = this->offline_tracker->restore();
     if (this->smart_charging != nullptr) {
         this->smart_charging->on_connection_lost();
+        // Only an offline period that the connectivity manager tracks is ended by a reconnect
+        if (offline_duration == OfflineTracker::OfflineDuration::Unknown &&
+            this->connectivity_manager->get_time_disconnected().time_since_epoch() != 0s) {
+            this->smart_charging->on_offline_duration_unknown();
+        }
     }
 
     if (start_connecting && !this->connectivity_manager->is_websocket_connected()) {
@@ -1323,10 +1328,15 @@ void ChargePoint::on_websocket_connected(const int configuration_slot,
     this->message_queue->resume(this->message_queue_resume_delay);
     this->ocpp_version = ocpp_version;
     const auto time_disconnected = this->connectivity_manager->get_time_disconnected();
+    const auto offline_duration_from_stored_start = this->offline_tracker->on_connected();
     if (this->smart_charging != nullptr && time_disconnected.time_since_epoch() != 0s) {
-        this->smart_charging->on_connection_restored(std::chrono::steady_clock::now() - time_disconnected);
+        auto offline_duration = std::chrono::steady_clock::now() - time_disconnected;
+        if (offline_duration_from_stored_start.has_value()) {
+            this->smart_charging->on_offline_duration_known();
+            offline_duration = std::max(offline_duration, offline_duration_from_stored_start.value());
+        }
+        this->smart_charging->on_connection_restored(offline_duration);
     }
-    this->offline_tracker->on_connected();
     if (this->registration_status == RegistrationStatusEnum::Accepted) {
         this->connectivity_manager->confirm_successful_connection();
 
