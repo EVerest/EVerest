@@ -11,6 +11,9 @@ plain reconnect and BootNotificationAfterNetworkProfileSwitch can turn the behav
 The test framework points every configured NetworkConfiguration_N slot at the central_system fixture, so slot 2 is
 the central_system fixture and slot 1, which comes from the migrated Internal.CentralSystemURI, is the second_csms
 fixture.
+
+Slot 2 exists only in the device-model component config, which the legacy OCPP module does not read, so the tests
+are pinned via ocpp_multi_only.
 """
 
 # fmt: off
@@ -84,6 +87,7 @@ async def _switch_to_slot_2_with_offline_transaction(
 
 
 @pytest.mark.asyncio
+@pytest.mark.ocpp_multi_only
 @pytest.mark.ocpp_version("ocpp1.6")
 @pytest.mark.ocpp_config_adaptions(second_csms_central_system_uri())
 @pytest.mark.ocpp16_component_config_adaptions(SLOT_2_ADAPTIONS)
@@ -106,6 +110,7 @@ async def test_boot_notification_after_profile_switch_by_default(
 
 
 @pytest.mark.asyncio
+@pytest.mark.ocpp_multi_only
 @pytest.mark.ocpp_version("ocpp1.6")
 @pytest.mark.ocpp_config_adaptions(second_csms_central_system_uri())
 @pytest.mark.ocpp16_component_config_adaptions(SLOT_2_ADAPTIONS)
