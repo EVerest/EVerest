@@ -24,19 +24,6 @@ iso15118::session::feedback::DcMaximumLimits extract_limits(const dt::DcEvseChar
     return limits;
 }
 
-bool evse_requests_stop(const dt::DcEvseStatus& status) {
-    if (status.evse_notification == dt::EvseNotification::StopCharging) {
-        return true;
-    }
-    switch (status.evse_status_code) {
-    case dt::DcEvseStatusCode::EVSE_Shutdown:
-    case dt::DcEvseStatusCode::EVSE_EmergencyShutdown:
-        return true;
-    default:
-        return false;
-    }
-}
-
 } // namespace
 
 message_din::ChargeParameterDiscoveryRequest create_request(dt::EnergyTransferMode requested_energy_transfer_type,
@@ -55,9 +42,7 @@ Result handle_response(const message_din::ChargeParameterDiscoveryResponse& res)
     }
 
     if (res.dc_evse_charge_parameter.has_value()) {
-        const auto& param = res.dc_evse_charge_parameter.value();
-        result.limits = extract_limits(param);
-        result.evse_stopping = evse_requests_stop(param.dc_evse_status);
+        result.limits = extract_limits(res.dc_evse_charge_parameter.value());
     }
     return result;
 }
@@ -116,19 +101,18 @@ Result ChargeParameterDiscovery::feed(Event ev) {
         return Result::stopping();
     }
 
-    if (result.finished) {
-        if (result.limits.has_value()) {
-            m_ctx.evse_info.dc_present_limits = result.limits;
-            report_dc_limits(m_ctx, result.limits.value());
-        }
+    if (result.limits.has_value()) {
+        m_ctx.evse_info.dc_present_limits = result.limits;
+        report_dc_limits(m_ctx, result.limits.value());
     }
 
-    if (result.evse_stopping) {
-        logf_warning("ChargeParameterDiscovery finished with a SECC stop request, transitioning to SessionStop");
-        return to_session_stop(m_ctx, session::StopReason::EvseTerminate);
-    }
-
-    if (auto stop = stop_before_start(m_ctx)) {
+    // [V2G-DC-650] applies to Ongoing answers too. A finished response with no energy goes to SessionStop; an SECC
+    // may reject a CableCheckReq there with FAILED_SequenceError. An Ongoing answer may omit the status.
+    auto stop =
+        res->dc_evse_charge_parameter.has_value()
+            ? stop_before_start(m_ctx, "ChargeParameterDiscovery", res->dc_evse_charge_parameter->dc_evse_status)
+            : stop_before_start(m_ctx);
+    if (stop) {
         return std::move(*stop);
     }
 
