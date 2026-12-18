@@ -289,7 +289,6 @@ as link to its dependencies. A fairly simple file that includes
     )
     # options
     option(BUILD_TESTING "Run unit tests" OFF)
-    option(CMAKE_RUN_CLANG_TIDY "Run clang-tidy" OFF)
     # dependencies
     if (NOT DISABLE_EDM)
         evc_setup_edm()
@@ -303,11 +302,6 @@ as link to its dependencies. A fairly simple file that includes
     # config (not needed if you do not need a run script for your configuration)
     # add_subdirectory(config)
 
-    # configure clang-tidy if requested
-    if(CMAKE_RUN_CLANG_TIDY)
-        message("Enabling clang-tidy")
-        set(CMAKE_CXX_CLANG_TIDY clang-tidy)
-    endif()
     # testing
     if(BUILD_TESTING)
         include(CTest)

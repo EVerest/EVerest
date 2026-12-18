@@ -5,7 +5,6 @@ project(ocpp
 )
 
 # options
-option(CMAKE_RUN_CLANG_TIDY "Run clang-tidy" OFF)
 option(LIBOCPP16_BUILD_EXAMPLES "Build charge_point binary" OFF)
 option(LIBOCPP_ENABLE_DEPRECATED_WEBSOCKETPP "Websocket++ has been removed from the project" OFF)
 
@@ -71,26 +70,6 @@ if(LIBOCPP16_BUILD_EXAMPLES)
     add_subdirectory(src)
 else()
     message("Not building libocpp 1.6 example binaries.")
-endif()
-
-# configure clang-tidy if requested
-if(CMAKE_RUN_CLANG_TIDY)
-    message("Running clang-tidy")
-    string(CONCAT CLANG_TIDY_CHECKS "*,"
-                                    "-llvmlibc*,"
-                                    "-fuchsia-default-arguments-calls,"
-                                    "-fuchsia-overloaded-operator,"
-                                    "-fuchsia-statically-constructed-objects,"
-                                    "-readability-function-cognitive-complexity,"
-                                    "-modernize-use-trailing-return-type,"
-                                    "-abseil-string-find-startswith,"
-                                    "-abseil-string-find-str-contains,"
-                                    ";")
-    set(CMAKE_CXX_CLANG_TIDY
-    clang-tidy;
-    -header-filter='.*'
-    -checks=${CLANG_TIDY_CHECKS}
-    -export-fixes=clang-tidy-fixes.yaml)
 endif()
 
 if(BUILD_TESTING)

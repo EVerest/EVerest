@@ -6,6 +6,11 @@ project(everest-core
 	LANGUAGES CXX C
 )
 
+# CMake creates this cache entry empty unless -D or the environment variable of the same name sets it
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND "$CACHE{CMAKE_EXPORT_COMPILE_COMMANDS}" STREQUAL "")
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Write compile_commands.json, used by clang-tidy and clangd" FORCE)
+endif()
+
 find_package(everest-cmake 0.9
     COMPONENTS bundling
     PATHS ../everest-cmake
@@ -64,7 +69,6 @@ else()
 endif()
 
 option(CREATE_SYMLINKS "Create symlinks to javascript modules and auxillary files - for development purposes" OFF)
-option(CMAKE_RUN_CLANG_TIDY "Run clang-tidy" OFF)
 option(ISO15118_2_GENERATE_AND_INSTALL_CERTIFICATES "Automatically generate and install certificates for development purposes" ON)
 option(EEBUS_GENERATE_AND_INSTALL_CERTIFICATES "Automatically generate and install certificates for development purposes" OFF)
 option(EVEREST_ENABLE_RUN_SCRIPT_GENERATION "Enables the generation of run scripts (convenience scripts for starting available configurations)" ON)
@@ -308,12 +312,6 @@ if(EVEREST_BUILD_RUNTIME)
     if(EVEREST_BUILD_APPLICATIONS)
       add_subdirectory(applications)
     endif()
-endif()
-
-# configure clang-tidy if requested
-if(CMAKE_RUN_CLANG_TIDY)
-    message("Enabling clang-tidy")
-    set(CMAKE_CXX_CLANG_TIDY clang-tidy)
 endif()
 
 # build doxygen documentation if doxygen is available
