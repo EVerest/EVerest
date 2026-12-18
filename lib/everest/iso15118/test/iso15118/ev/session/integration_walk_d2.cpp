@@ -11,6 +11,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <chrono>
@@ -35,6 +36,7 @@
 #include <iso15118/message_2/payment_service_selection.hpp>
 #include <iso15118/message_2/power_delivery.hpp>
 #include <iso15118/message_2/pre_charge.hpp>
+#include <iso15118/message_2/service_detail.hpp>
 #include <iso15118/message_2/service_discovery.hpp>
 #include <iso15118/message_2/session_setup.hpp>
 #include <iso15118/message_2/session_stop.hpp>
@@ -137,6 +139,7 @@ ev::params::EvSessionParams walk_params(dt::EnergyTransferMode mode = dt::Energy
     ev::params::EvSessionParams params;
     params.evcc_mac = EVCC_MAC;
     params.energy_transfer_mode = mode;
+    params.preferences.transfer_modes = {mode};
     return params;
 }
 
@@ -146,10 +149,11 @@ std::unique_ptr<SessionFixture>
 make_fixture(const std::vector<ProtocolId>& supported, ev::params::EvSessionParams params,
              message_20::datatypes::ServiceCategory service, std::optional<ProtocolId> resume = std::nullopt,
              std::optional<dt::SessionId> resumed_session_id = std::nullopt,
-             ev::config::WeldingDetectionConfig welding = {}, ev::session::SessionTiming timing = {5ms, 1000ms}) {
+             ev::config::WeldingDetectionConfig welding = {}, ev::session::SessionTiming timing = {5ms, 1000ms},
+             bool has_cp_state_feedback = false) {
     ev::session::SapOfferInput input;
-    input.supported_protocols = supported;
-    input.energy_service = service;
+    input.preferences.protocols = supported;
+    input.preferences.services = {service};
     input.resume_protocol = resume;
     const auto offer = build_sap_offer(input);
 
@@ -164,6 +168,7 @@ make_fixture(const std::vector<ProtocolId>& supported, ev::params::EvSessionPara
         options.resume = ev::d20::Resume{*resumed_session_id};
     }
     options.welding_detection = welding;
+    options.has_cp_state_feedback = has_cp_state_feedback;
 
     return std::make_unique<SessionFixture>("EVTESTID01", timing, walk_dc_params(), advertised, service,
                                             ev::params::AcChargeParams{}, default_der_control_functions(), true,
@@ -455,6 +460,7 @@ SCENARIO("ISO15118-2 EV Session walks a DC EIM session to a graceful stop") {
                 REQUIRE_FALSE(req.charging_profile.has_value());
 
                 walk_dc_stop_to_finish(*fx, dt::ChargingSession::Terminate);
+                REQUIRE(fx->power_delivery_start_count == 0);
 
                 REQUIRE(fx->session.is_finished());
                 REQUIRE_FALSE(fx->session.is_paused());
@@ -488,6 +494,7 @@ SCENARIO("ISO15118-2 EV Session walks an AC EIM session through the ChargingStat
                     REQUIRE_FALSE(req.dc_ev_charge_parameter.has_value());
                 }
 
+                fx->defer_send_completion = true;
                 {
                     const auto req = step<message_2::PowerDeliveryRequest>(
                         *fx, "ChargeParameterDiscovery -> PowerDelivery(Start)", ac_cpd_res());
@@ -496,6 +503,10 @@ SCENARIO("ISO15118-2 EV Session walks an AC EIM session through the ChargingStat
                     REQUIRE_FALSE(req.dc_ev_power_delivery_parameter.has_value());
                 }
                 REQUIRE(fx->ev_power_ready);
+                REQUIRE(fx->power_delivery_start_count == 0);
+                fx->session.on_request_sent();
+                fx->defer_send_completion = false;
+                REQUIRE(fx->power_delivery_start_count == 1);
 
                 step<message_2::ChargingStatusRequest>(*fx, "PowerDelivery -> ChargingStatus",
                                                        ok2<message_2::PowerDeliveryResponse>());
@@ -522,6 +533,7 @@ SCENARIO("ISO15118-2 EV Session walks an AC EIM session through the ChargingStat
                 REQUIRE(run_reactor_until(
                     fx->reactor, [&]() { return fx->session.is_finished(); }, 1s));
                 REQUIRE_FALSE(fx->session.is_paused());
+                REQUIRE(fx->power_delivery_start_count == 1);
             }
         }
     }
@@ -596,7 +608,7 @@ SCENARIO("ISO15118-2 EV Session runs a Plug & Charge contract session") {
         // A contract is only presented over a secure transport, so this walk is a TLS session; the
         // Controller sets this from the SDP response, and the fixture has no Controller.
         params.secure_transport = true;
-        params.pnc.prefer_contract = true;
+        params.preferences.payment = {ev::config::Payment::Contract, ev::config::Payment::ExternalPayment};
         params.pnc.contract = ev::d2::ContractMaterial{
             {0x30, 0x02, 0x03}, {{0x30, 0x04}}, make_test_ec_key_pem(), std::nullopt, "DEPNXCONTRACT1"};
 
@@ -820,6 +832,12 @@ SCENARIO("EV Session keeps a stop or pause latched before the handover to the IS
 
             THEN("the -2 engine goes from SessionSetup straight to SessionStop") {
                 step<message_2::SessionStopRequest>(*fx, "latched pause", session_setup_res());
+                fx->session.on_bytes_received(
+                    frame_payload(PT::SAP, serialize_2(ok2<message_2::SessionStopResponse>())));
+                const auto paused = fx->session.paused_session(v2gtp::Security::NO_TRANSPORT_SECURITY);
+                REQUIRE(paused);
+                REQUIRE_FALSE(paused->selection);
+                REQUIRE_FALSE(paused->transfer_mode);
             }
         }
     }
@@ -876,4 +894,290 @@ std::unique_ptr<SessionFixture> iso15118::ev::test::welding_fixture_d2() {
     step<message_2::PowerDeliveryRequest>(*fx, "pause -> Stop", current_demand_res());
     step<message_2::WeldingDetectionRequest>(*fx, "accepted Stop -> welding", ok2<message_2::PowerDeliveryResponse>());
     return fx;
+}
+
+TEST_CASE("d2_uses_first_common_transfer_mode_and_charge_id") {
+    using Mode = dt::EnergyTransferMode;
+    auto params = walk_params();
+    const std::vector<Mode> preferred{Mode::DC_extended, Mode::AC_three_phase_core, Mode::AC_single_phase_core};
+    params.preferences.transfer_modes = preferred;
+    auto fx = make_fixture({ProtocolId::ISO15118_2}, params, ev::config::Service::DC);
+    walk_sap(*fx, 1, 1);
+    step<message_2::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
+    auto discovery = service_discovery_res(Mode::AC_single_phase_core);
+    discovery.charge_service.supported_energy_transfer_mode.push_back(Mode::AC_three_phase_core);
+    discovery.charge_service.service_id = 12;
+    auto payment = step<message_2::PaymentServiceSelectionRequest>(*fx, "discovery", discovery);
+    REQUIRE(payment.selected_service_list.front().service_id == 12);
+    step<message_2::AuthorizationRequest>(*fx, "payment", ok2<message_2::PaymentServiceSelectionResponse>());
+    auto cpd = step<message_2::ChargeParameterDiscoveryRequest>(*fx, "authorization", authorization_res());
+    REQUIRE(cpd.requested_energy_transfer_mode == Mode::AC_three_phase_core);
+    REQUIRE(cpd.ac_ev_charge_parameter);
+}
+
+TEST_CASE("A single-phase-only ISO 15118-2 offer reports one selected phase") {
+    using Mode = dt::EnergyTransferMode;
+    auto params = walk_params();
+    params.preferences.transfer_modes = {Mode::AC_three_phase_core, Mode::AC_single_phase_core};
+    auto fx = make_fixture({ProtocolId::ISO15118_2}, params, ev::config::Service::AC);
+    walk_sap(*fx, 1, 1);
+    step<message_2::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
+    step<message_2::PaymentServiceSelectionRequest>(*fx, "discovery",
+                                                    service_discovery_res(Mode::AC_single_phase_core));
+    step<message_2::AuthorizationRequest>(*fx, "payment", ok2<message_2::PaymentServiceSelectionResponse>());
+    REQUIRE(fx->selections.size() == 1);
+    CHECK(fx->selections.front().ac_phases == 1);
+}
+
+TEST_CASE("d2_no_service_stops_before_payment_selection") {
+    auto params = walk_params();
+    params.preferences.transfer_modes = {dt::EnergyTransferMode::AC_three_phase_core};
+    auto fx = make_fixture({ProtocolId::ISO15118_2}, params, ev::config::Service::AC);
+    walk_sap(*fx, 1, 1);
+    step<message_2::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
+    step<message_2::SessionStopRequest>(*fx, "no common service",
+                                        service_discovery_res(dt::EnergyTransferMode::DC_extended));
+    REQUIRE(fx->mismatches.size() == 1);
+    REQUIRE(fx->mismatches.front().reason == ev::config::Mismatch::NoCommonService);
+    REQUIRE(fx->mismatches.front().negotiated_protocol == ProtocolId::ISO15118_2);
+    REQUIRE(fx->selections.empty());
+}
+
+TEST_CASE("d2_uses_first_usable_payment") {
+    using P = dt::PaymentOption;
+    for (const auto& preferred :
+         {std::vector<P>{P::Contract, P::ExternalPayment}, std::vector<P>{P::ExternalPayment, P::Contract}}) {
+        auto params = walk_params();
+        params.secure_transport = true;
+        params.pnc.contract = ev::d2::ContractMaterial{{0x30}, {}, make_test_ec_key_pem(), {}, "DEPNXCONTRACT1"};
+        params.preferences.payment = preferred;
+        auto fx = make_fixture({ProtocolId::ISO15118_2}, params, ev::config::Service::DC);
+        walk_sap(*fx, 1, 1);
+        step<message_2::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
+        auto selected = step<message_2::PaymentServiceSelectionRequest>(
+            *fx, "discovery", service_discovery_res(dt::EnergyTransferMode::DC_extended, true));
+        REQUIRE(selected.selected_payment_option == preferred.front());
+    }
+}
+
+TEST_CASE("d2_contract_only_never_invents_eim") {
+    auto params = walk_params();
+    params.preferences.payment = {dt::PaymentOption::Contract};
+    SECTION("TLS without a stored contract") {
+        params.secure_transport = true;
+    }
+    SECTION("plaintext with a stored contract") {
+        params.pnc.contract = ev::d2::ContractMaterial{{0x30}, {}, make_test_ec_key_pem(), {}, "DEPNXCONTRACT1"};
+    }
+    auto fx = make_fixture({ProtocolId::ISO15118_2}, params, ev::config::Service::DC);
+    walk_sap(*fx, 1, 1);
+    step<message_2::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
+    step<message_2::SessionStopRequest>(*fx, "no usable payment",
+                                        service_discovery_res(dt::EnergyTransferMode::DC_extended, true));
+    REQUIRE(fx->mismatches.size() == 1);
+    REQUIRE(fx->mismatches.front().reason == ev::config::Mismatch::NoCommonPayment);
+    REQUIRE(fx->mismatches.front().negotiated_protocol == ProtocolId::ISO15118_2);
+    REQUIRE(fx->selections.empty());
+}
+
+TEST_CASE("d2_unoffered_contract_needs_tls_or_allow_insecure_pnc") {
+    auto params = walk_params();
+    params.test_contract_on_eim_offer = true;
+    auto expected = dt::PaymentOption::Contract;
+    SECTION("plaintext") {
+        expected = dt::PaymentOption::ExternalPayment;
+    }
+    SECTION("TLS") {
+        params.secure_transport = true;
+    }
+    SECTION("plaintext with allow_insecure_pnc") {
+        params.pnc.allow_insecure_pnc = true;
+    }
+    auto fx = make_fixture({ProtocolId::ISO15118_2}, params, ev::config::Service::DC);
+    walk_sap(*fx, 1, 1);
+    step<message_2::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
+    const auto selection = step<message_2::PaymentServiceSelectionRequest>(
+        *fx, "EIM-only offer", service_discovery_res(dt::EnergyTransferMode::DC_extended));
+    REQUIRE(selection.selected_payment_option == expected);
+}
+
+TEST_CASE("d2_contract_requires_usable_material_or_installation") {
+    auto params = walk_params();
+    params.secure_transport = true;
+    params.preferences.payment = {dt::PaymentOption::Contract, dt::PaymentOption::ExternalPayment};
+    bool probe = false;
+    SECTION("no OEM material") {
+    }
+    SECTION("installation unavailable in certificate service details") {
+        params.pnc.oem_prov_cert_der = {0x30};
+        params.pnc.oem_prov_key_pem = make_test_ec_key_pem();
+        probe = true;
+    }
+    auto fx = make_fixture({ProtocolId::ISO15118_2}, params, ev::config::Service::DC);
+    walk_sap(*fx, 1, 1);
+    step<message_2::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
+    auto offer = service_discovery_res(dt::EnergyTransferMode::DC_extended, true);
+    dt::Service cert{};
+    cert.service_id = dt::CERTIFICATE_SERVICE_ID;
+    cert.service_category = dt::ServiceCategory::ContractCertificate;
+    offer.service_list.emplace().push_back(cert);
+    message_2::PaymentServiceSelectionRequest selection;
+    if (probe) {
+        auto request = step<message_2::ServiceDetailRequest>(*fx, "certificate service", offer);
+        REQUIRE(request.service_id == dt::CERTIFICATE_SERVICE_ID);
+        auto details = ok2<message_2::ServiceDetailResponse>();
+        details.service_id = cert.service_id;
+        selection = step<message_2::PaymentServiceSelectionRequest>(*fx, "no installation", details);
+    } else {
+        selection = step<message_2::PaymentServiceSelectionRequest>(*fx, "missing OEM credential", offer);
+    }
+    REQUIRE(selection.selected_payment_option == dt::PaymentOption::ExternalPayment);
+    REQUIRE(selection.selected_service_list.size() == 1);
+}
+
+TEST_CASE("selection_feedback_follows_acceptance") {
+    auto params = walk_params(dt::EnergyTransferMode::AC_single_phase_core);
+    auto fx = make_fixture({ProtocolId::ISO15118_2}, params, ev::config::Service::AC);
+    walk_sap(*fx, 1, 1);
+    REQUIRE(fx->selections.empty());
+    step<message_2::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
+    step<message_2::PaymentServiceSelectionRequest>(*fx, "discovery",
+                                                    service_discovery_res(params.energy_transfer_mode));
+    REQUIRE(fx->selections.empty());
+    SECTION("accepted") {
+        step<message_2::AuthorizationRequest>(*fx, "payment", ok2<message_2::PaymentServiceSelectionResponse>());
+        REQUIRE(fx->selections.size() == 1);
+        REQUIRE(fx->selections.front().protocol == ProtocolId::ISO15118_2);
+        REQUIRE(fx->selections.front().service == ev::config::Service::AC);
+        REQUIRE(fx->selections.front().payment == dt::PaymentOption::ExternalPayment);
+    }
+    SECTION("rejected") {
+        fx->session.on_bytes_received(
+            frame_payload(PT::SAP, serialize_2(ok2<message_2::PaymentServiceSelectionResponse>(
+                                       dt::ResponseCode::FAILED_PaymentSelectionInvalid))));
+        REQUIRE(fx->session.is_finished());
+        REQUIRE(fx->selections.empty());
+    }
+}
+
+// SessionStopReq has no DC_EVStatus, so only a CableCheckReq can report the lock fault.
+TEST_CASE("d2_lock_fault_report") {
+    const bool in_cable_check = GENERATE(false, true);
+    const bool cable_check_waits_for_cp = GENERATE(false, true);
+    CAPTURE(in_cable_check, cable_check_waits_for_cp);
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = in_cable_check;
+    auto fx = make_fixture({ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121}, params,
+                           message_20::datatypes::ServiceCategory::DC, std::nullopt, std::nullopt, {}, {5ms, 1000ms},
+                           cable_check_waits_for_cp);
+    walk_sap(*fx, 2, 3);
+    walk_eim_to_authorization(*fx, dt::EnergyTransferMode::DC_extended);
+    step<message_2::ChargeParameterDiscoveryRequest>(*fx, "Authorization -> ChargeParameterDiscovery",
+                                                     authorization_res());
+    const auto before = fx->captured.size();
+    if (cable_check_waits_for_cp) {
+        fx->session.on_bytes_received(frame_payload(PT::SAP, serialize_2(dc_cpd_res())));
+        REQUIRE(run_reactor_until(
+            fx->reactor, [&]() { return fx->ev_power_ready; }, 1s));
+        REQUIRE(fx->captured.size() == before);
+    }
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    if (not cable_check_waits_for_cp) {
+        fx->session.on_bytes_received(frame_payload(PT::SAP, serialize_2(dc_cpd_res())));
+    }
+    REQUIRE(run_reactor_until(
+        fx->reactor, [&]() { return fx->captured.size() > before; }, 1s));
+    const auto first = decode_2(fx->captured.back());
+    if (not in_cable_check) {
+        CHECK(first.get_if<message_2::SessionStopRequest>() != nullptr);
+        return;
+    }
+    const auto* req = first.get_if<message_2::CableCheckRequest>();
+    REQUIRE(req != nullptr);
+    CHECK_FALSE(req->dc_ev_status.ev_ready);
+    CHECK(req->dc_ev_status.ev_error_code == dt::DC_EVErrorCode::FAILED_ChargerConnectorLockFault);
+    auto res = cable_check_res(dt::EVSEProcessing::Finished);
+    SECTION("the SECC answers FAILED") {
+        res.response_code = dt::ResponseCode::FAILED;
+        fx->session.on_bytes_received(frame_payload(PT::SAP, serialize_2(res)));
+        REQUIRE(run_reactor_until(
+            fx->reactor, [&]() { return fx->session.is_finished(); }, 1s));
+        CHECK(fx->captured.size() == before + 1);
+    }
+    SECTION("the SECC answers OK") {
+        step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop", res);
+    }
+}
+
+TEST_CASE("d2_lock_fault_after_an_answered_cable_check") {
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = true;
+    auto fx =
+        make_fixture({ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121}, params,
+                     message_20::datatypes::ServiceCategory::DC, std::nullopt, std::nullopt, {}, {5ms, 1000ms}, false);
+    walk_sap(*fx, 2, 3);
+    walk_eim_to_authorization(*fx, dt::EnergyTransferMode::DC_extended);
+    step<message_2::ChargeParameterDiscoveryRequest>(*fx, "Authorization -> ChargeParameterDiscovery",
+                                                     authorization_res());
+    step<message_2::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", dc_cpd_res());
+    step<message_2::CableCheckRequest>(*fx, "CableCheck Ongoing", cable_check_res(dt::EVSEProcessing::Ongoing));
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    SECTION("the answer is Finished") {
+        step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
+                                            cable_check_res(dt::EVSEProcessing::Finished));
+    }
+    SECTION("the answer is Ongoing") {
+        const auto req = step<message_2::CableCheckRequest>(*fx, "answer to the request sent before the fault",
+                                                            cable_check_res(dt::EVSEProcessing::Ongoing));
+        CHECK_FALSE(req.dc_ev_status.ev_ready);
+        CHECK(req.dc_ev_status.ev_error_code == dt::DC_EVErrorCode::FAILED_ChargerConnectorLockFault);
+        step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
+                                            cable_check_res(dt::EVSEProcessing::Finished));
+    }
+}
+
+TEST_CASE("d2_shutdown_ends_a_held_lock_fault") {
+    const auto status = GENERATE(dt::DC_EVSEStatusCode::EVSE_Shutdown, dt::DC_EVSEStatusCode::EVSE_EmergencyShutdown);
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = true;
+    auto fx =
+        make_fixture({ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121}, params,
+                     message_20::datatypes::ServiceCategory::DC, std::nullopt, std::nullopt, {}, {5ms, 1000ms}, false);
+    walk_sap(*fx, 2, 3);
+    walk_eim_to_authorization(*fx, dt::EnergyTransferMode::DC_extended);
+    step<message_2::ChargeParameterDiscoveryRequest>(*fx, "Authorization -> ChargeParameterDiscovery",
+                                                     authorization_res());
+    step<message_2::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", dc_cpd_res());
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    const auto before = fx->captured.size();
+    auto res = cable_check_res(dt::EVSEProcessing::Finished);
+    res.dc_evse_status.status_code = status;
+    fx->session.on_bytes_received(frame_payload(PT::SAP, serialize_2(res)));
+    REQUIRE(run_reactor_until(
+        fx->reactor, [&]() { return fx->session.is_finished(); }, 1s));
+    CHECK(fx->captured.size() == before);
+}
+
+TEST_CASE("d2_lock_fault_in_pre_charge_is_not_held") {
+    auto params = walk_params();
+    params.test_lock_fault_in_cable_check = true;
+    auto fx =
+        make_fixture({ProtocolId::ISO15118_20, ProtocolId::ISO15118_2, ProtocolId::DIN70121}, params,
+                     message_20::datatypes::ServiceCategory::DC, std::nullopt, std::nullopt, {}, {5ms, 1000ms}, false);
+    walk_sap(*fx, 2, 3);
+    walk_eim_to_authorization(*fx, dt::EnergyTransferMode::DC_extended);
+    step<message_2::ChargeParameterDiscoveryRequest>(*fx, "Authorization -> ChargeParameterDiscovery",
+                                                     authorization_res());
+    step<message_2::CableCheckRequest>(*fx, "ChargeParameterDiscovery -> CableCheck", dc_cpd_res());
+    step<message_2::PreChargeRequest>(*fx, "CableCheck -> PreCharge", cable_check_res(dt::EVSEProcessing::Finished));
+    fx->session.deliver_control_event(
+        ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
+    fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
+    step<message_2::SessionStopRequest>(*fx, "PreCharge -> SessionStop", pre_charge_res());
 }

@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include <iso15118/detail/helper.hpp>
+#include <iso15118/session/feedback.hpp>
 
 namespace iso15118::message_2 {
 class ResponseVariant;
@@ -17,6 +18,12 @@ class ResponseVariant;
 }
 
 namespace iso15118::ev {
+
+template <typename Context>
+void report_dc_limits(Context& ctx, const iso15118::session::feedback::DcMaximumLimits& limits) {
+    ctx.evse_dc_limits.update(limits.current, limits.power);
+    ctx.feedback.dc_evse_present_limits(limits);
+}
 
 // A message type id indexes the enum of its own protocol.
 inline std::string_view protocol_name(const message_2::ResponseVariant&) {

@@ -239,6 +239,14 @@ SCENARIO("DIN 70121 EV CableCheck emits no second request on a later control mes
 SCENARIO("DIN 70121 EV CableCheck diverts to SessionStop on a stop while it waits for CP state C or D") {
     const ev::feedback::Callbacks callbacks{};
     PrimedState<State> primed{callbacks, ev::params::EvSessionParams{}, true, no_seed, held};
+    SECTION("CP C arrived and the request is pending transmission") {
+        primed.helper.latch(ev::d20::CpState{true});
+        primed.feed(ev::din::Event::CONTROL_MESSAGE);
+        REQUIRE(primed.ctx.has_request());
+    }
+    SECTION("CP C has yet to arrive") {
+        REQUIRE_FALSE(primed.ctx.has_request());
+    }
 
     primed.helper.latch(ev::din::StopCharging{true});
     const auto result = primed.feed(ev::din::Event::CONTROL_MESSAGE);

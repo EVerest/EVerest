@@ -305,14 +305,14 @@ the same prefix:
 .. code-block:: bash
 
   cmake -S . -B b1 -DDISABLE_EDM=ON -DEVEREST_PACKAGES=base -DCMAKE_INSTALL_PREFIX=/opt/everest
-  cmake -S . -B b2 -DDISABLE_EDM=ON -DEVEREST_PACKAGES="iso15118;ocpp" \
+  cmake -S . -B b2 -DDISABLE_EDM=ON -DEVEREST_PACKAGES="iso15118;ocpp" -DISO15118_BUILD_EV_SIDE=ON \
     -DCMAKE_PREFIX_PATH=/opt/everest -DCMAKE_INSTALL_PREFIX=/opt/everest
   cmake -S . -B b3 -DDISABLE_EDM=ON -DEVEREST_PACKAGES=core \
     -DCMAKE_PREFIX_PATH=/opt/everest -DCMAKE_INSTALL_PREFIX=/opt/everest
   cmake -S . -B b4 -DDISABLE_EDM=ON -DEVEREST_PACKAGES=runtime \
     -DCMAKE_PREFIX_PATH=/opt/everest -DCMAKE_INSTALL_PREFIX=/opt/everest
 
-When b4 builds the Ev15118 module, b2 needs ``-DISO15118_BUILD_EV_SIDE=ON``: without core or
+When b4 builds EvController or Ev15118, b2 needs ``-DISO15118_BUILD_EV_SIDE=ON``: without core or
 runtime in the same build, libiso15118 does not build its EV side, the ``everest::iso15118_ev``
 target.
 

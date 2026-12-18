@@ -36,6 +36,7 @@ Result SessionStop::feed(Event ev) {
         return Result::stopping();
     }
     // DIN 70121 has no pause on the wire; an acknowledged pause keeps the session id to re-join.
+    m_ctx.feedback.session_stop_acknowledged();
     if (session::is_pause(m_reason)) {
         m_ctx.pause_session();
     } else {

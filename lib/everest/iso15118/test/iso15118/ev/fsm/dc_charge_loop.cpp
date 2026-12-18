@@ -566,6 +566,24 @@ SCENARIO("ISO15118-20 EV DC_ChargeLoop emits a Scheduled DC_ChargeLoopRequest wi
     REQUIRE(message_20::datatypes::from_RationalNumber(request_message->present_voltage) == Catch::Approx(400.0f));
 }
 
+SCENARIO("Each ISO 15118-20 scheduled DC request follows the latest EVSE limits") {
+    namespace dt = message_20::datatypes;
+    const ev::feedback::Callbacks callbacks{};
+    PrimedState<ev::d20::state::DC_ChargeLoop> primed{callbacks, seed_scheduled, by_power_delivery};
+    REQUIRE(primed.take_requests().get<message_20::DC_ChargeLoopRequest>());
+    for (const float amps : {10, 20}) {
+        auto res = make_scheduled_res(SESSION_HEADER, ResponseCode::OK);
+        auto& limits = std::get<dt::Scheduled_DC_CLResControlMode>(res.control_mode);
+        limits.max_charge_current = dt::from_float(amps);
+        primed.handle_response(res);
+        primed.feed(ev::d20::Event::V2GTP_MESSAGE);
+        const auto request = primed.take_requests().get<message_20::DC_ChargeLoopRequest>();
+        REQUIRE(request);
+        const auto& mode = std::get<dt::Scheduled_DC_CLReqControlMode>(request->control_mode);
+        CHECK(dt::from_RationalNumber(mode.target_current) == amps);
+    }
+}
+
 SCENARIO("ISO15118-20 EV DC_ChargeLoop emits a BPT_Scheduled request with discharge limits for a BPT session") {
     const ev::feedback::Callbacks callbacks{};
     const auto seed_bpt_scheduled = [](FsmStateHelper& helper) {

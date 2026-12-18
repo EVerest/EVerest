@@ -9,19 +9,11 @@ active_modules:
       # (config-sil-dc-d20.yaml covers -20). The protocol-negotiation smoke test relies
       # on a -20-only EV finding no matching protocol here.
       supported_ISO15118_20: false
-      # Offer Scheduled mode so the SIL EV (Ev15118, Scheduled preference) drives its
-      # 400 V/20 A targets; in Dynamic mode the supply would be set to the EV maximum
-      # voltage, which the SIL voltage-source supply outputs verbatim (OVM trip at 900 V).
       supported_scheduled_mode: true
     connections:
       security:
         - module_id: evse_security
           implementation_id: main
-  iso15118_car:
-    module: Ev15118
-    config_module:
-      device: auto
-      supported_protocols: ISO15118_2,DIN70121
   evse_manager:
     module: EvseManager
     config_module:
@@ -81,24 +73,42 @@ active_modules:
         - module_id: powersupply_dc
           implementation_id: main
   ev_manager:
-    module: EvManager
+    module: EvController
     config_module:
-      connector_id: 1
-      auto_enable: true
-      auto_exec: false
-      auto_exec_commands: sleep 1;iec_wait_pwr_ready;sleep 1;draw_power_regulated 16,3;sleep 30;unplug
-      dc_target_current: 20
-      dc_target_voltage: 400
+      hlc_device: auto
+      car: >-
+        {"mode":"conformant",
+         "protocols":["ISO15118_2","DIN70121"],
+         "services":["DC"],
+         "payment":["Contract","EIM"],
+         "inlet":"Combo",
+         "battery":{"capacity_wh":60000,"initial_soc_pct":30,"target_soc_pct":100,"soc_curve":[{"soc_pct":80,"current_fraction":1},{"soc_pct":100,"current_fraction":0.2}]},
+         "ac":{"nominal_voltage":230,"voltage_min":207,"voltage_max":253,"max_current_a":16,"phases":3},
+         "dc":{"max_current_a":300,"max_power_w":150000,"voltage_min":150,"voltage_max":900,"target_current_a":20,"target_voltage_v":400},
+         "behaviors":{"slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback","on_pwm_off_during_iso":"hold_c","at_target":"stop","inlet_lock":"lock_on_plug"},
+         "session":{"departure_time_s":86400,"e_amount_wh":0}}
     connections:
+      inlet_lock:
+        - module_id: ev_manager_driver
+          implementation_id: inlet_lock
       ev_board_support:
-        - module_id: yeti_driver
-          implementation_id: ev_board_support
-      ev:
-        - module_id: iso15118_car
-          implementation_id: ev
+        - module_id: ev_manager_driver
+          implementation_id: board_support
       slac:
         - module_id: slac
           implementation_id: ev
+  ev_manager_driver:
+    module: EvDriverSim
+    connections:
+      ev_controller:
+        - module_id: ev_manager
+          implementation_id: main
+      dc_supply:
+        - module_id: powersupply_dc
+          implementation_id: main
+      ev_board_support:
+        - module_id: yeti_driver
+          implementation_id: ev_board_support
   auth:
     module: Auth
     config_module:
@@ -193,18 +203,6 @@ x-module-layout:
         - id: security
           interface: evse_security
           type: requirement
-  iso15118_car:
-    position:
-      x: -8
-      'y': 35
-    terminals:
-      top: []
-      right:
-        - id: ev
-          interface: ISO15118_ev
-          type: provide
-      bottom: []
-      left: []
   evse_manager:
     position:
       x: 33
@@ -345,12 +343,12 @@ x-module-layout:
       top: []
       right:
         - id: main
-          interface: car_simulator
+          interface: ev_manager
           type: provide
       bottom: []
       left:
-        - id: powermeter
-          interface: powermeter
+        - id: kvs
+          interface: kvs
           type: requirement
         - id: slac
           interface: ev_slac
@@ -358,8 +356,23 @@ x-module-layout:
         - id: ev_board_support
           interface: ev_board_support
           type: requirement
-        - id: ev
-          interface: ISO15118_ev
+  ev_manager_driver:
+    position:
+      x: 13
+      y: 23
+    terminals:
+      top: []
+      right:
+        - id: board_support
+          interface: ev_board_support
+          type: provide
+      bottom: []
+      left:
+        - id: ev_controller
+          interface: ev_manager
+          type: requirement
+        - id: ev_board_support
+          interface: ev_board_support
           type: requirement
   auth:
     position:

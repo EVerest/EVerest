@@ -1,7 +1,7 @@
 # UNSUPPORTED: SAE J2847/2 V2H is not implemented by the modules this configuration runs.
 # Evse15118D20 (the charger) warns that the SAE J2847/2 mode requested by EvseManager is not
-# supported and does not offer the SAE service, and Ev15118 (the EV) logs
-# enable_sae_j2847_v2g_v2h as not supported. A session started from this file is a plain
+# supported and does not offer the SAE service, and the EV session EvController runs in-process
+# has no SAE J2847/2 mode. A session started from this file is a plain
 # ISO 15118-2 DC charge without any SAE J2847/2 bidirectional exchange, so it is not an
 # SAE J2847/2 test. The file is kept as the wiring for a later SAE J2847/2 implementation.
 active_modules:
@@ -15,11 +15,6 @@ active_modules:
       security:
         - module_id: evse_security
           implementation_id: main
-  iso15118_car:
-    module: Ev15118
-    config_module:
-      device: auto
-      supported_protocols: ISO15118_2
   evse_manager:
     module: EvseManager
     config_module:
@@ -67,29 +62,42 @@ active_modules:
       main:
         selftest_success: true
   ev_manager:
-    module: EvManager
+    module: EvController
     config_module:
-      connector_id: 1
-      auto_enable: true
-      auto_exec: false
-      auto_exec_commands: sleep 1;iec_wait_pwr_ready;sleep 1;draw_power_regulated 16,3;sleep 30;unplug
-      dc_target_current: 20
-      dc_target_voltage: 400
-      support_sae_j2847: true
-      dc_discharge_max_current_limit: 30
-      dc_discharge_max_power_limit: 11000
-      dc_discharge_target_current: 15
-      dc_discharge_v2g_minimal_soc: 30
+      hlc_device: auto
+      car: >-
+        {"mode":"conformant",
+         "protocols":["ISO15118_2"],
+         "services":["DC"],
+         "payment":["Contract","EIM"],
+         "inlet":"Combo",
+         "battery":{"capacity_wh":60000,"initial_soc_pct":30,"target_soc_pct":100,"soc_curve":[{"soc_pct":80,"current_fraction":1},{"soc_pct":100,"current_fraction":0.2}]},
+         "ac":{"nominal_voltage":230,"voltage_min":207,"voltage_max":253,"max_current_a":16,"phases":3},
+         "dc":{"max_current_a":300,"max_power_w":150000,"voltage_min":150,"voltage_max":900,"target_current_a":20,"target_voltage_v":400},
+         "behaviors":{"slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback","on_pwm_off_during_iso":"hold_c","at_target":"stop","inlet_lock":"lock_on_plug"},
+         "session":{"departure_time_s":86400,"e_amount_wh":0}}
     connections:
+      inlet_lock:
+        - module_id: ev_manager_driver
+          implementation_id: inlet_lock
       ev_board_support:
-        - module_id: yeti_driver
-          implementation_id: ev_board_support
-      ev:
-        - module_id: iso15118_car
-          implementation_id: ev
+        - module_id: ev_manager_driver
+          implementation_id: board_support
       slac:
         - module_id: slac
           implementation_id: ev
+  ev_manager_driver:
+    module: EvDriverSim
+    connections:
+      ev_controller:
+        - module_id: ev_manager
+          implementation_id: main
+      dc_supply:
+        - module_id: powersupply_dc
+          implementation_id: main
+      ev_board_support:
+        - module_id: yeti_driver
+          implementation_id: ev_board_support
   auth:
     module: Auth
     config_module:

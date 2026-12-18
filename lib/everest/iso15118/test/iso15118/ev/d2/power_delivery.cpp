@@ -150,6 +150,24 @@ SCENARIO("ISO15118-2 EV PowerDelivery(Stop) tears the session down per mode") {
     }
 }
 
+// [V2G2-848]: the AC EV signals CP B within 250 ms of sending PowerDeliveryReq(Stop), not on its response;
+// DC releases CP only after the response.
+SCENARIO("ISO15118-2 EV PowerDelivery reports an AC Stop once its request is written") {
+    const auto phase = GENERATE(as<Phase>{}, PowerDelivery::Start{},
+                                PowerDelivery::Stop{ev::session::StopReason::EvStop}, PowerDelivery::Renegotiate{});
+    const bool ac = GENERATE(true, false);
+    int written = 0;
+    ev::feedback::Callbacks callbacks{};
+    callbacks.power_delivery_stop_sent = [&] { ++written; };
+    PrimedState<ev::d2::state::PowerDelivery> primed{callbacks, ac ? ac_params() : ev::params::EvSessionParams{}, false,
+                                                     d2_no_seed, entered_with(phase)};
+    auto& exchange = primed.helper.get_message_exchange();
+    REQUIRE(exchange.take_request().has_value());
+    REQUIRE(written == 0);
+    exchange.notify_request_sent();
+    REQUIRE(written == (ac and std::holds_alternative<PowerDelivery::Stop>(phase) ? 1 : 0));
+}
+
 SCENARIO("ISO15118-2 EV PowerDelivery(Renegotiate) returns to ChargeParameterDiscovery") {
     int stopped = 0;
     ev::feedback::Callbacks callbacks{};

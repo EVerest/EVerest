@@ -1,0 +1,27 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    state "Enabled session states" as Active
+    Active --> Unplugged : Disconnected / discard active car, abort ISO and reset SLAC
+    Active --> Disabled : disable / CP A, withdraw power, stop ISO, park board
+    Active --> ChargerFault : pilot E or F / abort ISO, withdraw power, CP B, reset SLAC
+    Active --> Faulted : internal fault / withdraw power, release C or D to B, stop ISO
+    Unplugged --> Faulted : internal fault
+    Unplugged --> ChargerFault : pilot E or F with presence already recorded
+    ChargerFault --> Plugged : pilot A or running PWM / keep car
+    ChargerFault --> Faulted : internal fault
+    ChargerFault --> Unplugged : Disconnected
+    ChargerFault --> Disabled : disable
+    Faulted --> ChargerFault : pilot E or F with presence already recorded
+    Faulted --> Unplugged : Disconnected with presence already recorded
+    Faulted --> Disabled : disable
+    note right of Active
+        These exits apply in Plugged, SlacMatching, V2GNegotiating, AcBasic,
+        Charging and its substates, Stopping, Done and NoCommonMode.
+        Disconnected preserves pending edits for the next plug.
+        E/F leaves cached pilot presence unchanged.
+    end note
+    note right of ChargerFault
+        The pilot fault publishes Faulted/ChargerFault.
+        Repeated E/F here is ignored. Internal faults publish Faulted/null.
+    end note

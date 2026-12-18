@@ -198,7 +198,9 @@ std::vector<std::string> validate_config(const EvConfig& config) {
         problems.emplace_back("cpd_rounds must be positive (is 0)");
     }
 
-    if (config.energy_service == message_20::datatypes::ServiceCategory::AC_DER_SAE) {
+    const bool offers_sae = std::find(config.preferences.services.begin(), config.preferences.services.end(),
+                                      Service::AC_DER_SAE) != config.preferences.services.end();
+    if (offers_sae) {
         auto sae_problems = validate_sae_profile(config.d20.sae_profile);
         problems.insert(problems.end(), std::make_move_iterator(sae_problems.begin()),
                         std::make_move_iterator(sae_problems.end()));
@@ -235,7 +237,7 @@ std::string auto_tls_problem(const EvConfig& config, const std::string& chain_pr
         return {};
     }
     std::string enabled;
-    for (const auto protocol : config.supported_protocols) {
+    for (const auto protocol : config.preferences.protocols) {
         enabled += (enabled.empty() ? "" : ", ") + std::string(protocol_id_to_string(protocol));
     }
     return "tls_version auto has no TLS version to offer for the enabled protocols (" + enabled +

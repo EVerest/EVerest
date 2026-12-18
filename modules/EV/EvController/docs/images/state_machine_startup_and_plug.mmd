@@ -1,0 +1,20 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    [*] --> Disabled
+    state PilotPresent <<choice>>
+    Disabled --> PilotPresent : enable / check cached pilot presence
+    PilotPresent --> Plugged : present / enable board
+    PilotPresent --> Unplugged : absent
+    Unplugged --> Plugged : first A, B or C, including after D
+    Unplugged --> Disabled : disable
+    Plugged --> Disabled : disable / withdraw power and park the board
+    Plugged --> Unplugged : Disconnected / discard active car
+    note right of PilotPresent
+        A through D record presence, including while disabled.
+        ready queues enable when enabled_at_startup is true.
+        Entry to Plugged activates the pending car if no snapshot exists,
+        starts a fresh pending car from the installation profile,
+        sets CP B and withdraws power permission.
+        Disable and charger restart preserve the snapshot.
+    end note

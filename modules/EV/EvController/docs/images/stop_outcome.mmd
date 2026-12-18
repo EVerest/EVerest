@@ -1,0 +1,16 @@
+flowchart TD
+    Finish["Stopping finishes on session end or its 10 s deadline"]
+    Unexpected["Unexpected ISO finish in Transfer or ChargingPwmPaused"]
+    Finish --> Cause{"Charger stop recorded?"}
+    Cause -->|No| Hold["Done: CP B, power off"]
+    Basic["Basic AC stop"] --> Hold
+    Negotiation["Unexpected finish during negotiation:<br/>publish V2GTimeout"] --> Hold
+    Cause -->|Yes| Restart["Reset SLAC, enter Plugged<br/>with the same car"]
+    Unexpected --> Restart
+    Restart --> Wake["Settle 2 s, then wait for running PWM"]
+    Wake --> Select{"First eligible entry in car order<br/>on the current pilot?"}
+    Select -->|Basic AC| BasicAc["AcBasic"]
+    Select -->|Waiting for offer| Plugged["Plugged"]
+    Select -->|HLC| Gate{"slac_fallback_s positive?"}
+    Gate -->|Yes| Slac["SlacMatching"]
+    Gate -->|No| Fallback["Basic AC on compatible nominal PWM,<br/>otherwise NoCommonMode"]

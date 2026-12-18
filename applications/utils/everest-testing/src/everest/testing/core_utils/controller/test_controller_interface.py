@@ -23,22 +23,29 @@ class TestController():
         """
         raise NotImplementedError()
 
+    def plug_in_default_car(self, connector_id=1):
+        """Plug in the configured car with its full protocol, service, and payment preferences."""
+        raise NotImplementedError()
+
     def plug_in(self, connector_id):
         """
         Plug in of an electric vehicle to the chargepoint.
         """
         raise NotImplementedError()
 
-    def plug_in_ac_iso(self, payment_type, connector_id):
+    def plug_in_ac_iso(self, connector_id=1, payment_type="", iso15118_20=False):
         """
-        Plug in of an electric vehicle to the chargepoint using AC ISO15118.
+        Plug in for AC using ISO 15118-2, or ISO 15118-20 with iso15118_20=True.
+        An empty or unknown payment option raises ValueError.
         """
         raise NotImplementedError()
 
-    def plug_in_dc_iso(self, payment_type, connector_id, energy_mode):
+    def plug_in_dc_iso(self, connector_id=1, payment_type="", energy_mode="DC", iso15118_20=False):
         """
-        Plug in of an electric vehicle to the chargepoint using DC ISO15118.
-        energy_mode is the EvManager iso_start_v2g_session energy mode, e.g. DC or dc_bpt.
+        Plug in for DC with the requested payment option.
+        energy_mode accepts DC or DC_BPT (case-insensitive). DC defaults to
+        ISO 15118-2. DC_BPT or iso15118_20=True requests ISO 15118-20.
+        An empty or unknown payment option raises ValueError.
         """
         raise NotImplementedError()
 
@@ -78,9 +85,9 @@ class TestController():
         """
         raise NotImplementedError()
 
-    def plug_out(self):
+    def plug_out(self, connector_id=1, abrupt=False):
         """
-        Plug out of an electric vehicle from the chargepoint.
+        Unplug after ending an active session cleanly. Use abrupt=True to pull the plug mid-session.
         """
         raise NotImplementedError()
 

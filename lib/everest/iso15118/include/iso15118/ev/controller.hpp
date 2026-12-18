@@ -69,7 +69,8 @@ public:
     // Stop the loop: flag + reactor wake. Valid before, during and after loop().
     void shutdown();
 
-    // Control pilot state applied by the EV (true: C or D). Latched and delivered as a CpState event.
+    void set_ac_power_permission(bool permitted);
+    void set_connector_lock_fault(d20::ConnectorLockFault fault);
     void set_cp_state(bool c_or_d);
 
     // Module -> FSM parameter channels (any thread).

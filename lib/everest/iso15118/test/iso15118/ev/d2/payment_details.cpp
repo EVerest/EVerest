@@ -36,7 +36,7 @@ const auto seed_contract = [](D2StateHelper& helper) {
 ev::params::EvSessionParams params_with_contract() {
     ev::params::EvSessionParams params;
     params.secure_transport = true;
-    params.pnc.prefer_contract = true;
+    params.preferences.payment = {ev::config::Payment::Contract, ev::config::Payment::ExternalPayment};
     params.pnc.contract =
         ev::d2::ContractMaterial{{0x30, 0x02, 0x03}, {{0x30, 0x04}}, "key", std::nullopt, "DEPNXCONTRACT1"};
     return params;

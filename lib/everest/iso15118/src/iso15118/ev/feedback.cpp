@@ -2,6 +2,8 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 #include <iso15118/ev/feedback.hpp>
 
+#include <utility>
+
 #include <iso15118/detail/helper.hpp>
 
 namespace iso15118::ev {
@@ -19,6 +21,18 @@ void Feedback::v2g_message(const V2gMessageType& type) const {
 
 void Feedback::signal(feedback::Signal signal) const {
     call_if_available(callbacks.signal, signal);
+}
+
+void Feedback::ac_voltage_out_of_range(float voltage) const {
+    call_if_available(callbacks.ac_voltage_out_of_range, voltage);
+}
+
+void Feedback::selected(const config::Selection& selection) const {
+    call_if_available(callbacks.selected, selection);
+}
+
+void Feedback::no_match(const config::SelectionMismatch& mismatch) const {
+    call_if_available(callbacks.no_match, mismatch);
 }
 
 void Feedback::selected_protocol(ProtocolId protocol) const {
@@ -56,6 +70,26 @@ void Feedback::stopped() const {
 
 void Feedback::welding_detection_failed(float last_voltage_v, int cycles) const {
     call_if_available(callbacks.welding_detection_failed, last_voltage_v, cycles);
+}
+
+void Feedback::selection_phase(config::Phase phase) const {
+    call_if_available(callbacks.selection_phase, phase);
+}
+
+void Feedback::session_stop_acknowledged() const {
+    call_if_available(callbacks.session_stop_acknowledged);
+}
+
+void Feedback::invalid_sap() const {
+    call_if_available(callbacks.invalid_sap);
+}
+
+void Feedback::power_delivery_start_sent() {
+    call_if_available(std::exchange(callbacks.power_delivery_start_sent, {}));
+}
+
+void Feedback::power_delivery_stop_sent() const {
+    call_if_available(callbacks.power_delivery_stop_sent);
 }
 
 void Feedback::power_delivery_stopped() const {

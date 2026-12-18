@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 #include <algorithm>
+#include <functional>
 #include <optional>
+#include <utility>
 #include <variant>
 
 #include <iso15118/detail/helper.hpp>
@@ -14,6 +16,7 @@
 #include <iso15118/ev/d20/state/dc_welding_detection.hpp>
 #include <iso15118/ev/d20/state/power_delivery.hpp>
 #include <iso15118/ev/d20/state/session_stop.hpp>
+#include <iso15118/ev/d20/state/stop_before_start.hpp>
 #include <iso15118/ev/detail/d20/context_helper.hpp>
 #include <iso15118/message/power_delivery.hpp>
 #include <iso15118/message/schedule_exchange.hpp>
@@ -174,11 +177,22 @@ message_20::PowerDeliveryRequest PowerDelivery::make_request(dt::Progress charge
 BasePointerType to_power_delivery(Context& ctx, PowerDelivery::ChargeProgress charge_progress) {
     const auto progress = std::visit([](const auto& p) { return wire_progress(p); }, charge_progress);
     auto profile = std::visit([&ctx](const auto& p) { return power_profile(ctx, p); }, charge_progress);
-    ctx.send_request(PowerDelivery::make_request(progress, std::move(profile)));
+    std::function<void()> on_sent;
+    if (ctx.is_ac_family() and progress == dt::Progress::Start) {
+        on_sent = [&ctx] { ctx.feedback.power_delivery_start_sent(); };
+    } else if (ctx.is_ac_family() and progress == dt::Progress::Stop) {
+        // [V2G20-848]: AC CP B is due within 250 ms of sending Stop; DC waits for the response [V2G20-913].
+        on_sent = [&ctx] { ctx.feedback.power_delivery_stop_sent(); };
+    }
+    ctx.send_request(PowerDelivery::make_request(progress, std::move(profile)), std::move(on_sent));
     return ctx.create_state<PowerDelivery>(charge_progress);
 }
 
 Result PowerDelivery::feed(Event ev) {
+    if (ev == Event::CONTROL_MESSAGE and m_ctx.has_request() and std::holds_alternative<Start>(m_charge_progress)) {
+        if (auto stop = stop_before_start(m_ctx))
+            return std::move(*stop);
+    }
     if (ev != Event::V2GTP_MESSAGE) {
         return Result::ignored();
     }

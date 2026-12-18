@@ -37,7 +37,7 @@ SCENARIO("ISO15118-20 EV Controller config defaults") {
         }
 
         THEN("It offers ISO 15118-20 only and derives the SAP list") {
-            REQUIRE(config.supported_protocols == std::vector<ProtocolId>{ProtocolId::ISO15118_20});
+            REQUIRE(config.preferences.protocols == std::vector<ProtocolId>{ProtocolId::ISO15118_20});
             REQUIRE(config.advertised_app_protocols.empty());
             REQUIRE(config.response_timeout == std::chrono::milliseconds{0});
         }

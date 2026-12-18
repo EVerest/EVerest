@@ -1,0 +1,56 @@
+sequenceDiagram
+    autonumber
+    participant Cfg as m2e/patch_car
+    participant Pilot as BSP pilot
+    participant Queue as Event queue
+    participant FSM as fsm::v2 FSM
+    participant Ctx as FsmContext
+    participant Bsp as ev_board_support
+    participant Slac as ev_slac
+    participant Iso as IsoSession
+    participant E2M as e2m topics
+
+    Cfg->>Queue: PatchCar(CarProfilePatch)
+    Queue->>Ctx: merge patch, then validate the pending car
+    Ctx->>E2M: command_ack Accepted
+
+    Pilot->>Queue: BspEvent(A/B/C)
+    Queue->>FSM: feed(BspEvent)
+    FSM->>Ctx: enter Plugged (enqueue BeginSession)
+    Ctx->>E2M: state=Plugged
+    Queue->>FSM: feed(BeginSession)
+    Note over FSM,Ctx: use the physical plug car snapshot
+    Pilot->>Queue: BspMeasurement(5 percent PWM)
+    Queue->>FSM: feed(BspMeasurement)
+    FSM->>Ctx: Enter SlacMatching with the initial pilot offer
+    Ctx->>E2M: state=SlacMatching
+    Ctx->>Slac: trigger_matching()
+
+    Slac-->>Queue: SlacState(MATCHED)
+    Queue->>FSM: feed(SlacState)
+    FSM->>Ctx: Refresh candidates from the latest pilot and enter V2GNegotiating
+    Ctx->>Iso: Start with the eligible candidates and current battery limits
+    Ctx->>E2M: state=V2GNegotiating/SAP
+
+    Iso-->>Queue: Accepted protocol, service and payment
+    Queue->>FSM: feed selection
+    FSM->>E2M: selected, then state V2GNegotiating/Selected
+    Iso-->>Queue: IsoNegotiation(PowerReady)
+    Queue->>FSM: feed(IsoNegotiation(PowerReady))
+    alt AC
+        FSM->>Bsp: Stage AC current after inlet confirmation
+        FSM->>Iso: Permit Start
+        Iso-->>Queue: PowerDelivery Start sent
+        Iso-->>FSM: Signal completed write
+        FSM->>Bsp: set_cp(C) within 250 ms of Start
+        Queue->>FSM: Feed Start sent in queue order
+        FSM->>Ctx: enter Charging
+        Ctx->>Bsp: allow_power_on(true)
+    else DC after inlet confirmation
+        Ctx->>Bsp: set_cp(C), allow_power_on(true)
+        Note over FSM,Ctx: stay in V2GNegotiating
+        Iso-->>Queue: IsoDcPowerOn
+        Queue->>FSM: feed(IsoDcPowerOn)
+        FSM->>Ctx: enter Charging
+    end
+    Ctx->>E2M: state=Charging/Transfer

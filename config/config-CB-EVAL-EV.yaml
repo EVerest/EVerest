@@ -1,13 +1,23 @@
+# CB-EVAL CCS bench, EV side. EvController drives one ChargeBridge EV board over PLC.
+#
+# Companion piece: pionix_chargebridge with
+# applications/pionix_chargebridge/config/config-CB-EVAL-EV.yaml (ev_bsp.module_id "ev_bsp").
+# The EVSE side runs from config-CB-EVAL-DC.yaml.
+#
+# The car charges 74 Wh from 50 to 100 %, counting the present current the charger reports.
+# At 5 A and 444 V (2220 W) that takes about 60 s; a bench with no load never reaches the
+# target, so end the session with stop_session.
+#
+# One session runs per physical plug. After a charger stop the car matches again by
+# itself; after its own stop it waits in Done for unplug. Publish on
+# everest_api/1/ev_controller/ev_manager/m2e/:
+#   enable false, then enable true    start another session on the same plug and car
+#   stop_session {}                   end the session early
+#   patch_car <CarProfilePatch>       edit the car for the next physical unplug and plug
 settings:
   mqtt_everest_prefix: everest_ev
 active_modules:
-  iso15118_ev:
-    module: Ev15118
-    config_module:
-      supported_protocols: ISO15118_20,ISO15118_2,DIN70121
-      device: cb_ev_plc
-      tls: "off"
-  ev_bsp_1:
+  ev_bsp:
     module: ev_board_support_API
     config_module:
       cfg_heartbeat_interval_ms: 500
@@ -17,22 +27,25 @@ active_modules:
       main:
         device: cb_ev_plc
   ev_manager:
-    module: EvManager
+    module: EvController
     config_module:
-      connector_id: 1
-      auto_enable: true
-      auto_exec: true
-      auto_exec_infinite: true
-      auto_exec_commands: wait_for_real_plugin;iso_wait_pwm_is_running;iso_wait_slac_matched;iso_start_v2g_session DC;iso_wait_pwr_ready;iso_dc_power_on;iso_wait_for_stop 60;iso_wait_v2g_session_stopped;unplug;sleep 5;
-      dc_target_current: 5
-      dc_target_voltage: 444
+      car: >-
+        {"mode":"conformant",
+         "protocols":["ISO15118_20","ISO15118_2","DIN70121"],
+         "services":["DC"],
+         "payment":["EIM"],
+         "inlet":"Combo",
+         "battery":{"capacity_wh":74,"initial_soc_pct":50,"target_soc_pct":100},
+         "ac":{"nominal_voltage":230,"voltage_min":207,"voltage_max":253,"max_current_a":16,"phases":3},
+         "dc":{"max_current_a":300,"max_power_w":150000,"voltage_min":150,"voltage_max":900,"target_current_a":5,"target_voltage_v":444},
+         "behaviors":{"slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback","on_pwm_off_during_iso":"hold_c","at_target":"stop","inlet_lock":"lock_on_plug"},
+         "session":{"departure_time_s":86400,"e_amount_wh":0}}
+      hlc_device: cb_ev_plc
+      tls: "off"
     connections:
-      ev_board_support:
-        - module_id: ev_bsp_1
-          implementation_id: main
-      ev:
-        - module_id: iso15118_ev
-          implementation_id: ev
       slac:
         - module_id: ev_slac
+          implementation_id: main
+      ev_board_support:
+        - module_id: ev_bsp
           implementation_id: main

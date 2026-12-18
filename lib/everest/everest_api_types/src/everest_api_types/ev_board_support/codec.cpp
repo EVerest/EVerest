@@ -38,4 +38,28 @@ template <> BspMeasurement deserialize(std::string_view val) {
     return utilities::parse_json<BspMeasurement>(val);
 }
 
+std::string serialize(InletCircuit val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::ostream& operator<<(std::ostream& os, InletCircuit const& val) {
+    return os << serialize(val);
+}
+
+template <> InletCircuit deserialize(std::string_view val) {
+    return utilities::parse_json<InletCircuit>(val);
+}
+
+std::string serialize(InletVoltage const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
+std::ostream& operator<<(std::ostream& os, InletVoltage const& val) {
+    return os << serialize(val);
+}
+
+template <> InletVoltage deserialize(std::string_view val) {
+    return utilities::parse_json<InletVoltage>(val);
+}
+
 } // namespace everest::lib::API::V1_0::types::ev_board_support

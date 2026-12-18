@@ -347,3 +347,16 @@ SCENARIO("DIN 70121 EV ChargeParameterDiscovery warns once per session when it c
     REQUIRE(primed.take_requests().get<message_din::ChargeParameterDiscoveryRequest>().has_value());
     REQUIRE(warnings.count == 1);
 }
+
+SCENARIO("DIN sends a reported lock failure in DC_EVStatus") {
+    const auto fault = [](DinStateHelper& helper) {
+        seed_params(helper);
+        helper.latch(ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}});
+    };
+    PrimedState<State> primed{{}, fault, by_contract_authentication};
+    const auto req = primed.take_requests().get<message_din::ChargeParameterDiscoveryRequest>();
+    REQUIRE(req);
+    REQUIRE(req->dc_ev_charge_parameter);
+    CHECK(req->dc_ev_charge_parameter->dc_ev_status.ev_error_code ==
+          shared_datatypes::DcEvErrorCode::FAILED_ChargerConnectorLockFault);
+}

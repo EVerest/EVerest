@@ -39,38 +39,36 @@ Result SupportedAppProtocol::feed(Event ev) {
 
     const auto* res = expect_response_type<message_20::SupportedAppProtocolResponse>(m_ctx, *variant);
     if (res == nullptr) {
+        m_ctx.feedback.invalid_sap();
         return Result::stopping();
     }
 
     if (res->response_code != ResponseCode::OK_SuccessfulNegotiation and
         res->response_code != ResponseCode::OK_SuccessfulNegotiationWithMinorDeviation) {
+        if (res->response_code == ResponseCode::Failed_NoNegotiation) {
+            m_ctx.feedback.no_match({config::Mismatch::NoCommonProtocol, std::nullopt});
+        } else {
+            m_ctx.feedback.invalid_sap();
+        }
         logf_error("SupportedAppProtocol negotiation failed with response code: %d",
                    static_cast<int>(res->response_code));
         m_ctx.stop_session();
         return Result::stopping();
     }
 
-    // schema_id -> protocol generation. An empty map means every offered entry was ISO 15118-20.
-    auto protocol = ProtocolId::ISO15118_20;
-    const auto& offered = m_ctx.options().offered_protocols;
-    if (not offered.empty()) {
-        if (not res->schema_id.has_value()) {
-            logf_error("SupportedAppProtocolRes accepted the negotiation but carries no schema_id");
-            m_ctx.stop_session();
-            return Result::stopping();
-        }
-        const auto it = std::find_if(offered.begin(), offered.end(),
-                                     [&](const auto& o) { return o.entry.schema_id == res->schema_id; });
-        if (it == offered.end()) {
-            logf_error("SupportedAppProtocolRes selected schema_id %d which was not offered",
-                       static_cast<int>(res->schema_id.value()));
-            m_ctx.stop_session();
-            return Result::stopping();
-        }
-        protocol = it->protocol;
+    const auto match =
+        res->schema_id ? session::resolve_schema_id(m_ctx.options().offered_protocols, *res->schema_id) : std::nullopt;
+    if (!match) {
+        m_ctx.feedback.invalid_sap();
+        logf_error("SupportedAppProtocolRes accepted negotiation without a matching schema ID");
+        m_ctx.stop_session();
+        return Result::stopping();
     }
-
-    m_ctx.set_negotiated_protocol(protocol);
+    if (!match->services.empty()) {
+        m_ctx.set_services(match->services);
+    }
+    const auto protocol = match->protocol;
+    m_ctx.accept_protocol(protocol, match->entry);
     m_ctx.feedback.selected_protocol(protocol);
 
     if (protocol != ProtocolId::ISO15118_20) {

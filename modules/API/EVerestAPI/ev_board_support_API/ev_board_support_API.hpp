@@ -71,6 +71,7 @@ private:
     };
     void generate_api_var_bsp_event();
     void generate_api_var_bsp_measurement();
+    void generate_api_var_inlet_voltage();
     void generate_api_var_ev_info();
 
     void generate_api_var_raise_error();

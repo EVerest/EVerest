@@ -1,0 +1,20 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    [*] --> Discovery2 : selection entry [SAP selected ISO15118_2 or DIN]
+    Discovery2 --> Payment2 : discovery response [common transfer mode] / save selected mode and service ID
+    Discovery2 --> Next : discovery response [no common transfer mode] / no common service
+    Payment2 --> CertificateProbe : payment walk [ISO15118_2 Contract candidate needs installation] / request certificate service detail
+    CertificateProbe --> Payment2 : service detail [accepted response] / record whether ServiceID 2 includes ParameterSetID 1
+    CertificateProbe --> Done : rejected response / session ends during negotiation
+    Payment2 --> Selected : payment selection accepted [first common usable option]
+    Payment2 --> Next : payment walk exhausted [no usable offer] / no common payment
+    state Next <<choice>>
+    note right of Payment2
+        Contract needs usable credentials or installable material and
+        TLS unless the installation explicitly permits insecure PnC.
+        DIN considers DC service and EIM only.
+        ISO 15118-2 AC uses the accepted number of phases for
+        board current and metering. Selected publishes the
+        accepted protocol, service and payment.
+    end note

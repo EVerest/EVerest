@@ -32,7 +32,7 @@ ev::config::EvConfig sane_config() {
 
 ev::config::EvConfig sae_config() {
     auto config = sane_config();
-    config.energy_service = message_20::datatypes::ServiceCategory::AC_DER_SAE;
+    config.preferences.services = {message_20::datatypes::ServiceCategory::AC_DER_SAE};
     return config;
 }
 
@@ -523,7 +523,7 @@ SCENARIO("ISO15118-20 EV config validation checks the SAE inverter string length
 SCENARIO("ISO15118-20 EV config validation checks the SAE profile for AC_DER_SAE only") {
     const auto broken = [](message_20::datatypes::ServiceCategory service) {
         auto config = sane_config();
-        config.energy_service = service;
+        config.preferences.services = {service};
         config.d20.sae_profile.maximum_voltage_v = 100.0f;
         config.d20.sae_profile.nominal_frequency_hz = NAN_VALUE;
         config.d20.sae_profile.over_excited_power_factor = 90.0f;
@@ -537,6 +537,12 @@ SCENARIO("ISO15118-20 EV config validation checks the SAE profile for AC_DER_SAE
             REQUIRE(ev::config::validate_config(broken(message_20::datatypes::ServiceCategory::DC)).empty());
             REQUIRE(ev::config::validate_config(broken(message_20::datatypes::ServiceCategory::AC_DER_IEC)).empty());
         }
+    }
+
+    GIVEN("AC_DER_SAE appears after DC in the preference list") {
+        auto config = broken(ev::config::Service::DC);
+        config.preferences.services = {ev::config::Service::DC, ev::config::Service::AC_DER_SAE};
+        REQUIRE(ev::config::validate_config(config) == ev::config::validate_sae_profile(config.d20.sae_profile));
     }
 
     GIVEN("the same profile under AC_DER_SAE") {
@@ -603,7 +609,7 @@ SCENARIO("EV config validation rejects a configuration with nothing to offer") {
 
     GIVEN("no supported protocol") {
         auto config = sane_config();
-        config.supported_protocols.clear();
+        config.preferences.protocols.clear();
 
         THEN("the problem is reported") {
             REQUIRE(ev::config::validate_config(config) == nothing_to_offer);
@@ -612,18 +618,18 @@ SCENARIO("EV config validation rejects a configuration with nothing to offer") {
 
     GIVEN("DIN SPEC 70121 only, for an AC service") {
         auto config = sane_config();
-        config.supported_protocols = {ProtocolId::DIN70121};
-        config.energy_service = message_20::datatypes::ServiceCategory::AC;
+        config.preferences.protocols = {ProtocolId::DIN70121};
+        config.preferences.services = {message_20::datatypes::ServiceCategory::AC};
 
         THEN("the problem is reported: DIN is DC only") {
             REQUIRE(ev::config::validate_config(config) == nothing_to_offer);
         }
     }
 
-    GIVEN("DIN SPEC 70121 only, over TLS") {
+    GIVEN("DIN SPEC 70121 only, with TLS required") {
         auto config = sane_config();
-        config.supported_protocols = {ProtocolId::DIN70121};
-        config.tls.mode = ev::config::TlsMode::Prefer;
+        config.preferences.protocols = {ProtocolId::DIN70121};
+        config.tls.mode = ev::config::TlsMode::Require;
 
         THEN("the problem is reported: DIN is plaintext only") {
             REQUIRE(ev::config::validate_config(config) == nothing_to_offer);
@@ -632,7 +638,7 @@ SCENARIO("EV config validation rejects a configuration with nothing to offer") {
 
     GIVEN("DIN SPEC 70121 only, for a plaintext DC service") {
         auto config = sane_config();
-        config.supported_protocols = {ProtocolId::DIN70121};
+        config.preferences.protocols = {ProtocolId::DIN70121};
 
         THEN("nothing is reported") {
             REQUIRE(ev::config::validate_config(config).empty());
@@ -714,7 +720,7 @@ SCENARIO("EV tls_deviations names a protocol a pinned tls_version runs outside i
     using ev::config::TlsVersion;
 
     auto config = sane_config();
-    config.supported_protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
+    config.preferences.protocols = {ProtocolId::ISO15118_20, ProtocolId::ISO15118_2};
     config.tls.mode = TlsMode::Prefer;
 
     GIVEN("tls_version pinned to 1.3") {
@@ -751,7 +757,7 @@ SCENARIO("EV tls_deviations names a protocol a pinned tls_version runs outside i
     }
 
     GIVEN("a pinned version matching the only enabled protocol") {
-        config.supported_protocols = {ProtocolId::ISO15118_2};
+        config.preferences.protocols = {ProtocolId::ISO15118_2};
         config.tls.version = TlsVersion::Tls1_2;
 
         THEN("nothing deviates") {
@@ -769,7 +775,7 @@ SCENARIO("EV config validation rejects tls_version auto with no TLS version to o
     config.tls.version = TlsVersion::Auto;
 
     GIVEN("only ISO 15118-20 enabled and no vehicle chain configured") {
-        config.supported_protocols = {ProtocolId::ISO15118_20};
+        config.preferences.protocols = {ProtocolId::ISO15118_20};
 
         THEN("the config is rejected, naming the protocols and why TLS 1.3 is unavailable") {
             REQUIRE(ev::config::validate_config(config) ==
@@ -780,7 +786,7 @@ SCENARIO("EV config validation rejects tls_version auto with no TLS version to o
     }
 
     GIVEN("only ISO 15118-20 enabled and a vehicle chain configured") {
-        config.supported_protocols = {ProtocolId::ISO15118_20};
+        config.preferences.protocols = {ProtocolId::ISO15118_20};
         config.tls.client_cert_chain_path = "chain.pem";
         config.tls.client_key_path = "key.pem";
 
@@ -797,7 +803,7 @@ SCENARIO("EV config validation rejects tls_version auto with no TLS version to o
     }
 
     GIVEN("only ISO 15118-2 enabled and no vehicle chain configured") {
-        config.supported_protocols = {ProtocolId::ISO15118_2};
+        config.preferences.protocols = {ProtocolId::ISO15118_2};
 
         THEN("the config is accepted: TLS 1.2 is left") {
             REQUIRE(ev::config::validate_config(config).empty());
@@ -805,7 +811,7 @@ SCENARIO("EV config validation rejects tls_version auto with no TLS version to o
     }
 
     GIVEN("a pinned tls_version") {
-        config.supported_protocols = {ProtocolId::ISO15118_20};
+        config.preferences.protocols = {ProtocolId::ISO15118_20};
         config.tls.version = TlsVersion::Tls1_3;
 
         THEN("nothing is reported") {

@@ -1,0 +1,51 @@
+%%{init: {"sequence":{"actorMargin":14,"width":105,"height":30,"messageMargin":0,"noteMargin":2,"boxMargin":3,"actorFontSize":14,"messageFontSize":14,"noteFontSize":14,"mirrorActors":false},"themeVariables":{"fontSize":"14px"}}}%%
+sequenceDiagram
+    autonumber
+    participant Test as Test driver<br/>(MQTT API)
+    participant Driver as EvDriverSim
+    participant Car as EvController
+    participant PLC as EV SLAC peer
+    participant Ch as Charger
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    Note over Test,Ch: One plug with the default car and lock_on_plug.
+    Note over Test,Ch: Nominal PWM. The EVSE side of SlacSimulator stays unarmed.
+    rect rgb(239, 246, 252)
+        Test->>Driver: m2e/plug
+        Driver-->>Car: bsp_event A (physical presence)
+        Car->>Driver: inlet_lock.lock (lock_on_plug)
+        Car->>Driver: set_cp_state(B), allow_power_on(false)
+        Driver->>Ch: CP B
+        Car-->>Test: e2m/state Plugged, substate null
+        Driver-->>Car: inlet_lock.lock_state Locked
+        Ch-->>Driver: PWM nominal
+        Driver-->>Car: bsp_measurement PWM nominal
+    end
+    rect rgb(240, 249, 242)
+        Car-->>Test: e2m/state SlacMatching, substate null
+        Car->>PLC: ev_slac.trigger_matching()
+        PLC-->>Car: state MATCHING
+        Note over Car,PLC: No MATCHED before the sampled slac_fallback_s deadline (20 s by default).
+        Car->>PLC: ev_slac.reset()
+        Note over Car,Ch: IEC61851 is in the car profile and PWM is still nominal.
+        Car-->>Test: e2m/selected IEC61851, AC, payment null
+        Car-->>Test: e2m/state AcBasic, substate null
+        Car->>Driver: set_cp_state(C), allow_power_on(true)
+        Driver->>Ch: CP C, AC draw within PWM limit
+        Car-->>Test: e2m/state Charging, substate Transfer
+    end
+    rect rgb(250, 245, 235)
+        Test->>Car: m2e/stop_session
+        Car->>Driver: set AC current to zero, withdraw power, set_cp_state(B)
+        Driver->>Ch: current stopped, CP B
+        Car-->>Test: e2m/state Done, substate null
+        Ch-->>Driver: power off confirmed
+        Driver-->>Car: bsp_event PowerOff
+        Car->>Driver: inlet_lock.unlock (safe release)
+        Driver-->>Car: inlet_lock.lock_state Unlocked
+        Car-->>Test: e2m/inlet_lock Unlocked
+        Test->>Driver: m2e/unplug (normal)
+        Driver->>Ch: CP A, cable removed
+        Driver-->>Car: bsp_event Disconnected
+        Car-->>Test: e2m/state Unplugged, substate null
+    end

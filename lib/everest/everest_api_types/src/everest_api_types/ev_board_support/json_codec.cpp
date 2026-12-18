@@ -7,6 +7,7 @@
 #include "ev_board_support/json_codec.hpp"
 #include "evse_board_support/API.hpp"
 #include "nlohmann/json.hpp"
+#include "utilities/date_time.hpp"
 #include "utilities/json_codec_helpers.hpp"
 
 #include <cstdint>
@@ -83,6 +84,43 @@ void from_json(json const& j, BspMeasurement& k) {
     if (j.contains("rcd_current_mA")) {
         k.rcd_current_mA.emplace(json_number<float>(j.at("rcd_current_mA")));
     }
+}
+
+void to_json(json& j, InletCircuit const& k) noexcept {
+    switch (k) {
+    case InletCircuit::DC:
+        j = "DC";
+        return;
+    case InletCircuit::AC:
+        j = "AC";
+        return;
+    }
+    j = "INVALID_VALUE__everest::lib::API::V1_0::types::ev_board_support::InletCircuit";
+}
+
+void from_json(const json& j, InletCircuit& k) {
+    std::string s = j;
+    if (s == "DC") {
+        k = InletCircuit::DC;
+        return;
+    }
+    if (s == "AC") {
+        k = InletCircuit::AC;
+        return;
+    }
+    throw std::out_of_range("Provided string " + s +
+                            " could not be converted to enum of type "
+                            "everest::lib::API::1_0::types::ev_board_support::InletCircuit");
+}
+
+void to_json(json& j, InletVoltage const& k) noexcept {
+    j = json{{"voltage_V", k.voltage_V}, {"timestamp", k.timestamp}, {"circuit", k.circuit}};
+}
+
+void from_json(const json& j, InletVoltage& k) {
+    k.voltage_V = json_number<float>(j.at("voltage_V"));
+    k.timestamp = acquisition_time_from_json(j.at("timestamp"));
+    k.circuit = j.at("circuit");
 }
 
 } // namespace everest::lib::API::V1_0::types::ev_board_support
