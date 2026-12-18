@@ -1265,6 +1265,9 @@ void EvseManager::ready() {
         });
     }
 
+    bsp->signal_cable_inserted.connect([this]() { charger->cable_presence_changed(true); });
+    bsp->signal_cable_removed.connect([this]() { charger->cable_presence_changed(false); });
+
     bsp->signal_event.connect([this](const CPEvent event) {
         // Forward events from BSP to SLAC module before we process the events in the charger
         if (slac_enabled) {

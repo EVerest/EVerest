@@ -85,6 +85,8 @@ void SessionInfo::update_state(const types::evse_manager::SessionEvent& session_
         case Event::ReservationEnd:
             this->clear_reservation();
             break;
+        case Event::EVSECableInserted:
+        case Event::EVSECableRemoved:
         default:
             break;
         }

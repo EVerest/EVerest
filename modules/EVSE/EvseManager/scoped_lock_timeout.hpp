@@ -61,6 +61,7 @@ enum class MutexDescription {
     Charger_start_reinit,
     Charger_get_last_stop_transaction,
     Charger_set_hlc_d20_active,
+    Charger_cable_presence_changed,
     IEC_process_bsp_event,
     IEC_state_machine,
     IEC_set_pwm,
@@ -193,6 +194,8 @@ static std::string to_string(MutexDescription d) {
         return "Charger.cpp get_last_stop_transaction";
     case MutexDescription::Charger_set_hlc_d20_active:
         return "Charger.cpp set_hlc_d20_active";
+    case MutexDescription::Charger_cable_presence_changed:
+        return "Charger.cpp cable_presence_changed";
     case MutexDescription::IEC_process_bsp_event:
         return "IECStateMachine::process_bsp_event";
     case MutexDescription::IEC_state_machine:
