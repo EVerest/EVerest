@@ -35,6 +35,18 @@ TEST(WebsocketUriTest, AppendingIdentity) {
               "ws://test.uri.com/path/cp0001");
 }
 
+TEST(WebsocketUriTest, RequestPathPercentEncodesChargepointId) {
+    EXPECT_EQ(Uri::parse_and_validate("ws://test.uri.com/path", "cp0001", 1).get_request_path(), "/path/cp0001");
+    EXPECT_EQ(Uri::parse_and_validate("ws://test.uri.com", "cp0001", 1).get_request_path(), "/cp0001");
+
+    // Of these characters, only '|' is not allowed in a path segment (RFC 3986 section 3.3)
+    auto uri = Uri::parse_and_validate("ws://test.uri.com/path/", "OT-TEST*_=+|@.:003", 1);
+    EXPECT_EQ(uri.get_request_path(), "/path/OT-TEST*_=+%7C@.:003");
+    EXPECT_EQ(uri.get_chargepoint_id(), "OT-TEST*_=+|@.:003");
+
+    EXPECT_EQ(Uri::parse_and_validate("ws://test.uri.com/", "cp 1%/?#", 1).get_request_path(), "/cp%201%25%2F%3F%23");
+}
+
 TEST(WebsocketUriTest, SetsCorrectPortForUri) {
     auto uri_temp1 = Uri(Uri::parse_and_validate("test.uri.com/path/", "cp0001", 1));
     EXPECT_EQ(uri_temp1.string(), "ws://test.uri.com/path/cp0001");

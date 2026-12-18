@@ -51,6 +51,10 @@ public:
         return this->path_without_chargepoint_id;
     }
 
+    /// \brief The path of the WebSocket handshake request: the path with the chargepoint ID as its last segment,
+    /// percent-encoded where RFC 3986 section 3.3 does not allow the character in a path segment
+    std::string get_request_path() const;
+
     uint16_t get_port() const {
         return this->port;
     }

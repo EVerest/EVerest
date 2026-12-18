@@ -802,8 +802,8 @@ void WebsocketLibwebsockets::thread_websocket_client_loop(std::shared_ptr<Connec
             // memory allocated by strdup will be freed at the end of this block
             i.context = local_data->lws_ctx.get();
             i.port = uri.get_port();
-            i.address = strdup(uri.get_hostname().c_str()); // Base address, as resolved by getnameinfo
-            i.path = strdup((uri.get_path() + uri.get_chargepoint_id()).c_str()); // Path of resource
+            i.address = strdup(uri.get_hostname().c_str());  // Base address, as resolved by getnameinfo
+            i.path = strdup(uri.get_request_path().c_str()); // Path of resource
             i.host = i.address;
             i.origin = i.address;
             i.ssl_connection = ssl_connection;
