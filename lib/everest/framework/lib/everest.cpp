@@ -884,7 +884,10 @@ void Everest::publish_cleared_error(const std::string& impl_id, const error::Err
 void Everest::external_mqtt_publish(const std::string& topic, const std::string& data, bool retain) {
     BOOST_LOG_FUNCTION();
     check_external_mqtt();
-    this->mqtt_abstraction->publish(fmt::format("{}{}", this->mqtt_external_prefix, topic), data, QOS::QOS2, retain);
+    // record_retained = false: only the manager calls clear_retained_topics(), so remembering the topic in a module
+    // process is useless and grows without bound when a retained topic is republished
+    this->mqtt_abstraction->publish(fmt::format("{}{}", this->mqtt_external_prefix, topic), data, QOS::QOS2, retain,
+                                    false);
 }
 
 UnsubscribeToken Everest::provide_external_mqtt_handler(const std::string& topic, const StringHandler& handler) {
