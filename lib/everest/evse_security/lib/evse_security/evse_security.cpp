@@ -6,10 +6,13 @@
 #include <evse_security/evse_security.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <optional>
+#include <regex>
 #include <set>
 
 #include <cert_rehash/c_rehash.hpp>
@@ -117,31 +120,159 @@ bool is_secc_leaf_type(LeafCertificateType certificate_type) {
     return certificate_type == LeafCertificateType::V2G || certificate_type == LeafCertificateType::V2G20;
 }
 
+const std::string LEAF_CHAIN_FILE_PREFIX = "CPO_CERT_";
+const std::string LEAF_CHAIN_FILE_INFIX = "CHAIN_";
+
+/// @brief Stem of the key file that belongs to the installed leaf \p certificate_file by name. The chain file of
+/// a leaf (CPO_CERT_<type>CHAIN_<id>.pem) and its single file (<type><id>.pem) give the same stem
+std::string get_key_stem(const fs::path& certificate_file) {
+    std::string stem = certificate_file.stem().string();
+    if (stem.rfind(LEAF_CHAIN_FILE_PREFIX, 0) != 0) {
+        return stem;
+    }
+
+    stem.erase(0, LEAF_CHAIN_FILE_PREFIX.size());
+    const auto infix = stem.find(LEAF_CHAIN_FILE_INFIX);
+    if (infix != std::string::npos) {
+        stem.erase(infix, LEAF_CHAIN_FILE_INFIX.size());
+    }
+    return stem;
+}
+
+/// @brief Key files that belong to \p certificate_file by name, whether they exist or not
+std::vector<fs::path> get_key_candidates(const fs::path& certificate_file, const fs::path& key_directory) {
+    std::vector<fs::path> directories = {key_directory};
+    if (certificate_file.parent_path() != key_directory) {
+        directories.push_back(certificate_file.parent_path());
+    }
+
+    const std::string stem = get_key_stem(certificate_file);
+    std::vector<fs::path> candidates;
+    for (const auto& directory : directories) {
+        for (const auto& extension : {KEY_EXTENSION, CUSTOM_KEY_EXTENSION}) {
+            candidates.push_back(directory / (stem + extension.string()));
+        }
+    }
+    return candidates;
+}
+
+/// @brief Whether the name of \p key_file is one that 'generate_certificate_signing_request' gives to a CSR key
+bool is_generated_key_file(const fs::path& key_file) {
+    static const std::regex generated_stem(
+        R"((CSMS_LEAF_|SECC_LEAF_|SECC_LEAF_20_)M\d{2}_D\d{2}_Y\d{4}_H\d{2}_M\d{2}_S\d{2}_i\d+_r\d+)");
+    return std::regex_match(key_file.stem().string(), generated_stem);
+}
+
+/// @brief The leaf key directories, each with the leaf certificate directories whose keys it holds
+std::map<fs::path, std::set<fs::path>> get_leaf_directories(const DirectoryPaths& directories) {
+    std::map<fs::path, std::set<fs::path>> result;
+    result[directories.csms_leaf_key_directory].insert(directories.csms_leaf_cert_directory);
+
+    std::error_code ec;
+    const bool shared_key_directory =
+        fs::equivalent(directories.secc_leaf_key_directory, directories.csms_leaf_key_directory, ec);
+    result[shared_key_directory ? directories.csms_leaf_key_directory : directories.secc_leaf_key_directory].insert(
+        directories.secc_leaf_cert_directory);
+    return result;
+}
+
+/// @brief The key stems that the certificate files in \p certificate_directories claim by name
+std::set<std::string> get_claimed_key_stems(const std::set<fs::path>& certificate_directories) {
+    std::set<std::string> stems;
+    for (const auto& directory : certificate_directories) {
+        for (const auto& entry : fs::directory_iterator(directory)) {
+            if (entry.path().extension() == PEM_EXTENSION) {
+                stems.insert(get_key_stem(entry.path()));
+            }
+        }
+    }
+    return stems;
+}
+
+KeyValidationResult check_key_file(const X509Wrapper& certificate, const fs::path& key_file,
+                                   const std::optional<std::string>& password) {
+    try {
+        std::string private_key;
+        if (filesystem_utils::read_from_file(key_file, private_key)) {
+            return CryptoSupplier::x509_check_private_key(certificate.get(), private_key, password);
+        }
+    } catch (const std::exception& e) {
+        EVLOG_debug << "Could not load or verify private key at: " << key_file << ": " << e.what();
+    }
+    return KeyValidationResult::Unknown;
+}
+
+/// @brief Gives the key of an installed \p leaf that has no key by name the name of its \p certificate_file.
+/// Keys that carry a name of their own keep it
+/// @return false if a key of the leaf may exist that the orphan cleanup could take for the key of an unanswered CSR
+bool pair_leaf_key(const X509Wrapper& leaf, const fs::path& certificate_file, const fs::path& key_directory,
+                   const std::set<fs::path>& certificate_directories, const std::optional<std::string>& password) {
+    const auto candidates = get_key_candidates(certificate_file, key_directory);
+    if (std::any_of(candidates.begin(), candidates.end(), [](const fs::path& key) { return fs::exists(key); })) {
+        return true;
+    }
+
+    std::error_code ec;
+    auto certificate_time = fs::last_write_time(certificate_file, ec);
+    if (ec) {
+        certificate_time = fs::file_time_type::clock::now();
+    }
+
+    std::vector<std::pair<fs::path, fs::file_time_type>> key_files;
+    for (const auto& entry : fs::directory_iterator(key_directory)) {
+        if (is_keyfile(entry.path())) {
+            const auto key_time = fs::last_write_time(entry.path(), ec);
+            key_files.emplace_back(entry.path(), ec ? certificate_time : key_time);
+        }
+    }
+
+    // The key of a CSR is written shortly before its certificate is installed
+    std::sort(key_files.begin(), key_files.end(), [&](const auto& a, const auto& b) {
+        return std::chrono::abs(a.second - certificate_time) < std::chrono::abs(b.second - certificate_time);
+    });
+
+    bool all_keys_ruled_out = true;
+    for (const auto& [key_file, key_time] : key_files) {
+        const auto result = check_key_file(leaf, key_file, password);
+        if (result == KeyValidationResult::Invalid) {
+            continue;
+        }
+        if (result != KeyValidationResult::Valid) {
+            all_keys_ruled_out = false;
+            continue;
+        }
+
+        if (!is_generated_key_file(key_file) ||
+            get_claimed_key_stems(certificate_directories).count(key_file.stem().string()) != 0) {
+            return true;
+        }
+
+        const fs::path paired_key_file =
+            key_directory / (get_key_stem(certificate_file) + key_file.extension().string());
+        fs::rename(key_file, paired_key_file, ec);
+        if (ec) {
+            EVLOG_warning << "Could not rename private key " << key_file << " to " << paired_key_file << ": "
+                          << ec.message();
+            return false;
+        }
+
+        EVLOG_info << "Renamed private key " << key_file << " to " << paired_key_file;
+        return true;
+    }
+
+    return all_keys_ruled_out;
+}
+
 std::optional<fs::path> get_private_key_path_of_certificate(const X509Wrapper& certificate,
                                                             const fs::path& key_path_directory,
                                                             const std::optional<std::string> password) {
-    // Before iterating the whole dir check by the filename first 'key_path'.key/.tkey
     if (certificate.get_file().has_value()) {
-        // Check normal keyfile & tpm filename
-        for (const auto& extension : {KEY_EXTENSION, CUSTOM_KEY_EXTENSION}) {
-            fs::path potential_keyfile = certificate.get_file().value();
-            potential_keyfile.replace_extension(extension);
-
-            if (fs::exists(potential_keyfile)) {
-                try {
-                    std::string private_key;
-
-                    if (filesystem_utils::read_from_file(potential_keyfile, private_key)) {
-                        if (KeyValidationResult::Valid ==
-                            CryptoSupplier::x509_check_private_key(certificate.get(), private_key, password)) {
-                            EVLOG_debug << "Key found for certificate (" << certificate.get_common_name()
-                                        << ") at path: " << potential_keyfile;
-                            return potential_keyfile;
-                        }
-                    }
-                } catch (const std::exception& e) {
-                    EVLOG_debug << "Could not load or verify private key at: " << potential_keyfile << ": " << e.what();
-                }
+        for (const auto& potential_keyfile : get_key_candidates(certificate.get_file().value(), key_path_directory)) {
+            if (fs::exists(potential_keyfile) &&
+                check_key_file(certificate, potential_keyfile, password) == KeyValidationResult::Valid) {
+                EVLOG_debug << "Key found for certificate (" << certificate.get_common_name()
+                            << ") at path: " << potential_keyfile;
+                return potential_keyfile;
             }
         }
     }
@@ -151,22 +282,12 @@ std::optional<fs::path> get_private_key_path_of_certificate(const X509Wrapper& c
             continue;
         }
 
-        auto key_file_path = entry.path();
-        if (is_keyfile(key_file_path)) {
-            try {
-                std::string private_key;
-
-                if (filesystem_utils::read_from_file(key_file_path, private_key)) {
-                    if (KeyValidationResult::Valid ==
-                        CryptoSupplier::x509_check_private_key(certificate.get(), private_key, password)) {
-                        EVLOG_debug << "Key found for certificate (" << certificate.get_common_name()
-                                    << ") at path: " << key_file_path;
-                        return key_file_path;
-                    }
-                }
-            } catch (const std::exception& e) {
-                EVLOG_debug << "Could not load or verify private key at: " << key_file_path << ": " << e.what();
-            }
+        const auto& key_file_path = entry.path();
+        if (is_keyfile(key_file_path) &&
+            check_key_file(certificate, key_file_path, password) == KeyValidationResult::Valid) {
+            EVLOG_debug << "Key found for certificate (" << certificate.get_common_name()
+                        << ") at path: " << key_file_path;
+            return key_file_path;
         }
     }
 
@@ -175,78 +296,6 @@ std::optional<fs::path> get_private_key_path_of_certificate(const X509Wrapper& c
                 << " key path: " << key_path_directory;
 
     return std::nullopt;
-}
-
-/// @brief Searches for the certificate linked to the provided key
-/// @return The files where the certificates were found, more than one can be returned in case it is
-/// present in a bundle too
-std::set<fs::path> get_certificate_path_of_key(const fs::path& key, const fs::path& certificate_path_directory,
-                                               const std::optional<std::string> password) {
-    std::string private_key;
-
-    if (false == filesystem_utils::read_from_file(key, private_key)) {
-        throw NoPrivateKeyException("Could not read private key from path: " + key.string());
-    }
-
-    // Before iterating all bundles, check by certificates from key filename
-    fs::path cert_filename = key;
-    cert_filename.replace_extension(PEM_EXTENSION);
-
-    if (fs::exists(cert_filename)) {
-        try {
-            std::set<fs::path> bundles;
-            X509CertificateBundle certificate_bundles(cert_filename, EncodingFormat::PEM);
-
-            certificate_bundles.for_each_chain(
-                [&](const fs::path& bundle, const std::vector<X509Wrapper>& certificates) {
-                    for (const auto& certificate : certificates) {
-                        if (KeyValidationResult::Valid ==
-                            CryptoSupplier::x509_check_private_key(certificate.get(), private_key, password)) {
-                            bundles.emplace(bundle);
-                        }
-                    }
-
-                    // Continue iterating
-                    return true;
-                });
-
-            if (bundles.empty() == false) {
-                return bundles;
-            }
-        } catch (const CertificateLoadException& e) {
-            EVLOG_debug << "Could not load certificate bundle at: " << certificate_path_directory << ": " << e.what();
-        }
-    }
-
-    try {
-        std::set<fs::path> bundles;
-        X509CertificateBundle certificate_bundles(certificate_path_directory, EncodingFormat::PEM);
-
-        certificate_bundles.for_each_chain([&](const fs::path& bundle, const std::vector<X509Wrapper>& certificates) {
-            for (const auto& certificate : certificates) {
-                if (KeyValidationResult::Valid ==
-                    CryptoSupplier::x509_check_private_key(certificate.get(), private_key, password)) {
-                    bundles.emplace(bundle);
-                }
-            }
-
-            // Continue iterating
-            return true;
-        });
-
-        if (bundles.empty() == false) {
-            return bundles;
-        }
-    } catch (const CertificateLoadException& e) {
-        EVLOG_debug << "Could not load certificate bundle at: " << certificate_path_directory << ": " << e.what();
-    }
-
-    std::string error = "Could not find certificate for given private key: ";
-    error += key.string();
-    error += " certificates path: ";
-    error += certificate_path_directory.string();
-
-    throw NoCertificateValidException(error);
 }
 
 /// @brief Writes a DER encoded OCSP response, replacing any previous content
@@ -382,6 +431,12 @@ EvseSecurity::EvseSecurity(const FilePaths& file_paths, const std::optional<std:
                                          " leaf directory can not overlap CA directory: " + ca_bundle_path.string());
             }
         }
+    }
+
+    {
+        const std::lock_guard<std::mutex> guard(EvseSecurity::security_mutex);
+        this->pair_leaf_keys();
+        this->delete_orphaned_csr_keys();
     }
 
     // Start GC timer
@@ -739,12 +794,25 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
 
         const auto& private_key_path = private_key_path_opt.value();
 
-        // Write certificate to file
-        const std::string extra_filename = filesystem_utils::get_random_file_name(PEM_EXTENSION.string());
-        const std::string file_name = conversions::leaf_certificate_type_to_filename(certificate_type) + extra_filename;
-
-        const auto file_path = cert_path / file_name;
         const std::string str_cert = leaf_certificate.get_export_string();
+
+        // The certificate takes the name of its key, so that 'get_private_key_path_of_certificate' finds the
+        // key without loading every key
+        const std::string type_filename = conversions::leaf_certificate_type_to_filename(certificate_type);
+        const std::string key_stem = private_key_path.stem().string();
+        std::string extra_filename = filesystem_utils::get_random_file_name(PEM_EXTENSION.string());
+        if (key_stem.rfind(type_filename, 0) == 0) {
+            const std::string key_extra_filename = key_stem.substr(type_filename.size()) + PEM_EXTENSION.string();
+            std::string installed_certificate;
+            const fs::path key_named_file = cert_path / (type_filename + key_extra_filename);
+            if (!fs::exists(key_named_file) ||
+                (filesystem_utils::read_from_file(key_named_file, installed_certificate) &&
+                 installed_certificate == str_cert)) {
+                extra_filename = key_extra_filename;
+            }
+        }
+
+        const auto file_path = cert_path / (type_filename + extra_filename);
 
         if (filesystem_utils::write_to_file(file_path, str_cert, std::ios::out)) {
 
@@ -758,9 +826,8 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
             // We presume that we might receive a leaf chain that also contains intermediate certificates
             if (_certificate_chain.size() > 1) {
                 // Attempt to write the chain to file
-                const auto chain_file_name = std::string("CPO_CERT_") +
-                                             conversions::leaf_certificate_type_to_filename(certificate_type) +
-                                             "CHAIN_" + extra_filename;
+                const auto chain_file_name =
+                    LEAF_CHAIN_FILE_PREFIX + type_filename + LEAF_CHAIN_FILE_INFIX + extra_filename;
 
                 const auto chain_file_path = cert_path / chain_file_name;
                 const std::string str_chain_cert = chain_certificate.to_export_string();
@@ -771,9 +838,6 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
                     return InstallCertificateResult::WriteError;
                 }
             }
-
-            // TODO(ioan): properly rename key path here for fast retrieval
-            // @see 'get_private_key_path_of_certificate' and 'get_certificate_path_of_key'
 
             return InstallCertificateResult::Accepted;
         }
@@ -2195,8 +2259,85 @@ EvseSecurity::verify_certificate_internal(const std::string& certificate_chain,
     }
 }
 
+void EvseSecurity::pair_leaf_keys() {
+    for (const auto& [key_directory, certificate_directories] : get_leaf_directories(this->directories)) {
+        bool paired = true;
+        try {
+            for (const auto& certificate_directory : certificate_directories) {
+                X509CertificateBundle leafs(certificate_directory, EncodingFormat::PEM);
+                leafs.for_each_chain([&](const fs::path& file, const std::vector<X509Wrapper>& chain) {
+                    if (!chain.empty()) {
+                        paired = pair_leaf_key(chain.at(0), file, key_directory, certificate_directories,
+                                               this->private_key_password) &&
+                                 paired;
+                    }
+                    return true;
+                });
+            }
+        } catch (const std::exception& e) {
+            EVLOG_warning << "Could not pair leaf keys in " << key_directory << ": " << e.what();
+            paired = false;
+        }
+
+        if (!paired) {
+            EVLOG_warning << "Not deleting orphaned CSR keys in " << key_directory
+                          << ", a leaf certificate there may have a key that is not named after it";
+            this->unpaired_key_directories.insert(key_directory);
+        }
+    }
+}
+
+void EvseSecurity::delete_orphaned_csr_keys() {
+    const auto now = fs::file_time_type::clock::now();
+    const auto now_steady = std::chrono::steady_clock::now();
+
+    const auto is_expired = [&](const fs::path& key_file) {
+        const auto managed = this->managed_csr.find(key_file);
+        if (managed != this->managed_csr.end()) {
+            return now_steady - managed->second > this->csr_expiry;
+        }
+
+        // A file time in the future says nothing about the age of the key
+        std::error_code ec;
+        const auto key_time = fs::last_write_time(key_file, ec);
+        return !ec && key_time <= now && now - key_time > this->csr_expiry;
+    };
+
+    for (const auto& [key_directory, certificate_directories] : get_leaf_directories(this->directories)) {
+        if (this->unpaired_key_directories.count(key_directory) != 0) {
+            continue;
+        }
+
+        try {
+            const auto claimed_key_stems = get_claimed_key_stems(certificate_directories);
+
+            std::vector<fs::path> orphaned_keys;
+            for (const auto& entry : fs::directory_iterator(key_directory)) {
+                const auto& key_file = entry.path();
+                if (is_keyfile(key_file) && is_generated_key_file(key_file) &&
+                    claimed_key_stems.count(key_file.stem().string()) == 0 && is_expired(key_file)) {
+                    orphaned_keys.push_back(key_file);
+                }
+            }
+
+            for (const auto& key_file : orphaned_keys) {
+                if (filesystem_utils::delete_file(key_file)) {
+                    EVLOG_info << "Deleted key of unanswered CSR: " << key_file;
+                    this->managed_csr.erase(key_file);
+                } else {
+                    EVLOG_warning << "Error deleting key of unanswered CSR: " << key_file;
+                }
+            }
+        } catch (const fs::filesystem_error& e) {
+            EVLOG_warning << "Could not delete orphaned CSR keys in " << key_directory << ": " << e.what();
+        }
+    }
+}
+
 void EvseSecurity::garbage_collect() {
     const std::lock_guard<std::mutex> guard(EvseSecurity::security_mutex);
+
+    this->delete_orphaned_csr_keys();
 
     // Only garbage collect if we are full
     if (is_filesystem_full() == false) {
@@ -2216,9 +2357,6 @@ void EvseSecurity::garbage_collect() {
     // Delete certificates first, give the option to cleanup the dangling keys afterwards
     std::set<fs::path> invalid_certificate_files;
 
-    // Private keys that are linked to the skipped certificates and that will not be deleted regardless
-    std::set<fs::path> protected_private_keys;
-
     // Order by latest valid, and keep newest with a safety limit
     for (const auto& [cert_dir, key_dir, ca_type] : leaf_paths) {
         // Root bundle required for hash of OCSP cache
@@ -2233,7 +2371,7 @@ void EvseSecurity::garbage_collect() {
 
                 // Order by expiry date, and keep even expired certificates with a minimum of 10 certificates
                 expired_certs.for_each_chain_ordered(
-                    [this, &invalid_certificate_files, &skipped, &key_directory, &protected_private_keys,
+                    [this, &invalid_certificate_files, &skipped, &key_directory,
                      &root_bundle](const fs::path& file, const std::vector<X509Wrapper>& chain) {
                         // By default delete all empty
                         if (chain.empty()) {
@@ -2271,20 +2409,6 @@ void EvseSecurity::garbage_collect() {
                                     invalid_certificate_files.emplace(patch_ocsp_data);
                                 }
                             }
-                        } else {
-                            // Add to protected certificate list
-                            auto key_file = get_private_key_path_of_certificate(chain[0], key_directory,
-                                                                                this->private_key_password);
-
-                            if (key_file.has_value()) {
-                                protected_private_keys.emplace(key_file.value());
-
-                                // Erase all protected keys from the managed CRSs
-                                auto it = managed_csr.find(key_file.value());
-                                if (it != managed_csr.end()) {
-                                    managed_csr.erase(it);
-                                }
-                            }
                         }
 
                         return true;
@@ -2308,66 +2432,6 @@ void EvseSecurity::garbage_collect() {
             EVLOG_info << "Deleted expired certificate file: " << expired_certificate_file;
         } else {
             EVLOG_warning << "Error deleting expired certificate file: " << expired_certificate_file;
-        }
-    }
-
-    // In case of a reset, the managed CSRs can be lost. In that case add them back to the list
-    // to give the change of a CSR to be fulfilled. Eventually the GC will delete those CSRs
-    // at a further invocation after the GC timer will elapse a few times. This behavior
-    // was added so that if we have a reset and the CSMS sends us a CSR response while we were
-    // down it should still be processed when we boot up and NOT delete the CSRs
-    for (const auto& [cert_dir, keys_dir, ca_type] : leaf_paths) {
-        const fs::path key_path = keys_dir;
-
-        for (const auto& key_entry : fs::recursive_directory_iterator(key_path)) {
-            auto key_file_path = key_entry.path();
-
-            // Skip protected keys
-            if (protected_private_keys.find(key_file_path) != protected_private_keys.end()) {
-                continue;
-            }
-
-            if (is_keyfile(key_file_path)) {
-                bool error = false;
-
-                try {
-                    // Check if we have found any matching certificate
-                    auto key_path = get_certificate_path_of_key(key_file_path, keys_dir, this->private_key_password);
-                } catch (const NoCertificateValidException& e) {
-                    // If we did not found, add to the potential delete list
-                    EVLOG_debug << "Could not find matching certificate for key: " << key_file_path
-                                << " adding to potential deletes";
-                    error = true;
-                } catch (const NoPrivateKeyException& e) {
-                    EVLOG_debug << "Could not load private key: " << key_file_path << " adding to potential deletes";
-                    error = true;
-                }
-
-                if (error) {
-                    // Give a chance to be fulfilled by the CSMS
-                    if (managed_csr.find(key_file_path) == managed_csr.end()) {
-                        managed_csr.emplace(key_file_path, std::chrono::steady_clock::now());
-                    }
-                }
-            }
-        }
-    }
-
-    // Delete all managed private keys of a CSR that we did not had a response to
-    auto now_timepoint = std::chrono::steady_clock::now();
-
-    // The update_leaf_certificate function is responsible for removing responded CSRs from this managed list
-    for (auto it = managed_csr.begin(); it != managed_csr.end();) {
-        const std::chrono::seconds elapsed =
-            std::chrono::duration_cast<std::chrono::seconds>(now_timepoint - it->second);
-
-        if (elapsed > csr_expiry) {
-            EVLOG_debug << "Found expired csr key, deleting: " << it->first;
-            filesystem_utils::delete_file(it->first);
-
-            it = managed_csr.erase(it);
-        } else {
-            ++it;
         }
     }
 

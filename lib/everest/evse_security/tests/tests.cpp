@@ -1644,9 +1644,6 @@ TEST_F(EvseSecurityTests, verify_expired_csr_deletion) {
     auto csr = evse_security->generate_certificate_signing_request(LeafCertificateType::CSMS, "DE", "Pionix", "NA");
     fs::path csr_key_path = evse_security->managed_csr.begin()->first;
 
-    // Simulate a full fs else no deletion will take place
-    evse_security->max_fs_usage_bytes = 1;
-
     ASSERT_EQ(evse_security->managed_csr.size(), 1);
     ASSERT_TRUE(fs::exists(csr_key_path));
 
@@ -1654,7 +1651,7 @@ TEST_F(EvseSecurityTests, verify_expired_csr_deletion) {
     evse_security->garbage_collect();
     ASSERT_TRUE(fs::exists(csr_key_path));
 
-    // Sleep 1 second AND it must be deleted
+    // Sleep 1 second AND it must be deleted, the filesystem does not have to be full
     evse_security->csr_expiry = std::chrono::seconds(0);
     std::this_thread::sleep_for(std::chrono::seconds(1));
     evse_security->garbage_collect();
@@ -1662,26 +1659,21 @@ TEST_F(EvseSecurityTests, verify_expired_csr_deletion) {
     ASSERT_FALSE(fs::exists(csr_key_path));
     ASSERT_EQ(evse_security->managed_csr.size(), 0);
 
-    // Delete unmanaged, future expired CSRs
     csr = evse_security->generate_certificate_signing_request(LeafCertificateType::CSMS, "DE", "Pionix", "NA");
     csr_key_path = evse_security->managed_csr.begin()->first;
 
     ASSERT_EQ(evse_security->managed_csr.size(), 1);
 
-    // Remove from managed (simulate a reboot/reinit)
+    // Remove from managed (simulate a reboot/reinit), the age of the key file counts
     evse_security->managed_csr.clear();
 
-    // at this GC the should re-add the key to our managed list
     evse_security->csr_expiry = std::chrono::seconds(10);
     evse_security->garbage_collect();
-    ASSERT_EQ(evse_security->managed_csr.size(), 1);
     ASSERT_TRUE(fs::exists(csr_key_path));
 
-    // Now it is technically expired again
     evse_security->csr_expiry = std::chrono::seconds(0);
     std::this_thread::sleep_for(std::chrono::seconds(1));
 
-    // Garbage collect should delete the expired managed key
     evse_security->garbage_collect();
     ASSERT_FALSE(fs::exists(csr_key_path));
 }
@@ -1857,6 +1849,252 @@ TEST_F(EvseSecurityTestsMulti, verify_with_invalid_cert_fails) {
     auto result = this->evse_security->verify_certificate(invalid_cert, types);
 
     ASSERT_EQ(result, CertificateValidationResult::Unknown);
+}
+
+namespace {
+const fs::path CSMS_DIR("certs/client/csms/");
+const fs::path CSO_DIR("certs/client/cso/");
+const fs::path UNRELATED_KEY("certs/ca/v2g/V2G_ROOT_CA.key");
+
+FilePaths leaf_test_file_paths() {
+    FilePaths file_paths;
+    file_paths.csms_ca_bundle = fs::path("certs/ca/v2g/V2G_CA_BUNDLE.pem");
+    file_paths.mf_ca_bundle = fs::path("certs/ca/v2g/V2G_CA_BUNDLE.pem");
+    file_paths.mo_ca_bundle = fs::path("certs/ca/mo/MO_CA_BUNDLE.pem");
+    file_paths.v2g_ca_bundle = fs::path("certs/ca/v2g/V2G_CA_BUNDLE.pem");
+    file_paths.directories.csms_leaf_cert_directory = CSMS_DIR;
+    file_paths.directories.csms_leaf_key_directory = CSMS_DIR;
+    file_paths.directories.secc_leaf_cert_directory = CSO_DIR;
+    file_paths.directories.secc_leaf_key_directory = CSO_DIR;
+    return file_paths;
+}
+
+/// @brief A file name as 'generate_certificate_signing_request' gives it to the key of a CSR
+std::string csr_file_name(const std::string& leaf_type, int id, const std::string& extension = ".key") {
+    return leaf_type + "_M01_D01_Y2026_H10_M00_S00_i1_r" + std::to_string(id) + extension;
+}
+
+/// @brief Creates a key file that belongs to no certificate, modified \p age ago (negative: in the future)
+fs::path create_key(const fs::path& path, std::chrono::seconds age) {
+    fs::copy_file(UNRELATED_KEY, path);
+    fs::last_write_time(path, fs::file_time_type::clock::now() - age);
+    return path;
+}
+
+std::vector<fs::path> files_with_extension(const fs::path& directory, const std::string& extension) {
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::directory_iterator(directory)) {
+        if (entry.path().extension() == extension) {
+            files.push_back(entry.path());
+        }
+    }
+    return files;
+}
+} // namespace
+
+TEST_F(EvseSecurityTests, installed_leaf_takes_name_of_key) {
+    const auto certificate = read_file_to_string(CSMS_DIR / "CSMS_LEAF.pem");
+    const auto key = CSMS_DIR / csr_file_name("CSMS_LEAF", 1234, ".tkey");
+    fs::remove(CSMS_DIR / "CSMS_LEAF.pem");
+    fs::rename(CSMS_DIR / "CSMS_LEAF.key", key);
+
+    ASSERT_EQ(this->evse_security->update_leaf_certificate(certificate, LeafCertificateType::CSMS),
+              InstallCertificateResult::Accepted);
+
+    ASSERT_TRUE(fs::exists(key));
+    ASSERT_TRUE(fs::exists(CSMS_DIR / csr_file_name("CSMS_LEAF", 1234, ".pem")));
+    ASSERT_EQ(files_with_extension(CSMS_DIR, ".pem").size(), 1);
+}
+
+TEST_F(EvseSecurityTests, same_leaf_installed_twice_is_one_file) {
+    const auto certificate = read_file_to_string(CSMS_DIR / "CSMS_LEAF.pem");
+    fs::remove(CSMS_DIR / "CSMS_LEAF.pem");
+    fs::rename(CSMS_DIR / "CSMS_LEAF.key", CSMS_DIR / csr_file_name("CSMS_LEAF", 1234));
+
+    ASSERT_EQ(this->evse_security->update_leaf_certificate(certificate, LeafCertificateType::CSMS),
+              InstallCertificateResult::Accepted);
+    ASSERT_EQ(this->evse_security->update_leaf_certificate(certificate, LeafCertificateType::CSMS),
+              InstallCertificateResult::Accepted);
+
+    ASSERT_EQ(files_with_extension(CSMS_DIR, ".pem").size(), 1);
+    ASSERT_EQ(files_with_extension(CSMS_DIR, ".key").size(), 1);
+}
+
+TEST_F(EvseSecurityTests, key_found_by_name_of_leaf_chain_file) {
+    const auto chain = read_file_to_string(CSO_DIR / "CPO_CERT_CHAIN.pem");
+    const auto key = CSO_DIR / csr_file_name("SECC_LEAF", 1234);
+    fs::remove(CSO_DIR / "CPO_CERT_CHAIN.pem");
+    fs::remove(CSO_DIR / "SECC_LEAF.pem");
+    fs::rename(CSO_DIR / "SECC_LEAF.key", key);
+
+    ASSERT_EQ(this->evse_security->update_leaf_certificate(chain, LeafCertificateType::V2G),
+              InstallCertificateResult::Accepted);
+
+    const auto leaf_file = CSO_DIR / csr_file_name("SECC_LEAF", 1234, ".pem");
+    ASSERT_TRUE(fs::exists(leaf_file));
+    ASSERT_TRUE(fs::exists(CSO_DIR / ("CPO_CERT_SECC_LEAF_CHAIN_" + csr_file_name("", 1234, ".pem").substr(1))));
+
+    // Only the chain file is left and the key directory holds no key: the key next to the chain file is found by
+    // its name alone
+    fs::remove(leaf_file);
+    auto file_paths = leaf_test_file_paths();
+    file_paths.directories.secc_leaf_key_directory = "certs/client/no_keys/";
+    const auto restarted = std::make_unique<EvseSecurity>(file_paths, "123456");
+
+    const auto info = restarted->get_leaf_certificate_info(LeafCertificateType::V2G, EncodingFormat::PEM);
+    ASSERT_EQ(info.status, GetCertificateInfoStatus::Accepted);
+    ASSERT_EQ(info.info.value().key, key);
+}
+
+TEST_F(EvseSecurityTests, key_of_installed_leaf_renamed_on_start) {
+    // A pair as installed before certificates took the name of their key
+    const auto key = CSMS_DIR / csr_file_name("CSMS_LEAF", 1234);
+    fs::rename(CSMS_DIR / "CSMS_LEAF.key", key);
+    const auto other_key = create_key(CSMS_DIR / "other.key", std::chrono::hours(5));
+
+    const auto restarted = std::make_unique<EvseSecurity>(leaf_test_file_paths(), "123456");
+
+    ASSERT_TRUE(fs::exists(CSMS_DIR / "CSMS_LEAF.key"));
+    ASSERT_FALSE(fs::exists(key));
+    ASSERT_TRUE(fs::exists(other_key));
+    ASSERT_TRUE(restarted->get_leaf_certificate_info(LeafCertificateType::CSMS, EncodingFormat::PEM).info.has_value());
+}
+
+TEST_F(EvseSecurityTests, key_with_own_name_kept_on_start) {
+    const auto key = CSMS_DIR / "charger_identity.key";
+    fs::rename(CSMS_DIR / "CSMS_LEAF.key", key);
+    const auto orphaned_key = create_key(CSMS_DIR / csr_file_name("CSMS_LEAF", 1), std::chrono::hours(5));
+
+    const auto restarted = std::make_unique<EvseSecurity>(leaf_test_file_paths(), "123456");
+
+    ASSERT_TRUE(fs::exists(key));
+    ASSERT_FALSE(fs::exists(CSMS_DIR / "CSMS_LEAF.key"));
+    ASSERT_FALSE(fs::exists(orphaned_key));
+    const auto info = restarted->get_leaf_certificate_info(LeafCertificateType::CSMS, EncodingFormat::PEM);
+    ASSERT_EQ(info.info.value().key, key);
+}
+
+TEST_F(EvseSecurityTests, orphaned_csr_key_deleted) {
+    const auto old_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 1), std::chrono::hours(5));
+    const auto old_custom_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF_20", 2, ".tkey"), std::chrono::hours(4));
+    const auto young_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 3), std::chrono::minutes(10));
+    this->evse_security->managed_csr.emplace(old_key, std::chrono::steady_clock::now() - std::chrono::hours(6));
+
+    ASSERT_FALSE(this->evse_security->is_filesystem_full());
+    this->evse_security->garbage_collect();
+
+    ASSERT_FALSE(fs::exists(old_key));
+    ASSERT_FALSE(fs::exists(old_custom_key));
+    ASSERT_TRUE(fs::exists(young_key));
+    ASSERT_EQ(this->evse_security->managed_csr.count(old_key), 0);
+}
+
+TEST_F(EvseSecurityTests, key_without_csr_name_kept) {
+    const auto sub_ca_key = create_key(CSMS_DIR / "CPO_SUB_CA1.key", std::chrono::hours(100));
+    const auto leaf_like_key = create_key(CSO_DIR / "SECC_LEAF_backup.key", std::chrono::hours(100));
+
+    this->evse_security->garbage_collect();
+
+    ASSERT_TRUE(fs::exists(sub_ca_key));
+    ASSERT_TRUE(fs::exists(leaf_like_key));
+}
+
+TEST_F(EvseSecurityTests, key_claimed_by_certificate_kept) {
+    const auto leaf_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 1), std::chrono::hours(100));
+    fs::copy_file(CSO_DIR / "SECC_LEAF.pem", CSO_DIR / csr_file_name("SECC_LEAF", 1, ".pem"));
+    const auto chain_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF_20", 2), std::chrono::hours(100));
+    fs::copy_file(CSO_DIR / "CPO_CERT_CHAIN.pem",
+                  CSO_DIR / ("CPO_CERT_SECC_LEAF_20_CHAIN" + csr_file_name("", 2, ".pem")));
+
+    this->evse_security->garbage_collect();
+
+    ASSERT_TRUE(fs::exists(leaf_key));
+    ASSERT_TRUE(fs::exists(chain_key));
+}
+
+TEST_F(EvseSecurityTests, orphaned_csr_key_with_future_file_time_kept) {
+    const auto future_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 1), -std::chrono::hours(1));
+    const auto old_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 2), std::chrono::hours(5));
+
+    this->evse_security->garbage_collect();
+
+    ASSERT_TRUE(fs::exists(future_key));
+    ASSERT_FALSE(fs::exists(old_key));
+}
+
+TEST_F(EvseSecurityTests, pending_csr_key_kept) {
+    // The file time says expired (clock jump), the steady clock says the CSR is young
+    const auto pending_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 1), std::chrono::hours(6));
+    const auto old_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 2), std::chrono::hours(5));
+    this->evse_security->managed_csr.emplace(pending_key, std::chrono::steady_clock::now());
+
+    this->evse_security->garbage_collect();
+
+    ASSERT_TRUE(fs::exists(pending_key));
+    ASSERT_FALSE(fs::exists(old_key));
+    ASSERT_EQ(this->evse_security->managed_csr.count(pending_key), 1);
+}
+
+TEST_F(EvseSecurityTests, leaf_without_any_key_does_not_block_cleanup) {
+    const auto old_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 1), std::chrono::hours(5));
+    fs::remove(CSO_DIR / "SECC_LEAF.key");
+
+    const auto restarted = std::make_unique<EvseSecurity>(leaf_test_file_paths(), "123456");
+
+    ASSERT_FALSE(fs::exists(old_key));
+}
+
+TEST_F(EvseSecurityTests, chain_file_with_own_name_does_not_block_cleanup) {
+    fs::copy_file(CSO_DIR / "CPO_CERT_CHAIN.pem", CSO_DIR / "MY_SECC_CHAIN.pem");
+    const auto old_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 1), std::chrono::hours(5));
+
+    const auto restarted = std::make_unique<EvseSecurity>(leaf_test_file_paths(), "123456");
+
+    ASSERT_FALSE(fs::exists(old_key));
+    ASSERT_TRUE(fs::exists(CSO_DIR / "SECC_LEAF.key"));
+}
+
+TEST_F(EvseSecurityTests, key_that_fails_to_load_blocks_cleanup_of_its_directory) {
+    const auto old_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 1), std::chrono::hours(5));
+    const auto corrupt_key = CSO_DIR / csr_file_name("SECC_LEAF", 2);
+    { std::ofstream(corrupt_key) << "not a key"; }
+    fs::last_write_time(corrupt_key, fs::file_time_type::clock::now() - std::chrono::hours(6));
+    fs::remove(CSO_DIR / "SECC_LEAF.key");
+    const auto csms_old_key = create_key(CSMS_DIR / csr_file_name("CSMS_LEAF", 3), std::chrono::hours(5));
+
+    const auto restarted = std::make_unique<EvseSecurity>(leaf_test_file_paths(), "123456");
+    restarted->garbage_collect();
+
+    // The corrupt key could be the key of the SECC leaf
+    ASSERT_TRUE(fs::exists(old_key));
+    ASSERT_TRUE(fs::exists(corrupt_key));
+    ASSERT_FALSE(fs::exists(csms_old_key));
+}
+
+TEST_F(EvseSecurityTests, key_with_wrong_password_blocks_cleanup) {
+    const auto old_key = create_key(CSO_DIR / csr_file_name("SECC_LEAF", 1), std::chrono::hours(5));
+    fs::remove(CSO_DIR / "SECC_LEAF.key");
+
+    const auto restarted = std::make_unique<EvseSecurity>(leaf_test_file_paths(), "wrong password");
+
+    ASSERT_TRUE(fs::exists(old_key));
+}
+
+TEST_F(EvseSecurityTests, shared_key_directory_checks_certificates_of_both_leaf_types) {
+    // The SECC key lives in the CSMS key directory under a CSR name, only the SECC certificate claims it
+    const auto secc_key = CSMS_DIR / csr_file_name("SECC_LEAF", 1);
+    fs::rename(CSO_DIR / "SECC_LEAF.key", secc_key);
+    fs::rename(CSO_DIR / "SECC_LEAF.pem", CSO_DIR / csr_file_name("SECC_LEAF", 1, ".pem"));
+    fs::last_write_time(secc_key, fs::file_time_type::clock::now() - std::chrono::hours(100));
+    const auto old_key = create_key(CSMS_DIR / csr_file_name("CSMS_LEAF", 2), std::chrono::hours(5));
+
+    auto file_paths = leaf_test_file_paths();
+    file_paths.directories.secc_leaf_key_directory = CSMS_DIR;
+    const auto restarted = std::make_unique<EvseSecurity>(file_paths, "123456");
+
+    ASSERT_TRUE(fs::exists(secc_key));
+    ASSERT_TRUE(fs::exists(CSMS_DIR / "CSMS_LEAF.key"));
+    ASSERT_FALSE(fs::exists(old_key));
 }
 
 } // namespace evse_security
