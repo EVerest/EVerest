@@ -7,6 +7,7 @@
 #include <cmath>
 #include <future>
 #include <optional>
+#include <utility>
 
 #include <ocpp/common/constants.hpp>
 
@@ -486,18 +487,21 @@ ProfileValidationResultEnum SmartCharging::validate_phase_conflict(const Chargin
 
 std::pair<bool, bool> SmartCharging::validate_profile_with_offline_time(const ChargingProfile& profile) {
     const auto time_disconnected = this->context.connectivity_manager.get_time_disconnected();
+    bool duration_unknown = false;
     {
         auto state = this->m_offline_state.handle();
         // Permanently invalid under an outage whose reconnect cleanup has not completed yet
-        if (state->pending_reconnect.has_value() && profile.invalidAfterOfflineDuration.value_or(false) &&
+        const auto pending_reconnect = state->pending_reconnect_for(profile.id);
+        if (pending_reconnect.has_value() && profile.invalidAfterOfflineDuration.value_or(false) &&
             profile.maxOfflineDuration.has_value() &&
-            state->pending_reconnect.value() > std::chrono::seconds(profile.maxOfflineDuration.value())) {
+            pending_reconnect.value() > std::chrono::seconds(profile.maxOfflineDuration.value())) {
             return {false, true};
         }
         // Being online means the profile is valid
         if (time_disconnected.time_since_epoch() == 0s || time_disconnected == state->restored) {
             return {true, false};
         }
+        duration_unknown = state->duration_unknown;
     }
 
     // Absent maxOfflineDuration means the profile is valid independent of the offline time
@@ -505,10 +509,10 @@ std::pair<bool, bool> SmartCharging::validate_profile_with_offline_time(const Ch
         return {true, false};
     }
 
-    // Not being offline for long enough means profile is valid
+    // Not being offline for long enough means profile is valid, unless the offline period may be longer than known
     if (std::chrono::steady_clock::now() - time_disconnected <=
         std::chrono::seconds(profile.maxOfflineDuration.value())) {
-        return {true, false};
+        return {!duration_unknown, false};
     }
 
     // Profile must be cleared when we are offline for too long and invalidAfterOfflineDuration is set
@@ -527,6 +531,22 @@ void SmartCharging::on_connection_lost() {
         state->retry_delay = 1s;
     }
     this->m_offline_timer.timeout(0s);
+}
+
+void SmartCharging::on_offline_duration_unknown() {
+    auto state = this->m_offline_state.handle();
+    state->duration_unknown = true;
+    state->notify_pending = true;
+    this->m_offline_timer.timeout(0s);
+}
+
+void SmartCharging::on_offline_duration_known() {
+    auto state = this->m_offline_state.handle();
+    if (state->duration_unknown) {
+        // Profiles that were invalid only because of the unknown duration may become valid again
+        state->duration_unknown = false;
+        state->notify_pending = true;
+    }
 }
 
 void SmartCharging::on_offline_deadline() {
@@ -548,7 +568,9 @@ void SmartCharging::on_offline_deadline() {
                     continue;
                 }
                 if (pending_reconnect.has_value()) {
-                    if (pending_reconnect.value() <= std::chrono::seconds(profile.maxOfflineDuration.value())) {
+                    const auto profile_offline_duration = state->pending_reconnect_for(profile.id);
+                    if (!profile_offline_duration.has_value() ||
+                        profile_offline_duration.value() <= std::chrono::seconds(profile.maxOfflineDuration.value())) {
                         continue;
                     }
                     state->notify_pending = true;
@@ -569,6 +591,8 @@ void SmartCharging::on_offline_deadline() {
                     const auto cleared_ids = this->context.database_handler.clear_charging_profiles_matching_criteria(
                         profile.id, std::nullopt);
                     for (const auto id : cleared_ids) {
+                        EVLOG_info << "Deleted charging profile " << id
+                                   << " because of its maxOfflineDuration and invalidAfterOfflineDuration";
                         state->notify_pending = true;
                         if (this->dynamic_schedule_manager.has_value()) {
                             this->dynamic_schedule_manager->erase_tracking(id);
@@ -586,19 +610,23 @@ void SmartCharging::on_offline_deadline() {
             } else {
                 this->m_offline_timer.stop();
             }
-            notify_pending = state->notify_pending;
+            // Taken here, so that a notification requested while the callback runs is not lost
+            notify_pending = std::exchange(state->notify_pending, false);
         }
         if (notify_pending) {
-            this->set_charging_profiles_callback();
+            try {
+                this->set_charging_profiles_callback();
+            } catch (...) {
+                this->m_offline_state.handle()->notify_pending = true;
+                throw;
+            }
         }
         {
             auto state = this->m_offline_state.handle();
-            if (notify_pending) {
-                state->notify_pending = false;
-            }
             if (pending_reconnect.has_value() && state->pending_reconnect == pending_reconnect &&
                 state->restored == restored) {
                 state->pending_reconnect.reset();
+                state->added_during_reconnect.clear();
                 if (state->disconnected.has_value()) {
                     this->m_offline_timer.timeout(0s);
                 }
@@ -624,7 +652,17 @@ void SmartCharging::on_connection_restored(std::chrono::steady_clock::duration o
     // ConnectivityManager clears its timestamp after the reconnect callback returns.
     state->restored = this->context.connectivity_manager.get_time_disconnected();
     state->disconnected.reset();
+    if (state->duration_unknown) {
+        // K01.FR.102: profiles held invalid during the outage are not reactivated if invalidAfterOfflineDuration is set
+        EVLOG_info << "Connection restored after an offline period of unknown duration, profiles with "
+                      "invalidAfterOfflineDuration and maxOfflineDuration are deleted";
+        state->duration_unknown = false;
+        offline_duration = std::chrono::steady_clock::duration::max();
+    }
     state->pending_reconnect = std::max(state->pending_reconnect.value_or(offline_duration), offline_duration);
+    for (auto& [id, duration] : state->added_during_reconnect) {
+        duration = std::max(duration.value_or(offline_duration), offline_duration);
+    }
     this->m_offline_timer.timeout(0s);
 }
 
@@ -1361,18 +1399,30 @@ SetChargingProfileResponse SmartCharging::add_profile(ChargingProfile& profile, 
         profile.dynUpdateTime = ocpp::DateTime();
     }
 
-    try {
-        // K01.FR.05 - replace non-ChargingStationExternalConstraints profiles if id exists.
-        // K01.FR.27 - add profiles to database when valid. Currently we store all profiles. For 2.1 it is allowed to
-        // only store ChargingStationMaxProfile, TxDefaultProfile and PriorityCharging, but currently we store
-        // everything here.
-        this->context.database_handler.insert_or_update_charging_profile(evse_id, profile, charging_limit_source);
-    } catch (const everest::db::QueryExecutionException& e) {
-        EVLOG_error << "Could not store ChargingProfile in the database: " << e.what();
-        response.status = ChargingProfileStatusEnum::Rejected;
-        response.statusInfo = StatusInfo();
-        response.statusInfo->reasonCode = "InternalError";
-        return response;
+    {
+        // Locked while the profile is stored, so that the offline handling never sees it without its offline state
+        auto state = this->m_offline_state.handle();
+        try {
+            // K01.FR.05 - replace non-ChargingStationExternalConstraints profiles if id exists.
+            // K01.FR.27 - add profiles to database when valid. Currently we store all profiles. For 2.1 it is allowed
+            // to only store ChargingStationMaxProfile, TxDefaultProfile and PriorityCharging, but currently we store
+            // everything here.
+            this->context.database_handler.insert_or_update_charging_profile(evse_id, profile, charging_limit_source);
+        } catch (const everest::db::QueryExecutionException& e) {
+            EVLOG_error << "Could not store ChargingProfile in the database: " << e.what();
+            response.status = ChargingProfileStatusEnum::Rejected;
+            response.statusInfo = StatusInfo();
+            response.statusInfo->reasonCode = "InternalError";
+            return response;
+        }
+        if (state->disconnected.has_value()) {
+            state->processed_profiles.erase(profile.id);
+            this->m_offline_timer.timeout(0s);
+        }
+        if (state->pending_reconnect.has_value()) {
+            // Not affected by the offline period whose reconnect cleanup is still pending
+            state->added_during_reconnect[profile.id] = std::nullopt;
+        }
     }
 
     // K28.FR.10: refresh the adaptive-pull deadline for this profile id (handles Dynamic +
@@ -1391,14 +1441,6 @@ SetChargingProfileResponse SmartCharging::add_profile(ChargingProfile& profile, 
         EVLOG_error << "[K28-tracking] ChargingProfile " << profile.id << " stored but pull-tracking refresh failed ("
                     << e.what() << "); adaptive pull disabled for profile " << profile.id
                     << " until next profile change";
-    }
-
-    {
-        auto state = this->m_offline_state.handle();
-        if (state->disconnected.has_value()) {
-            state->processed_profiles.erase(profile.id);
-            this->m_offline_timer.timeout(0s);
-        }
     }
 
     return response;

@@ -64,3 +64,30 @@ TEST_P(DatabaseMigrationFilesTestV2, V2_MigrationFile2_AuthCacheManagement) {
     EXPECT_EQ(stmt->column_text(0), "info2");
     EXPECT_EQ(stmt->step(), SQLITE_DONE);
 }
+
+TEST_P(DatabaseMigrationFilesTestV2, V2_MigrationFile8_OfflineSince) {
+    everest::db::sqlite::SchemaUpdater updater{this->database.get()};
+
+    EXPECT_TRUE(updater.apply_migration_files(this->migration_files_path, 7));
+    this->ExpectUserVersion(7);
+    EXPECT_FALSE(this->DoesTableExist("OFFLINE_SINCE"));
+
+    EXPECT_TRUE(updater.apply_migration_files(this->migration_files_path, 8));
+    this->ExpectUserVersion(8);
+    EXPECT_TRUE(this->DoesColumnExist("OFFLINE_SINCE", "TIMESTAMP"));
+
+    EXPECT_TRUE(updater.apply_migration_files(this->migration_files_path, 7));
+    this->ExpectUserVersion(7);
+    EXPECT_FALSE(this->DoesTableExist("OFFLINE_SINCE"));
+}
+
+TEST_P(DatabaseMigrationFilesTestV2, V2_MigrationFile8_OfflineSinceTableAlreadyExists) {
+    everest::db::sqlite::SchemaUpdater updater{this->database.get()};
+    EXPECT_TRUE(updater.apply_migration_files(this->migration_files_path, 7));
+    EXPECT_TRUE(this->database->execute_statement(
+        "CREATE TABLE OFFLINE_SINCE (ID INT PRIMARY KEY NOT NULL, TIMESTAMP INT64);"));
+
+    EXPECT_TRUE(updater.apply_migration_files(this->migration_files_path, 8));
+    this->ExpectUserVersion(8);
+    EXPECT_TRUE(this->DoesTableExist("OFFLINE_SINCE"));
+}
