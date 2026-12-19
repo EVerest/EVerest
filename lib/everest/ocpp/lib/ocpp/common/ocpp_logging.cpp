@@ -361,11 +361,17 @@ void MessageLogging::sys(const std::string& msg) {
 }
 
 void MessageLogging::security(const std::string& msg) {
-    const std::lock_guard<std::mutex> lock(this->output_file_mutex);
-    auto status = this->rotate_log_if_needed(this->security_log_file, this->security_log_os);
+    LogRotationStatus status = LogRotationStatus::NotRotated;
+    {
+        const std::lock_guard<std::mutex> lock(this->output_file_mutex);
+        status = this->rotate_log_if_needed(this->security_log_file, this->security_log_os);
+    }
+    // the callback may log a security event (SecurityLogWasCleared) through this function, so it must run without
+    // holding output_file_mutex
     if (status_callback != nullptr) {
         status_callback(status);
     }
+    const std::lock_guard<std::mutex> lock(this->output_file_mutex);
     this->security_log_os << msg << "\n";
     this->security_log_os.flush();
 }
