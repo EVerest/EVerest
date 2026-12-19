@@ -298,6 +298,28 @@ TEST_F(DecideResumeTest, SituationNotConfigured) {
     EXPECT_NE(decision.reason.find("Crash"), std::string::npos);
 }
 
+// The stop reason of a transaction that is not resumed follows the situation, also when another check ends it
+TEST_F(DecideResumeTest, DecisionReportsTheSituation) {
+    EXPECT_EQ(decide_resume(stored, "boot-2", limits, now).situation, ResumeSituation::PowerLoss);
+    EXPECT_EQ(decide_resume(stored, "boot-1", limits, now).situation, ResumeSituation::Crash);
+    limits.situations = {};
+    EXPECT_EQ(decide_resume(stored, "boot-1", limits, now).situation, ResumeSituation::Crash);
+    EXPECT_EQ(decide_resume(stored, std::nullopt, limits, now).situation, ResumeSituation::Unknown);
+    stored.id_token.reset();
+    stored.clean_shutdown = true;
+    EXPECT_EQ(decide_resume(stored, "boot-2", limits, now).situation, ResumeSituation::Reboot);
+}
+
+// OCPP 2.1 E17.FR.21: power loss; E17.FR.22: restart caused by the station, e.g. a software fault
+TEST(StopReasonAfterRestart, PowerLossOnlyWhenPowerWasLostOrTheSituationIsUnknown) {
+    using types::evse_manager::StopTransactionReason;
+    EXPECT_EQ(stop_reason_after_restart(ResumeSituation::PowerLoss), StopTransactionReason::PowerLoss);
+    EXPECT_EQ(stop_reason_after_restart(ResumeSituation::Unknown), StopTransactionReason::PowerLoss);
+    EXPECT_EQ(stop_reason_after_restart(ResumeSituation::Crash), StopTransactionReason::Reboot);
+    EXPECT_EQ(stop_reason_after_restart(ResumeSituation::Restart), StopTransactionReason::Reboot);
+    EXPECT_EQ(stop_reason_after_restart(ResumeSituation::Reboot), StopTransactionReason::Reboot);
+}
+
 TEST_F(DecideResumeTest, LegacyRecordWithoutTokenIsNotResumed) {
     stored.id_token.reset();
     EXPECT_FALSE(decide_resume(stored, "boot-2", limits, now).resume);

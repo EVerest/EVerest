@@ -257,6 +257,9 @@ void evse_managerImpl::ready() {
             types::evse_manager::TransactionFinished transaction_finished;
 
             se.timestamp = Everest::Date::to_rfc3339(date::utc_clock::now());
+            if (previous_run) {
+                se.timestamp = mod->charger->get_unresumed_transaction_end_time().value_or(se.timestamp);
+            }
 
             transaction_finished.meter_value = mod->get_latest_powermeter_data_billing();
 

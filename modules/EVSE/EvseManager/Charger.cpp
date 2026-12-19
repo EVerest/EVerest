@@ -2075,8 +2075,11 @@ void Charger::finish_unresumed_transaction(const UnresumedTransaction& unresumed
         const auto own_stop_signed_meter_value =
             std::exchange(shared_context.stop_signed_meter_value, stop_signed_meter_value);
         internal_context.finishing_unresumed_transaction = true;
+        // No energy flowed after the last-alive time, so the transaction ended then
+        internal_context.unresumed_transaction_end_time = unresumed.transaction.last_alive;
         signal_transaction_finished_event(unresumed.reason, std::nullopt);
         internal_context.finishing_unresumed_transaction = false;
+        internal_context.unresumed_transaction_end_time.reset();
         shared_context.session_uuid = own_session_uuid;
         shared_context.start_signed_meter_value = own_start_signed_meter_value;
         shared_context.stop_signed_meter_value = own_stop_signed_meter_value;
@@ -2095,8 +2098,10 @@ void Charger::stop_other_meter_transactions() {
     }
 }
 
-void Charger::prepare_resume(const StoredTransaction& transaction, std::chrono::milliseconds ev_detect_timeout) {
+void Charger::prepare_resume(const StoredTransaction& transaction, std::chrono::milliseconds ev_detect_timeout,
+                             types::evse_manager::StopTransactionReason unresumed_reason) {
     Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_prepare_resume);
+    internal_context.pending_resume_stop_reason = unresumed_reason;
     // Re-stamp the record so that a further restart before the EV is detected is judged by this run.
     store->store_transaction(transaction);
     if (transaction.resume_after_reset) {
@@ -2177,7 +2182,7 @@ Charger::check_resume_deadline(std::chrono::time_point<std::chrono::steady_clock
     // After a reset with resumption the transaction ends as if the EV left during the reset (OCPP 2.1 E17.FR.17)
     const auto reason = internal_context.pending_resume->resume_after_reset
                             ? types::evse_manager::StopTransactionReason::EVDisconnected
-                            : types::evse_manager::StopTransactionReason::PowerLoss;
+                            : internal_context.pending_resume_stop_reason;
     UnresumedTransaction unresumed{std::move(internal_context.pending_resume.value()), reason};
     internal_context.pending_resume.reset();
     internal_context.pending_resume_deadline.reset();
@@ -2406,6 +2411,10 @@ std::string Charger::get_session_id() const {
 
 bool Charger::is_finishing_unresumed_transaction() const {
     return internal_context.finishing_unresumed_transaction;
+}
+
+std::optional<std::string> Charger::get_unresumed_transaction_end_time() const {
+    return internal_context.unresumed_transaction_end_time;
 }
 
 bool Charger::authorize(bool a, const types::authorization::ProvidedIdToken& token,

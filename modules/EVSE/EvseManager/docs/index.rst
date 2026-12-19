@@ -494,7 +494,11 @@ Where the record is kept depends on ``resume_transaction_storage_path``:
 At startup, EvseManager publishes ``SessionResumed`` with the stored session ID and then decides
 whether to continue the transaction. By default (``resume_transaction_on_startup: Never``) it ends
 the transaction: it stops the power meter transaction and publishes ``TransactionFinished`` with
-reason ``PowerLoss`` and the stored session ID.
+the stored session ID. Its reason follows the situation described below: ``PowerLoss`` after a power
+loss or when the situation cannot be determined, ``Reboot`` after ``Crash``, ``Restart`` or
+``Reboot``, since then the station itself restarted (OCPP 2.1 E17.FR.21, E17.FR.22). Its timestamp is
+the last-alive time of the record, as no energy flowed after it; without one it is the time of the
+event.
 
 ``resume_transaction_on_startup`` is a comma-separated list of the situations in which the
 transaction is continued instead. The situation is derived from the boot ID and the
@@ -583,8 +587,8 @@ machine, for an EV:
   restart with SLAC and a new V2G session (including cable check and pre-charge for DC), basic
   charging restarts the PWM. The transaction ends through the usual paths, with the original
   session ID.
-* No EV in time, or the connector is disabled: the transaction ends as above with reason
-  ``PowerLoss``.
+* No EV in time, or the connector is disabled: the transaction ends as above, with the reason that
+  follows the situation.
 
 Authorisations received while waiting for the EV are ignored.
 
@@ -659,7 +663,7 @@ ISO 15118 session that is already under way the EV is told first (``stop_chargin
 ``pause_charging`` with ISO 15118-20) and the PWM stays on so that the EV ends the session in
 order. The EV must still be plugged in within
 ``resume_transaction_ev_detect_timeout_ms``; if it is not, the transaction ends with reason
-``EVDisconnected`` instead of ``PowerLoss``.
+``EVDisconnected``.
 
 The command returns ``true`` once the mark is in storage, as the system may reset straight
 after. It returns ``false`` if a transaction is active but cannot be kept, which is the case

@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include <generated/types/authorization.hpp>
+#include <generated/types/evse_manager.hpp>
 #include <generated/types/powermeter.hpp>
 
 namespace module {
@@ -104,10 +105,15 @@ struct ResumeLimits {
 struct ResumeDecision {
     bool resume{false};
     std::string reason;
+    ResumeSituation situation{ResumeSituation::Unknown};
 };
 
 ResumeDecision decide_resume(const StoredTransaction& stored, const std::optional<std::string>& current_boot_id,
                              const ResumeLimits& limits, std::chrono::time_point<date::utc_clock> now);
+
+/// \brief Reason a transaction of the previous run ends with when it is not resumed: PowerLoss after a power loss or
+/// in an unknown situation, Reboot after a restart without power loss (OCPP 2.1 E17.FR.21, E17.FR.22)
+types::evse_manager::StopTransactionReason stop_reason_after_restart(ResumeSituation situation);
 
 /// \brief Boot ID of the running kernel, std::nullopt if it cannot be read
 std::optional<std::string> read_boot_id();

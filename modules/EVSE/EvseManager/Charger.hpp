@@ -149,10 +149,16 @@ public:
     // True while TransactionFinished is signalled for a transaction of the previous run that was not resumed. It is
     // not the active session, which may have started meanwhile. For the handlers of that signal only.
     bool is_finishing_unresumed_transaction() const;
+    // While is_finishing_unresumed_transaction(): the last time the transaction was known to be alive before the
+    // restart (RFC 3339), the end time to report. std::nullopt if unknown.
+    std::optional<std::string> get_unresumed_transaction_end_time() const;
 
     // Call before run(): keeps the stored transaction open and continues it if an EV is plugged in before the timeout,
-    // which starts with run(). Otherwise it is cleaned up as on any other start up.
-    void prepare_resume(const StoredTransaction& transaction, std::chrono::milliseconds ev_detect_timeout);
+    // which starts with run(). Otherwise it ends with unresumed_reason (see stop_reason_after_restart()), or with
+    // EVDisconnected after a reset with resumption.
+    void prepare_resume(const StoredTransaction& transaction, std::chrono::milliseconds ev_detect_timeout,
+                        types::evse_manager::StopTransactionReason unresumed_reason =
+                            types::evse_manager::StopTransactionReason::PowerLoss);
     void set_supports_cp_state_E(bool value);
 
     // call when in state WaitingForAuthentication
@@ -565,7 +571,12 @@ private:
         std::optional<std::chrono::time_point<std::chrono::steady_clock>> last_alive_written;
         // set while the transaction is kept for a reset; holds what the reset preparation changed
         std::optional<ResetPreparation> reset_preparation;
+        // reason a transaction to resume ends with if its EV is not detected in time
+        types::evse_manager::StopTransactionReason pending_resume_stop_reason{
+            types::evse_manager::StopTransactionReason::PowerLoss};
         bool finishing_unresumed_transaction{false};
+        // last_alive of the unresumed transaction while it is finished
+        std::optional<std::string> unresumed_transaction_end_time;
         // an ISO 15118 session was told to stop as the EVSE paused before charging started
         bool hlc_paused_before_charging{false};
         bool hlc_bcb_sequence_started{false};

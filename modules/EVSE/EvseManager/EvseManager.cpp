@@ -1738,13 +1738,14 @@ void EvseManager::ready() {
         EVLOG_info << "Resuming transaction with UUID " << stored_transaction->session_uuid << " ("
                    << resume_decision.reason << ") if an EV is plugged in";
         charger->prepare_resume(stored_transaction.value(),
-                                std::chrono::milliseconds(config.resume_transaction_ev_detect_timeout_ms));
+                                std::chrono::milliseconds(config.resume_transaction_ev_detect_timeout_ms),
+                                stop_reason_after_restart(resume_decision.situation));
     } else {
         if (stored_transaction.has_value()) {
             EVLOG_info << "Not resuming transaction with UUID " << stored_transaction->session_uuid << ": "
                        << resume_decision.reason;
         }
-        charger->cleanup_transactions_on_startup();
+        charger->cleanup_transactions_on_startup(stop_reason_after_restart(resume_decision.situation));
     }
 
     //  start with a limit of 0 amps. We will get a budget from EnergyManager that is locally limited by hw

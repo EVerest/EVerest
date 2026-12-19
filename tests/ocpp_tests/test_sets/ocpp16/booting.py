@@ -20,6 +20,7 @@ from everest.testing.ocpp_utils.charge_point_utils import wait_for_and_validate,
 from everest.testing.ocpp_utils.fixtures import charge_point_v16
 from everest.testing.ocpp_utils.charge_point_v16 import ChargePoint16
 from everest.testing.ocpp_utils.central_system import CentralSystem
+from everest.testing.core_utils.everest_core import EverestCore
 from everest.testing.core_utils._configuration.libocpp_configuration_helper import GenericOCPP16ConfigAdjustment
 from everest_test_utils import *
 # fmt: on
@@ -96,7 +97,9 @@ async def start_charging_and_restart(
     test_utility: TestUtility,
     test_controller: TestController,
     central_system_v16: CentralSystem,
+    power_loss_in: Optional[EverestCore] = None,
 ) -> ChargePoint16:
+    """With power_loss_in, the restart looks like a start after a power loss, otherwise like a crash."""
     test_controller.plug_in()
     await charge_point_v16.remote_start_transaction_req(
         id_tag=test_config.authorization_info.valid_id_tag_1, connector_id=1
@@ -121,6 +124,8 @@ async def start_charging_and_restart(
     await asyncio.sleep(2)
 
     test_controller.stop()
+    if power_loss_in is not None:
+        simulate_power_loss(power_loss_in)
     await asyncio.sleep(2)
     test_utility.messages.clear()
     test_controller.start()
@@ -179,7 +184,7 @@ async def test_resume_transaction_after_restart(
 
 @pytest.mark.asyncio
 @pytest.mark.everest_config_adaptions(
-    EvseManagerResumeTransactionStrategy("Crash,Restart", ev_detect_timeout_ms=3000)
+    EvseManagerResumeTransactionStrategy("PowerLoss", ev_detect_timeout_ms=3000)
 )
 async def test_resumable_transaction_without_ev_stops_with_power_loss(
     test_config: OcppTestConfiguration,
@@ -187,8 +192,36 @@ async def test_resumable_transaction_without_ev_stops_with_power_loss(
     test_utility: TestUtility,
     test_controller: TestController,
     central_system_v16: CentralSystem,
+    everest_core: EverestCore,
 ):
     logging.info("######### test_resumable_transaction_without_ev_stops_with_power_loss #########")
+
+    charge_point_v16 = await start_charging_and_restart(
+        test_config, charge_point_v16, test_utility, test_controller, central_system_v16, power_loss_in=everest_core
+    )
+
+    assert await wait_for_and_validate(
+        test_utility,
+        charge_point_v16,
+        "StopTransaction",
+        {"transactionId": 1, "reason": Reason.power_loss},
+    )
+    await asyncio.sleep(2)
+    assert len(received_calls(charge_point_v16, "StopTransaction")) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.everest_config_adaptions(
+    EvseManagerResumeTransactionStrategy("Crash,Restart", ev_detect_timeout_ms=3000)
+)
+async def test_resumable_transaction_without_ev_after_crash_stops_with_reboot(
+    test_config: OcppTestConfiguration,
+    charge_point_v16: ChargePoint16,
+    test_utility: TestUtility,
+    test_controller: TestController,
+    central_system_v16: CentralSystem,
+):
+    logging.info("######### test_resumable_transaction_without_ev_after_crash_stops_with_reboot #########")
 
     charge_point_v16 = await start_charging_and_restart(
         test_config, charge_point_v16, test_utility, test_controller, central_system_v16
@@ -198,7 +231,7 @@ async def test_resumable_transaction_without_ev_stops_with_power_loss(
         test_utility,
         charge_point_v16,
         "StopTransaction",
-        {"transactionId": 1, "reason": Reason.power_loss},
+        {"transactionId": 1, "reason": Reason.reboot},
     )
     await asyncio.sleep(2)
     assert len(received_calls(charge_point_v16, "StopTransaction")) == 1

@@ -637,6 +637,7 @@ async def test_stop_pending_transactions(
     central_system_v201: CentralSystem,
     test_controller: TestController,
     test_utility: TestUtility,
+    everest_core,
 ):
     logging.info("######### test_stop_pending_transactions #########")
 
@@ -675,6 +676,7 @@ async def test_stop_pending_transactions(
     await asyncio.sleep(2)
 
     test_controller.stop()
+    simulate_power_loss(everest_core)
 
     await asyncio.sleep(2)
 

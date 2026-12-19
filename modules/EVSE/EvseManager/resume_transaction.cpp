@@ -239,27 +239,30 @@ ResumeSituation detect_resume_situation(const StoredTransaction& stored,
 
 ResumeDecision decide_resume(const StoredTransaction& stored, const std::optional<std::string>& current_boot_id,
                              const ResumeLimits& limits, std::chrono::time_point<date::utc_clock> now) {
+    const auto situation = detect_resume_situation(stored, current_boot_id);
+    const auto decision = [situation](bool resume, std::string reason) {
+        return ResumeDecision{resume, std::move(reason), situation};
+    };
     if (stored.resume_after_reset) {
         // OCPP 2.1 B13.FR.23: resumed even when the reset took longer than TxResumptionTimeout
         if (not stored.id_token.has_value()) {
-            return {false, "the stored transaction has no id token"};
+            return decision(false, "the stored transaction has no id token");
         }
-        return {true, "reset with resumption"};
+        return decision(true, "reset with resumption");
     }
     if (not limits.valid_configuration) {
-        return {false, "resume_transaction_on_startup is invalid"};
+        return decision(false, "resume_transaction_on_startup is invalid");
     }
     if (limits.situations.empty()) {
-        return {false, "resume_transaction_on_startup is Never"};
+        return decision(false, "resume_transaction_on_startup is Never");
     }
     if (not stored.id_token.has_value()) {
-        return {false, "the stored transaction has no id token"};
+        return decision(false, "the stored transaction has no id token");
     }
 
-    const auto situation = detect_resume_situation(stored, current_boot_id);
     if (limits.situations.count(situation) == 0) {
-        return {false, "situation " + resume_situation_to_string(situation) +
-                           " is not listed in resume_transaction_on_startup"};
+        return decision(false, "situation " + resume_situation_to_string(situation) +
+                                   " is not listed in resume_transaction_on_startup");
     }
 
     auto max_outage = limits.max_outage;
@@ -269,26 +272,39 @@ ResumeDecision decide_resume(const StoredTransaction& stored, const std::optiona
     }
     if (max_outage.count() > 0) {
         if (not stored.last_alive.has_value()) {
-            return {false, "the outage duration is unknown"};
+            return decision(false, "the outage duration is unknown");
         }
         const auto last_alive = Everest::Date::try_from_rfc3339(stored.last_alive.value());
         if (not last_alive.has_value()) {
-            return {false, "the outage duration is unknown"};
+            return decision(false, "the outage duration is unknown");
         }
         if (now < last_alive.value()) {
-            return {false, "the system clock is before the last-alive time " + stored.last_alive.value() +
-                               "; without a real-time clock set resume_transaction_max_outage_s to 0"};
+            return decision(false, "the system clock is before the last-alive time " + stored.last_alive.value() +
+                                       "; without a real-time clock set resume_transaction_max_outage_s to 0");
         }
         const auto outage = std::chrono::duration_cast<std::chrono::seconds>(now - last_alive.value());
         if (outage > max_outage) {
             const std::string source = max_outage == limits.max_outage ? "resume_transaction_max_outage_s"
                                                                        : "the resumption policy of the transaction";
-            return {false, "the outage of " + std::to_string(outage.count()) + " s exceeds " +
-                               std::to_string(max_outage.count()) + " s (" + source + ")"};
+            return decision(false, "the outage of " + std::to_string(outage.count()) + " s exceeds " +
+                                       std::to_string(max_outage.count()) + " s (" + source + ")");
         }
     }
 
-    return {true, "situation " + resume_situation_to_string(situation)};
+    return decision(true, "situation " + resume_situation_to_string(situation));
+}
+
+types::evse_manager::StopTransactionReason stop_reason_after_restart(ResumeSituation situation) {
+    switch (situation) {
+    case ResumeSituation::Crash:
+    case ResumeSituation::Restart:
+    case ResumeSituation::Reboot:
+        return types::evse_manager::StopTransactionReason::Reboot;
+    case ResumeSituation::PowerLoss:
+    case ResumeSituation::Unknown:
+        return types::evse_manager::StopTransactionReason::PowerLoss;
+    }
+    return types::evse_manager::StopTransactionReason::PowerLoss;
 }
 
 std::optional<std::string> read_boot_id() {

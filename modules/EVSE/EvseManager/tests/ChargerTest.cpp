@@ -2800,6 +2800,7 @@ struct ChargerResumeTest : public ChargerTest {
     std::vector<std::string> finished_session_ids;
     std::vector<StopTransactionReason> transactions_finished;
     std::vector<bool> finished_from_previous_run;
+    std::vector<std::optional<std::string>> finished_end_times;
 
     void SetUp() override {
         charger_bsp = std::make_unique<IECStateMachine>(bsp_if, true, false, false, 0);
@@ -2819,6 +2820,7 @@ struct ChargerResumeTest : public ChargerTest {
                 transactions_finished.push_back(reason);
                 finished_session_ids.push_back(charger->get_session_id());
                 finished_from_previous_run.push_back(charger->is_finishing_unresumed_transaction());
+                finished_end_times.push_back(charger->get_unresumed_transaction_end_time());
             });
         charger->signal_transaction_resumed_event.connect([this](const StoredTransaction& transaction) {
             resumed_start_meter_value = transaction.start_meter_value;
@@ -2986,6 +2988,44 @@ TEST_F(ChargerResumeTest, NoEvBeforeTheDeadlineEndsTheTransactionWithPowerLoss) 
     EXPECT_NE(charger->get_shared_context().session_uuid, "stored-session");
     EXPECT_EQ(sessions_started, 1);
     EXPECT_TRUE(transactions_resumed.empty());
+}
+
+TEST_F(ChargerResumeTest, NoEvBeforeTheDeadlineEndsTheTransactionWithTheReasonOfTheRestart) {
+    charger_store->store_transaction(stored());
+    charger->prepare_resume(stored(), std::chrono::milliseconds(10000), StopTransactionReason::Reboot);
+    const auto t0 = std::chrono::steady_clock::now();
+    charger->arm_resume_deadline(t0);
+
+    run_resume_deadline(t0 + std::chrono::seconds(11));
+    ASSERT_EQ(transactions_finished.size(), 1);
+    EXPECT_EQ(transactions_finished.front(), StopTransactionReason::Reboot);
+}
+
+TEST_F(ChargerResumeTest, CleanupEndsTheStoredTransactionWithTheGivenReason) {
+    charger_store->store_transaction(stored());
+    charger->cleanup_transactions_on_startup(StopTransactionReason::Reboot);
+    ASSERT_EQ(transactions_finished.size(), 1);
+    EXPECT_EQ(transactions_finished.front(), StopTransactionReason::Reboot);
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
+}
+
+// No energy flowed after the last-alive time, so the transaction ended then
+TEST_F(ChargerResumeTest, UnresumedTransactionReportsItsLastAliveTimeAsEndTime) {
+    auto transaction = stored();
+    transaction.last_alive = "2026-11-24T11:30:00.000Z";
+    charger->finish_unresumed_transaction({transaction, StopTransactionReason::PowerLoss});
+
+    ASSERT_EQ(finished_end_times.size(), 1);
+    EXPECT_EQ(finished_end_times.front(), "2026-11-24T11:30:00.000Z");
+    // only while the signal is handled
+    EXPECT_FALSE(charger->get_unresumed_transaction_end_time().has_value());
+}
+
+TEST_F(ChargerResumeTest, UnresumedTransactionWithoutLastAliveTimeHasNoEndTime) {
+    charger->finish_unresumed_transaction({stored(), StopTransactionReason::PowerLoss});
+
+    ASSERT_EQ(finished_end_times.size(), 1);
+    EXPECT_FALSE(finished_end_times.front().has_value());
 }
 
 TEST_F(ChargerResumeTest, NoEvAfterResetWithResumptionEndsTheTransactionAsDisconnected) {

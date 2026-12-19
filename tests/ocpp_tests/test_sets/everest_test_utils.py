@@ -41,8 +41,9 @@ from everest.testing.core_utils._configuration.libocpp_configuration_helper impo
 
 import json
 import base64
+import sqlite3
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 
 from everest.testing.ocpp_utils.central_system import LocalCentralSystem, determine_ssl_context
 from everest.testing.ocpp_utils.charge_point_utils import (
@@ -153,6 +154,41 @@ class EvseManagerResumeTransactionStrategy(EverestConfigAdjustmentStrategy):
             raise ValueError("EvseManagerResumeTransactionStrategy requires MessageLogPath in the OCPP module "
                              "config_module")
         return Path(message_log_path).parent
+
+
+def simulate_power_loss(everest_core):
+    """Makes the next start of EVerest look like a start after a power loss to every EvseManager with a
+    stored transaction record. Stopping EVerest in a test leaves the kernel running, so without this the
+    EvseManager sees the same boot id and treats the restart as a crash. Call it while EVerest is stopped."""
+    other_boot_id = "00000000-0000-0000-0000-000000000000"
+    modules = everest_core.everest_config["active_modules"]
+    for module_id, module in modules.items():
+        if module.get("module") != "EvseManager":
+            continue
+        record_key = f"{module_id}_session"
+        storage_path = module.get("config_module", {}).get("resume_transaction_storage_path")
+        if storage_path:
+            record_file = Path(storage_path) / f"{record_key}.json"
+            if not record_file.exists():
+                continue
+            record = json.loads(record_file.read_text())
+            if record:
+                record["boot_id"] = other_boot_id
+                record_file.write_text(json.dumps(record))
+            continue
+        for store in module.get("connections", {}).get("store", []):
+            db_file = modules[store["module_id"]].get("config_module", {}).get("sqlite_db_file_path")
+            if not db_file or not Path(db_file).exists():
+                continue
+            with closing(sqlite3.connect(db_file)) as db, db:
+                row = db.execute("SELECT VALUE FROM KVS WHERE KEY = ?", (record_key,)).fetchone()
+                if row is None or not row[0]:
+                    continue
+                record = json.loads(row[0])
+                if not record:
+                    continue
+                record["boot_id"] = other_boot_id
+                db.execute("UPDATE KVS SET VALUE = ? WHERE KEY = ?", (json.dumps(record), record_key))
 
 
 def received_calls(charge_point, action):

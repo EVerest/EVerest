@@ -214,11 +214,13 @@ async def test_unexpected_restart_longer_than_resumption_timeout(
     central_system_v21: CentralSystem,
     test_controller: TestController,
     test_utility: TestUtility,
+    everest_core,
 ):
-    """E17: an outage longer than TxCtrlr.ResumptionTimeout ends the transaction"""
+    """E17: a power loss longer than TxCtrlr.ResumptionTimeout ends the transaction with reason PowerLoss"""
     charge_point_v21, transaction_id = await start_transaction(central_system_v21, test_controller, test_utility)
 
     test_controller.stop()
+    simulate_power_loss(everest_core)
     await asyncio.sleep(3)
     test_utility.messages.clear()
     test_controller.start()
