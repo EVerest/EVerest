@@ -83,6 +83,22 @@ types::authorization::ProvidedIdToken to_resumed_id_token(const StoredIdToken& t
     return resumed;
 }
 
+types::evse_manager::TransactionStarted
+resumed_transaction_started(const StoredTransaction& transaction,
+                            const types::powermeter::Powermeter& latest_meter_value, bool paused_by_evse,
+                            const InterruptedMeterTransaction& interrupted) {
+    const auto stored_id_token = transaction.id_token.value_or(StoredIdToken{});
+    types::evse_manager::TransactionStarted started;
+    started.id_tag = to_resumed_id_token(stored_id_token);
+    started.id_token_hash = stored_id_token.hash;
+    started.parent_id_token_hash = stored_id_token.parent_hash;
+    started.meter_value = transaction.start_meter_value.value_or(latest_meter_value);
+    started.paused_by_evse = paused_by_evse;
+    started.interrupted_signed_meter_value = interrupted.signed_meter_value;
+    started.interrupted_start_signed_meter_value = interrupted.start_signed_meter_value;
+    return started;
+}
+
 std::string resume_situation_to_string(ResumeSituation situation) {
     switch (situation) {
     case ResumeSituation::PowerLoss:

@@ -14,6 +14,7 @@
 #include <generated/types/authorization.hpp>
 #include <generated/types/evse_manager.hpp>
 #include <generated/types/powermeter.hpp>
+#include <generated/types/units_signed.hpp>
 
 namespace module {
 
@@ -91,6 +92,22 @@ std::string evcc_id_match_hash(const std::string& evcc_id);
 
 /// \brief Whether the resumed transaction starts paused by the EVSE
 bool resumes_paused(const StoredTransaction& transaction);
+
+/// \brief The meter transaction of the interrupted part of a resumed transaction, closed on resume. A new one starts
+/// for the resumed part, so that the transaction has one signed record per part (e.g. German calibration law).
+struct InterruptedMeterTransaction {
+    /// the signed start record, if the power meter returns it only with the stop
+    std::optional<types::units_signed::SignedMeterValue> start_signed_meter_value;
+    /// the signed record of the interrupted part
+    std::optional<types::units_signed::SignedMeterValue> signed_meter_value;
+};
+
+/// \brief The data of the TransactionResumed event
+/// \param latest_meter_value used as start meter value if the record has none
+types::evse_manager::TransactionStarted
+resumed_transaction_started(const StoredTransaction& transaction,
+                            const types::powermeter::Powermeter& latest_meter_value, bool paused_by_evse,
+                            const InterruptedMeterTransaction& interrupted);
 
 ResumeSituation detect_resume_situation(const StoredTransaction& stored,
                                         const std::optional<std::string>& current_boot_id);

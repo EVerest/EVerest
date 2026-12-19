@@ -571,9 +571,9 @@ In addition, a transaction is only resumed if
   written when the transaction starts or is resumed and then every
   ``resume_transaction_alive_interval_s`` (0 disables the periodic writes).
 
-When the transaction is to be resumed, the power meter transaction stays open and EvseManager
-waits up to ``resume_transaction_ev_detect_timeout_ms``, counted from the start of the state
-machine, for an EV:
+When the transaction is to be resumed, EvseManager waits up to
+``resume_transaction_ev_detect_timeout_ms``, counted from the start of the state machine, for an
+EV:
 
 * EV plugged in: the session continues with the stored session ID. EvseManager publishes
   ``TransactionResumed`` followed by ``Authorized``, but neither ``SessionStarted``,
@@ -582,11 +582,24 @@ machine, for an EV:
   start of the transaction and the id token as stored: ``id_tag`` with the token type and
   authorisation type but an empty value, and the hashes in ``id_token_hash`` and
   ``parent_id_token_hash``. Auth matches a presented token against these hashes, so the token
-  that started the transaction, or one with the same parent id token, stops it. The signed start
-  meter value is reported with ``TransactionFinished``, from the power meter's stop response. The session then continues like an authorised plug-in: ISO 15118 sessions
-  restart with SLAC and a new V2G session (including cable check and pre-charge for DC), basic
-  charging restarts the PWM. The transaction ends through the usual paths, with the original
-  session ID.
+  that started the transaction, or one with the same parent id token, stops it.
+  ``paused_by_evse`` tells whether the transaction starts paused by the EVSE (see
+  `Resumption policy of the CSMS`_ and `Resuming transactions after a reset`_).
+
+  Before ``TransactionResumed``, EvseManager closes the power meter transaction of the
+  interrupted part and starts a new one under the same session ID, so that each part of the
+  transaction has its own signed record. The signed record of the interrupted part, and its signed
+  start record if the meter returns it separately, are in ``interrupted_signed_meter_value`` and
+  ``interrupted_start_signed_meter_value``. A meter that closed the record itself on the power
+  loss returns none. The signed start value of the resumed part is reported with
+  ``TransactionFinished``, from the power meter's stop response. If the meter cannot start the
+  new transaction and ``fail_on_powermeter_errors`` is set, the transaction is not resumed: it
+  ends with reason ``Other`` and the signed record of the interrupted part, and the plugged-in EV
+  gets a new session.
+
+  The session then continues like an authorised plug-in: ISO 15118 sessions restart with SLAC and
+  a new V2G session (including cable check and pre-charge for DC), basic charging restarts the
+  PWM. The transaction ends through the usual paths, with the original session ID.
 * No EV in time, or the connector is disabled: the transaction ends as above, with the reason that
   follows the situation.
 
@@ -596,12 +609,12 @@ Limitations:
 
 * The ``powermeter`` interface cannot report whether the meter still has the transaction open. A
   meter that lost it during the outage reports an error when the transaction is stopped, and the
-  transaction may end without signed meter values. The signed start meter value of a resumed
-  transaction comes from the meter only, so a meter that does not return it with the stop ends
-  the transaction without one. Compliance with calibration law (for example Eichrecht) depends on
-  the meter keeping its transaction, and its signed start value, through the outage; such
-  installations must check whether continuing a transaction across a power loss is permitted with
-  their meter before enabling this feature.
+  interrupted part, or a transaction that is not resumed, has no signed meter values then. The
+  signed start values come from the meter only, so a meter that does not return them with the stop
+  reports none. Whether a transaction with one signed record per part complies with calibration
+  law (for example Eichrecht) depends on the meter and its certification; such installations must
+  check whether continuing a transaction across a power loss is permitted before enabling this
+  feature.
 * Not restored: a pause (by the user, the CSMS or the EVSE), so charging starts again on
   resumption unless the resumption policy keeps it paused; the session log; tariff and validation messages of the authorisation; the
   reservation ID.

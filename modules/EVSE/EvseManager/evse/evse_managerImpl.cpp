@@ -402,9 +402,9 @@ void evse_managerImpl::ready() {
         publish_session_event(session_event);
     });
 
-    mod->charger->signal_transaction_resumed_event.connect([this](const StoredTransaction& transaction) {
-        const auto stored_id_token = transaction.id_token.value_or(StoredIdToken{});
-        const auto& start_meter_value = transaction.start_meter_value;
+    mod->charger->signal_transaction_resumed_event.connect([this](const StoredTransaction& transaction,
+                                                                  bool paused_by_evse,
+                                                                  const InterruptedMeterTransaction& interrupted) {
         const auto session_uuid = mod->charger->get_session_id();
         types::evse_manager::SessionEvent session_event;
         session_event.uuid = session_uuid;
@@ -413,11 +413,8 @@ void evse_managerImpl::ready() {
             transaction.transaction_started_at.value_or(Everest::Date::to_rfc3339(date::utc_clock::now()));
         session_event.event = types::evse_manager::SessionEventEnum::TransactionResumed;
 
-        types::evse_manager::TransactionStarted transaction_started;
-        transaction_started.id_tag = to_resumed_id_token(stored_id_token);
-        transaction_started.id_token_hash = stored_id_token.hash;
-        transaction_started.parent_id_token_hash = stored_id_token.parent_hash;
-        transaction_started.meter_value = start_meter_value.value_or(mod->get_latest_powermeter_data_billing());
+        const auto transaction_started = resumed_transaction_started(
+            transaction, mod->get_latest_powermeter_data_billing(), paused_by_evse, interrupted);
         session_event.transaction_started = transaction_started;
 
         // the resumed transaction replaces SessionStarted, which starts the session log and sets the protocol

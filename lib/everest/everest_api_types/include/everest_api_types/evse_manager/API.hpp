@@ -106,6 +106,9 @@ struct TransactionStarted {
     std::optional<int32_t> reservation_id;
     std::optional<std::string> id_token_hash;
     std::optional<std::string> parent_id_token_hash;
+    std::optional<bool> paused_by_evse;
+    std::optional<powermeter::SignedMeterValue> interrupted_signed_meter_value;
+    std::optional<powermeter::SignedMeterValue> interrupted_start_signed_meter_value;
 };
 
 struct TransactionFinished {

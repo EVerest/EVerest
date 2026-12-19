@@ -23,6 +23,11 @@ struct StoreAdapterStub : public QuietModuleAdapterStub {
     std::vector<std::string> meter_stopped;
     // the power meter returns this start OCMF with stop_transaction
     std::optional<std::string> meter_start_signed_meter_data;
+    // the power meter returns this OCMF as the signed record with stop_transaction
+    std::optional<std::string> meter_signed_meter_data;
+    // the power meter answers start_transaction or stop_transaction with UNEXPECTED_ERROR
+    bool meter_start_fails{false};
+    bool meter_stop_fails{false};
     // this many store commands fail before the next one succeeds
     int failing_stores{0};
 
@@ -49,15 +54,26 @@ struct StoreAdapterStub : public QuietModuleAdapterStub {
         }
         if (cmd == "start_transaction") {
             meter_started.push_back(p.at("value").at("transaction_id"));
+            if (meter_start_fails) {
+                return json{{"status", "UNEXPECTED_ERROR"}, {"error", "start failed"}};
+            }
             return json{{"status", "OK"}};
         }
         if (cmd == "stop_transaction") {
             meter_stopped.push_back(p.at("transaction_id"));
+            if (meter_stop_fails) {
+                return json{{"status", "UNEXPECTED_ERROR"}, {"error", "no such transaction"}};
+            }
             json response{{"status", "OK"}};
             if (meter_start_signed_meter_data.has_value()) {
                 response["start_signed_meter_value"] = {{"signed_meter_data", meter_start_signed_meter_data.value()},
                                                         {"signing_method", "ECDSA"},
                                                         {"encoding_method", "OCMF"}};
+            }
+            if (meter_signed_meter_data.has_value()) {
+                response["signed_meter_value"] = {{"signed_meter_data", meter_signed_meter_data.value()},
+                                                  {"signing_method", "ECDSA"},
+                                                  {"encoding_method", "OCMF"}};
             }
             return response;
         }

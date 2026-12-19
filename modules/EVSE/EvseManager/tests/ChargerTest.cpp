@@ -42,6 +42,7 @@ struct ChargerDerived : public Charger {
     using Charger::run_state_machine;
     using Charger::start_transaction;
     using Charger::stop_transaction;
+    using Charger::take_unresumed_transaction;
     using Charger::update_last_alive;
 
     // updated when a non-zero connector is used to enable_disable()
@@ -2801,6 +2802,9 @@ struct ChargerResumeTest : public ChargerTest {
     std::vector<StopTransactionReason> transactions_finished;
     std::vector<bool> finished_from_previous_run;
     std::vector<std::optional<std::string>> finished_end_times;
+    std::vector<bool> resumed_paused_by_evse;
+    std::vector<InterruptedMeterTransaction> resumed_meter_transactions;
+    std::vector<std::optional<types::units_signed::SignedMeterValue>> finished_signed_meter_values;
 
     void SetUp() override {
         charger_bsp = std::make_unique<IECStateMachine>(bsp_if, true, false, false, 0);
@@ -2821,8 +2825,13 @@ struct ChargerResumeTest : public ChargerTest {
                 finished_session_ids.push_back(charger->get_session_id());
                 finished_from_previous_run.push_back(charger->is_finishing_unresumed_transaction());
                 finished_end_times.push_back(charger->get_unresumed_transaction_end_time());
+                finished_signed_meter_values.push_back(charger->get_stop_signed_meter_value());
             });
-        charger->signal_transaction_resumed_event.connect([this](const StoredTransaction& transaction) {
+        charger->signal_transaction_resumed_event.connect([this](const StoredTransaction& transaction,
+                                                                 bool paused_by_evse,
+                                                                 const InterruptedMeterTransaction& interrupted) {
+            resumed_paused_by_evse.push_back(paused_by_evse);
+            resumed_meter_transactions.push_back(interrupted);
             resumed_start_meter_value = transaction.start_meter_value;
             resumed_started_at = transaction.transaction_started_at;
             ASSERT_TRUE(transaction.id_token.has_value());
@@ -2907,8 +2916,10 @@ TEST_F(ChargerResumeTest, PlugInContinuesTheStoredTransaction) {
     EXPECT_FLOAT_EQ(resumed_start_meter_value->energy_Wh_import.total, 1234.0F);
     EXPECT_EQ(resumed_started_at, "2026-11-24T10:00:00.000Z");
     EXPECT_TRUE(transactions_finished.empty());
-    EXPECT_TRUE(adapter.meter_started.empty());
-    EXPECT_TRUE(adapter.meter_stopped.empty());
+    // one meter transaction per part of the transaction
+    EXPECT_EQ(adapter.meter_stopped, std::vector<std::string>{"stored-session"});
+    EXPECT_EQ(adapter.meter_started, std::vector<std::string>{"stored-session"});
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
     EXPECT_NE(std::find(simple_events.begin(), simple_events.end(), SessionEventEnum::Authorized), simple_events.end());
     EXPECT_EQ(std::find(simple_events.begin(), simple_events.end(), SessionEventEnum::AuthRequired),
               simple_events.end());
@@ -3264,9 +3275,108 @@ TEST_F(ChargerResumeTest, ResumedTransactionReportsTheStartSignedMeterValueOfThe
     ctx.flag_ev_plugged_in = false;
     charger->run_state_machine();
 
-    EXPECT_EQ(adapter.meter_stopped, std::vector<std::string>{"stored-session"});
+    // the interrupted part on resume, the resumed part at the end
+    EXPECT_EQ(adapter.meter_stopped, (std::vector<std::string>{"stored-session", "stored-session"}));
     ASSERT_TRUE(start_signed_meter_value.has_value());
     EXPECT_EQ(start_signed_meter_value->signed_meter_data, "OCMF|start");
+}
+
+TEST_F(ChargerResumeTest, ResumeReportsTheSignedRecordOfTheInterruptedPart) {
+    adapter.meter_signed_meter_data = "closed record";
+    adapter.meter_start_signed_meter_data = "start record";
+    prepare(stored());
+    plug_in();
+
+    ASSERT_EQ(resumed_meter_transactions.size(), 1);
+    const auto& interrupted = resumed_meter_transactions.at(0);
+    ASSERT_TRUE(interrupted.signed_meter_value.has_value());
+    EXPECT_EQ(interrupted.signed_meter_value->signed_meter_data, "closed record");
+    ASSERT_TRUE(interrupted.start_signed_meter_value.has_value());
+    EXPECT_EQ(interrupted.start_signed_meter_value->signed_meter_data, "start record");
+    // the records of the resumed part come with its own stop
+    EXPECT_FALSE(charger->get_stop_signed_meter_value().has_value());
+}
+
+// e.g. the meter closed the record itself on the power loss
+TEST_F(ChargerResumeTest, MeterThatCanNotCloseTheInterruptedRecordStillStartsANewOne) {
+    adapter.meter_stop_fails = true;
+    prepare(stored());
+    plug_in();
+
+    ASSERT_EQ(resumed_meter_transactions.size(), 1);
+    EXPECT_FALSE(resumed_meter_transactions.at(0).signed_meter_value.has_value());
+    EXPECT_EQ(adapter.meter_started, std::vector<std::string>{"stored-session"});
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+}
+
+// No energy that can't be billed
+TEST_F(ChargerResumeTest, MeterThatCanNotStartANewRecordEndsTheTransaction) {
+    adapter.meter_start_fails = true;
+    adapter.meter_signed_meter_data = "closed record";
+    charger->get_config_context().fail_on_powermeter_errors = true;
+    prepare(stored());
+    plug_in();
+
+    EXPECT_TRUE(transactions_resumed.empty());
+    const auto& ctx = charger->get_shared_context();
+    EXPECT_FALSE(ctx.flag_transaction_active);
+    EXPECT_FALSE(ctx.session_active);
+    EXPECT_FALSE(charger->get_internal_context().pending_resume.has_value());
+    EXPECT_FALSE(charger_store->get_transaction().has_value());
+    EXPECT_TRUE(transactions_finished.empty());
+
+    const auto unresumed = charger->take_unresumed_transaction();
+    ASSERT_TRUE(unresumed.has_value());
+    EXPECT_EQ(unresumed->transaction.session_uuid, "stored-session");
+    EXPECT_EQ(unresumed->reason, StopTransactionReason::Other);
+    charger->finish_unresumed_transaction(unresumed.value());
+
+    ASSERT_EQ(transactions_finished.size(), 1);
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
+    // the record closed on the attempt to resume, not stopped a second time
+    ASSERT_TRUE(finished_signed_meter_values.at(0).has_value());
+    EXPECT_EQ(finished_signed_meter_values.at(0)->signed_meter_data, "closed record");
+    EXPECT_EQ(std::count(adapter.meter_stopped.begin(), adapter.meter_stopped.end(), "stored-session"), 1);
+}
+
+TEST_F(ChargerResumeTest, EvOfATransactionThatCanNotBeResumedGetsASessionOnceItIsFinished) {
+    adapter.meter_start_fails = true;
+    charger->get_config_context().fail_on_powermeter_errors = true;
+    prepare(stored());
+    plug_in();
+    EXPECT_EQ(std::find(simple_events.begin(), simple_events.end(), SessionEventEnum::AuthRequired),
+              simple_events.end());
+
+    // no authorization and no session while the transaction is not finished
+    EXPECT_FALSE(charger->authorize(true, token(types::authorization::AuthorizationType::RFID), {}));
+    charger->run_state_machine();
+    EXPECT_EQ(sessions_started, 0);
+
+    charger->finish_unresumed_transaction(charger->take_unresumed_transaction().value());
+    charger->run_state_machine();
+    EXPECT_EQ(sessions_started, 1);
+    EXPECT_NE(charger->get_shared_context().session_uuid, "stored-session");
+    EXPECT_NE(std::find(simple_events.begin(), simple_events.end(), SessionEventEnum::AuthRequired),
+              simple_events.end());
+}
+
+TEST_F(ChargerResumeTest, MeterThatCanNotStartANewRecordIsIgnoredIfConfigured) {
+    adapter.meter_start_fails = true;
+    charger->get_config_context().fail_on_powermeter_errors = false;
+    prepare(stored());
+    plug_in();
+
+    EXPECT_EQ(transactions_resumed.size(), 1);
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+}
+
+TEST_F(ChargerResumeTest, ResumeReportsThePauseByTheEvse) {
+    auto transaction = stored();
+    transaction.allow_energy_transfer_resumption = false;
+    prepare(transaction);
+    plug_in();
+
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
 }
 
 TEST_F(ChargerResumeTest, NoEvBeforeTheDeadlineReportsTheStartSignedMeterValueOfTheMeter) {

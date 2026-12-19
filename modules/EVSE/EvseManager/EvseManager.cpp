@@ -1567,13 +1567,14 @@ void EvseManager::ready() {
         update_hlc_session_setup(session_setup);
     };
 
-    charger->signal_transaction_resumed_event.connect([this, offer_external_payment_only](const StoredTransaction&) {
-        ev_info = types::evse_manager::EVInfo();
-        p_evse->publish_ev_info(ev_info);
-        if (hlc_enabled) {
-            offer_external_payment_only();
-        }
-    });
+    charger->signal_transaction_resumed_event.connect(
+        [this, offer_external_payment_only](const StoredTransaction&, bool, const InterruptedMeterTransaction&) {
+            ev_info = types::evse_manager::EVInfo();
+            p_evse->publish_ev_info(ev_info);
+            if (hlc_enabled) {
+                offer_external_payment_only();
+            }
+        });
 
     charger->signal_session_started_event.connect(
         [this,

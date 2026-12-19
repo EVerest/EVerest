@@ -610,6 +610,9 @@ TransactionStarted_Internal to_internal_api(TransactionStarted_External const& v
     result.reservation_id = val.reservation_id;
     result.id_token_hash = val.id_token_hash;
     result.parent_id_token_hash = val.parent_id_token_hash;
+    result.paused_by_evse = val.paused_by_evse;
+    result.interrupted_signed_meter_value = optToInternal(val.interrupted_signed_meter_value);
+    result.interrupted_start_signed_meter_value = optToInternal(val.interrupted_start_signed_meter_value);
     return result;
 }
 
@@ -621,6 +624,9 @@ TransactionStarted_External to_external_api(TransactionStarted_Internal const& v
     result.reservation_id = val.reservation_id;
     result.id_token_hash = val.id_token_hash;
     result.parent_id_token_hash = val.parent_id_token_hash;
+    result.paused_by_evse = val.paused_by_evse;
+    result.interrupted_signed_meter_value = optToExternal(val.interrupted_signed_meter_value);
+    result.interrupted_start_signed_meter_value = optToExternal(val.interrupted_start_signed_meter_value);
     return result;
 }
 

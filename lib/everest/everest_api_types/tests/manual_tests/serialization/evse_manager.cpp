@@ -164,3 +164,40 @@ TEST(evse_manager, transaction_started_without_id_token_hashes_omits_them) {
     EXPECT_FALSE(payload.contains("id_token_hash"));
     EXPECT_FALSE(payload.contains("parent_id_token_hash"));
 }
+
+TEST(evse_manager, transaction_started_interruption_fields_round_trip) {
+    TransactionStarted started{};
+    started.meter_value.timestamp = "2026-10-06T08:00:00.000Z";
+    started.paused_by_evse = true;
+    started.interrupted_signed_meter_value.emplace();
+    started.interrupted_signed_meter_value->signed_meter_data = "closed record";
+    started.interrupted_signed_meter_value->signing_method = "ECDSA";
+    started.interrupted_signed_meter_value->encoding_method = "OCMF";
+    started.interrupted_start_signed_meter_value.emplace();
+    started.interrupted_start_signed_meter_value->signed_meter_data = "start record";
+    started.interrupted_start_signed_meter_value->signing_method = "ECDSA";
+    started.interrupted_start_signed_meter_value->encoding_method = "OCMF";
+
+    const auto payload = nlohmann::json::parse(serialize(started));
+    EXPECT_EQ(payload.at("paused_by_evse"), true);
+    EXPECT_EQ(payload.at("interrupted_signed_meter_value").at("signed_meter_data"), "closed record");
+    EXPECT_EQ(payload.at("interrupted_start_signed_meter_value").at("signed_meter_data"), "start record");
+
+    TransactionStarted result;
+    ASSERT_TRUE(everest::lib::API::deserialize(payload.dump(), result));
+    EXPECT_EQ(result.paused_by_evse, true);
+    ASSERT_TRUE(result.interrupted_signed_meter_value.has_value());
+    EXPECT_EQ(result.interrupted_signed_meter_value->signed_meter_data, "closed record");
+    ASSERT_TRUE(result.interrupted_start_signed_meter_value.has_value());
+    EXPECT_EQ(result.interrupted_start_signed_meter_value->signed_meter_data, "start record");
+}
+
+TEST(evse_manager, transaction_started_without_interruption_fields_omits_them) {
+    TransactionStarted started{};
+    started.meter_value.timestamp = "2026-10-06T08:00:00.000Z";
+
+    const auto payload = nlohmann::json::parse(serialize(started));
+    EXPECT_FALSE(payload.contains("paused_by_evse"));
+    EXPECT_FALSE(payload.contains("interrupted_signed_meter_value"));
+    EXPECT_FALSE(payload.contains("interrupted_start_signed_meter_value"));
+}

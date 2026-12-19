@@ -136,6 +136,9 @@ void Charger::main_thread() {
             // Run our own state machine update (i.e. run everything that needs
             // to be done on regular intervals independent from events)
             run_state_machine();
+            if (not unresumed.has_value()) {
+                unresumed = take_unresumed_transaction();
+            }
         }
         // Blocking storage and power meter commands must not hold up the state machine
         if (last_alive_due) {
@@ -294,6 +297,7 @@ void Charger::run_state_machine() {
                 internal_context.d20_pause_requested = false;
                 internal_context.d20_pause_confirmed = false;
                 internal_context.hlc_paused_before_charging = false;
+                internal_context.start_session_after_unresumed = false;
                 cp_state_X1();
                 // The next PWM enable follows a plug-in (IEC 61851-1 Table A.6 seq. 1/2), not seq. 9.2: the EV has been
                 // in state A and no minimum time in X1 applies.
@@ -403,6 +407,16 @@ void Charger::run_state_machine() {
                 // We did not start to charge yet, so go directly to finished.
                 set_state(EvseState::Finished);
                 break;
+            }
+
+            if (internal_context.start_session_after_unresumed) {
+                // the session of the plugged-in EV starts once the transaction that was not resumed is finished
+                if (internal_context.awaiting_unresumed_finish) {
+                    break;
+                }
+                internal_context.start_session_after_unresumed = false;
+                start_session(false);
+                signal_simple_event(types::evse_manager::SessionEventEnum::AuthRequired);
             }
 
             if (shared_context.flag_disable_requested) {
@@ -1941,12 +1955,7 @@ void Charger::stop_session() {
     shared_context.session_uuid.clear();
 }
 
-bool Charger::start_transaction() {
-    shared_context.stop_transaction_id_token.reset();
-    shared_context.last_stop_transaction_reason.reset();
-    shared_context.start_signed_meter_value.reset();
-    shared_context.stop_signed_meter_value.reset();
-
+types::powermeter::TransactionReq Charger::meter_transaction_request() const {
     types::powermeter::TransactionReq req;
     req.evse_id = evse_id;
     req.transaction_id = shared_context.session_uuid;
@@ -1960,7 +1969,16 @@ bool Charger::start_transaction() {
         // TODO: Use proper langauge and format if multiple messages part of personal_messages
         req.tariff_text = shared_context.validation_result.tariff_messages.at(0).content;
     }
+    return req;
+}
 
+bool Charger::start_transaction() {
+    shared_context.stop_transaction_id_token.reset();
+    shared_context.last_stop_transaction_reason.reset();
+    shared_context.start_signed_meter_value.reset();
+    shared_context.stop_signed_meter_value.reset();
+
+    const auto req = meter_transaction_request();
     for (const auto& meter : r_powermeter_billing) {
         const auto response = meter->call_start_transaction(req);
         // If we want to start the session but the meter fail, we stop the charging since
@@ -2048,19 +2066,23 @@ void Charger::finish_unresumed_transaction(const UnresumedTransaction& unresumed
     wait_for_record_cleared();
     std::optional<types::units_signed::SignedMeterValue> start_signed_meter_value;
     std::optional<types::units_signed::SignedMeterValue> stop_signed_meter_value;
-
-    // Try to close nicely with the ID we remember and trigger a transaction finished event on success
-    for (const auto& meter : r_powermeter_billing) {
-        const auto response = meter->call_stop_transaction(session_uuid);
-        // If we fail to stop the transaction, it was probably just not active anymore
-        if (response.status == types::powermeter::TransactionRequestStatus::UNEXPECTED_ERROR) {
-            EVLOG_warning << "Failed to stop a transaction on the power meter " << response.error.value_or("");
-            break;
-        } else if (response.status == types::powermeter::TransactionRequestStatus::OK) {
-            // Fill in OCMF from the recovered transaction
-            start_signed_meter_value = response.start_signed_meter_value;
-            stop_signed_meter_value = response.signed_meter_value;
-            break;
+    if (unresumed.closed_meter_transaction.has_value()) {
+        start_signed_meter_value = unresumed.closed_meter_transaction->start_signed_meter_value;
+        stop_signed_meter_value = unresumed.closed_meter_transaction->signed_meter_value;
+    } else {
+        // Try to close nicely with the ID we remember and trigger a transaction finished event on success
+        for (const auto& meter : r_powermeter_billing) {
+            const auto response = meter->call_stop_transaction(session_uuid);
+            // If we fail to stop the transaction, it was probably just not active anymore
+            if (response.status == types::powermeter::TransactionRequestStatus::UNEXPECTED_ERROR) {
+                EVLOG_warning << "Failed to stop a transaction on the power meter " << response.error.value_or("");
+                break;
+            } else if (response.status == types::powermeter::TransactionRequestStatus::OK) {
+                // Fill in OCMF from the recovered transaction
+                start_signed_meter_value = response.start_signed_meter_value;
+                stop_signed_meter_value = response.signed_meter_value;
+                break;
+            }
         }
     }
 
@@ -2080,6 +2102,7 @@ void Charger::finish_unresumed_transaction(const UnresumedTransaction& unresumed
         signal_transaction_finished_event(unresumed.reason, std::nullopt);
         internal_context.finishing_unresumed_transaction = false;
         internal_context.unresumed_transaction_end_time.reset();
+        internal_context.awaiting_unresumed_finish = false;
         shared_context.session_uuid = own_session_uuid;
         shared_context.start_signed_meter_value = own_start_signed_meter_value;
         shared_context.stop_signed_meter_value = own_stop_signed_meter_value;
@@ -2119,24 +2142,88 @@ void Charger::prepare_resume(const StoredTransaction& transaction, std::chrono::
                << transaction.session_uuid;
 }
 
+void Charger::end_pending_resume(types::evse_manager::StopTransactionReason reason,
+                                 std::optional<InterruptedMeterTransaction> closed_meter_transaction) {
+    internal_context.unresumed_to_finish =
+        UnresumedTransaction{internal_context.pending_resume.value(), reason, std::move(closed_meter_transaction)};
+    internal_context.pending_resume.reset();
+    internal_context.pending_resume_deadline.reset();
+    internal_context.reset_preparation.reset();
+    internal_context.awaiting_unresumed_finish = true;
+    internal_context.start_session_after_unresumed = true;
+    // before the new session can start a transaction that stores its own record
+    store->clear_session();
+}
+
+std::optional<Charger::UnresumedTransaction> Charger::take_unresumed_transaction() {
+    return std::exchange(internal_context.unresumed_to_finish, std::nullopt);
+}
+
+bool Charger::restart_meter_transaction(const std::string& session_uuid, InterruptedMeterTransaction& interrupted) {
+    // A calibrated meter record can't span a power loss, and some meters close it themselves then (OCMF reading reason
+    // P). The record of the interrupted part is closed if it is still open, and a new one starts under the same ID
+    // before energy can flow.
+    for (const auto& meter : r_powermeter_billing) {
+        const auto response = meter->call_stop_transaction(session_uuid);
+        if (response.status == types::powermeter::TransactionRequestStatus::OK) {
+            interrupted.start_signed_meter_value = response.start_signed_meter_value;
+            interrupted.signed_meter_value = response.signed_meter_value;
+            break;
+        }
+        if (response.status == types::powermeter::TransactionRequestStatus::UNEXPECTED_ERROR) {
+            EVLOG_warning << "Failed to stop the meter transaction of the interrupted part of transaction "
+                          << session_uuid << ": " << response.error.value_or("");
+            break;
+        }
+    }
+    const auto req = meter_transaction_request();
+    for (const auto& meter : r_powermeter_billing) {
+        const auto response = meter->call_start_transaction(req);
+        if (response.status == types::powermeter::TransactionRequestStatus::UNEXPECTED_ERROR) {
+            EVLOG_error << "Failed to start a meter transaction for the resumed transaction " << session_uuid << ": "
+                        << response.error.value_or("");
+            if (config_context.fail_on_powermeter_errors) {
+                error_handling->raise_powermeter_transaction_start_failed_error(
+                    "Failed to start transaction on the power meter");
+                return false;
+            }
+        } else if (response.status == types::powermeter::TransactionRequestStatus::OK) {
+            break;
+        }
+    }
+    return true;
+}
+
 void Charger::resume_session() {
     const auto transaction = internal_context.pending_resume.value();
+
+    shared_context.session_uuid = transaction.session_uuid;
+    shared_context.id_token = to_resumed_id_token(transaction.id_token.value_or(StoredIdToken{}));
+    shared_context.validation_result = {};
+    InterruptedMeterTransaction interrupted;
+    if (not restart_meter_transaction(transaction.session_uuid, interrupted)) {
+        // no energy that can't be billed
+        EVLOG_info << "Ending transaction with UUID " << transaction.session_uuid
+                   << " instead of resuming it: the power meter can't start a meter transaction";
+        session_log.evse(false, "Power meter failed, not resuming transaction " + transaction.session_uuid);
+        shared_context.session_uuid.clear();
+        shared_context.id_token = {};
+        end_pending_resume(types::evse_manager::StopTransactionReason::Other, interrupted);
+        return;
+    }
     internal_context.pending_resume.reset();
     internal_context.pending_resume_deadline.reset();
 
     shared_context.session_active = true;
     shared_context.dlink_established = false;
     shared_context.flag_externally_cancelled = false;
-    shared_context.session_uuid = transaction.session_uuid;
     shared_context.last_start_session_reason = types::evse_manager::StartSessionReason::EVConnected;
-    shared_context.id_token = to_resumed_id_token(transaction.id_token.value_or(StoredIdToken{}));
-    shared_context.validation_result = {};
     shared_context.validation_result.authorization_status = types::authorization::AuthorizationStatus::Accepted;
     // The new ISO 15118 session offers external payment only, so a Plug and Charge transaction continues as EIM.
     shared_context.authorized_pnc = false;
     shared_context.stop_transaction_id_token.reset();
     shared_context.last_stop_transaction_reason.reset();
-    // the power meter reports the start OCMF with the stop
+    // the power meter reports the start OCMF of the resumed part with the stop
     shared_context.start_signed_meter_value.reset();
     shared_context.stop_signed_meter_value.reset();
     shared_context.flag_transaction_active = true;
@@ -2154,7 +2241,7 @@ void Charger::resume_session() {
 
     EVLOG_info << "Resuming transaction with UUID " << transaction.session_uuid;
     session_log.evse(false, "Resuming transaction " + transaction.session_uuid);
-    signal_transaction_resumed_event(transaction);
+    signal_transaction_resumed_event(transaction, shared_context.flag_paused_by_evse, interrupted);
     signal_simple_event(types::evse_manager::SessionEventEnum::Authorized);
     shared_context.flag_authorized = true;
 }
@@ -2429,7 +2516,8 @@ bool Charger::authorize(bool a, const types::authorization::ProvidedIdToken& tok
             // from routing to EvseState::Finished
             return false;
         }
-        if (internal_context.pending_resume.has_value() and not shared_context.session_active) {
+        if ((internal_context.pending_resume.has_value() or internal_context.start_session_after_unresumed) and
+            not shared_context.session_active) {
             EVLOG_warning << "Received an authorization while waiting for the EV of the transaction to resume. "
                              "Ignoring this authorization.";
             return false;

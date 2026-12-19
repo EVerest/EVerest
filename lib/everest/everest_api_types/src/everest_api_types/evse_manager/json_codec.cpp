@@ -843,6 +843,15 @@ void to_json(json& j, TransactionStarted const& k) noexcept {
     if (k.parent_id_token_hash) {
         j["parent_id_token_hash"] = k.parent_id_token_hash.value();
     }
+    if (k.paused_by_evse) {
+        j["paused_by_evse"] = k.paused_by_evse.value();
+    }
+    if (k.interrupted_signed_meter_value) {
+        j["interrupted_signed_meter_value"] = k.interrupted_signed_meter_value.value();
+    }
+    if (k.interrupted_start_signed_meter_value) {
+        j["interrupted_start_signed_meter_value"] = k.interrupted_start_signed_meter_value.value();
+    }
 }
 
 void from_json(json const& j, TransactionStarted& k) {
@@ -859,6 +868,15 @@ void from_json(json const& j, TransactionStarted& k) {
     }
     if (j.contains("parent_id_token_hash")) {
         k.parent_id_token_hash.emplace(j.at("parent_id_token_hash"));
+    }
+    if (j.contains("paused_by_evse")) {
+        k.paused_by_evse.emplace(j.at("paused_by_evse"));
+    }
+    if (j.contains("interrupted_signed_meter_value")) {
+        k.interrupted_signed_meter_value.emplace(j.at("interrupted_signed_meter_value"));
+    }
+    if (j.contains("interrupted_start_signed_meter_value")) {
+        k.interrupted_start_signed_meter_value.emplace(j.at("interrupted_start_signed_meter_value"));
     }
 }
 

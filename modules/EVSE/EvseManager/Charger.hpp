@@ -203,7 +203,10 @@ public:
     sigslot::signal<types::evse_manager::StartSessionReason, std::optional<types::authorization::ProvidedIdToken>>
         signal_session_started_event;
     sigslot::signal<types::authorization::ProvidedIdToken> signal_transaction_started_event;
-    sigslot::signal<const StoredTransaction&> signal_transaction_resumed_event;
+    // Arguments: the stored transaction, whether it starts paused by the EVSE, and the closed meter transaction of the
+    // interrupted part
+    sigslot::signal<const StoredTransaction&, bool, const InterruptedMeterTransaction&>
+        signal_transaction_resumed_event;
     sigslot::signal<types::evse_manager::StopTransactionReason, std::optional<types::authorization::ProvidedIdToken>>
         signal_transaction_finished_event;
     sigslot::signal<types::evse_manager::ChargingPausedEVSEReasons> signal_charging_paused_evse_event;
@@ -329,10 +332,12 @@ public:
     void cleanup_transactions_on_startup(
         types::evse_manager::StopTransactionReason reason = types::evse_manager::StopTransactionReason::PowerLoss);
 
-    // A stored transaction whose EV was not detected in time
+    // A stored transaction that is not resumed
     struct UnresumedTransaction {
         StoredTransaction transaction;
         types::evse_manager::StopTransactionReason reason;
+        // set if its meter transaction is already closed
+        std::optional<InterruptedMeterTransaction> closed_meter_transaction;
     };
     EventQueue<CPEvent> bsp_event_queue;
 
@@ -394,7 +399,16 @@ private:
     bool power_available();
 
     void start_session(bool authfirst);
+    // Ends the transaction instead (reason Other) if the power meter can't start a meter transaction for the resumed
+    // part and fail_on_powermeter_errors is set
     void resume_session();
+    // Ends the transaction to resume; a session for the plugged-in EV starts once it is finished
+    void end_pending_resume(types::evse_manager::StopTransactionReason reason,
+                            std::optional<InterruptedMeterTransaction> closed_meter_transaction = std::nullopt);
+    // Closes the meter transaction of the interrupted part and starts one for the resumed part. False if the new one
+    // can't be started and fail_on_powermeter_errors is set.
+    bool restart_meter_transaction(const std::string& session_uuid, InterruptedMeterTransaction& interrupted);
+    types::powermeter::TransactionReq meter_transaction_request() const;
     void stop_session();
 
     // Waits a bounded time until the record of the finished transaction is removed from storage
@@ -577,6 +591,11 @@ private:
         bool finishing_unresumed_transaction{false};
         // last_alive of the unresumed transaction while it is finished
         std::optional<std::string> unresumed_transaction_end_time;
+        // a transaction to resume that the state machine ended, for the main loop to finish
+        std::optional<UnresumedTransaction> unresumed_to_finish;
+        // set until unresumed_to_finish is finished; the session of the plugged-in EV starts after it
+        bool awaiting_unresumed_finish{false};
+        bool start_session_after_unresumed{false};
         // an ISO 15118 session was told to stop as the EVSE paused before charging started
         bool hlc_paused_before_charging{false};
         bool hlc_bcb_sequence_started{false};
@@ -775,6 +794,9 @@ protected:
     void arm_resume_deadline(std::chrono::time_point<std::chrono::steady_clock> now);
     // Called with the state machine lock held. The caller finishes the returned transaction outside the lock.
     std::optional<UnresumedTransaction> check_resume_deadline(std::chrono::time_point<std::chrono::steady_clock> now);
+    // Called with the state machine lock held: a transaction to resume that the state machine ended. The caller
+    // finishes it outside the lock.
+    std::optional<UnresumedTransaction> take_unresumed_transaction();
     // Called without the state machine lock: stops the meter transactions and reports the transaction finished
     void finish_unresumed_transaction(const UnresumedTransaction& unresumed);
     // True when the last-alive time of the stored transaction is due; the caller writes it outside the lock
