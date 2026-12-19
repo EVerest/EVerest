@@ -3,8 +3,10 @@
 
 #include "resume_transaction.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <vector>
 
@@ -130,6 +132,14 @@ std::optional<ResumeSituations> parse_resume_situations(const std::string& value
     return situations;
 }
 
+types::powermeter::Powermeter trimmed_start_meter_value(const types::powermeter::Powermeter& meter_value) {
+    types::powermeter::Powermeter trimmed;
+    trimmed.timestamp = meter_value.timestamp;
+    trimmed.energy_Wh_import = meter_value.energy_Wh_import;
+    trimmed.energy_Wh_export = meter_value.energy_Wh_export;
+    return trimmed;
+}
+
 void to_json(nlohmann::json& j, const StoredTransaction& t) {
     j = nlohmann::json{
         {"session_uuid", t.session_uuid},
@@ -145,6 +155,9 @@ void to_json(nlohmann::json& j, const StoredTransaction& t) {
     if (t.max_outage.has_value()) {
         j["max_outage_s"] = t.max_outage->count();
     }
+    if (t.evcc_id_hash.has_value()) {
+        j["evcc_id_hash"] = t.evcc_id_hash.value();
+    }
     if (t.id_token.has_value()) {
         const auto& token = t.id_token.value();
         j["id_token"] = {
@@ -157,7 +170,7 @@ void to_json(nlohmann::json& j, const StoredTransaction& t) {
         }
     }
     if (t.start_meter_value.has_value()) {
-        j["start_meter_value"] = t.start_meter_value.value();
+        j["start_meter_value"] = trimmed_start_meter_value(t.start_meter_value.value());
     }
     if (t.transaction_started_at.has_value()) {
         j["transaction_started_at"] = t.transaction_started_at.value();
@@ -181,6 +194,7 @@ void from_json(const nlohmann::json& j, StoredTransaction& t) {
     } else {
         t.max_outage.reset();
     }
+    optional_from_json(j, "evcc_id_hash", t.evcc_id_hash);
     t.id_token = stored_id_token_from_json(j);
     optional_from_json(j, "start_meter_value", t.start_meter_value);
     optional_from_json(j, "transaction_started_at", t.transaction_started_at);
@@ -195,6 +209,13 @@ void apply_resumption_policy(StoredTransaction& transaction, const ResumptionPol
     } else {
         transaction.max_outage.reset();
     }
+}
+
+std::string evcc_id_match_hash(const std::string& evcc_id) {
+    std::string value;
+    std::copy_if(evcc_id.begin(), evcc_id.end(), std::back_inserter(value),
+                 [](char c) { return c != ':' and c != '-'; });
+    return everest::helpers::id_token_match_hash(value);
 }
 
 bool resumes_paused(const StoredTransaction& transaction) {

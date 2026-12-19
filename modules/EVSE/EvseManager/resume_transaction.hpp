@@ -58,6 +58,7 @@ types::authorization::ProvidedIdToken to_resumed_id_token(const StoredIdToken& t
 struct StoredTransaction {
     std::string session_uuid;
     std::optional<StoredIdToken> id_token;
+    /// stored as trimmed_start_meter_value()
     std::optional<types::powermeter::Powermeter> start_meter_value;
     std::optional<std::string> transaction_started_at;
     std::optional<std::string> last_alive;
@@ -70,12 +71,22 @@ struct StoredTransaction {
     /// ResumptionPolicy in force when the record was written
     bool allow_energy_transfer_resumption{true};
     std::optional<std::chrono::seconds> max_outage;
+    /// evcc_id_match_hash() of the EVCCID the EV reported during the transaction (ISO 15118)
+    std::optional<std::string> evcc_id_hash;
 };
+
+/// \brief The part of a start meter value that is stored: the timestamp and the energy registers. A signed meter
+/// value can contain the id token in plain text (OCMF).
+types::powermeter::Powermeter trimmed_start_meter_value(const types::powermeter::Powermeter& meter_value);
 
 void to_json(nlohmann::json& j, const StoredTransaction& t);
 void from_json(const nlohmann::json& j, StoredTransaction& t);
 
 void apply_resumption_policy(StoredTransaction& transaction, const ResumptionPolicy& policy);
+
+/// \brief everest::helpers::id_token_match_hash() of an EVCCID without the separators ':' and '-', so that
+/// "AA:BB:CC:DD:EE:FF" and "aabbccddeeff" match
+std::string evcc_id_match_hash(const std::string& evcc_id);
 
 /// \brief Whether the resumed transaction starts paused by the EVSE
 bool resumes_paused(const StoredTransaction& transaction);

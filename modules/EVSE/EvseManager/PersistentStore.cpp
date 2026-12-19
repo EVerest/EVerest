@@ -195,6 +195,15 @@ void PersistentStore::set_start_meter_value(const types::powermeter::Powermeter&
     write((*handle).value());
 }
 
+void PersistentStore::set_evcc_id_hash(const std::string& evcc_id_hash) {
+    auto handle = m_record.handle();
+    if (not m_active or not(*handle).has_value() or (*handle).value().evcc_id_hash == evcc_id_hash) {
+        return;
+    }
+    (*handle).value().evcc_id_hash = evcc_id_hash;
+    write((*handle).value());
+}
+
 void PersistentStore::mark_clean_shutdown() {
     auto handle = m_record.handle();
     if (not m_active or not(*handle).has_value()) {

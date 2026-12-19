@@ -468,8 +468,9 @@ Resuming transactions after a restart
 =====================================
 
 While a transaction is active, EvseManager keeps a record of it: the session ID, the id token, the
-start time, the unsigned start meter value, the boot ID of the kernel
-(``/proc/sys/kernel/random/boot_id``), a last-alive time and whether EvseManager shut down cleanly.
+start time, the timestamp and energy registers of the start meter value, a hash of the EVCCID if the
+EV reported one (ISO 15118), the boot ID of the kernel (``/proc/sys/kernel/random/boot_id``), a
+last-alive time and whether EvseManager shut down cleanly.
 Each EvseManager keeps its own record, so every EVSE resumes or ends its transaction independently.
 
 The record holds no id token value. It keeps the type and authorisation type of the token and a

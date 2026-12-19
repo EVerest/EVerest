@@ -228,6 +228,29 @@ TEST_F(PersistentStoreTest, StartMeterValueWithoutTransactionWritesNothing) {
     EXPECT_TRUE(adapter.stored_keys.empty());
 }
 
+TEST_F(PersistentStoreTest, EvccIdHash) {
+    store->store_transaction(transaction());
+    store->set_evcc_id_hash(evcc_id_match_hash("AA:BB:CC:DD:EE:FF"));
+
+    PersistentStore reloaded(kvs, "EVSE", "boot-3", PersistentStore::Writes::Immediate);
+    const auto stored = reloaded.get_transaction();
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_EQ(stored->evcc_id_hash, evcc_id_match_hash("AA:BB:CC:DD:EE:FF"));
+}
+
+TEST_F(PersistentStoreTest, SameEvccIdHashIsNotWrittenAgain) {
+    store->store_transaction(transaction());
+    store->set_evcc_id_hash(evcc_id_match_hash("AA:BB:CC:DD:EE:FF"));
+    const auto writes = adapter.stored_keys.size();
+    store->set_evcc_id_hash(evcc_id_match_hash("AA:BB:CC:DD:EE:FF"));
+    EXPECT_EQ(adapter.stored_keys.size(), writes);
+}
+
+TEST_F(PersistentStoreTest, EvccIdHashWithoutTransactionWritesNothing) {
+    store->set_evcc_id_hash(evcc_id_match_hash("AA:BB:CC:DD:EE:FF"));
+    EXPECT_TRUE(adapter.stored_keys.empty());
+}
+
 TEST_F(PersistentStoreTest, MarkResumeAfterReset) {
     store->store_transaction(transaction());
     adapter.values["EVSE_session"]["last_alive"] = "2020-01-01T00:00:00.000Z";

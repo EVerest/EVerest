@@ -132,6 +132,65 @@ TEST(StoredTransactionJson, DefaultResumptionPolicyIsNotWritten) {
     EXPECT_FALSE(parsed.max_outage.has_value());
 }
 
+TEST(StoredTransactionJson, EvccIdHashRoundTrip) {
+    StoredTransaction stored = stored_on_boot("boot-1", false);
+    stored.evcc_id_hash = evcc_id_match_hash("AA:BB:CC:DD:EE:FF");
+    const nlohmann::json j = stored;
+    EXPECT_EQ(j.at("evcc_id_hash"), evcc_id_match_hash("AA:BB:CC:DD:EE:FF"));
+    const StoredTransaction parsed = j;
+    EXPECT_EQ(parsed.evcc_id_hash, stored.evcc_id_hash);
+}
+
+TEST(StoredTransactionJson, MissingEvccIdHashIsNotWritten) {
+    const nlohmann::json j = stored_on_boot("boot-1", false);
+    EXPECT_FALSE(j.contains("evcc_id_hash"));
+    const StoredTransaction parsed = j;
+    EXPECT_FALSE(parsed.evcc_id_hash.has_value());
+}
+
+TEST(StoredTransactionJson, StartMeterValueIsStoredWithoutSignedData) {
+    StoredTransaction stored = stored_on_boot("boot-1", false);
+    types::powermeter::Powermeter meter_value;
+    meter_value.timestamp = "2026-12-16T10:00:00.000Z";
+    meter_value.meter_id = "METER-1";
+    meter_value.energy_Wh_import.total = 1234.5F;
+    meter_value.energy_Wh_import.L1 = 400.0F;
+    types::units::Energy energy_export;
+    energy_export.total = 12.5F;
+    meter_value.energy_Wh_export = energy_export;
+    types::units::Power power;
+    power.total = 11000.0F;
+    meter_value.power_W = power;
+    types::units_signed::SignedMeterValue signed_meter_value;
+    signed_meter_value.signed_meter_data = "OCMF|SECRET";
+    signed_meter_value.signing_method = "";
+    signed_meter_value.encoding_method = "OCMF";
+    meter_value.signed_meter_value = signed_meter_value;
+    stored.start_meter_value = meter_value;
+
+    const nlohmann::json j = stored;
+    EXPECT_EQ(j.dump().find("SECRET"), std::string::npos);
+    const StoredTransaction parsed = j;
+    ASSERT_TRUE(parsed.start_meter_value.has_value());
+    const auto& start = parsed.start_meter_value.value();
+    EXPECT_EQ(start.timestamp, meter_value.timestamp);
+    EXPECT_FLOAT_EQ(start.energy_Wh_import.total, 1234.5F);
+    EXPECT_EQ(start.energy_Wh_import.L1, 400.0F);
+    ASSERT_TRUE(start.energy_Wh_export.has_value());
+    EXPECT_FLOAT_EQ(start.energy_Wh_export->total, 12.5F);
+    EXPECT_FALSE(start.signed_meter_value.has_value());
+    EXPECT_FALSE(start.power_W.has_value());
+    EXPECT_FALSE(start.meter_id.has_value());
+}
+
+TEST(EvccIdMatchHash, IgnoresSeparatorsAndCase) {
+    const auto hash = evcc_id_match_hash("AA:BB:CC:DD:EE:FF");
+    EXPECT_EQ(evcc_id_match_hash("aabbccddeeff"), hash);
+    EXPECT_EQ(evcc_id_match_hash("aa-bb-cc-dd-ee-ff"), hash);
+    EXPECT_NE(evcc_id_match_hash("AA:BB:CC:DD:EE:00"), hash);
+    EXPECT_EQ(hash.find("aabb"), std::string::npos);
+}
+
 TEST(ResumptionPolicy, AppliesToTheRecord) {
     StoredTransaction stored = stored_on_boot("boot-1", false);
     apply_resumption_policy(stored, ResumptionPolicy{false, 60s});
