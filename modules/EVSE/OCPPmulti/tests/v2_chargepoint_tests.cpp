@@ -18,6 +18,7 @@ namespace {
 using namespace ocpp_multi;
 using testing::_;
 using testing::DoAll;
+using testing::Eq;
 using testing::NiceMock;
 using testing::Return;
 using testing::SaveArg;
@@ -601,30 +602,71 @@ TEST_F(ChargePointV2Test, transactionResumedWithoutResumptionTimeoutDoesNotPause
 }
 
 // E17: EvseManager decides on its own at the next startup, before the CSMS is connected, so it holds the policy
-TEST_F(ChargePointV2Test, startSendsTheResumptionPolicy) {
-    answer_variables(*m_libocpp, {{"ResumptionTimeout", "60"}, {"AllowEnergyTransferResumption", "false"}});
-    EXPECT_CALL(m_callbacks, cb_transaction_resumption_policy(false, 60)).Times(1);
+TEST_F(ChargePointV2Test, startSendsTheTxCtrlrPolicyIfOnlyOcpp21IsSupported) {
+    answer_variables(*m_libocpp, {{"ResumptionTimeout", "60"},
+                                  {"AllowEnergyTransferResumption", "false"},
+                                  {"EnergyTransferResumptionRandomRange", "10"},
+                                  {"SupportedOcppVersions", "ocpp2.1"}});
+    EXPECT_CALL(m_callbacks, cb_transaction_resumption_policy(Eq(resume_policy::ocpp21_policy(60, false, 10))))
+        .Times(1);
     m_chargepoint.start(ocpp::v2::BootReasonEnum::PowerUp, {}, true);
 }
 
-TEST_F(ChargePointV2Test, startWithoutResumptionTimeoutSendsNoConstraint) {
-    answer_variables(*m_libocpp, {{"AllowEnergyTransferResumption", "false"}});
-    EXPECT_CALL(m_callbacks, cb_transaction_resumption_policy(true, 0)).Times(1);
+TEST_F(ChargePointV2Test, startWithoutResumptionTimeoutSendsResumeTransactionsOnBoot) {
+    answer_variables(*m_libocpp, {{"ResumeTransactionsOnBoot", "true"}, {"SupportedOcppVersions", "ocpp2.1"}});
+    EXPECT_CALL(m_callbacks,
+                cb_transaction_resumption_policy(Eq(resume_policy::resume_transactions_on_boot_policy(true))))
+        .Times(1);
     m_chargepoint.start(ocpp::v2::BootReasonEnum::PowerUp, {}, true);
+}
+
+// The version of the coming connection is not known yet, so EvseManager keeps the policy of the last connection
+TEST_F(ChargePointV2Test, startWithBothVersionsSupportedSendsNoPolicy) {
+    answer_variables(*m_libocpp, {{"ResumptionTimeout", "60"}, {"SupportedOcppVersions", "ocpp2.0.1,ocpp2.1"}});
+    EXPECT_CALL(m_callbacks, cb_transaction_resumption_policy(_)).Times(0);
+    m_chargepoint.start(ocpp::v2::BootReasonEnum::PowerUp, {}, true);
+}
+
+TEST_F(ChargePointV2Test, connectionSendsThePolicyOfItsVersion) {
+    answer_variables(*m_libocpp, {{"ResumptionTimeout", "60"},
+                                  {"AllowEnergyTransferResumption", "true"},
+                                  {"ResumeTransactionsOnBoot", "false"},
+                                  {"SupportedOcppVersions", "ocpp2.0.1,ocpp2.1"}});
+    auto callbacks = m_chargepoint.configure_callbacks();
+    ASSERT_TRUE(callbacks.connection_state_changed_callback.has_value());
+    auto& connection_state_changed = callbacks.connection_state_changed_callback.value();
+
+    EXPECT_CALL(m_callbacks, cb_transaction_resumption_policy(Eq(resume_policy::ocpp21_policy(60, true, 0)))).Times(1);
+    connection_state_changed(true, 1, {}, ocpp::OcppProtocolVersion::v21);
+    testing::Mock::VerifyAndClearExpectations(&m_callbacks);
+
+    EXPECT_CALL(m_callbacks, cb_transaction_resumption_policy(_)).Times(0);
+    connection_state_changed(false, 1, {}, ocpp::OcppProtocolVersion::v21);
+    testing::Mock::VerifyAndClearExpectations(&m_callbacks);
+
+    EXPECT_CALL(m_callbacks,
+                cb_transaction_resumption_policy(Eq(resume_policy::resume_transactions_on_boot_policy(false))))
+        .Times(1);
+    connection_state_changed(true, 1, {}, ocpp::OcppProtocolVersion::v201);
 }
 
 TEST_F(ChargePointV2Test, resumptionVariableChangeSendsThePolicy) {
-    answer_variables(*m_libocpp, {{"ResumptionTimeout", "120"}, {"AllowEnergyTransferResumption", "true"}});
+    answer_variables(*m_libocpp, {{"ResumptionTimeout", "120"},
+                                  {"AllowEnergyTransferResumption", "true"},
+                                  {"SupportedOcppVersions", "ocpp2.1"}});
     auto callbacks = m_chargepoint.configure_callbacks();
     ASSERT_TRUE(callbacks.variable_changed_callback.has_value());
 
-    for (const auto* name : {"ResumptionTimeout", "AllowEnergyTransferResumption"}) {
+    using namespace ocpp::v2::ControllerComponentVariables;
+    for (const auto& component_variable : {TxResumptionTimeout, TxAllowEnergyTransferResumption,
+                                           TxEnergyTransferResumptionRandomRange, ResumeTransactionsOnBoot}) {
         ocpp::v2::SetVariableData data;
-        data.component = ocpp::v2::ControllerComponents::TxCtrlr;
-        data.variable.name = name;
+        data.component = component_variable.component;
+        data.variable = component_variable.variable.value();
         data.attributeValue = "120";
         EXPECT_CALL(m_callbacks, cb_variable_set(_)).Times(1);
-        EXPECT_CALL(m_callbacks, cb_transaction_resumption_policy(true, 120)).Times(1);
+        EXPECT_CALL(m_callbacks, cb_transaction_resumption_policy(Eq(resume_policy::ocpp21_policy(120, true, 0))))
+            .Times(1);
         callbacks.variable_changed_callback.value()(data);
         testing::Mock::VerifyAndClearExpectations(&m_callbacks);
     }
@@ -638,7 +680,7 @@ TEST_F(ChargePointV2Test, otherVariableChangeSendsNoPolicy) {
     data.variable.name = "EVConnectionTimeOut";
     data.attributeValue = "30";
     EXPECT_CALL(m_callbacks, cb_variable_set(_)).Times(1);
-    EXPECT_CALL(m_callbacks, cb_transaction_resumption_policy(_, _)).Times(0);
+    EXPECT_CALL(m_callbacks, cb_transaction_resumption_policy(_)).Times(0);
     callbacks.variable_changed_callback.value()(data);
 }
 

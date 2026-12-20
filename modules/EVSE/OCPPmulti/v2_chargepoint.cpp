@@ -19,6 +19,7 @@
 #include <ocpp/v2/device_model.hpp>
 #include <ocpp/v2/device_model_helpers.hpp>
 #include <ocpp/v2/device_model_storage_sqlite.hpp>
+#include <ocpp/v2/utils.hpp>
 
 namespace {
 
@@ -388,27 +389,44 @@ bool ChargePointV2::get_bool_variable(const ocpp::v2::ComponentVariable& compone
 
 bool ChargePointV2::is_resumption_policy_variable(const ocpp::v2::Component& component,
                                                   const ocpp::v2::Variable& variable) {
-    using ocpp::v2::ControllerComponentVariables::TxAllowEnergyTransferResumption;
-    using ocpp::v2::ControllerComponentVariables::TxResumptionTimeout;
-    return (component == TxResumptionTimeout.component and variable == TxResumptionTimeout.variable.value()) or
-           (component == TxAllowEnergyTransferResumption.component and
-            variable == TxAllowEnergyTransferResumption.variable.value());
+    using namespace ocpp::v2::ControllerComponentVariables;
+    const auto is = [&component, &variable](const ocpp::v2::ComponentVariable& component_variable) {
+        return component == component_variable.component and variable == component_variable.variable.value();
+    };
+    return is(TxResumptionTimeout) or is(TxAllowEnergyTransferResumption) or
+           is(TxEnergyTransferResumptionRandomRange) or is(ResumeTransactionsOnBoot);
 }
 
-// E17: EvseManager decides at the next startup, before the CSMS is connected, whether a transaction is resumed
 void ChargePointV2::send_transaction_resumption_policy() {
-    if (not ocpp21_resumption_enabled()) {
-        m_callbacks_ptr->cb_transaction_resumption_policy(true, 0);
+    using namespace ocpp::v2::ControllerComponentVariables;
+    const auto get_int = [this](const ocpp::v2::ComponentVariable& component_variable) {
+        return get_int32(component_variable.component, component_variable.variable.value(),
+                         ocpp::v2::AttributeEnum::Actual);
+    };
+    std::optional<resume_policy::TransactionResumptionPolicy> ocpp21;
+    if (const auto resumption_timeout_s = get_int(TxResumptionTimeout); resumption_timeout_s.has_value()) {
+        // E17.FR.12, E17.FR.18
+        ocpp21 = resume_policy::ocpp21_policy(resumption_timeout_s.value(),
+                                              get_bool_variable(TxAllowEnergyTransferResumption),
+                                              get_int(TxEnergyTransferResumptionRandomRange).value_or(0));
+    }
+    const auto resume_transactions_on_boot =
+        resume_policy::resume_transactions_on_boot_policy(get_bool_variable(ResumeTransactionsOnBoot));
+    const auto supported = ocpp::v2::utils::get_ocpp_protocol_versions(
+        get_string(SupportedOcppVersions.component, SupportedOcppVersions.variable.value(),
+                   ocpp::v2::AttributeEnum::Actual)
+            .value_or(""));
+    const auto policy = resume_policy::policy_for_ocpp_version(ocpp21, resume_transactions_on_boot,
+                                                               m_connected_ocpp_version.load(), supported);
+    if (not policy.has_value()) {
+        EVLOG_info << "Transaction resumption policy unchanged until the OCPP version of the connection is known";
         return;
     }
-    const auto& resumption_timeout = ocpp::v2::ControllerComponentVariables::TxResumptionTimeout;
-    const auto max_outage_s =
-        get_int32(resumption_timeout.component, resumption_timeout.variable.value(), ocpp::v2::AttributeEnum::Actual)
-            .value_or(0);
-    // E17.FR.12
-    const bool allow_energy_transfer =
-        get_bool_variable(ocpp::v2::ControllerComponentVariables::TxAllowEnergyTransferResumption);
-    m_callbacks_ptr->cb_transaction_resumption_policy(allow_energy_transfer, max_outage_s);
+    EVLOG_info << "Transaction resumption policy: " << (policy->allow_resumption ? "resume" : "do not resume")
+               << " after an outage of up to " << policy->max_outage_s << " s (0: no limit), "
+               << (policy->allow_energy_transfer ? "with" : "without") << " energy transfer, random delay up to "
+               << policy->random_delay_range_s << " s";
+    m_callbacks_ptr->cb_transaction_resumption_policy(policy.value());
 }
 
 bool ChargePointV2::ocpp21_resumption_enabled() {
@@ -526,10 +544,15 @@ ocpp::v2::Callbacks ChargePointV2::configure_callbacks() {
     callbacks.connection_state_changed_callback = [this](auto is_connected, auto configuration_slot,
                                                          const auto& network_connection_profile,
                                                          auto protocol_version) {
+        m_connected_ocpp_version = is_connected ? protocol_version : ocpp::OcppProtocolVersion::Unknown;
         m_callbacks_ptr->cb_connection_state_changed(
             module::conversions::to_everest_connection_status(is_connected, configuration_slot,
                                                               network_connection_profile, protocol_version),
             protocol_version);
+        if (is_connected) {
+            // the policy depends on the OCPP version of the connection
+            send_transaction_resumption_policy();
+        }
     };
     callbacks.security_event_callback = [this](const auto& event_type, const auto& tech_info) {
         m_callbacks_ptr->cb_security_event(event_type, tech_info);

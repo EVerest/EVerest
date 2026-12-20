@@ -7,6 +7,7 @@
 #include "ocpp_module_common_aliases.hpp"
 #include "offered_limits.hpp"
 
+#include <atomic>
 #include <optional>
 
 #include <everest/conversions/ocpp/evse_security_ocpp.hpp>
@@ -32,6 +33,8 @@ private:
     // written from command threads (register_variable_listener), read from libocpp callback thread
     everest::lib::util::monitor<listener_t> m_variable_listener;
     OfferedLimitsCache m_offered_limits;
+    // version of the current CSMS connection, Unknown while not connected
+    std::atomic<ocpp::OcppProtocolVersion> m_connected_ocpp_version{ocpp::OcppProtocolVersion::Unknown};
 
     void check_configured(const std::string_view& fn);
     /// \brief Ends the registrations with the device model and destroys the charge point, before the device model is
@@ -73,7 +76,7 @@ private:
     // OCPP 2.1 transaction resumption (B13, E17) is enabled by TxCtrlr.ResumptionTimeout > 0
     bool ocpp21_resumption_enabled();
     static bool is_resumption_policy_variable(const ocpp::v2::Component& component, const ocpp::v2::Variable& variable);
-    // TxCtrlr.AllowEnergyTransferResumption and TxCtrlr.ResumptionTimeout for EvseManager
+    // E17: EvseManager decides at the next startup, before the CSMS is connected, whether a transaction is resumed
     void send_transaction_resumption_policy();
 
     void process_tx_event_effect(std::int32_t evse_id, module::TxEventEffect tx_event_effect,

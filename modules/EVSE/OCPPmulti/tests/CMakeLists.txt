@@ -57,6 +57,7 @@ target_sources(${TEST_TARGET_NAME}
     v16_mrec_freeze_tests.cpp
     v16_variable_access_tests.cpp
     offered_limits_tests.cpp
+    resume_policy_tests.cpp
     v2_chargepoint_tests.cpp
     v2_mrec_freeze_tests.cpp
 
@@ -73,6 +74,7 @@ target_sources(${TEST_TARGET_NAME}
     ../v16_error_reporter.cpp
     ../v16_key_binder.cpp
     ../v16_variable_access.cpp
+    ../resume_policy.cpp
     ../v2_chargepoint.cpp
     ../charge_point_config_factory_v16.cpp
 )

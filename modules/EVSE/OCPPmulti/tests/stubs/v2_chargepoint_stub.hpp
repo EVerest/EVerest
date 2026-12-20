@@ -193,8 +193,8 @@ struct GenericChargePointCallbacksMock : public ocpp_multi::GenericChargePointCa
                  const std::optional<TransactionResumption>& resumption),
                 (override));
     MOCK_METHOD(bool, cb_resume_charging, (std::int32_t evse_id), (override));
-    MOCK_METHOD(void, cb_transaction_resumption_policy, (bool allow_energy_transfer, std::int32_t max_outage_s),
-                (override));
+    MOCK_METHOD(void, cb_transaction_resumption_policy,
+                (const ocpp_multi::resume_policy::TransactionResumptionPolicy& policy), (override));
     MOCK_METHOD(void, cb_security_event,
                 (const ocpp::CiString<50>& event_type, const std::optional<ocpp::CiString<255>>& tech_info),
                 (override));

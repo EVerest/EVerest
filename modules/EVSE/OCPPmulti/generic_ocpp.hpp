@@ -467,7 +467,7 @@ protected:
     void cb_reset(const std::optional<const std::int32_t>& evse_id, ResetType type,
                   const std::optional<TransactionResumption>& resumption) override;
     bool cb_resume_charging(std::int32_t evse_id) override;
-    void cb_transaction_resumption_policy(bool allow_energy_transfer, std::int32_t max_outage_s) override;
+    void cb_transaction_resumption_policy(const resume_policy::TransactionResumptionPolicy& policy) override;
     void cb_security_event(const ocpp::CiString<50>& event_type,
                            const std::optional<ocpp::CiString<255>>& tech_info) override;
     void cb_service_renegotiation_supported(std::int32_t extensions_id, bool service_renegotiation_supported) override;

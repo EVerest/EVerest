@@ -492,7 +492,7 @@ transaction:
   transaction ID. If libocpp did not keep the transaction, for example because its **StopTransaction.req** was already
   queued before the restart, the module logs an error and stops it with reason ``PowerLoss``.
 * OCPP 2.x restores the transaction from its database if ``InternalCtrlr.ResumeTransactionsOnBoot`` is ``true`` or
-  ``TxCtrlr.ResumptionTimeout`` is greater than zero (OCPP 2.1 E17.FR.01). On ``TransactionResumed`` the connector
+  ``TxCtrlr.ResumptionTimeout`` has a value, zero included (OCPP 2.1 E17.FR.01). On ``TransactionResumed`` the connector
   becomes ``Occupied`` and the charging state of the transaction is set to ``EVConnected``. Further updates and the
   final ``Ended`` carry the original transaction ID. If libocpp did not keep the transaction, because neither variable
   is set now or was set when it started, the module logs an error and stops the transaction with reason
@@ -510,11 +510,21 @@ transaction:
 
   EvseManager decides whether a transaction is resumed after an unexpected restart (``resume_transaction_on_startup``,
   ``resume_transaction_max_outage_s``), before the CSMS is connected. The module therefore calls
-  ``set_transaction_resumption_policy`` on every EvseManager when it starts and whenever ``TxCtrlr.ResumptionTimeout``
-  or ``TxCtrlr.AllowEnergyTransferResumption`` changes. With ``ResumptionTimeout`` greater than zero the policy
-  carries ``ResumptionTimeout`` as the outage limit (the lower of it and ``resume_transaction_max_outage_s`` applies)
-  and ``AllowEnergyTransferResumption``; otherwise it sets no limit and allows energy transfer. EvseManager stores
-  the policy with the transaction, so it applies at the next startup.
+  ``set_transaction_resumption_policy`` on every EvseManager when it starts, on every connection to the CSMS, and
+  whenever ``TxCtrlr.ResumptionTimeout``, ``TxCtrlr.AllowEnergyTransferResumption``,
+  ``TxCtrlr.EnergyTransferResumptionRandomRange`` or ``InternalCtrlr.ResumeTransactionsOnBoot`` changes. The policy
+  depends on the OCPP version:
+
+  * OCPP 2.1 with a value for ``ResumptionTimeout``: transactions are resumed only if it is greater than zero, after an
+    outage of at most ``ResumptionTimeout`` (the lower of it and ``resume_transaction_max_outage_s`` applies), with
+    energy transfer only if ``AllowEnergyTransferResumption`` is ``true``, and after a random delay of up to
+    ``EnergyTransferResumptionRandomRange`` seconds (E17.FR.10 to E17.FR.13, E17.FR.18, E17.FR.20).
+  * Otherwise, and with OCPP 2.0.1: transactions are resumed if ``ResumeTransactionsOnBoot`` is ``true``, with energy
+    transfer, without an outage limit and without a delay.
+
+  Before a connection the version comes from ``InternalCtrlr.SupportedOcppVersions``. If it lists both 2.0.1 and 2.1
+  and the two policies differ, nothing is sent until the connection, and EvseManager keeps the policy of the last
+  connection. EvseManager stores the policy with the transaction, so it applies at the next startup.
 
 **Resets that keep transactions.** By default a reset ends all transactions before the system restarts, as OCPP 1.6
 and 2.0.1 require. The transactions are kept and resumed after the restart with:
@@ -522,7 +532,7 @@ and 2.0.1 require. The transactions are kept and resumed after the restart with:
 * OCPP 2.1: a **ResetRequest** of type ``ImmediateAndResume`` (B13). It is rejected unless ``TxCtrlr.ResumptionTimeout``
   is greater than zero (B13.FR.01). Each ongoing transaction is reported with a **TransactionEvent.req** (``Updated``,
   trigger reason ``ResetCommand``, B13.FR.04). A transaction that libocpp did not store because
-  ``TxCtrlr.ResumptionTimeout`` was zero when it started cannot be resumed; it is stopped with reason
+  ``TxCtrlr.ResumptionTimeout`` had no value when it started cannot be resumed; it is stopped with reason
   ``ImmediateReset`` as for a reset of type ``Immediate``.
 * OCPP 2.0.1, as a deviation from the specification: ``InternalCtrlr.ResumeTransactionsOnReset`` set to ``true``
   makes a reset of type ``Immediate`` behave like ``ImmediateAndResume``. It needs ``ResumeTransactionsOnBoot`` or

@@ -1931,11 +1931,12 @@ void GenericOcpp::cancel_resume_after_reset() {
     }
 }
 
-void GenericOcpp::cb_transaction_resumption_policy(bool allow_energy_transfer, std::int32_t max_outage_s) {
+void GenericOcpp::cb_transaction_resumption_policy(const resume_policy::TransactionResumptionPolicy& policy) {
     for (std::size_t index = 0; index < mv_requires.evse_manager.size(); ++index) {
         try {
-            mv_requires.evse_manager.at(index)->call_set_transaction_resumption_policy(true, allow_energy_transfer,
-                                                                                       max_outage_s, 0);
+            mv_requires.evse_manager.at(index)->call_set_transaction_resumption_policy(
+                policy.allow_resumption, policy.allow_energy_transfer, policy.max_outage_s,
+                policy.random_delay_range_s);
         } catch (const Everest::Shutdown&) {
             throw;
         } catch (const std::exception& e) {

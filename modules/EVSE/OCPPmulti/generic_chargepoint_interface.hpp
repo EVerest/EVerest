@@ -24,6 +24,8 @@
 #include <ocpp/v16/charge_point.hpp>
 #include <ocpp/v16/messages/GetConfiguration.hpp>
 #include <ocpp/v2/charge_point.hpp>
+
+#include "resume_policy.hpp"
 #include <ocpp/v2/charge_point_callbacks.hpp>
 #include <ocpp/v2/device_model_storage_interface.hpp>
 #include <ocpp/v2/messages/Authorize.hpp>
@@ -154,8 +156,7 @@ struct GenericChargePointCallbacks {
                           const std::optional<TransactionResumption>& resumption) = 0;
     virtual bool cb_resume_charging(std::int32_t evse_id) = 0;
     /// \brief Limits on resuming transactions after an unexpected restart, for all EVSEs
-    /// \param max_outage_s 0 adds no limit
-    virtual void cb_transaction_resumption_policy(bool allow_energy_transfer, std::int32_t max_outage_s) = 0;
+    virtual void cb_transaction_resumption_policy(const resume_policy::TransactionResumptionPolicy& policy) = 0;
     virtual void cb_security_event(const ocpp::CiString<50>& event_type,
                                    const std::optional<ocpp::CiString<255>>& tech_info) = 0;
     virtual void cb_service_renegotiation_supported(std::int32_t extensions_id,

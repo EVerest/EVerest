@@ -30,6 +30,7 @@ target_sources(${MODULE_NAME}
     generic_ocpp.cpp
     grid_support/grid_support_state.cpp
     offered_limits.cpp
+    resume_policy.cpp
     v2_chargepoint.cpp
     v16_chargepoint.cpp
     v16_connection_config_validator.cpp
