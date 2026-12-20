@@ -68,8 +68,11 @@ struct Ocpp2ChargePointMock : public ocpp::v2::ChargePointInterface {
                 (override));
     MOCK_METHOD(bool, on_transaction_resumed,
                 (const std::uint32_t evse_id, const ocpp::v2::ChargingStateEnum charging_state,
-                 const ocpp::v2::TriggerReasonEnum trigger_reason),
+                 const ocpp::v2::TriggerReasonEnum trigger_reason,
+                 const std::optional<ocpp::v2::MeterValue>& signed_interruption_values),
                 (override));
+    MOCK_METHOD(std::vector<ocpp::v2::RestoredTransaction>, get_restored_transactions, (), (override));
+    MOCK_METHOD(bool, has_pending_transaction_messages, (), (override));
     MOCK_METHOD(ocpp::v2::ChangeAvailabilityResponse, on_change_availability,
                 (const ocpp::v2::ChangeAvailabilityRequest& request), (override));
     MOCK_METHOD(std::optional<std::string>, get_evse_transaction_id, (std::int32_t evse_id), (override));

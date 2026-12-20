@@ -26,6 +26,10 @@ struct EnhancedTransaction : public Transaction {
     DateTime start_time;
     bool check_max_active_import_energy = false;
 
+    /// \brief True if the transaction was restored from the database after a restart and was neither ended nor
+    /// resumed since then
+    bool restored = false;
+
     ClockAlignedTimer sampled_tx_updated_meter_values_timer;
     ClockAlignedTimer sampled_tx_ended_meter_values_timer;
     ClockAlignedTimer aligned_tx_updated_meter_values_timer;
@@ -52,6 +56,14 @@ struct EnhancedTransaction : public Transaction {
 private:
     DatabaseHandler& database_handler;
     bool database_enabled;
+};
+
+/// \brief A transaction that was restored from the database after a restart and was neither ended nor resumed yet
+struct RestoredTransaction {
+    std::int32_t evse_id = 0;
+    std::int32_t connector_id = 0;
+    std::string transaction_id;
+    std::optional<ChargingStateEnum> charging_state;
 };
 } // namespace v2
 

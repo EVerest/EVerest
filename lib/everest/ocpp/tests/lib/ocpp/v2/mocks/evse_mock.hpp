@@ -21,6 +21,7 @@ public:
                  ChargingStateEnum charging_state));
     MOCK_METHOD(void, close_transaction,
                 (const DateTime& timestamp, const MeterValue& meter_stop, const ReasonEnum& reason));
+    MOCK_METHOD(bool, resume_transaction, (const ChargingStateEnum charging_state));
     MOCK_METHOD(void, start_checking_max_energy_on_invalid_id, ());
     MOCK_METHOD(bool, has_active_transaction, (), (const));
     MOCK_METHOD(bool, has_active_transaction, (std::int32_t connector_id), (const));

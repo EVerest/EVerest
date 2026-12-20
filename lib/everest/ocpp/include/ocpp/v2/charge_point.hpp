@@ -19,6 +19,7 @@
 #include <ocpp/v2/ocpp_enums.hpp>
 #include <ocpp/v2/ocpp_types.hpp>
 #include <ocpp/v2/ocsp_updater.hpp>
+#include <ocpp/v2/transaction.hpp>
 #include <ocpp/v2/types.hpp>
 #include <ocpp/v2/utils.hpp>
 
@@ -251,14 +252,33 @@ public:
                               const TriggerReasonEnum trigger_reason = TriggerReasonEnum::ChargingStateChanged) = 0;
 
     /// \brief Event handler for a transaction restored from the database that continues after a reset or restart.
-    /// Sends a TransactionEventRequest(Updated) with the given trigger reason, also when the charging state did not
-    /// change (OCPP 2.1 B13.FR.30, E17.FR.14).
+    /// Sends a TransactionEventRequest(Updated) with the given trigger reason and the latest meter value of the evse
+    /// (context Interruption.End), also when the charging state did not change (OCPP 2.1 B13.FR.30, E17.FR.14).
+    /// Persists the charging state and starts the metering of the transaction.
+    /// \details A restored transaction is metered only once it is resumed, by this handler or by
+    /// on_charging_state_changed. It is ended with on_transaction_finished.
     /// \param evse_id          The evse id of the resumed transaction.
     /// \param charging_state   The charging state of the resumed transaction.
     /// \param trigger_reason   TxResumed for OCPP 2.1.
-    /// \return True on success. False if the evse id does not exist or has no transaction.
+    /// \param signed_interruption_values Optional sampled values with signed meter records of the interruption, e.g.
+    /// the closed record of the interrupted part (context Interruption.Begin) and the start of a new one (context
+    /// Interruption.End). Added to the message after the latest meter value, and left out unless
+    /// SampledDataCtrlr.SignReadings is true.
+    /// \return True on success. False if the evse id does not exist or has no restored transaction.
     virtual bool on_transaction_resumed(const std::uint32_t evse_id, const ChargingStateEnum charging_state,
-                                        const TriggerReasonEnum trigger_reason) = 0;
+                                        const TriggerReasonEnum trigger_reason,
+                                        const std::optional<MeterValue>& signed_interruption_values = std::nullopt) = 0;
+
+    /// \brief Gets the transactions that were restored from the database after a restart and were neither ended nor
+    /// resumed since then (OCPP 2.1 E17)
+    /// \return One entry per EVSE with a restored transaction
+    virtual std::vector<RestoredTransaction> get_restored_transactions() = 0;
+
+    /// \brief Checks whether a transaction message waits to be sent or for the response of the CSMS
+    /// \details E.g. to wait before a reset until the CSMS acknowledged the last transaction messages. Messages that
+    /// are still pending then stay persisted and are sent after the restart.
+    /// \return True while a transaction message is queued or in flight
+    virtual bool has_pending_transaction_messages() = 0;
 
     /// \brief Event handler that will update the charging station availability
     /// \param request          The request
@@ -691,7 +711,10 @@ public:
         const TriggerReasonEnum trigger_reason = TriggerReasonEnum::ChargingStateChanged) override;
 
     bool on_transaction_resumed(const std::uint32_t evse_id, const ChargingStateEnum charging_state,
-                                const TriggerReasonEnum trigger_reason) override;
+                                const TriggerReasonEnum trigger_reason,
+                                const std::optional<MeterValue>& signed_interruption_values = std::nullopt) override;
+    std::vector<RestoredTransaction> get_restored_transactions() override;
+    bool has_pending_transaction_messages() override;
 
     ChangeAvailabilityResponse on_change_availability(const ChangeAvailabilityRequest& request) override;
 

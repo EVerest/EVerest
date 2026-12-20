@@ -797,7 +797,7 @@
                   "value": false
               }
           ],
-          "description": "Deviation from the specification: if enabled a Reset of type Immediate keeps ongoing transactions and resumes them after the reset, as a Reset of type ImmediateAndResume does. Without transaction resumption (ResumeTransactionsOnBoot or TxCtrlr.ResumptionTimeout) the transactions are stopped as usual",
+          "description": "Deviation from the specification: if enabled a Reset of type Immediate keeps ongoing transactions and resumes them after the reset, as a Reset of type ImmediateAndResume does. If transactions are not stored (neither ResumeTransactionsOnBoot is true nor TxCtrlr.ResumptionTimeout exists) they are stopped as usual",
           "default": false,
           "type": "boolean"
       },

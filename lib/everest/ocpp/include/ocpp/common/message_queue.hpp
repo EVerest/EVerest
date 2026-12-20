@@ -1149,6 +1149,13 @@ public:
         return this->transaction_message_queue.empty();
     }
 
+    /// \brief True while a transaction message waits to be sent or for its response
+    bool has_pending_transaction_messages() {
+        const std::lock_guard<std::recursive_mutex> lk(this->message_mutex);
+        return not this->transaction_message_queue.empty() or
+               (this->in_flight != nullptr and is_transaction_message(*this->in_flight));
+    }
+
     bool contains_transaction_messages(const CiString<36>& transaction_id) {
         const std::lock_guard<std::recursive_mutex> lk(this->message_mutex);
         for (const auto& control_message : this->transaction_message_queue) {

@@ -389,10 +389,18 @@ bool ChargePoint::on_charging_state_changed(const std::uint32_t evse_id, const C
         return false;
     }
 
-    if (transaction->chargingState == charging_state) {
+    const bool changed = transaction->chargingState != charging_state;
+    if (transaction->restored) {
+        // A restored transaction whose charging state is reported continues, e.g. OCPP 2.0.1 without TxResumed
+        evse.resume_transaction(charging_state);
+    } else if (changed) {
+        // Persisted, so that it is known after a restart
+        transaction->update_charging_state(charging_state);
+    }
+
+    if (not changed) {
         EVLOG_debug << "Trying to send charging state changed without actual change, dropping message";
     } else {
-        transaction->chargingState = charging_state;
         this->transaction->transaction_event_req(TransactionEventEnum::Updated, DateTime(),
                                                  transaction->get_transaction(), trigger_reason,
                                                  transaction->get_seq_no(), std::nullopt, std::nullopt, std::nullopt,
@@ -402,26 +410,36 @@ bool ChargePoint::on_charging_state_changed(const std::uint32_t evse_id, const C
 }
 
 bool ChargePoint::on_transaction_resumed(const std::uint32_t evse_id, const ChargingStateEnum charging_state,
-                                         const TriggerReasonEnum trigger_reason) {
+                                         const TriggerReasonEnum trigger_reason,
+                                         const std::optional<MeterValue>& signed_interruption_values) {
     if (evse_id > std::numeric_limits<std::int32_t>::max() or
         !this->evse_manager->does_evse_exist(clamp_to<std::int32_t>(evse_id))) {
         EVLOG_error << "Can not resume transaction: evse id unknown " << evse_id;
         return false;
     }
-    auto& evse = this->evse_manager->get_evse(clamp_to<std::int32_t>(evse_id));
+    return this->transaction->on_transaction_resumed(clamp_to<std::int32_t>(evse_id), charging_state, trigger_reason,
+                                                     signed_interruption_values);
+}
 
-    std::unique_ptr<EnhancedTransaction>& transaction = evse.get_transaction();
-    if (transaction == nullptr) {
-        EVLOG_warning << "Can not resume transaction: no transaction for evse id " << evse_id;
-        return false;
+std::vector<RestoredTransaction> ChargePoint::get_restored_transactions() {
+    std::vector<RestoredTransaction> restored_transactions;
+    for (auto& evse : *this->evse_manager) {
+        const auto& transaction = evse.get_transaction();
+        if (transaction == nullptr or not transaction->restored) {
+            continue;
+        }
+        RestoredTransaction restored;
+        restored.evse_id = evse.get_id();
+        restored.connector_id = transaction->connector_id;
+        restored.transaction_id = transaction->transactionId.get();
+        restored.charging_state = transaction->chargingState;
+        restored_transactions.push_back(std::move(restored));
     }
+    return restored_transactions;
+}
 
-    transaction->chargingState = charging_state;
-    this->transaction->transaction_event_req(TransactionEventEnum::Updated, DateTime(), transaction->get_transaction(),
-                                             trigger_reason, transaction->get_seq_no(), std::nullopt, std::nullopt,
-                                             std::nullopt, std::nullopt, std::nullopt, this->is_offline(),
-                                             std::nullopt);
-    return true;
+bool ChargePoint::has_pending_transaction_messages() {
+    return this->message_queue != nullptr and this->message_queue->has_pending_transaction_messages();
 }
 
 ChangeAvailabilityResponse ChargePoint::on_change_availability(const ChangeAvailabilityRequest& request) {

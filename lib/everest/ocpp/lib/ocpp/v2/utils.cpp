@@ -294,10 +294,10 @@ bool immediate_and_resume_supported(DeviceModelAbstract& device_model) {
     return device_model.get_optional_value<int>(ControllerComponentVariables::TxResumptionTimeout).value_or(0) > 0;
 }
 
-bool transaction_resumption_enabled(DeviceModelAbstract& device_model) {
+bool transactions_persisted(DeviceModelAbstract& device_model) {
     return device_model.get_optional_value<bool>(ControllerComponentVariables::ResumeTransactionsOnBoot)
                .value_or(false) or
-           immediate_and_resume_supported(device_model);
+           device_model.get_optional_value<int>(ControllerComponentVariables::TxResumptionTimeout).has_value();
 }
 
 } // namespace utils

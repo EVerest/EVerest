@@ -1256,6 +1256,12 @@ const ComponentVariable TxAllowEnergyTransferResumption = {
         "AllowEnergyTransferResumption",
     }),
 };
+const ComponentVariable TxEnergyTransferResumptionRandomRange = {
+    ControllerComponents::TxCtrlr,
+    std::optional<Variable>({
+        "EnergyTransferResumptionRandomRange",
+    }),
+};
 const RequiredComponentVariable TxStartPoint = {
     ControllerComponents::TxCtrlr,
     std::optional<Variable>({

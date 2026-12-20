@@ -70,7 +70,7 @@ Evse::Evse(const std::int32_t evse_id, const std::int32_t number_of_connectors, 
             std::make_pair(connector_id, std::make_unique<Connector>(evse_id, connector_id, component_state_manager)));
     }
 
-    if (utils::transaction_resumption_enabled(this->device_model)) {
+    if (utils::transactions_persisted(this->device_model)) {
         this->try_resume_transaction();
     } else {
         this->delete_database_transaction();
@@ -191,8 +191,11 @@ void Evse::try_resume_transaction() {
         }
 
         if (this->id_connector_map.count(transaction->connector_id) != 0) {
+            // No metering before the transaction is resumed: it may still be ended instead
+            transaction->restored = true;
+            EVLOG_info << "Restored transaction " << transaction->transactionId.get() << " on evse_id " << evse_id
+                       << " from the database";
             this->transaction = std::move(transaction);
-            this->start_metering_timers(this->transaction->start_time);
         } else {
             EVLOG_error << "Can't resume transaction on evse_id " << evse_id << " for non existent connector "
                         << transaction->connector_id;
@@ -253,7 +256,13 @@ void Evse::open_transaction(const std::string& transaction_id, const std::int32_
         EVLOG_AND_THROW(std::runtime_error("Attempt to start transaction at invalid connector_id"));
     }
 
-    const bool tx_database_enabled = utils::transaction_resumption_enabled(this->device_model);
+    if (this->transaction != nullptr and this->transaction->restored) {
+        EVLOG_warning << "Transaction " << this->transaction->transactionId.get()
+                      << " that was restored after a restart is replaced by transaction " << transaction_id
+                      << " on evse_id " << this->evse_id << " without being ended";
+    }
+
+    const bool tx_database_enabled = utils::transactions_persisted(this->device_model);
 
     this->transaction = std::make_unique<EnhancedTransaction>(*this->database_handler.get(), tx_database_enabled);
     this->transaction->transactionId = transaction_id;
@@ -312,6 +321,22 @@ void Evse::close_transaction(const DateTime& /*timestamp*/, const MeterValue& me
     }
     // Clear for non transaction aligned metervalues
     this->aligned_data_updated.clear_values();
+}
+
+bool Evse::resume_transaction(const ChargingStateEnum charging_state) {
+    if (this->transaction == nullptr or not this->transaction->restored) {
+        EVLOG_warning << "Can not resume a transaction on evse_id " << this->evse_id
+                      << ": no transaction was restored after the restart";
+        return false;
+    }
+
+    this->transaction->restored = false;
+    // Persists the charging state, so a second restart restores the transaction in this state
+    this->transaction->update_charging_state(charging_state);
+    // The outage is not sampled: sampled and aligned meter values start again at the resumption
+    this->start_metering_timers(DateTime());
+    EVLOG_info << "Resumed transaction " << this->transaction->transactionId.get() << " on evse_id " << this->evse_id;
+    return true;
 }
 
 void Evse::start_checking_max_energy_on_invalid_id() {

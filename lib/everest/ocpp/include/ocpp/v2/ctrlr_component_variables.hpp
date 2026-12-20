@@ -326,6 +326,7 @@ extern const RequiredComponentVariable StopTxOnInvalidId;
 extern const ComponentVariable TxBeforeAcceptedEnabled;
 extern const ComponentVariable TxResumptionTimeout;
 extern const ComponentVariable TxAllowEnergyTransferResumption;
+extern const ComponentVariable TxEnergyTransferResumptionRandomRange;
 extern const RequiredComponentVariable TxStartPoint;
 extern const RequiredComponentVariable TxStopPoint;
 extern const ComponentVariable ISO15118CtrlrAvailable;

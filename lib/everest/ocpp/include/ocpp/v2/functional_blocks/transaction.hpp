@@ -63,6 +63,20 @@ public:
         const std::optional<std::string>& signed_meter_value, const ChargingStateEnum charging_state,
         const std::optional<SignedMeterValue>& start_signed_meter_value = std::nullopt) = 0;
 
+    /// \brief Event handler that should be called when a transaction that was restored after a restart is resumed
+    /// (OCPP 2.1 E17, B13). Sends TransactionEvent(Updated) with the given trigger reason (B13.FR.30, E17.FR.14) and
+    /// the latest meter value of the evse, with the context Interruption.End and the measurands of
+    /// SampledDataTxUpdatedMeasurands. Persists the charging state and starts the metering of the transaction.
+    /// \param evse_id          The evse of the restored transaction
+    /// \param charging_state   The charging state the transaction is resumed in
+    /// \param trigger_reason   TxResumed for OCPP 2.1
+    /// \param signed_interruption_values Optional sampled values with signed meter records of the interruption, added
+    /// after the latest meter value. Left out unless SampledDataCtrlr.SignReadings is true.
+    /// \return true if the transaction was resumed, false if the evse has no restored transaction
+    virtual bool on_transaction_resumed(const std::int32_t evse_id, const ChargingStateEnum charging_state,
+                                        const TriggerReasonEnum trigger_reason,
+                                        const std::optional<MeterValue>& signed_interruption_values) = 0;
+
     /* OCPP message requests */
 
     // Functional Block E: Transactions
@@ -104,6 +118,9 @@ public:
                                  const std::optional<std::string>& signed_meter_value,
                                  const ChargingStateEnum charging_state,
                                  const std::optional<SignedMeterValue>& start_signed_meter_value) override;
+    bool on_transaction_resumed(const std::int32_t evse_id, const ChargingStateEnum charging_state,
+                                const TriggerReasonEnum trigger_reason,
+                                const std::optional<MeterValue>& signed_interruption_values) override;
     void transaction_event_req(const TransactionEventEnum& event_type, const DateTime& timestamp,
                                const Transaction& transaction, const TriggerReasonEnum& trigger_reason,
                                const std::int32_t seq_no, const std::optional<std::int32_t>& cable_max_current,

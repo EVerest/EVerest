@@ -115,6 +115,8 @@ public:
                  const std::optional<IdToken>&, const std::optional<std::vector<MeterValue>>&,
                  const std::optional<std::int32_t>&, bool, const std::optional<std::int32_t>&, bool),
                 (override));
+    MOCK_METHOD(bool, on_transaction_resumed,
+                (std::int32_t, ChargingStateEnum, TriggerReasonEnum, const std::optional<MeterValue>&), (override));
     MOCK_METHOD(void, set_remote_start_id_for_evse, (std::int32_t, IdToken, std::int32_t), (override));
     MOCK_METHOD(void, schedule_reset, (std::optional<std::int32_t>), (override));
 };
@@ -343,6 +345,50 @@ TEST_F(ProvisioningResetTest, ImmediateAndResumeKeepsTransactions) {
     EXPECT_TRUE(stopped_transactions.empty());
     ASSERT_TRUE(reset_callback_type.has_value());
     EXPECT_EQ(reset_callback_type.value(), ResetEnum::ImmediateAndResume);
+}
+
+// The system can still refuse the reset
+TEST_F(ProvisioningResetTest, ImmediateAndResumeRejectedBySystem) {
+    ocpp_version = OcppProtocolVersion::v21;
+    set_variable(ControllerComponentVariables::TxResumptionTimeout, "60");
+    allow_reset = false;
+    capture_reset_status();
+    provisioning->handle_message(make_reset_message(ResetEnum::ImmediateAndResume));
+    EXPECT_EQ(reset_status, ResetStatusEnum::Rejected);
+    EXPECT_FALSE(reset_callback_type.has_value());
+}
+
+// The ResetCommand event of a station that lost the connection is marked offline
+TEST_F(ProvisioningResetTest, ImmediateAndResumeWhileOfflineMarksTheEventOffline) {
+    ocpp_version = OcppProtocolVersion::v21;
+    set_variable(ControllerComponentVariables::TxResumptionTimeout, "60");
+    capture_reset_status();
+    evse_manager->open_transaction(1, "test-transaction", DateTime(), true);
+    ON_CALL(connectivity_manager, is_websocket_connected()).WillByDefault(::testing::Return(false));
+    EXPECT_CALL(transaction,
+                transaction_event_req(TransactionEventEnum::Updated, ::testing::_, ::testing::_,
+                                      TriggerReasonEnum::ResetCommand, ::testing::_, ::testing::_, ::testing::_,
+                                      ::testing::_, ::testing::_, ::testing::_, true, ::testing::_, ::testing::_))
+        .Times(1);
+
+    provisioning->handle_message(make_reset_message(ResetEnum::ImmediateAndResume));
+
+    EXPECT_EQ(reset_status, ResetStatusEnum::Accepted);
+}
+
+// B12.FR.01: unchanged with resumption enabled
+TEST_F(ProvisioningResetTest, OnIdleWithTransactionIsScheduledWithResumptionTimeout) {
+    ocpp_version = OcppProtocolVersion::v21;
+    set_variable(ControllerComponentVariables::TxResumptionTimeout, "60");
+    capture_reset_status();
+    evse_manager->open_transaction(1, "test-transaction", DateTime(), true);
+    EXPECT_CALL(transaction, schedule_reset(::testing::_)).Times(1);
+
+    provisioning->handle_message(make_reset_message(ResetEnum::OnIdle));
+
+    EXPECT_EQ(reset_status, ResetStatusEnum::Scheduled);
+    EXPECT_TRUE(stopped_transactions.empty());
+    EXPECT_FALSE(reset_callback_type.has_value());
 }
 
 // A transaction started while TxCtrlr.ResumptionTimeout was zero is not in the database and cannot be resumed

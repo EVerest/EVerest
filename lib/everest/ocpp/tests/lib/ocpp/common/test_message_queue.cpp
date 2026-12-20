@@ -840,6 +840,32 @@ TEST_F(MessageQueueTest, test_transactional_message_is_sent) {
     wait_for_calls();
 }
 
+// \brief A transactional message is pending until its response arrives
+TEST_F(MessageQueueTest, test_transactional_message_pending_until_response) {
+    EXPECT_CALL(send_callback_mock, Call(testing::_)).WillOnce(MarkAndReturn(true));
+    EXPECT_CALL(*db, insert_message_queue_message(testing::_, testing::_));
+    EXPECT_CALL(*db, remove_message_queue_message(testing::_, testing::_)).Times(testing::AnyNumber());
+    EXPECT_FALSE(message_queue->has_pending_transaction_messages());
+
+    const auto id = push_message_call(TestMessageType::TRANSACTIONAL);
+    wait_for_calls();
+    // sent, but not answered yet
+    EXPECT_TRUE(message_queue->has_pending_transaction_messages());
+
+    message_queue->receive(json{3, id, json::object()}.dump());
+    EXPECT_FALSE(message_queue->has_pending_transaction_messages());
+}
+
+// \brief A non-transactional message in flight is not a pending transaction message
+TEST_F(MessageQueueTest, test_non_transactional_message_not_pending_transaction_message) {
+    EXPECT_CALL(send_callback_mock, Call(testing::_)).WillOnce(MarkAndReturn(true));
+
+    push_message_call(TestMessageType::NON_TRANSACTIONAL);
+    wait_for_calls();
+
+    EXPECT_FALSE(message_queue->has_pending_transaction_messages());
+}
+
 // \brief Test sending a non-transactional message
 TEST_F(MessageQueueTest, test_non_transactional_message_is_sent) {
 

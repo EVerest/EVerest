@@ -591,7 +591,7 @@ void Provisioning::handle_reset_req(Call<ResetRequest> call) {
         (msg.type == ResetEnum::Immediate and
          this->context.device_model.get_optional_value<bool>(ControllerComponentVariables::ResumeTransactionsOnReset)
              .value_or(false) and
-         utils::transaction_resumption_enabled(this->context.device_model));
+         utils::transactions_persisted(this->context.device_model));
     const auto reset_type = resume_transactions ? ResetEnum::ImmediateAndResume : msg.type;
 
     const auto is_reset_allowed = [&]() {

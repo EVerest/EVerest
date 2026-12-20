@@ -530,7 +530,7 @@ TEST_F(ChargePointV2Test, transactionResumedUnknownToOcppIsStopped) {
     EXPECT_CALL(*m_libocpp, on_session_started(EVSE_ID, CONNECTOR_ID)).Times(1);
     EXPECT_CALL(m_callbacks, cb_stop_transaction(EVSE_ID, types::evse_manager::StopTransactionReason::PowerLoss))
         .WillOnce(Return(ocpp::v2::RequestStartStopStatusEnum::Accepted));
-    EXPECT_CALL(*m_libocpp, on_transaction_resumed(_, _, _)).Times(0);
+    EXPECT_CALL(*m_libocpp, on_transaction_resumed(_, _, _, _)).Times(0);
     EXPECT_CALL(*m_libocpp, on_charging_state_changed(_, _, _)).Times(0);
 
     m_chargepoint.on_event_transaction_resumed(EVSE_ID, CONNECTOR_ID, transaction_resumed_event());
@@ -565,7 +565,7 @@ TEST_F(ChargePointV2Test, transactionResumedWithResumptionTimeoutReportsTxResume
     transaction_data->started = true;
 
     EXPECT_CALL(*m_libocpp, on_transaction_resumed(EVSE_ID, ocpp::v2::ChargingStateEnum::EVConnected,
-                                                   ocpp::v2::TriggerReasonEnum::TxResumed))
+                                                   ocpp::v2::TriggerReasonEnum::TxResumed, _))
         .WillOnce(Return(true));
     EXPECT_CALL(*m_libocpp, on_charging_state_changed(_, _, _)).Times(0);
     EXPECT_CALL(m_callbacks, cb_pause_charging(EVSE_ID)).WillOnce(Return(true));
@@ -581,7 +581,7 @@ TEST_F(ChargePointV2Test, transactionResumedWithEnergyTransferResumptionKeepsCha
         make_transaction_data(ocpp::v2::TriggerReasonEnum::TxResumed, ocpp::v2::ChargingStateEnum::EVConnected);
     transaction_data->started = true;
 
-    EXPECT_CALL(*m_libocpp, on_transaction_resumed(EVSE_ID, _, ocpp::v2::TriggerReasonEnum::TxResumed))
+    EXPECT_CALL(*m_libocpp, on_transaction_resumed(EVSE_ID, _, ocpp::v2::TriggerReasonEnum::TxResumed, _))
         .WillOnce(Return(true));
     EXPECT_CALL(m_callbacks, cb_pause_charging(_)).Times(0);
 
@@ -594,7 +594,7 @@ TEST_F(ChargePointV2Test, transactionResumedWithoutResumptionTimeoutDoesNotPause
         make_transaction_data(ocpp::v2::TriggerReasonEnum::TxResumed, ocpp::v2::ChargingStateEnum::Idle);
     transaction_data->started = true;
 
-    EXPECT_CALL(*m_libocpp, on_transaction_resumed(_, _, _)).Times(0);
+    EXPECT_CALL(*m_libocpp, on_transaction_resumed(_, _, _, _)).Times(0);
     EXPECT_CALL(m_callbacks, cb_pause_charging(_)).Times(0);
 
     m_chargepoint.on_event_transaction_resumed(EVSE_ID, CONNECTOR_ID, transaction_resumed_event());
