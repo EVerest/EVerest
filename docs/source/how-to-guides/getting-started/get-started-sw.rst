@@ -124,8 +124,9 @@ We can now continue to build ``EVerest``.
 .. code-block:: bash
 
   git clone https://github.com/EVerest/EVerest
+  cd EVerest
   mkdir build && cd build
-  cmake ../EVerest/
+  cmake ..
   make -j$(nproc) install
 
 .. _htg_getting_started_sw_simulate:
