@@ -32,6 +32,8 @@ constexpr const auto PNC_ENABLED_VAR_NAME = "PnCEnabled";
 constexpr const auto SETPOINT_PRIORITY_VAR_NAME = "SetpointPriority";
 constexpr const auto TX_START_POINT_VAR_NAME = "TxStartPoint";
 constexpr const auto TX_STOP_POINT_VAR_NAME = "TxStopPoint";
+// OCPPCommCtrlr.MessageTimeout is required, the fallback only applies to a broken device model
+constexpr std::int32_t DEFAULT_MESSAGE_TIMEOUT_S = 30;
 
 void warn_key_only(std::string_view fn) {
     EVLOG_warning << fn
@@ -333,6 +335,10 @@ void ChargePointV2::cb_reset(const std::optional<const std::int32_t>& evse_id, c
             resumption->allow_energy_transfer =
                 get_bool_variable(ocpp::v2::ControllerComponentVariables::TxAllowEnergyTransferResumption);
         }
+        const auto& message_timeout = ocpp::v2::ControllerComponentVariables::MessageTimeout;
+        resumption->message_timeout = std::chrono::seconds(std::max(
+            0, get_int32(message_timeout.component, message_timeout.variable.value(), ocpp::v2::AttributeEnum::Actual)
+                   .value_or(DEFAULT_MESSAGE_TIMEOUT_S)));
     }
     m_callbacks_ptr->cb_reset(evse_id, convert(type), resumption);
 }
@@ -698,6 +704,11 @@ void ChargePointV2::stop() {
 // libocpp keeps the transactions of an ImmediateAndResume reset itself
 void ChargePointV2::stop_keeping_transactions() {
     stop();
+}
+
+bool ChargePointV2::has_pending_transaction_messages() {
+    check_configured("has_pending_transaction_messages");
+    return m_charge_point->has_pending_transaction_messages();
 }
 
 std::optional<ocpp::v2::DataTransferResponse>

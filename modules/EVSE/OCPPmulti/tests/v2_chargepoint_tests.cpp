@@ -915,6 +915,35 @@ TEST_F(ChargePointV2Test, otherVariableChangeSendsNoPolicy) {
     callbacks.variable_changed_callback.value()(data);
 }
 
+// B13: the reset waits at most as long as the CSMS may take to answer for the pauses to be acknowledged
+TEST_F(ChargePointV2Test, resetWithResumptionPassesTheMessageTimeout) {
+    answer_variables(
+        *m_libocpp, {{"ResumptionTimeout", "60"}, {"AllowEnergyTransferResumption", "true"}, {"MessageTimeout", "45"}});
+    auto callbacks = m_chargepoint.configure_callbacks();
+
+    std::optional<GenericChargePointCallbacks::TransactionResumption> resumption;
+    EXPECT_CALL(m_callbacks, cb_reset(Eq(std::nullopt), GenericChargePointCallbacks::ResetType::ImmediateAndResume, _))
+        .WillOnce(SaveArg<2>(&resumption));
+    callbacks.reset_callback(std::nullopt, ocpp::v2::ResetEnum::ImmediateAndResume);
+
+    ASSERT_TRUE(resumption.has_value());
+    EXPECT_TRUE(resumption->allow_energy_transfer);
+    EXPECT_EQ(resumption->message_timeout, std::chrono::seconds(45));
+}
+
+TEST_F(ChargePointV2Test, resetWithoutResumptionKeepsNothing) {
+    auto callbacks = m_chargepoint.configure_callbacks();
+    EXPECT_CALL(m_callbacks,
+                cb_reset(Eq(std::nullopt), GenericChargePointCallbacks::ResetType::Immediate, Eq(std::nullopt)));
+    callbacks.reset_callback(std::nullopt, ocpp::v2::ResetEnum::Immediate);
+}
+
+TEST_F(ChargePointV2Test, pendingTransactionMessagesComeFromLibocpp) {
+    EXPECT_CALL(*m_libocpp, has_pending_transaction_messages()).WillOnce(Return(true)).WillOnce(Return(false));
+    EXPECT_TRUE(m_chargepoint.has_pending_transaction_messages());
+    EXPECT_FALSE(m_chargepoint.has_pending_transaction_messages());
+}
+
 // a registered variable listener receives changes reported by libocpp
 TEST_F(ChargePointV2Test, variableListenerForwardsChanges) {
     stubs::Ocpp2ChargePointMock::variable_listener_t libocpp_listener;

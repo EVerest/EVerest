@@ -272,6 +272,8 @@ private:
     everest::lib::util::monitor<ResetState> m_reset;
     // EVSEs whose transaction a reset stopped and that have not reported TransactionFinished yet
     everest::lib::util::monitor<std::set<std::int32_t>> m_reset_pending_stops;
+    // EVSEs that were charging when a reset with resumption started and have not reported their pause yet
+    everest::lib::util::monitor<std::set<std::int32_t>> m_reset_pending_pauses;
     void join_reset_thread();
 
     // The remote start that was published for validation and whose response to the CSMS is not known yet.
@@ -363,8 +365,12 @@ protected:
     void prepare_resume_after_reset(const TransactionResumption& resumption, types::system::ResetType reset_type);
     // Undoes prepare_resume_after_reset() for a reset that did not take place
     void cancel_resume_after_reset();
+    // Waits until the EVSEs reported their pause and the CSMS acknowledged the transaction messages, or until deadline
+    void wait_for_reset_reports(std::chrono::steady_clock::time_point deadline);
     // How long a reset waits for the transactions it stopped to be reported
     std::chrono::milliseconds m_reset_stop_timeout{std::chrono::seconds(30)};
+    // How often a reset checks whether the CSMS acknowledged the transaction messages
+    std::chrono::milliseconds m_reset_message_poll_interval{100};
 
     // Access to member variables for unit tests
     [[nodiscard]] auto& evse_evcc_id() {

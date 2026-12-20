@@ -73,6 +73,10 @@ struct GenericChargePointCallbacks {
     // A reset that keeps the ongoing transactions and resumes them after the restart
     struct TransactionResumption {
         bool allow_energy_transfer{true};
+        // How long the CSMS may take to answer a message (OCPP 2.x OCPPCommCtrlr.MessageTimeout). Before the reset the
+        // CSMS gets the pauses and acknowledges the transaction messages, unless that takes longer than this or
+        // ResetStopDelay.
+        std::chrono::seconds message_timeout{0};
     };
 
     struct IdToken {
@@ -311,6 +315,8 @@ struct GenericChargePointInterface {
     virtual void stop() = 0;
     /// \brief stop() before a reset that keeps the transactions for resumption
     virtual void stop_keeping_transactions() = 0;
+    /// \brief Whether a transaction message waits to be sent or for the response of the CSMS (OCPP 2.x only)
+    virtual bool has_pending_transaction_messages() = 0;
 
     virtual std::optional<ocpp::v2::DataTransferResponse>
     data_transfer_req(const ocpp::v2::DataTransferRequest& request) = 0;

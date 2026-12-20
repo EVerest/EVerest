@@ -1848,13 +1848,21 @@ void GenericOcpp::cb_reset(const std::optional<const std::int32_t>& evse_id, Res
                     }
                 };
                 try {
-                    // small delay before stopping the charge point to make sure all responses are received
-                    std::this_thread::sleep_for(std::chrono::seconds(mv_config.getResetStopDelay()));
+                    const auto reset_started = std::chrono::steady_clock::now();
+                    const auto reset_stop_delay = std::chrono::seconds(mv_config.getResetStopDelay());
                     if (resumption.has_value()) {
+                        // B13: energy transfer stops and the CSMS learns about it before the reset, as long as that
+                        // takes no longer than it may take to answer a message. ResetStopDelay is the least time the
+                        // reset waits.
+                        const auto deadline = reset_started + std::max(reset_stop_delay, resumption->message_timeout);
                         prepare_resume_after_reset(resumption.value(), r_type);
+                        wait_for_reset_reports(deadline);
+                        std::this_thread::sleep_until(reset_started + reset_stop_delay);
                         mv_charge_point.stop_keeping_transactions();
                         ocpp_stopped = true;
                     } else {
+                        // small delay before stopping the charge point to make sure all responses are received
+                        std::this_thread::sleep_for(reset_stop_delay);
                         mv_charge_point.stop();
                     }
                     try {
@@ -1879,6 +1887,19 @@ void GenericOcpp::cb_reset(const std::optional<const std::int32_t>& evse_id, Res
 
 void GenericOcpp::prepare_resume_after_reset(const TransactionResumption& resumption,
                                              types::system::ResetType reset_type) {
+    {
+        // registered before the pauses, whose session events may be processed before the calls return
+        auto pending = m_reset_pending_pauses.handle();
+        pending->clear();
+        for (std::size_t index = 0; index < mv_requires.evse_manager.size(); ++index) {
+            const auto evse_id = static_cast<std::int32_t>(index + 1);
+            const auto transaction_data = this->transaction_data(evse_id);
+            if (transaction_data != nullptr and
+                transaction_data->charging_state == ocpp::v2::ChargingStateEnum::Charging) {
+                pending->insert(evse_id);
+            }
+        }
+    }
     for (std::size_t index = 0; index < mv_requires.evse_manager.size(); ++index) {
         const auto& evse_manager = mv_requires.evse_manager.at(index);
         const auto evse_id = static_cast<std::int32_t>(index + 1);
@@ -1919,6 +1940,27 @@ void GenericOcpp::prepare_resume_after_reset(const TransactionResumption& resump
     if (not pending->empty()) {
         EVLOG_warning << "Resetting before all stopped transactions were reported";
         pending->clear();
+    }
+}
+
+void GenericOcpp::wait_for_reset_reports(std::chrono::steady_clock::time_point deadline) {
+    {
+        auto pending = m_reset_pending_pauses.handle();
+        // shutdown() joins this thread, so it does not wait out the deadline
+        if (not pending.wait_until(deadline,
+                                   [this, &pending]() { return pending->empty() or mv_shutting_down.load(); })) {
+            EVLOG_warning << "Resetting before the pause of all kept transactions was reported";
+        }
+        pending->clear();
+    }
+    // the transaction messages the CSMS did not acknowledge in time are sent after the restart
+    while (mv_charge_point.has_pending_transaction_messages() and std::chrono::steady_clock::now() < deadline and
+           not mv_shutting_down.load()) {
+        std::this_thread::sleep_for(m_reset_message_poll_interval);
+    }
+    if (mv_charge_point.has_pending_transaction_messages()) {
+        EVLOG_warning << "Resetting before the CSMS acknowledged all transaction messages, they are sent after the "
+                         "restart";
     }
 }
 
@@ -2397,9 +2439,12 @@ void GenericOcpp::shutdown() {
     // Unblock any ConnectivityManager thread waiting on a pending configure_network future.
     drain_pending_network_config_requests();
 
-    // wakes a reset waiting for stopped transactions; taking the lock first means the wait sees mv_shutting_down
+    // wakes a reset waiting for stopped transactions or pauses; taking the lock first means the wait sees
+    // mv_shutting_down
     { auto pending = m_reset_pending_stops.handle(); }
     m_reset_pending_stops.notify_all();
+    { auto pending = m_reset_pending_pauses.handle(); }
+    m_reset_pending_pauses.notify_all();
     // the reset work uses the charge point, which the owner tears down after this
     join_reset_thread();
 }
@@ -2749,6 +2794,9 @@ void GenericOcpp::process_session_event(std::int32_t evse_id, const types::evse_
             break;
         case types::evse_manager::SessionEventEnum::ChargingPausedEVSE:
             mv_charge_point.on_event_charging_paused_evse(evse_id, connector_id, session_event);
+            if (m_reset_pending_pauses.handle()->erase(evse_id) > 0) {
+                m_reset_pending_pauses.notify_all();
+            }
             break;
         case types::evse_manager::SessionEventEnum::ChargingStarted:
             mv_charge_point.on_event_charging_started(evse_id, connector_id, session_event);
@@ -2796,6 +2844,9 @@ void GenericOcpp::process_session_event(std::int32_t evse_id, const types::evse_
             mv_charge_point.on_event_transaction_finished(evse_id, connector_id, session_event);
             if (m_reset_pending_stops.handle()->erase(evse_id) > 0) {
                 m_reset_pending_stops.notify_all();
+            }
+            if (m_reset_pending_pauses.handle()->erase(evse_id) > 0) {
+                m_reset_pending_pauses.notify_all();
             }
             break;
         case types::evse_manager::SessionEventEnum::TransactionStarted:

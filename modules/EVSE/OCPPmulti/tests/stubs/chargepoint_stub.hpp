@@ -64,6 +64,7 @@ struct ChargePointStub : public ocpp_multi::GenericChargePointInterface {
     MOCK_METHOD(void, on_startup_session_events_processed, (), (override));
     MOCK_METHOD(void, stop, (), (override));
     MOCK_METHOD(void, stop_keeping_transactions, (), (override));
+    MOCK_METHOD(bool, has_pending_transaction_messages, (), (override));
 
     MOCK_METHOD(std::optional<ocpp::v2::DataTransferResponse>, data_transfer_req,
                 (const ocpp::v2::DataTransferRequest& request), (override));

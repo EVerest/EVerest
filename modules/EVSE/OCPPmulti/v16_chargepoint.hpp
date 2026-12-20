@@ -168,6 +168,7 @@ public:
     void on_startup_session_events_processed() override;
     void stop() override;
     void stop_keeping_transactions() override;
+    bool has_pending_transaction_messages() override;
 
     std::optional<ocpp::v2::DataTransferResponse>
     data_transfer_req(const ocpp::v2::DataTransferRequest& request) override;

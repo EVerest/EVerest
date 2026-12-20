@@ -556,20 +556,22 @@ and 2.0.1 require. The transactions are kept and resumed after the restart with:
   shutting down, they are stopped as on any other stop.
   With OCPP 1.6 a **Reset.req** that arrives while an accepted one is still in progress is rejected.
 
-Before resetting the system, the module calls ``prepare_resume_after_reset`` on every EvseManager, with
+Right after accepting the reset, the module calls ``prepare_resume_after_reset`` on every EvseManager, with
 ``allow_energy_transfer`` from ``TxCtrlr.AllowEnergyTransferResumption`` for OCPP 2.1 and ``true`` for the 1.6 and 2.0.1
-deviations. An EvseManager that
-cannot keep its transaction (no ``store`` connection) gets ``stop_transaction`` with reason ``SoftReset`` for an OCPP
-1.6 ``Soft`` reset and ``HardReset`` otherwise; the
-module waits up to 30 s for those transactions to end before it stops the OCPP connection, so that the stop is reported.
-An EvseManager that does not answer ``prepare_resume_after_reset`` is treated the same way. If the reset fails before
-the OCPP connection is stopped, for example because stopping it fails, the module calls ``cancel_resume_after_reset`` on
-every EvseManager, which returns the pause to the state requested last. If only the system reset request fails, the OCPP
-connection is already stopped, so the transactions stay paused and kept for the next start rather than delivering energy
-the CSMS does not learn about.
-After the restart the transactions continue as described above if the EV is still plugged in. Not supported: resetting a
-single EVSE (``evseId`` in the request is rejected), unlocking the cable before the reset, and the random delay of
-``TxCtrlr.EnergyTransferResumptionRandomRange`` (E17.FR.18).
+deviations. EvseManager pauses the energy transfer and keeps the transaction (B13.FR.03). An EvseManager that cannot
+keep its transaction (no ``store`` connection), or that does not answer, gets ``stop_transaction`` with reason
+``SoftReset`` for an OCPP 1.6 ``Soft`` reset and ``HardReset`` otherwise; the module waits up to 30 s for those
+transactions to end, so that the stop is reported. With OCPP 2.x it then waits until every EVSE that was charging
+reported its pause and the CSMS acknowledged all transaction messages, the ``SuspendedEVSE`` updates among them, for at
+most ``OCPPCommCtrlr.MessageTimeout`` or ``ResetStopDelay``, whichever is longer. Messages the CSMS has not acknowledged
+by then stay queued and are sent after the restart. The module waits at least ``ResetStopDelay`` before it stops the
+OCPP connection and resets the system. If the reset fails before the OCPP connection is stopped, for example because
+stopping it fails, the module calls ``cancel_resume_after_reset`` on every EvseManager, which returns the pause to the
+state requested last. If only the system reset request fails, the OCPP connection is already stopped, so the
+transactions stay paused and kept for the next start rather than delivering energy the CSMS does not learn about.
+After the restart the transactions continue as described above if the EV is still plugged in. EvseManager unlocks the
+cable once the reset is prepared (B13.FR.20). Not supported: resetting a single EVSE (``evseId`` in the request is
+rejected), and the random delay of ``TxCtrlr.EnergyTransferResumptionRandomRange`` (E17.FR.18) after a reset.
 
 Requires: extensions_15118 (0-128)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

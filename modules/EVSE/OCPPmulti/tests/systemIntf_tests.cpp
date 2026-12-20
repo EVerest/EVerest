@@ -22,6 +22,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -450,6 +451,164 @@ TEST_F(GenericOcppRequiresTester, callResetWithResumptionCancelsTheOtherEvsesWhe
     ocpp->shutdown();
 
     EXPECT_EQ(calls.cancelled, (std::vector<int>{0, 1}));
+}
+
+types::evse_manager::SessionEvent charging_paused_evse_event() {
+    types::evse_manager::SessionEvent event;
+    event.uuid = "session";
+    event.timestamp = "2026-01-01T00:00:00Z";
+    event.event = types::evse_manager::SessionEventEnum::ChargingPausedEVSE;
+    event.connector_id = 1;
+    return event;
+}
+
+void add_charging_transaction(stubs::GenericOcppTester& ocpp, std::int32_t evse_id) {
+    ocpp.transaction_add(evse_id, std::make_shared<module::TransactionData>(
+                                      1, "session", ocpp::DateTime(), ocpp::v2::TriggerReasonEnum::ChargingStateChanged,
+                                      ocpp::v2::ChargingStateEnum::Charging));
+}
+
+ocpp_multi::GenericChargePointCallbacks::TransactionResumption
+resumption_with_message_timeout(std::chrono::seconds message_timeout) {
+    ocpp_multi::GenericChargePointCallbacks::TransactionResumption resumption;
+    resumption.message_timeout = message_timeout;
+    return resumption;
+}
+
+// B13: the CSMS learns about the pause of the energy transfer before the reset
+TEST_F(GenericOcppRequiresTester, callResetWithResumptionWaitsForThePauseOfAChargingEvse) {
+    using ResetType = ocpp_multi::GenericChargePointCallbacks::ResetType;
+    ResetWithResumptionCalls calls;
+    record_reset_with_resumption(*interfaces, calls);
+    add_charging_transaction(*ocpp, 1);
+    std::atomic_bool pause_reported{false};
+    std::atomic_bool pause_before_stop{false};
+    EXPECT_CALL(chargepoint, stop_keeping_transactions()).WillOnce([&]() {
+        pause_before_stop = pause_reported.load();
+    });
+
+    interfaces->add_cmd_result("true"_json); // prepare_resume_after_reset EVSE 1
+    interfaces->add_cmd_result("true"_json); // prepare_resume_after_reset EVSE 2
+    interfaces->add_cmd_result("true"_json); // reset
+
+    ocpp->cb_reset(std::nullopt, ResetType::ImmediateAndResume,
+                   resumption_with_message_timeout(std::chrono::seconds(10)));
+    ASSERT_TRUE(wait_for_condition([&] {
+        std::lock_guard<std::mutex> lock(calls.mutex);
+        return calls.prepared.size() == 2;
+    }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_EQ(calls.reset_count(), 0);
+
+    pause_reported = true;
+    ocpp->process_session_event(1, charging_paused_evse_event());
+    EXPECT_TRUE(wait_for_condition([&] { return calls.reset_count() >= 1; }));
+    ocpp->shutdown();
+
+    EXPECT_TRUE(pause_before_stop);
+}
+
+TEST_F(GenericOcppRequiresTester, callResetWithResumptionResetsWhenThePauseIsNotReportedInTime) {
+    using ResetType = ocpp_multi::GenericChargePointCallbacks::ResetType;
+    ResetWithResumptionCalls calls;
+    record_reset_with_resumption(*interfaces, calls);
+    add_charging_transaction(*ocpp, 1);
+
+    interfaces->add_cmd_result("true"_json); // prepare_resume_after_reset EVSE 1
+    interfaces->add_cmd_result("true"_json); // prepare_resume_after_reset EVSE 2
+    interfaces->add_cmd_result("true"_json); // reset
+
+    const auto started = std::chrono::steady_clock::now();
+    ocpp->cb_reset(std::nullopt, ResetType::ImmediateAndResume,
+                   resumption_with_message_timeout(std::chrono::seconds(1)));
+    EXPECT_TRUE(wait_for_condition([&] { return calls.reset_count() >= 1; }));
+    const auto waited = std::chrono::steady_clock::now() - started;
+    ocpp->shutdown();
+
+    EXPECT_GE(waited, std::chrono::milliseconds(900));
+}
+
+// The transaction messages, the pauses among them, are not left for after the restart
+TEST_F(GenericOcppRequiresTester, callResetWithResumptionWaitsForTheCsmsToAcknowledgeTheTransactionMessages) {
+    using ResetType = ocpp_multi::GenericChargePointCallbacks::ResetType;
+    ResetWithResumptionCalls calls;
+    record_reset_with_resumption(*interfaces, calls);
+    ocpp->m_reset_message_poll_interval = std::chrono::milliseconds(10);
+    std::atomic_bool acknowledged{false};
+    std::atomic_bool acknowledged_before_stop{false};
+    ON_CALL(chargepoint, has_pending_transaction_messages()).WillByDefault([&]() { return not acknowledged.load(); });
+    EXPECT_CALL(chargepoint, has_pending_transaction_messages()).Times(testing::AnyNumber());
+    EXPECT_CALL(chargepoint, stop_keeping_transactions()).WillOnce([&]() {
+        acknowledged_before_stop = acknowledged.load();
+    });
+
+    interfaces->add_cmd_result("true"_json); // prepare_resume_after_reset EVSE 1
+    interfaces->add_cmd_result("true"_json); // prepare_resume_after_reset EVSE 2
+    interfaces->add_cmd_result("true"_json); // reset
+
+    ocpp->cb_reset(std::nullopt, ResetType::ImmediateAndResume,
+                   resumption_with_message_timeout(std::chrono::seconds(10)));
+    ASSERT_TRUE(wait_for_condition([&] {
+        std::lock_guard<std::mutex> lock(calls.mutex);
+        return calls.prepared.size() == 2;
+    }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_EQ(calls.reset_count(), 0);
+
+    acknowledged = true;
+    EXPECT_TRUE(wait_for_condition([&] { return calls.reset_count() >= 1; }));
+    ocpp->shutdown();
+
+    EXPECT_TRUE(acknowledged_before_stop);
+}
+
+// The messages the CSMS did not acknowledge stay queued and are sent after the restart
+TEST_F(GenericOcppRequiresTester, callResetWithResumptionResetsWhenTheCsmsDoesNotAcknowledgeInTime) {
+    using ResetType = ocpp_multi::GenericChargePointCallbacks::ResetType;
+    ResetWithResumptionCalls calls;
+    record_reset_with_resumption(*interfaces, calls);
+    ocpp->m_reset_message_poll_interval = std::chrono::milliseconds(10);
+    EXPECT_CALL(chargepoint, has_pending_transaction_messages()).WillRepeatedly(testing::Return(true));
+
+    interfaces->add_cmd_result("true"_json); // prepare_resume_after_reset EVSE 1
+    interfaces->add_cmd_result("true"_json); // prepare_resume_after_reset EVSE 2
+    interfaces->add_cmd_result("true"_json); // reset
+
+    const auto started = std::chrono::steady_clock::now();
+    ocpp->cb_reset(std::nullopt, ResetType::ImmediateAndResume,
+                   resumption_with_message_timeout(std::chrono::seconds(1)));
+    EXPECT_TRUE(wait_for_condition([&] { return calls.reset_count() >= 1; }));
+    const auto waited = std::chrono::steady_clock::now() - started;
+    ocpp->shutdown();
+
+    EXPECT_GE(waited, std::chrono::milliseconds(900));
+}
+
+TEST_F(GenericOcppRequiresTester, callResetWithResumptionWaitsAtLeastResetStopDelay) {
+    using ResetType = ocpp_multi::GenericChargePointCallbacks::ResetType;
+    ResetWithResumptionCalls calls;
+    record_reset_with_resumption(*interfaces, calls);
+    config.ResetStopDelay = 1;
+
+    interfaces->add_cmd_result("true"_json); // prepare_resume_after_reset EVSE 1
+    interfaces->add_cmd_result("true"_json); // prepare_resume_after_reset EVSE 2
+    interfaces->add_cmd_result("true"_json); // reset
+
+    const auto started = std::chrono::steady_clock::now();
+    ocpp->cb_reset(std::nullopt, ResetType::ImmediateAndResume,
+                   ocpp_multi::GenericChargePointCallbacks::TransactionResumption{});
+    // the transactions are kept right away, the delay is for the last responses of the CSMS
+    EXPECT_TRUE(wait_for_condition(
+        [&] {
+            std::lock_guard<std::mutex> lock(calls.mutex);
+            return calls.prepared.size() == 2;
+        },
+        std::chrono::milliseconds(500)));
+    EXPECT_TRUE(wait_for_condition([&] { return calls.reset_count() >= 1; }));
+    const auto waited = std::chrono::steady_clock::now() - started;
+    ocpp->shutdown();
+
+    EXPECT_GE(waited, std::chrono::milliseconds(900));
 }
 
 TEST_F(GenericOcppRequiresTester, callResetWithoutResumptionCancelsNothingWhenTheResetFails) {

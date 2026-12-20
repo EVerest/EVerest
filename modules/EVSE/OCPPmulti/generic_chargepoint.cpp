@@ -100,6 +100,11 @@ void GenericChargePoint::stop_keeping_transactions() {
     m_active_ptr->stop_keeping_transactions();
 }
 
+bool GenericChargePoint::has_pending_transaction_messages() {
+    check_configured("has_pending_transaction_messages");
+    return m_active_ptr->has_pending_transaction_messages();
+}
+
 std::optional<ocpp::v2::DataTransferResponse>
 GenericChargePoint::data_transfer_req(const ocpp::v2::DataTransferRequest& request) {
     check_configured("data_transfer_req");

@@ -91,6 +91,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::init_evse_maps;
     using ocpp_multi::GenericOcpp::init_evse_subscribe;
     using ocpp_multi::GenericOcpp::init_subscribe;
+    using ocpp_multi::GenericOcpp::m_reset_message_poll_interval;
     using ocpp_multi::GenericOcpp::m_reset_stop_timeout;
     using ocpp_multi::GenericOcpp::process_authorised;
     using ocpp_multi::GenericOcpp::process_charging_paused_ev;
@@ -113,6 +114,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::ready_module_configuration;
     using ocpp_multi::GenericOcpp::ready_transaction_handler;
     using ocpp_multi::GenericOcpp::set_external_limits;
+    using ocpp_multi::GenericOcpp::transaction_add;
     using ocpp_multi::GenericOcpp::wait_all_ready;
 
     // access to variables

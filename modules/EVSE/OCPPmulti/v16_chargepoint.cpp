@@ -708,6 +708,11 @@ void ChargePointV16::stop_keeping_transactions() {
     m_charge_point->stop_keeping_transactions();
 }
 
+bool ChargePointV16::has_pending_transaction_messages() {
+    // libocpp offers no such query for OCPP 1.6, a reset waits ResetStopDelay only
+    return false;
+}
+
 std::optional<ocpp::v2::DataTransferResponse>
 ChargePointV16::data_transfer_req(const ocpp::v2::DataTransferRequest& request) {
     check_configured("data_transfer_req");
