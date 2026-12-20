@@ -576,6 +576,9 @@ void to_json(json& j, Ampacity const& k) noexcept {
     case Ampacity::A_32:
         j = "A_32";
         return;
+    case Ampacity::A_48:
+        j = "A_48";
+        return;
     case Ampacity::A_63_3ph_70_1ph:
         j = "A_63_3ph_70_1ph";
         return;
@@ -599,6 +602,10 @@ void from_json(json const& j, Ampacity& k) {
     }
     if (s == "A_32") {
         k = Ampacity::A_32;
+        return;
+    }
+    if (s == "A_48") {
+        k = Ampacity::A_48;
         return;
     }
     if (s == "A_63_3ph_70_1ph") {

@@ -525,6 +525,9 @@ void IECStateMachine::set_pp_ampacity(types::board_support_common::ProximityPilo
         case types::board_support_common::Ampacity::A_32:
             pp_ampacity = 32.;
             break;
+        case types::board_support_common::Ampacity::A_48:
+            pp_ampacity = 48.;
+            break;
         case types::board_support_common::Ampacity::A_63_3ph_70_1ph:
             if (max_phases == AcPhases::SinglePhase) {
                 pp_ampacity = 70.;

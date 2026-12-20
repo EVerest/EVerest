@@ -231,6 +231,8 @@ Ampacity_Internal to_internal_api(Ampacity_External const& val) {
         return TarT::A_20;
     case SrcT::A_32:
         return TarT::A_32;
+    case SrcT::A_48:
+        return TarT::A_48;
     case SrcT::A_63_3ph_70_1ph:
         return TarT::A_63_3ph_70_1ph;
     }
@@ -252,6 +254,8 @@ Ampacity_External to_external_api(Ampacity_Internal const& val) {
         return TarT::A_20;
     case SrcT::A_32:
         return TarT::A_32;
+    case SrcT::A_48:
+        return TarT::A_48;
     case SrcT::A_63_3ph_70_1ph:
         return TarT::A_63_3ph_70_1ph;
     }

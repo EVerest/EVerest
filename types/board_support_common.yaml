@@ -33,13 +33,17 @@ types:
       - ampacity
     properties:
       ampacity:
-        description: Ampacity value of the cable assembly
+        description: >-
+          Ampacity value of the cable assembly. A_48 is the 48 A coding of SAE J3068
+          Appendix B (Table B1); publish it only for a coding measured at the plug of a
+          cable assembly at such a socket-outlet.
         type: string
         enum:
           - None
           - A_13
           - A_20
           - A_32
+          - A_48
           - A_63_3ph_70_1ph
   BspMeasurement:
     description: Bsp Measurement

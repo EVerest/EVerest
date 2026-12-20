@@ -117,6 +117,7 @@ enum class Ampacity {
     A_13,
     A_20,
     A_32,
+    A_48,
     A_63_3ph_70_1ph,
 };
 

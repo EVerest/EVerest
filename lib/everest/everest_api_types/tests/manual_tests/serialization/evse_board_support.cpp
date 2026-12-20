@@ -79,3 +79,15 @@ TEST(evse_board_support, lock_status_rejects_unknown_value) {
     LockStatus result{LockState::Unknown};
     EXPECT_FALSE(everest::lib::API::deserialize(std::string(R"({"lock_state": "Locking"})"), result));
 }
+
+TEST(evse_board_support, proximity_pilot_a_48_round_trips) {
+    ProximityPilot pilot{};
+    pilot.ampacity = Ampacity::A_48;
+
+    auto serialized = serialize(pilot);
+    EXPECT_EQ(nlohmann::json::parse(serialized).at("ampacity"), "A_48");
+
+    ProximityPilot result{};
+    ASSERT_TRUE(everest::lib::API::deserialize(serialized, result));
+    EXPECT_EQ(result.ampacity, Ampacity::A_48);
+}
