@@ -694,6 +694,9 @@ void ChargePointV16::start(ocpp::v2::BootReasonEnum bootreason, const std::set<s
     m_charge_point->start({}, convert(bootreason), resuming_session_ids, start_connecting);
     replay_errors();
 }
+void ChargePointV16::on_startup_session_events_processed() {
+    // OCPP 1.6 ends the transactions that were not resumed in start(), see resuming_session_ids
+}
 void ChargePointV16::stop() {
     check_configured("stop");
     m_error_reporter.reset();

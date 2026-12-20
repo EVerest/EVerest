@@ -57,6 +57,7 @@ public:
     bool restart() override;
     void start(ocpp::v2::BootReasonEnum bootreason, const std::set<std::string>& resuming_session_ids,
                bool start_connecting) override;
+    void on_startup_session_events_processed() override;
     void stop() override;
     void stop_keeping_transactions() override;
 

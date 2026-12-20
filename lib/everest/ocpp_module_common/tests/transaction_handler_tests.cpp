@@ -123,6 +123,22 @@ TEST_F(TransactionHandlerTest, test_multiple) {
     ASSERT_EQ(res, TxEventEffect::STOP_TRANSACTION);
 }
 
+// OCPP 2.1 E17: a transaction resumed after a restart gets its conditions back and ends by its TxStopPoints later
+TEST_F(TransactionHandlerTest, test_restored_conditions_of_a_resumed_transaction) {
+    for (const auto stop_event : {TxEvent::DEAUTHORIZED, TxEvent::EV_DISCONNECTED}) {
+        TransactionHandler transaction_handler(2, {TxStartStopPoint::EVConnected},
+                                               {TxStartStopPoint::EVConnected, TxStartStopPoint::Authorized});
+        auto resumed = transaction_data();
+        resumed->started = true;
+        transaction_handler.add_transaction_data(1, resumed);
+
+        transaction_handler.submit_event(1, TxEvent::EV_CONNECTED);
+        EXPECT_EQ(transaction_handler.submit_event(1, TxEvent::AUTHORIZED), TxEventEffect::NONE);
+
+        EXPECT_EQ(transaction_handler.submit_event(1, stop_event), TxEventEffect::STOP_TRANSACTION);
+    }
+}
+
 class EvConnectTimeoutTest : public TransactionHandlerTest {
 protected:
     static constexpr std::chrono::seconds timeout{30};

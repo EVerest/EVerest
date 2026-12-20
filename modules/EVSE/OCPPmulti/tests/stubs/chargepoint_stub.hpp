@@ -61,6 +61,7 @@ struct ChargePointStub : public ocpp_multi::GenericChargePointInterface {
                 (ocpp::v2::BootReasonEnum bootreason, const std::set<std::string>& resuming_session_ids,
                  bool start_connecting),
                 (override));
+    MOCK_METHOD(void, on_startup_session_events_processed, (), (override));
     MOCK_METHOD(void, stop, (), (override));
     MOCK_METHOD(void, stop_keeping_transactions, (), (override));
 

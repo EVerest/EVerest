@@ -728,6 +728,7 @@ void GenericOcpp::ready(const ConfigServiceClient& client) {
     // drain queued events, then open the live path: mv_started flips only once the queue is
     // observed empty, so queued events always stay ahead of live-path events
     ready_event_queue();
+    mv_charge_point.on_startup_session_events_processed();
     EVLOG_info << "OCPP started";
     mv_provides.ocpp_generic.publish_ready(true);
 

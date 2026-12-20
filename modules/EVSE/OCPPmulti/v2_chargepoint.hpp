@@ -8,6 +8,7 @@
 #include "offered_limits.hpp"
 
 #include <atomic>
+#include <map>
 #include <optional>
 
 #include <everest/conversions/ocpp/evse_security_ocpp.hpp>
@@ -35,6 +36,9 @@ private:
     OfferedLimitsCache m_offered_limits;
     // version of the current CSMS connection, Unknown while not connected
     std::atomic<ocpp::OcppProtocolVersion> m_connected_ocpp_version{ocpp::OcppProtocolVersion::Unknown};
+    std::atomic<ocpp::v2::BootReasonEnum> m_boot_reason{ocpp::v2::BootReasonEnum::Unknown};
+    // latest imported energy per EVSE, the value of the signed records of an interrupted transaction
+    everest::lib::util::monitor<std::map<std::int32_t, float>> m_latest_energy_import_Wh;
 
     void check_configured(const std::string_view& fn);
     /// \brief Ends the registrations with the device model and destroys the charge point, before the device model is
@@ -82,6 +86,12 @@ private:
     void process_tx_event_effect(std::int32_t evse_id, module::TxEventEffect tx_event_effect,
                                  const types::evse_manager::SessionEvent& session_event);
 
+    // OCPP 2.1 E17: the transaction libocpp restored at startup on the EVSE, until it is resumed or ended
+    std::optional<ocpp::v2::RestoredTransaction> get_restored_transaction(std::int32_t evse_id);
+    std::optional<ocpp::v2::MeterValue>
+    signed_interruption_values(std::int32_t evse_id,
+                               const types::evse_manager::TransactionStarted& transaction_started);
+
 public:
     explicit ChargePointV2(ocpp_multi::GenericChargePointCallbacks& callbacks, evse_securityIntf& security) :
         m_evse_security(std::make_unique<EvseSecurity>(security)), m_callbacks_ptr(&callbacks) {
@@ -115,6 +125,7 @@ public:
     bool restart() override;
     void start(ocpp::v2::BootReasonEnum bootreason, const std::set<std::string>& resuming_session_ids,
                bool start_connecting) override;
+    void on_startup_session_events_processed() override;
     void stop() override;
     void stop_keeping_transactions() override;
 

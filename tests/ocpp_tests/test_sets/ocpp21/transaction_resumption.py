@@ -87,11 +87,8 @@ async def test_reset_immediate_and_resume_with_transaction(
     test_controller.plug_in()
     assert await wait_for_and_validate(
         test_utility, charge_point_v21, "TransactionEvent",
-        {"eventType": "Updated", "triggerReason": "TxResumed", "transactionInfo": {"transactionId": transaction_id}},
-    )
-    assert await wait_for_and_validate(
-        test_utility, charge_point_v21, "TransactionEvent",
-        {"eventType": "Updated", "transactionInfo": {"transactionId": transaction_id, "chargingState": "Charging"}},
+        {"eventType": "Updated", "triggerReason": "TxResumed",
+         "transactionInfo": {"transactionId": transaction_id, "chargingState": "Charging"}},
     )
     assert not transaction_events(charge_point_v21, "Started")
     assert not transaction_events(charge_point_v21, "Ended")
@@ -131,11 +128,7 @@ async def test_reset_immediate_and_resume_without_energy_transfer_resumption(
     test_controller.plug_in()
     assert await wait_for_and_validate(
         test_utility, charge_point_v21, "TransactionEvent",
-        {"eventType": "Updated", "triggerReason": "TxResumed", "transactionInfo": {"transactionId": transaction_id}},
-    )
-    assert await wait_for_and_validate(
-        test_utility, charge_point_v21, "TransactionEvent",
-        {"eventType": "Updated",
+        {"eventType": "Updated", "triggerReason": "TxResumed",
          "transactionInfo": {"transactionId": transaction_id, "chargingState": "SuspendedEVSE"}},
     )
     # the ResetCommand event, sent while charging, may be sent again from the message queue
@@ -188,11 +181,7 @@ async def test_unexpected_restart_without_energy_transfer_resumption(
     test_controller.plug_in()
     assert await wait_for_and_validate(
         test_utility, charge_point_v21, "TransactionEvent",
-        {"eventType": "Updated", "triggerReason": "TxResumed", "transactionInfo": {"transactionId": transaction_id}},
-    )
-    assert await wait_for_and_validate(
-        test_utility, charge_point_v21, "TransactionEvent",
-        {"eventType": "Updated",
+        {"eventType": "Updated", "triggerReason": "TxResumed",
          "transactionInfo": {"transactionId": transaction_id, "chargingState": "SuspendedEVSE"}},
     )
     await asyncio.sleep(3)

@@ -85,6 +85,11 @@ void GenericChargePoint::start(ocpp::v2::BootReasonEnum bootreason, const std::s
     m_active_ptr->start(bootreason, resuming_session_ids, start_connecting);
 }
 
+void GenericChargePoint::on_startup_session_events_processed() {
+    check_configured("on_startup_session_events_processed");
+    m_active_ptr->on_startup_session_events_processed();
+}
+
 void GenericChargePoint::stop() {
     check_configured("stop");
     m_active_ptr->stop();

@@ -6,6 +6,7 @@
 #include <everest/ocpp_module_common/error_mapping.hpp>
 
 #include <algorithm>
+#include <stdexcept>
 
 #include <everest/conversions/ocpp/ocpp_conversions.hpp>
 #include <everest/database/sqlite/connection.hpp>
@@ -460,6 +461,21 @@ void ChargePointV2::process_tx_event_effect(std::int32_t evse_id, module::TxEven
             transaction_data->meter_value =
                 to_ocpp_meter_value(get_meter_value(session_event), ocpp::v2::ReadingContextEnum::Transaction_End,
                                     get_signed_meter_value(session_event));
+            if (const auto restored = get_restored_transaction(evse_id)) {
+                // OCPP 2.1 E17: the restart interrupted the transaction. EvseManager reports the time it was last
+                // alive and the meter value after the restart, if the meter reported one yet.
+                if (not session_event.uuid.empty() and session_event.uuid != restored->transaction_id) {
+                    EVLOG_warning << "Ending restored transaction " << restored->transaction_id << " on EVSE "
+                                  << evse_id << ", but EvseManager reported session " << session_event.uuid;
+                }
+                const bool has_reading = not get_meter_value(session_event).timestamp.empty();
+                transaction_data->meter_value = resume_policy::end_meter_value(
+                    has_reading ? std::make_optional(transaction_data->meter_value) : std::nullopt,
+                    transaction_data->timestamp);
+                transaction_data->stop_reason =
+                    resume_policy::stop_reason_after_restart(m_boot_reason.load(), transaction_data->stop_reason);
+                transaction_data->trigger_reason = resume_policy::trigger_reason_after_restart();
+            }
             std::optional<ocpp::v2::SignedMeterValue> start_signed_meter_value;
             if (session_event.transaction_finished.has_value() &&
                 session_event.transaction_finished.value().start_signed_meter_value.has_value()) {
@@ -645,8 +661,34 @@ void ChargePointV2::start(ocpp::v2::BootReasonEnum bootreason, const std::set<st
     check_configured("start");
     // resuming_session_ids is not used for OCPP2.x: resumed transactions are restored via
     // InternalCtrlr::ResumeTransactionsOnBoot and on_event_session_resumed()
+    m_boot_reason = bootreason;
     m_charge_point->start(bootreason, start_connecting);
     send_transaction_resumption_policy();
+}
+void ChargePointV2::on_startup_session_events_processed() {
+    check_configured("on_startup_session_events_processed");
+    // EvseManager reports a transaction of the previous run with SessionResumed before OCPP starts. A restored
+    // transaction it did not report would otherwise stay open until a new session replaces it.
+    for (const auto& restored : m_charge_point->get_restored_transactions()) {
+        std::shared_ptr<module::TransactionData> transaction_data;
+        try {
+            transaction_data = m_callbacks_ptr->transaction_data(restored.evse_id);
+        } catch (const std::out_of_range&) {
+            // no EvseManager for this EVSE
+        }
+        if (transaction_data != nullptr and transaction_data->session_id == restored.transaction_id) {
+            continue;
+        }
+        EVLOG_info << "Ending transaction " << restored.transaction_id << " on EVSE " << restored.evse_id
+                   << " that was active before the restart and that EvseManager did not report";
+        // without a meter value: the time EvseManager was last alive and its meter reading are unknown
+        const ocpp::DateTime now;
+        m_charge_point->on_transaction_finished(restored.evse_id, now,
+                                                resume_policy::end_meter_value(std::nullopt, now),
+                                                resume_policy::stop_reason_after_restart(m_boot_reason.load()),
+                                                resume_policy::trigger_reason_after_restart(), std::nullopt,
+                                                std::nullopt, ocpp::v2::ChargingStateEnum::Idle);
+    }
 }
 void ChargePointV2::stop() {
     check_configured("stop");
@@ -901,16 +943,32 @@ void ChargePointV2::on_event_transaction_resumed(std::int32_t evse_id, std::int3
         return;
     }
 
-    const bool ocpp21_resumption = ocpp21_resumption_enabled();
+    const auto restored = get_restored_transaction(evse_id);
+    if (restored.has_value() and restored->transaction_id != session_event.uuid) {
+        EVLOG_warning << "EvseManager resumed session " << session_event.uuid << " on EVSE " << evse_id
+                      << ", but transaction " << restored->transaction_id << " was restored";
+    }
+    const auto& transaction_started = session_event.transaction_started;
+    const auto& resumption_timeout = ControllerComponentVariables::TxResumptionTimeout;
+    const bool tx_resumed = resume_policy::report_tx_resumed(
+        m_connected_ocpp_version.load(),
+        get_int32(resumption_timeout.component, resumption_timeout.variable.value(), ocpp::v2::AttributeEnum::Actual)
+            .has_value());
     const auto trigger_reason =
-        ocpp21_resumption ? ocpp::v2::TriggerReasonEnum::TxResumed : ocpp::v2::TriggerReasonEnum::CablePluggedIn;
+        tx_resumed ? ocpp::v2::TriggerReasonEnum::TxResumed : ocpp::v2::TriggerReasonEnum::CablePluggedIn;
+    // Without TxResumed the CSMS learns about the resumption from the charging state changes that follow EVConnected
+    const auto charging_state =
+        tx_resumed ? resume_policy::resumed_charging_state(
+                         restored.has_value() ? restored->charging_state : std::nullopt,
+                         transaction_started.has_value() and transaction_started->paused_by_evse.value_or(false))
+                   : ocpp::v2::ChargingStateEnum::EVConnected;
 
     // Created by on_event_session_resumed() and already started in OCPP
     auto transaction_data = m_callbacks_ptr->transaction_data(evse_id);
     if (transaction_data == nullptr) {
         EVLOG_error << "No transaction to continue for session " << session_event.uuid << " on EVSE " << evse_id;
     } else {
-        transaction_data->charging_state = ocpp::v2::ChargingStateEnum::EVConnected;
+        transaction_data->charging_state = charging_state;
         transaction_data->trigger_reason = trigger_reason;
         // Restore the conditions the TxStopPoints of the started transaction are checked against
         m_callbacks_ptr->transaction_event(evse_id, module::TxEvent::EV_CONNECTED);
@@ -921,19 +979,54 @@ void ChargePointV2::on_event_transaction_resumed(std::int32_t evse_id, std::int3
     if (transaction_data == nullptr) {
         return;
     }
-    if (ocpp21_resumption) {
-        // B13.FR.30, E17.FR.14
-        m_charge_point->on_transaction_resumed(evse_id, ocpp::v2::ChargingStateEnum::EVConnected, trigger_reason);
-        // E17.FR.12: TxCtrlr.AllowEnergyTransferResumption defaults to false. After a reset with resumption
-        // EvseManager resumes the transaction paused already (B13.FR.25).
-        if (not get_bool_variable(ControllerComponentVariables::TxAllowEnergyTransferResumption)) {
-            EVLOG_info << "Energy transfer of the resumed transaction on EVSE " << evse_id
-                       << " stays paused: TxCtrlr.AllowEnergyTransferResumption is not true";
-            m_callbacks_ptr->cb_pause_charging(evse_id);
-        }
+    if (tx_resumed) {
+        // B13.FR.30, E17.FR.14: libocpp adds the latest meter value of the EVSE with context Interruption.End.
+        // EvseManager resumes the transaction paused if the energy transfer may not continue (E17.FR.12, B13.FR.25).
+        m_charge_point->on_transaction_resumed(evse_id, charging_state, trigger_reason,
+                                               transaction_started.has_value()
+                                                   ? signed_interruption_values(evse_id, transaction_started.value())
+                                                   : std::nullopt);
     } else {
-        m_charge_point->on_charging_state_changed(evse_id, ocpp::v2::ChargingStateEnum::EVConnected, trigger_reason);
+        // OCPP 2.0.1 has no TxResumed; the charging state change resumes the restored transaction in libocpp
+        m_charge_point->on_charging_state_changed(evse_id, charging_state, trigger_reason);
     }
+}
+
+std::optional<ocpp::v2::RestoredTransaction> ChargePointV2::get_restored_transaction(std::int32_t evse_id) {
+    for (const auto& restored : m_charge_point->get_restored_transactions()) {
+        if (restored.evse_id == evse_id) {
+            return restored;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<ocpp::v2::MeterValue>
+ChargePointV2::signed_interruption_values(std::int32_t evse_id,
+                                          const types::evse_manager::TransactionStarted& transaction_started) {
+    if (not transaction_started.interrupted_signed_meter_value.has_value() and
+        not transaction_started.interrupted_start_signed_meter_value.has_value()) {
+        return std::nullopt;
+    }
+    std::optional<float> energy_import_Wh;
+    {
+        auto latest = m_latest_energy_import_Wh.handle();
+        if (const auto it = latest->find(evse_id); it != latest->end()) {
+            energy_import_Wh = it->second;
+        }
+    }
+    if (not energy_import_Wh.has_value()) {
+        EVLOG_warning << "No meter value of EVSE " << evse_id
+                      << " yet: the signed records of the interrupted part are not sent with TxResumed";
+        return std::nullopt;
+    }
+    const auto to_ocpp = [](const std::optional<types::units_signed::SignedMeterValue>& value) {
+        return value.has_value() ? std::make_optional(module::conversions::to_ocpp_signed_meter_value(value.value()))
+                                 : std::nullopt;
+    };
+    return resume_policy::signed_interruption_values(energy_import_Wh.value(), ocpp::DateTime(),
+                                                     to_ocpp(transaction_started.interrupted_start_signed_meter_value),
+                                                     to_ocpp(transaction_started.interrupted_signed_meter_value));
 }
 GenericChargePointInterface::SessionResult
 ChargePointV2::on_event_session_started(std::int32_t evse_id, std::int32_t connector_id,
@@ -1162,6 +1255,7 @@ void ChargePointV2::on_log_status_notification(ocpp::v2::UploadLogStatusEnum sta
 void ChargePointV2::on_meter_value(std::int32_t evse_id, std::optional<float> soc,
                                    const types::powermeter::Powermeter& power_meter) {
     check_configured("on_meter_value");
+    m_latest_energy_import_Wh.handle()->insert_or_assign(evse_id, power_meter.energy_Wh_import.total);
     ocpp::v2::MeterValue meter_value = module::conversions::to_ocpp_meter_value(
         power_meter, ocpp::v2::ReadingContextEnum::Sample_Periodic, power_meter.signed_meter_value);
     if (soc) {

@@ -305,6 +305,9 @@ struct GenericChargePointInterface {
     /// transactions shall not be stopped on start (OCPP1.6 only, ignored for OCPP2.x)
     virtual void start(ocpp::v2::BootReasonEnum bootreason, const std::set<std::string>& resuming_session_ids,
                        bool start_connecting) = 0;
+    /// \brief Called once after start(), when the session events the EVSEs published before it are processed.
+    /// OCPP 2.x ends the transactions restored at startup that no EVSE reported (OCPP 2.1 E17).
+    virtual void on_startup_session_events_processed() = 0;
     virtual void stop() = 0;
     /// \brief stop() before a reset that keeps the transactions for resumption
     virtual void stop_keeping_transactions() = 0;
