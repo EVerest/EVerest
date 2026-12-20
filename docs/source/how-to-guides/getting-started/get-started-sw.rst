@@ -187,9 +187,9 @@ Now we can start EVerest with a software-in-the-loop configuration via script.
 
   ./run-scripts/run-sil.sh
 
-This script starts EVerest with EVerest with a pre-defined
-configuration for software-in-the-loop simulation. Every module specified in
-that configuration is started as an independent process.
+This script starts EVerest with a pre-defined configuration for
+software-in-the-loop simulation. Every module specified in that configuration
+is started as an independent process.
 
 In a new terminal window, run the following Node-RED script:
 
