@@ -300,6 +300,7 @@ void Charger::run_state_machine() {
                 internal_context.start_session_after_unresumed = false;
                 internal_context.session_evcc_id.reset();
                 internal_context.resume_identification_deadline.reset();
+                internal_context.resumed_session_pause_ends.reset();
                 cp_state_X1();
                 // The next PWM enable follows a plug-in (IEC 61851-1 Table A.6 seq. 1/2), not seq. 9.2: the EV has been
                 // in state A and no minimum time in X1 applies.
@@ -1258,6 +1259,16 @@ void Charger::run_state_machine() {
             // This allows us to retry a session after a fault in cable check
             error_handling->clear_cable_check_fault();
 
+            // A resumed transaction waits for its random delay before energy transfer starts again (e.g. OCPP 2.1
+            // E17.FR.18)
+            if (internal_context.resumed_session_pause_ends.has_value() and
+                std::chrono::steady_clock::now() >= internal_context.resumed_session_pause_ends.value()) {
+                internal_context.resumed_session_pause_ends.reset();
+                // other pauses, e.g. one requested during the delay, stay
+                set_evse_pause_reason(EvsePauseReason::RandomDelay, false);
+                session_log.evse(false, "Random delay of the resumed session is over");
+            }
+
             {
                 types::evse_manager::ChargingPausedEVSEReasons r;
                 if (stop_charging_on_fatal_error_internal()) {
@@ -1797,10 +1808,7 @@ bool Charger::set_max_current(float c, std::chrono::time_point<std::chrono::stea
 bool Charger::pause_charging() {
     Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_pause_charging);
     if (shared_context.flag_transaction_active) {
-        shared_context.flag_paused_by_evse = true;
-        if (internal_context.reset_preparation.has_value()) {
-            internal_context.reset_preparation->paused_by_evse = true;
-        }
+        set_evse_pause_reason(EvsePauseReason::External, true);
         return true;
     }
     return false;
@@ -1820,9 +1828,7 @@ bool Charger::prepare_resume_after_reset(bool allow_energy_transfer) {
             return false;
         }
         // pending_resume keeps describing the restart it waits for; the mark is for the coming one
-        if (not internal_context.reset_preparation.has_value()) {
-            internal_context.reset_preparation = ResetPreparation{shared_context.flag_paused_by_evse};
-        }
+        internal_context.reset_prepared = true;
         EVLOG_info << "Keeping transaction with UUID " << internal_context.pending_resume->session_uuid
                    << " for resumption after the reset";
         return true;
@@ -1838,11 +1844,8 @@ bool Charger::prepare_resume_after_reset(bool allow_energy_transfer) {
                       << " cannot be kept for resumption after the reset: it is not stored";
         return false;
     }
-    // a repeated preparation keeps the pause from before the first one
-    if (not internal_context.reset_preparation.has_value()) {
-        internal_context.reset_preparation = ResetPreparation{shared_context.flag_paused_by_evse};
-    }
-    shared_context.flag_paused_by_evse = true;
+    internal_context.reset_prepared = true;
+    set_evse_pause_reason(EvsePauseReason::Reset, true);
     EVLOG_info << "Keeping transaction with UUID " << shared_context.session_uuid << " for resumption after the reset";
     return true;
 }
@@ -1850,13 +1853,13 @@ bool Charger::prepare_resume_after_reset(bool allow_energy_transfer) {
 void Charger::cancel_resume_after_reset() {
     Everest::scoped_lock_timeout lock(state_machine_mutex,
                                       Everest::MutexDescription::Charger_cancel_resume_after_reset);
-    if (not internal_context.reset_preparation.has_value()) {
+    if (not internal_context.reset_prepared) {
         return;
     }
-    const auto preparation = std::move(internal_context.reset_preparation.value());
-    internal_context.reset_preparation.reset();
+    internal_context.reset_prepared = false;
     store->clear_resume_after_reset();
-    shared_context.flag_paused_by_evse = preparation.paused_by_evse;
+    // pauses for other reasons stay
+    set_evse_pause_reason(EvsePauseReason::Reset, false);
     // a transaction still waiting for its EV after an earlier reset keeps that reset's mark
     if (internal_context.pending_resume.has_value() and internal_context.pending_resume->resume_after_reset) {
         store->mark_resume_after_reset(internal_context.pending_resume->energy_transfer_paused);
@@ -1870,15 +1873,28 @@ void Charger::cancel_resume_after_reset() {
 bool Charger::resume_charging() {
     Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_resume_charging);
     if (shared_context.flag_transaction_active) {
-        // energy transfer stays paused until the reset is called off
-        if (internal_context.reset_preparation.has_value()) {
-            internal_context.reset_preparation->paused_by_evse = false;
-        } else {
-            shared_context.flag_paused_by_evse = false;
-        }
+        // A random delay runs out on its own (e.g. OCPP 2.1 E17.FR.18 spreads the restart of many stations), and energy
+        // transfer stays paused until a coming reset is called off
+        set_evse_pause_reason(EvsePauseReason::External, false);
+        set_evse_pause_reason(EvsePauseReason::EnergyTransferNotAllowed, false);
+        set_evse_pause_reason(EvsePauseReason::EvNotIdentified, false);
         return true;
     }
     return false;
+}
+
+bool Charger::has_evse_pause_reason(EvsePauseReason reason) const {
+    return shared_context.evse_pause_reasons.test(static_cast<std::size_t>(reason));
+}
+
+void Charger::set_evse_pause_reason(EvsePauseReason reason, bool active) {
+    shared_context.evse_pause_reasons.set(static_cast<std::size_t>(reason), active);
+    shared_context.flag_paused_by_evse = shared_context.evse_pause_reasons.any();
+}
+
+void Charger::clear_evse_pause_reasons() {
+    shared_context.evse_pause_reasons.reset();
+    shared_context.flag_paused_by_evse = false;
 }
 
 void Charger::set_transaction_resumption_policy(const ResumptionPolicy& policy) {
@@ -1969,8 +1985,9 @@ void Charger::stop_session() {
     shared_context.flag_authorized = false;
     shared_context.authorized_pnc = false;
     shared_context.flag_externally_cancelled = false;
-    shared_context.flag_paused_by_evse = false;
-    internal_context.reset_preparation.reset();
+    clear_evse_pause_reasons();
+    internal_context.reset_prepared = false;
+    internal_context.resumed_session_pause_ends.reset();
     signal_simple_event(types::evse_manager::SessionEventEnum::SessionFinished);
     shared_context.session_uuid.clear();
 }
@@ -2171,7 +2188,7 @@ void Charger::end_pending_resume(types::evse_manager::StopTransactionReason reas
         UnresumedTransaction{internal_context.pending_resume.value(), reason, std::move(closed_meter_transaction)};
     internal_context.pending_resume.reset();
     internal_context.pending_resume_deadline.reset();
-    internal_context.reset_preparation.reset();
+    internal_context.reset_prepared = false;
     internal_context.awaiting_unresumed_finish = true;
     internal_context.start_session_after_unresumed = true;
     // before the new session can start a transaction that stores its own record
@@ -2289,21 +2306,37 @@ void Charger::resume_session(bool ev_identified) {
     shared_context.start_signed_meter_value.reset();
     shared_context.stop_signed_meter_value.reset();
     shared_context.flag_transaction_active = true;
-    const bool paused = resumes_paused(transaction, ev_identified, config_context.resume_unidentified_ev);
-    if (internal_context.reset_preparation.has_value()) {
-        // a reset is coming: energy transfer stays paused, the pause of this resumption applies if it is called off
-        internal_context.reset_preparation->paused_by_evse = paused;
-        shared_context.flag_paused_by_evse = true;
-    } else {
-        if (paused) {
-            shared_context.flag_paused_by_evse = true;
+
+    const auto resume_unidentified_ev = config_context.resume_unidentified_ev;
+    clear_evse_pause_reasons();
+    std::string pause_info;
+    if (resumes_paused(transaction)) {
+        set_evse_pause_reason(EvsePauseReason::EnergyTransferNotAllowed, true);
+        pause_info = ", paused by the EVSE";
+    } else if (resumes_paused(transaction, ev_identified, resume_unidentified_ev)) {
+        set_evse_pause_reason(EvsePauseReason::EvNotIdentified, true);
+        pause_info = ", paused by the EVSE because the EV can't be identified";
+    }
+    const auto random_delay_range = resume_random_delay_range(transaction, ev_identified, resume_unidentified_ev);
+    if (random_delay_range.count() > 0) {
+        const auto delay = draw_random_delay(random_delay_range);
+        if (delay.count() > 0) {
+            set_evse_pause_reason(EvsePauseReason::RandomDelay, true);
+            internal_context.resumed_session_pause_ends = std::chrono::steady_clock::now() + delay;
+            pause_info = fmt::format(", energy transfer after a random delay of {} s", delay.count());
         }
+    }
+    if (internal_context.reset_prepared) {
+        // a reset is coming: energy transfer stays paused, the pause of this resumption applies if it is called off
+        set_evse_pause_reason(EvsePauseReason::Reset, true);
+        pause_info = ", paused by the EVSE for a coming reset";
+    } else {
         // the mark of a reset applies to the restart after it only
         store->clear_resume_after_reset();
     }
 
-    EVLOG_info << "Resuming transaction with UUID " << transaction.session_uuid;
-    session_log.evse(false, "Resuming transaction " + transaction.session_uuid);
+    EVLOG_info << "Resuming transaction with UUID " << transaction.session_uuid << pause_info;
+    session_log.evse(false, "Resuming transaction " + transaction.session_uuid + pause_info);
     signal_transaction_resumed_event(transaction, shared_context.flag_paused_by_evse, interrupted);
     signal_simple_event(types::evse_manager::SessionEventEnum::Authorized);
     shared_context.flag_authorized = true;
@@ -2336,7 +2369,7 @@ Charger::check_resume_deadline(std::chrono::time_point<std::chrono::steady_clock
     UnresumedTransaction unresumed{std::move(internal_context.pending_resume.value()), reason};
     internal_context.pending_resume.reset();
     internal_context.pending_resume_deadline.reset();
-    internal_context.reset_preparation.reset();
+    internal_context.reset_prepared = false;
     // before a plug-in can start a new transaction that stores its own record
     store->clear_session();
     return unresumed;

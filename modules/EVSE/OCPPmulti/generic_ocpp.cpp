@@ -1934,8 +1934,8 @@ void GenericOcpp::cancel_resume_after_reset() {
 void GenericOcpp::cb_transaction_resumption_policy(bool allow_energy_transfer, std::int32_t max_outage_s) {
     for (std::size_t index = 0; index < mv_requires.evse_manager.size(); ++index) {
         try {
-            mv_requires.evse_manager.at(index)->call_set_transaction_resumption_policy(allow_energy_transfer,
-                                                                                       max_outage_s);
+            mv_requires.evse_manager.at(index)->call_set_transaction_resumption_policy(true, allow_energy_transfer,
+                                                                                       max_outage_s, 0);
         } catch (const Everest::Shutdown&) {
             throw;
         } catch (const std::exception& e) {

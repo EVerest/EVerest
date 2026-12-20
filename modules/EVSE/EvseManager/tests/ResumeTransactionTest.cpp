@@ -233,6 +233,52 @@ TEST(ResumptionPolicy, ResumesPausedFollowsThePolicyOrTheReset) {
     EXPECT_TRUE(resumes_paused(stored));
 }
 
+TEST(StoredTransactionJson, PolicyExtensionsRoundTrip) {
+    StoredTransaction stored = stored_on_boot("boot-1", false);
+    stored.allow_resumption = false;
+    stored.random_delay_range = 30s;
+    const nlohmann::json j = stored;
+    EXPECT_FALSE(j.at("allow_resumption").get<bool>());
+    EXPECT_EQ(j.at("random_delay_range_s").get<int>(), 30);
+    const StoredTransaction parsed = j;
+    EXPECT_FALSE(parsed.allow_resumption);
+    EXPECT_EQ(parsed.random_delay_range, 30s);
+}
+
+TEST(StoredTransactionJson, DefaultPolicyExtensionsAreNotWritten) {
+    const nlohmann::json j = stored_on_boot("boot-1", false);
+    EXPECT_FALSE(j.contains("allow_resumption"));
+    EXPECT_FALSE(j.contains("random_delay_range_s"));
+    const StoredTransaction parsed = j;
+    EXPECT_TRUE(parsed.allow_resumption);
+    EXPECT_FALSE(parsed.random_delay_range.has_value());
+}
+
+TEST(ResumptionPolicy, ExtensionsApplyToTheRecord) {
+    StoredTransaction stored = stored_on_boot("boot-1", false);
+    apply_resumption_policy(stored, ResumptionPolicy{true, 60s, 30s, false});
+    EXPECT_FALSE(stored.allow_resumption);
+    EXPECT_EQ(stored.random_delay_range, 30s);
+    apply_resumption_policy(stored, ResumptionPolicy{true, 60s});
+    EXPECT_TRUE(stored.allow_resumption);
+    EXPECT_FALSE(stored.random_delay_range.has_value());
+}
+
+TEST(ResumptionPolicy, RandomDelayRangeOnlyWithEnergyTransfer) {
+    StoredTransaction stored = stored_on_boot("boot-1", false);
+    EXPECT_EQ(resume_random_delay_range(stored), 0s);
+    stored.random_delay_range = 30s;
+    EXPECT_EQ(resume_random_delay_range(stored), 30s);
+    // paused anyway: energy transfer waits for the CSMS, not for a delay
+    stored.allow_energy_transfer_resumption = false;
+    EXPECT_EQ(resume_random_delay_range(stored), 0s);
+    stored.allow_energy_transfer_resumption = true;
+    EXPECT_EQ(resume_random_delay_range(stored, false, false), 0s);
+    // a reset with resumption is not an unexpected restart
+    stored.resume_after_reset = true;
+    EXPECT_EQ(resume_random_delay_range(stored), 0s);
+}
+
 TEST(StoredTransactionJson, KeepsNoIdTokenValue) {
     StoredTransaction stored = stored_on_boot("boot-1", false);
     types::authorization::ProvidedIdToken token;
@@ -379,6 +425,19 @@ TEST(StopReasonAfterRestart, PowerLossOnlyWhenPowerWasLostOrTheSituationIsUnknow
     EXPECT_EQ(stop_reason_after_restart(ResumeSituation::Crash), StopTransactionReason::Reboot);
     EXPECT_EQ(stop_reason_after_restart(ResumeSituation::Restart), StopTransactionReason::Reboot);
     EXPECT_EQ(stop_reason_after_restart(ResumeSituation::Reboot), StopTransactionReason::Reboot);
+}
+
+TEST_F(DecideResumeTest, PolicyOfTheRecordCanForbidResumption) {
+    stored.allow_resumption = false;
+    const auto decision = decide_resume(stored, "boot-2", limits, now);
+    EXPECT_FALSE(decision.resume);
+    EXPECT_EQ(decision.reason, "the resumption policy of the transaction does not allow resumption");
+}
+
+TEST_F(DecideResumeTest, ResetWithResumptionIgnoresThePolicyThatForbidsResumption) {
+    stored.allow_resumption = false;
+    stored.resume_after_reset = true;
+    EXPECT_TRUE(decide_resume(stored, "boot-1", limits, now).resume);
 }
 
 TEST_F(DecideResumeTest, LegacyRecordWithoutTokenIsNotResumed) {

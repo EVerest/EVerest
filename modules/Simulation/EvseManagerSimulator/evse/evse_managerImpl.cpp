@@ -84,7 +84,8 @@ bool evse_managerImpl::handle_prepare_resume_after_reset(bool& allow_energy_tran
 void evse_managerImpl::handle_cancel_resume_after_reset() {
 }
 
-void evse_managerImpl::handle_set_transaction_resumption_policy(bool& allow_energy_transfer, int& max_outage_s) {
+void evse_managerImpl::handle_set_transaction_resumption_policy(bool& allow_resumption, bool& allow_energy_transfer,
+                                                                int& max_outage_s, int& random_delay_range_s) {
 }
 
 bool evse_managerImpl::handle_force_unlock(int& connector_id) {

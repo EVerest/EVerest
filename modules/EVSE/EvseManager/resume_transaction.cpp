@@ -45,6 +45,13 @@ template <typename T> void optional_from_json(const nlohmann::json& j, const cha
     }
 }
 
+std::optional<std::chrono::seconds> seconds_from_json(const nlohmann::json& j, const char* key) {
+    if (j.contains(key)) {
+        return std::chrono::seconds(j.at(key).get<std::int64_t>());
+    }
+    return std::nullopt;
+}
+
 // a record without the hash keeps no usable token
 std::optional<StoredIdToken> stored_id_token_from_json(const nlohmann::json& record) {
     if (not record.contains("id_token")) {
@@ -168,8 +175,14 @@ void to_json(nlohmann::json& j, const StoredTransaction& t) {
     if (not t.allow_energy_transfer_resumption) {
         j["allow_energy_transfer_resumption"] = false;
     }
+    if (not t.allow_resumption) {
+        j["allow_resumption"] = false;
+    }
     if (t.max_outage.has_value()) {
         j["max_outage_s"] = t.max_outage->count();
+    }
+    if (t.random_delay_range.has_value()) {
+        j["random_delay_range_s"] = t.random_delay_range->count();
     }
     if (t.evcc_id_hash.has_value()) {
         j["evcc_id_hash"] = t.evcc_id_hash.value();
@@ -205,11 +218,9 @@ void from_json(const nlohmann::json& j, StoredTransaction& t) {
     t.resume_after_reset = j.value("resume_after_reset", false);
     t.energy_transfer_paused = j.value("energy_transfer_paused", false);
     t.allow_energy_transfer_resumption = j.value("allow_energy_transfer_resumption", true);
-    if (j.contains("max_outage_s")) {
-        t.max_outage = std::chrono::seconds(j.at("max_outage_s").get<std::int64_t>());
-    } else {
-        t.max_outage.reset();
-    }
+    t.allow_resumption = j.value("allow_resumption", true);
+    t.max_outage = seconds_from_json(j, "max_outage_s");
+    t.random_delay_range = seconds_from_json(j, "random_delay_range_s");
     optional_from_json(j, "evcc_id_hash", t.evcc_id_hash);
     t.id_token = stored_id_token_from_json(j);
     optional_from_json(j, "start_meter_value", t.start_meter_value);
@@ -220,10 +231,16 @@ void from_json(const nlohmann::json& j, StoredTransaction& t) {
 
 void apply_resumption_policy(StoredTransaction& transaction, const ResumptionPolicy& policy) {
     transaction.allow_energy_transfer_resumption = policy.allow_energy_transfer;
+    transaction.allow_resumption = policy.allow_resumption;
     if (policy.max_outage.count() > 0) {
         transaction.max_outage = policy.max_outage;
     } else {
         transaction.max_outage.reset();
+    }
+    if (policy.random_delay_range.count() > 0) {
+        transaction.random_delay_range = policy.random_delay_range;
+    } else {
+        transaction.random_delay_range.reset();
     }
 }
 
@@ -246,6 +263,15 @@ bool resumes_paused(const StoredTransaction& transaction, bool ev_identified, bo
         return transaction.energy_transfer_paused;
     }
     return not transaction.allow_energy_transfer_resumption;
+}
+
+std::chrono::seconds resume_random_delay_range(const StoredTransaction& transaction, bool ev_identified,
+                                               bool resume_unidentified_ev) {
+    if (transaction.resume_after_reset or resumes_paused(transaction, ev_identified, resume_unidentified_ev) or
+        not transaction.random_delay_range.has_value() or transaction.random_delay_range->count() <= 0) {
+        return std::chrono::seconds(0);
+    }
+    return transaction.random_delay_range.value();
 }
 
 ResumeSituation detect_resume_situation(const StoredTransaction& stored,
@@ -281,6 +307,9 @@ ResumeDecision decide_resume(const StoredTransaction& stored, const std::optiona
     }
     if (not stored.id_token.has_value()) {
         return decision(false, "the stored transaction has no id token");
+    }
+    if (not stored.allow_resumption) {
+        return decision(false, "the resumption policy of the transaction does not allow resumption");
     }
 
     if (limits.situations.count(situation) == 0) {

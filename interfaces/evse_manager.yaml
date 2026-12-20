@@ -89,9 +89,9 @@ cmds:
   prepare_resume_after_reset:
     description: >-
       Call before a reset that keeps the active transaction, e.g. an OCPP 2.1 Reset of type
-      ImmediateAndResume. The EVSE stops energy transfer and stores the transaction so that it
-      continues after the restart with the same session ID if the EV is still plugged in, whatever
-      resume_transaction_on_startup and the outage limit say.
+      ImmediateAndResume. The EVSE stops energy transfer, unlocks the connector and stores the
+      transaction so that it continues after the restart with the same session ID if the EV is still
+      plugged in, whatever resume_transaction_on_startup and the outage limit say.
     arguments:
       allow_energy_transfer:
         description: >-
@@ -113,11 +113,16 @@ cmds:
   set_transaction_resumption_policy:
     description: >-
       Sets the limits a CSMS places on resuming a transaction after an unexpected restart, e.g.
-      OCPP 2.1 TxCtrlr.AllowEnergyTransferResumption and TxCtrlr.ResumptionTimeout (E17). They
-      are stored with the active transaction and with every transaction started later, so that
-      they apply at the next startup before the CSMS is connected. Without a call, only the
-      configuration of the EVSE decides.
+      OCPP 2.1 TxCtrlr.ResumptionTimeout, AllowEnergyTransferResumption and
+      EnergyTransferResumptionRandomRange (E17). They are stored with the active transaction and with
+      every transaction started later, so that they apply at the next startup before the CSMS is
+      connected. Without a call, only the configuration of the EVSE decides.
     arguments:
+      allow_resumption:
+        description: >-
+          Whether a transaction may be resumed at all after an unexpected restart (e.g. false for
+          OCPP 2.1 TxCtrlr.ResumptionTimeout 0). If false, the transaction ends at the next startup.
+        type: boolean
       allow_energy_transfer:
         description: >-
           Whether energy transfer continues when the transaction is resumed. If false, the
@@ -127,6 +132,12 @@ cmds:
         description: >-
           The longest outage in seconds after which the transaction is still resumed. The lower
           of this value and the configured limit applies. 0 adds no limit.
+        type: integer
+        minimum: 0
+      random_delay_range_s:
+        description: >-
+          Upper bound in seconds of a random delay before energy transfer continues in a resumed
+          transaction. The transaction stays paused by the EVSE during the delay. 0: no delay.
         type: integer
         minimum: 0
   force_unlock:

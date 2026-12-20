@@ -265,7 +265,10 @@ TEST_F(GenericOcppRequiresTester, callSetTransactionResumptionPolicy) {
 
     ocpp->cb_transaction_resumption_policy(false, 60);
 
-    const json expected{{"allow_energy_transfer", false}, {"max_outage_s", 60}};
+    const json expected{{"allow_resumption", true},
+                        {"allow_energy_transfer", false},
+                        {"max_outage_s", 60},
+                        {"random_delay_range_s", 0}};
     ASSERT_EQ(received_0.size(), 1);
     EXPECT_EQ(received_0[0], expected);
     ASSERT_EQ(received_1.size(), 1);

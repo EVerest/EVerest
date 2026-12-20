@@ -321,6 +321,14 @@ TEST_F(PersistentStoreTest, ResumptionPolicyAppliesToTheStoredTransaction) {
     EXPECT_EQ(value.at("max_outage_s").get<int>(), 60);
 }
 
+TEST_F(PersistentStoreTest, ResumptionPolicyExtensionsAreStored) {
+    store->set_resumption_policy(ResumptionPolicy{true, std::chrono::seconds(60), std::chrono::seconds(30), false});
+    store->store_transaction(transaction());
+    const auto& value = adapter.values["EVSE_session"];
+    EXPECT_FALSE(value.at("allow_resumption").get<bool>());
+    EXPECT_EQ(value.at("random_delay_range_s").get<int>(), 30);
+}
+
 TEST_F(PersistentStoreTest, ResumptionPolicyChangeRewritesTheRecord) {
     store->store_transaction(transaction());
     adapter.stored_keys.clear();

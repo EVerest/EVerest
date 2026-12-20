@@ -655,29 +655,47 @@ Resumption policy of the CSMS
 -----------------------------
 
 A CSMS can limit the resumption after an unexpected restart, for example with the OCPP 2.1
-variables ``TxCtrlr.ResumptionTimeout`` and ``TxCtrlr.AllowEnergyTransferResumption`` (E17).
+variables ``TxCtrlr.ResumptionTimeout``, ``TxCtrlr.AllowEnergyTransferResumption`` and
+``TxCtrlr.EnergyTransferResumptionRandomRange`` (E17).
 EvseManager decides at startup, before the CSMS is connected, so the limits are passed to it in
 advance with the command ``set_transaction_resumption_policy``. EvseManager writes them into the
 record of the active transaction and of every transaction started later in the same run; a record
 loaded at startup keeps the policy it was written with until the command is called again. A
 policy set before the stored transaction is resumed applies to it as well.
 
+* ``allow_resumption``: if ``false``, the transaction is not resumed and ends at the next startup.
 * ``max_outage_s``: the lower of this value and ``resume_transaction_max_outage_s`` limits the
   outage. 0 adds no limit.
 * ``allow_energy_transfer``: if ``false``, the resumed transaction starts paused by the EVSE, as
   after a reset with ``allow_energy_transfer`` set to ``false``, so no contactor closes before
   ``resume_charging`` is called.
+* ``random_delay_range_s``: if greater than 0, a resumed transaction that may transfer energy
+  starts paused by the EVSE for a random delay drawn uniformly between 0 and this value, so that
+  many stations do not draw power at the same moment after a power loss (E17.FR.18). There is no
+  random delay for a transaction that resumes paused anyway, or after a reset with resumption.
 
 Without the command only ``resume_transaction_on_startup`` and ``resume_transaction_max_outage_s``
 decide, and the resumed transaction is not paused. A reset with resumption carries its own decision
-on energy transfer and is not limited by the outage.
+on energy transfer and is limited neither by the outage nor by ``allow_resumption``.
+
+EvseManager keeps the reasons for which it pauses a transaction apart, and energy transfer
+continues only when none is left:
+
+* ``pause_charging``: lifted by ``resume_charging``
+* energy transfer not allowed by the policy: lifted by ``resume_charging``
+* EV not identified (``resume_transaction_unidentified_ev``): lifted by ``resume_charging``
+* the random delay: lifted only when the delay ends
+* a reset with resumption: lifted only by ``cancel_resume_after_reset``
+
+So ``resume_charging`` does not cut the random delay short, and a pause requested during the delay
+stays after it. All reasons are cleared when the session ends.
 
 Resuming transactions after a reset
 -----------------------------------
 
 A reset that keeps the transactions, such as the OCPP 2.1 reset type ``ImmediateAndResume``, calls
 the command ``prepare_resume_after_reset`` before the system restarts. EvseManager then pauses
-energy transfer (as ``pause_charging`` does) and marks the stored record. At the next startup a
+energy transfer and marks the stored record. At the next startup a
 marked transaction is resumed whatever ``resume_transaction_on_startup`` and
 ``resume_transaction_max_outage_s`` say, as OCPP 2.1 B13.FR.23 requires; only the id token must be
 stored. With ``allow_energy_transfer`` set to ``false`` the resumed transaction starts paused by
@@ -701,14 +719,18 @@ waits for it to end. It returns ``true`` if no transaction is active. A transact
 kept as well, and a transaction resumed after a reset with resumption stays marked until its EV
 is back, so a further restart in between does not lose it. Once the EV is back the mark is
 removed, so a later restart of the same transaction is judged by ``resume_transaction_on_startup``
-and the outage limits again, unless a further reset is being prepared at that moment. The connector stays locked until the
-restart: the cable is not unlocked before the reset.
+and the outage limits again, unless a further reset is being prepared at that moment.
+
+Once the mark is stored, the connector is unlocked as with ``force_unlock``: the lock opens as soon
+as the relays are off (OCPP 2.1 B13.FR.20). After the restart the connector is locked again by the
+usual rules when the transaction resumes.
 
 If the reset does not take place after all, ``cancel_resume_after_reset`` undoes the command: the
-mark is removed from the stored record and the EVSE pause of the transaction returns to the state
-requested last. That is the state before the first ``prepare_resume_after_reset``, unless
-``pause_charging`` or ``resume_charging`` was called in between; ``resume_charging`` takes effect
-only then, as energy transfer stays paused while the reset is prepared.
+mark is removed from the stored record and the pause for the reset is lifted. Pauses for other
+reasons stay, including one requested with ``pause_charging`` while the reset was prepared; a
+``resume_charging`` received meanwhile takes effect only then, as energy transfer stays paused while
+the reset is prepared. As after a ``force_unlock``, the connector is then locked only while the
+relays are closed, until the session ends.
 
 A resumed transaction is already authorised, so a new ISO 15118 session offers only external
 payment, as for a session that started authorised; a Plug and Charge transaction continues as EIM.

@@ -55,7 +55,8 @@ struct evse_managerImplStub : public evse_managerImplBase {
     }
     virtual void handle_cancel_resume_after_reset() {
     }
-    virtual void handle_set_transaction_resumption_policy(bool& allow_energy_transfer, int& max_outage_s) {
+    virtual void handle_set_transaction_resumption_policy(bool& allow_resumption, bool& allow_energy_transfer,
+                                                          int& max_outage_s, int& random_delay_range_s) {
     }
     virtual bool handle_force_unlock(int& connector_id) {
         return true;

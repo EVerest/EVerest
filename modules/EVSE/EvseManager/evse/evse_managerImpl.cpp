@@ -565,6 +565,11 @@ bool evse_managerImpl::handle_prepare_resume_after_reset(bool& allow_energy_tran
         mod->charger->cancel_resume_after_reset();
         return false;
     }
+    // OCPP 2.1 B13.FR.20: the lock opens once the relays are off; the connector is locked again when the transaction
+    // resumes
+    if (not mod->r_connector_lock.empty()) {
+        mod->bsp->connector_force_unlock();
+    }
     return true;
 };
 
@@ -572,9 +577,14 @@ void evse_managerImpl::handle_cancel_resume_after_reset() {
     mod->charger->cancel_resume_after_reset();
 };
 
-void evse_managerImpl::handle_set_transaction_resumption_policy(bool& allow_energy_transfer, int& max_outage_s) {
-    mod->charger->set_transaction_resumption_policy(
-        ResumptionPolicy{allow_energy_transfer, std::chrono::seconds(std::max(max_outage_s, 0))});
+void evse_managerImpl::handle_set_transaction_resumption_policy(bool& allow_resumption, bool& allow_energy_transfer,
+                                                                int& max_outage_s, int& random_delay_range_s) {
+    ResumptionPolicy policy;
+    policy.allow_resumption = allow_resumption;
+    policy.allow_energy_transfer = allow_energy_transfer;
+    policy.max_outage = std::chrono::seconds(std::max(max_outage_s, 0));
+    policy.random_delay_range = std::chrono::seconds(std::max(random_delay_range_s, 0));
+    mod->charger->set_transaction_resumption_policy(policy);
 };
 
 bool evse_managerImpl::handle_external_ready_to_start_charging() {

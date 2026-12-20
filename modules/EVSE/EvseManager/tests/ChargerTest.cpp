@@ -32,6 +32,7 @@ struct ChargerDerived : public Charger {
     using Charger::arm_resume_deadline;
     using Charger::Charger;
     using Charger::check_resume_deadline;
+    using Charger::draw_random_delay;
     using Charger::finish_unresumed_transaction;
     using Charger::get_config_context;
     using Charger::get_enable_disable_source_table;
@@ -2878,6 +2879,23 @@ struct ChargerResumeTest : public ChargerTest {
         charger->run_state_machine();
     }
 
+    // as the main loop does, until the session has reached the given state
+    void run_until(Charger::EvseState state) {
+        charger->get_shared_context().max_current_cable = 32.0F;
+        for (int i = 0; i < 10 and charger->get_shared_context().current_state != state; ++i) {
+            charger->run_state_machine();
+        }
+    }
+
+    // a resumed transaction whose random delay draws the given value
+    void resume_with_random_delay(std::chrono::seconds delay) {
+        charger->draw_random_delay = [delay](std::chrono::seconds) { return delay; };
+        auto transaction = stored();
+        transaction.random_delay_range = std::chrono::seconds(60);
+        prepare(transaction);
+        plug_in();
+    }
+
     // as the main loop does: decide under the state machine lock, finish the transaction outside it
     void run_resume_deadline(std::chrono::time_point<std::chrono::steady_clock> now) {
         const auto expired = charger->check_resume_deadline(now);
@@ -3218,7 +3236,7 @@ TEST_F(ChargerResumeTest, PrepareResumeAfterResetMarksAPendingResume) {
     ASSERT_TRUE(record.has_value());
     EXPECT_TRUE(record->resume_after_reset);
     EXPECT_TRUE(record->energy_transfer_paused);
-    EXPECT_TRUE(charger->get_internal_context().reset_preparation.has_value());
+    EXPECT_TRUE(charger->get_internal_context().reset_prepared);
 
     plug_in();
     EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
@@ -3526,6 +3544,23 @@ TEST_F(ChargerResumeIdentificationTest, StoredEvccIdWithoutHlcCanNotIdentifyTheE
     EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
 }
 
+TEST_F(ChargerResumeIdentificationTest, UnidentifiedEvGetsNoRandomDelayWhenPaused) {
+    bool drawn{false};
+    charger->draw_random_delay = [&drawn](std::chrono::seconds range) {
+        drawn = true;
+        return range;
+    };
+    charger->get_config_context().resume_unidentified_ev = false;
+    auto transaction = stored_with_evcc_id();
+    transaction.random_delay_range = std::chrono::seconds(60);
+    prepare(transaction);
+    plug_in();
+
+    EXPECT_FALSE(drawn);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::EvNotIdentified));
+}
+
 TEST_F(ChargerResumeIdentificationTest, EvccIdIsStoredWithTheTransaction) {
     charger->set_evcc_id(STORED_EVCC_ID);
     start_new_transaction();
@@ -3728,7 +3763,7 @@ TEST_F(ChargerResumeTest, CancelResumeAfterResetKeepsAPauseRequestedMeanwhile) {
 TEST_F(ChargerResumeTest, ResumeRequestedDuringResetPreparationTakesEffectOnCancel) {
     start_new_transaction();
     auto& ctx = charger->get_shared_context();
-    ctx.flag_paused_by_evse = true;
+    ASSERT_TRUE(charger->pause_charging());
     ASSERT_TRUE(charger->prepare_resume_after_reset(true));
     EXPECT_TRUE(charger->resume_charging());
     // no energy until the reset is called off
@@ -3780,6 +3815,157 @@ TEST_F(ChargerResumeTest, StartTransactionStoresTheResumptionPolicy) {
 }
 
 // The reset mark applies to one restart only: a later power loss is judged by the usual rules
+// ---- pause reasons and random delay of a resumed transaction (e.g. OCPP 2.1 E17.FR.18)
+
+TEST_F(ChargerResumeTest, RandomDelayPausesByEvseUntilItEnds) {
+    std::optional<std::chrono::seconds> drawn_from;
+    charger->draw_random_delay = [&drawn_from](std::chrono::seconds range) {
+        drawn_from = range;
+        return std::chrono::seconds(30);
+    };
+    auto transaction = stored();
+    transaction.random_delay_range = std::chrono::seconds(60);
+    prepare(transaction);
+    plug_in();
+
+    EXPECT_EQ(drawn_from, std::chrono::seconds(60));
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::RandomDelay));
+    run_until(Charger::EvseState::ChargingPausedEVSE);
+    // no energy at all before the delay ends
+    EXPECT_EQ(charger->get_shared_context().current_state, Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, EndOfTheRandomDelayLiftsThePause) {
+    resume_with_random_delay(std::chrono::seconds(30));
+    run_until(Charger::EvseState::ChargingPausedEVSE);
+    ASSERT_EQ(charger->get_shared_context().current_state, Charger::EvseState::ChargingPausedEVSE);
+
+    charger->get_internal_context().resumed_session_pause_ends =
+        std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    charger->run_state_machine();
+
+    EXPECT_FALSE(charger->get_shared_context().flag_paused_by_evse);
+    EXPECT_FALSE(charger->get_internal_context().resumed_session_pause_ends.has_value());
+}
+
+TEST_F(ChargerResumeTest, RandomDelayThatIsNotOverKeepsThePause) {
+    resume_with_random_delay(std::chrono::seconds(30));
+    run_until(Charger::EvseState::ChargingPausedEVSE);
+    charger->run_state_machine();
+
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::RandomDelay));
+}
+
+TEST_F(ChargerResumeTest, RandomDelayOfZeroDoesNotPause) {
+    resume_with_random_delay(std::chrono::seconds(0));
+
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+    EXPECT_FALSE(charger->get_shared_context().flag_paused_by_evse);
+    EXPECT_FALSE(charger->get_internal_context().resumed_session_pause_ends.has_value());
+}
+
+TEST_F(ChargerResumeTest, NoRandomDelayWithoutEnergyTransfer) {
+    bool drawn{false};
+    charger->draw_random_delay = [&drawn](std::chrono::seconds range) {
+        drawn = true;
+        return range;
+    };
+    auto transaction = stored();
+    transaction.random_delay_range = std::chrono::seconds(60);
+    transaction.allow_energy_transfer_resumption = false;
+    prepare(transaction);
+    plug_in();
+
+    EXPECT_FALSE(drawn);
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::EnergyTransferNotAllowed));
+    EXPECT_FALSE(charger->has_evse_pause_reason(Charger::EvsePauseReason::RandomDelay));
+}
+
+// e.g. a pause policy pauses the transaction while the random delay runs
+TEST_F(ChargerResumeTest, PauseRequestedDuringTheRandomDelayStaysWhenItEnds) {
+    resume_with_random_delay(std::chrono::seconds(30));
+    ASSERT_TRUE(charger->pause_charging());
+    run_until(Charger::EvseState::ChargingPausedEVSE);
+
+    charger->get_internal_context().resumed_session_pause_ends =
+        std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    charger->run_state_machine();
+
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::External));
+    EXPECT_FALSE(charger->has_evse_pause_reason(Charger::EvsePauseReason::RandomDelay));
+}
+
+// The random delay spreads the restart of many stations (E17.FR.18); a resume request does not skip it
+TEST_F(ChargerResumeTest, ResumeRequestedDuringTheRandomDelayDoesNotEndIt) {
+    resume_with_random_delay(std::chrono::seconds(30));
+
+    EXPECT_TRUE(charger->resume_charging());
+
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::RandomDelay));
+}
+
+// The random delay is for an unexpected restart, not for a reset
+TEST_F(ChargerResumeTest, ResumeAfterResetHasNoRandomDelay) {
+    bool drawn{false};
+    charger->draw_random_delay = [&drawn](std::chrono::seconds range) {
+        drawn = true;
+        return range;
+    };
+    auto transaction = stored();
+    transaction.random_delay_range = std::chrono::seconds(60);
+    transaction.resume_after_reset = true;
+    prepare(transaction);
+    plug_in();
+
+    EXPECT_FALSE(drawn);
+    EXPECT_FALSE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, ResumeRequestLiftsThePauseWithoutEnergyTransfer) {
+    auto transaction = stored();
+    transaction.allow_energy_transfer_resumption = false;
+    prepare(transaction);
+    plug_in();
+    ASSERT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::EnergyTransferNotAllowed));
+
+    EXPECT_TRUE(charger->resume_charging());
+
+    EXPECT_FALSE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, StopOfTheSessionClearsAllPauseReasons) {
+    resume_with_random_delay(std::chrono::seconds(30));
+    ASSERT_TRUE(charger->pause_charging());
+    ASSERT_TRUE(charger->prepare_resume_after_reset(true));
+
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_ev_plugged_in = false;
+    ctx.current_state = Charger::EvseState::Finished;
+    charger->run_state_machine();
+
+    EXPECT_FALSE(ctx.flag_paused_by_evse);
+    EXPECT_TRUE(ctx.evse_pause_reasons.none());
+    EXPECT_FALSE(charger->get_internal_context().reset_prepared);
+    EXPECT_FALSE(charger->get_internal_context().resumed_session_pause_ends.has_value());
+}
+
+TEST_F(ChargerResumeTest, ResumptionPolicyCanForbidTheResumptionOfTheStoredTransaction) {
+    start_new_transaction();
+    ResumptionPolicy policy;
+    policy.allow_resumption = false;
+    policy.random_delay_range = std::chrono::seconds(30);
+    charger->set_transaction_resumption_policy(policy);
+
+    const auto record = charger_store->get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_FALSE(record->allow_resumption);
+    EXPECT_EQ(record->random_delay_range, std::chrono::seconds(30));
+}
+
 TEST_F(ChargerResumeTest, ResumeAfterResetClearsTheResetMark) {
     auto transaction = stored();
     transaction.resume_after_reset = true;

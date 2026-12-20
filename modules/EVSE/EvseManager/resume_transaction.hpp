@@ -40,6 +40,10 @@ struct ResumptionPolicy {
     bool allow_energy_transfer{true};
     /// zero adds no limit to resume_transaction_max_outage_s
     std::chrono::seconds max_outage{0};
+    /// upper bound of the random delay before energy transfer continues, zero for none (e.g. OCPP 2.1 E17.FR.18)
+    std::chrono::seconds random_delay_range{0};
+    /// false: the transaction is not resumed after an unexpected restart (e.g. OCPP 2.1 TxCtrlr.ResumptionTimeout 0)
+    bool allow_resumption{true};
 };
 
 /// \brief Id token of a stored transaction. Only hashes of the token values are kept.
@@ -72,7 +76,9 @@ struct StoredTransaction {
     bool energy_transfer_paused{false};
     /// ResumptionPolicy in force when the record was written
     bool allow_energy_transfer_resumption{true};
+    bool allow_resumption{true};
     std::optional<std::chrono::seconds> max_outage;
+    std::optional<std::chrono::seconds> random_delay_range;
     /// evcc_id_match_hash() of the EVCCID the EV reported during the transaction (ISO 15118)
     std::optional<std::string> evcc_id_hash;
 };
@@ -100,6 +106,12 @@ bool resume_requires_ev_identification(const StoredTransaction& transaction);
 /// resume_transaction_unidentified_ev)
 bool resumes_paused(const StoredTransaction& transaction, bool ev_identified = true,
                     bool resume_unidentified_ev = true);
+
+/// \brief Upper bound of the random delay before energy transfer continues in the resumed transaction
+/// \returns zero if there is no delay: none is configured, the transaction resumes paused anyway, or it is resumed
+/// after a reset with resumption
+std::chrono::seconds resume_random_delay_range(const StoredTransaction& transaction, bool ev_identified = true,
+                                               bool resume_unidentified_ev = true);
 
 /// \brief The meter transaction of the interrupted part of a resumed transaction, closed on resume. A new one starts
 /// for the resumed part, so that the transaction has one signed record per part (e.g. German calibration law).

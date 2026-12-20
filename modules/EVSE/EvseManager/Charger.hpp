@@ -26,9 +26,11 @@
 #include "SessionLog.hpp"
 #include "ld-ev.hpp"
 #include "utils/thread.hpp"
+#include <bitset>
 #include <chrono>
 #include <date/date.h>
 #include <date/tz.h>
+#include <functional>
 #include <generated/interfaces/ISO15118_charger/Interface.hpp>
 #include <generated/interfaces/powermeter/Interface.hpp>
 #include <generated/types/authorization.hpp>
@@ -38,6 +40,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <random>
 #include <sigslot/signal.hpp>
 #include <string>
 #include <string_view>
@@ -196,6 +199,18 @@ public:
     bool resume_charging();
     // Applies to the stored transaction, to one waiting for its EV and to all transactions started later
     void set_transaction_resumption_policy(const ResumptionPolicy& policy);
+
+    // Why the EVSE pauses energy transfer of the active transaction. flag_paused_by_evse is set while any reason
+    // applies, so that one reason ending does not lift a pause for another.
+    enum class EvsePauseReason : std::uint8_t {
+        External,                 // pause_charging(), e.g. a pause policy or OCPP
+        EnergyTransferNotAllowed, // resumed without energy transfer (e.g. OCPP 2.1 AllowEnergyTransferResumption)
+        EvNotIdentified,          // resumed for an EV that can't be identified (resume_transaction_unidentified_ev)
+        RandomDelay,              // resumed, waits for a random delay (e.g. OCPP 2.1 E17.FR.18)
+        Reset,                    // kept for a reset with resumption (e.g. OCPP 2.1 B13)
+        Count
+    };
+    bool has_evse_pause_reason(EvsePauseReason reason) const;
 
     bool cancel_transaction(const types::evse_manager::StopTransactionRequest&
                                 request); // cancel transaction ahead of time when car is still plugged
@@ -418,6 +433,9 @@ private:
     // can't be started and fail_on_powermeter_errors is set.
     bool restart_meter_transaction(const std::string& session_uuid, InterruptedMeterTransaction& interrupted);
     types::powermeter::TransactionReq meter_transaction_request() const;
+    // Called with the state machine lock held: updates evse_pause_reasons and flag_paused_by_evse
+    void set_evse_pause_reason(EvsePauseReason reason, bool active);
+    void clear_evse_pause_reasons();
     void stop_session();
 
     // Waits a bounded time until the record of the finished transaction is removed from storage
@@ -478,7 +496,9 @@ private:
         types::authorization::ValidationResult validation_result;
         SignalingBool flag_authorized{false};
         std::atomic_bool flag_externally_cancelled{false};
+        // set while evse_pause_reasons is not empty
         std::atomic_bool flag_paused_by_evse{false};
+        std::bitset<static_cast<std::size_t>(EvsePauseReason::Count)> evse_pause_reasons;
         std::atomic_bool flag_ev_plugged_in{false};
         // set to true if auth is from PnC, otherwise to false (EIM)
         bool authorized_pnc;
@@ -583,19 +603,17 @@ private:
     // HLC failed for the current plug-in session. AC falls back to nominal PWM after this.
     std::atomic_bool hlc_failed{false};
 
-    struct ResetPreparation {
-        // the pause to restore if the reset does not take place; follows pause and resume requests meanwhile
-        bool paused_by_evse{false};
-    };
-
     // This struct is only used from main loop thread
     struct InternalContext {
         std::optional<StoredTransaction> pending_resume;
         std::chrono::milliseconds pending_resume_timeout{0};
         std::optional<std::chrono::time_point<std::chrono::steady_clock>> pending_resume_deadline;
         std::optional<std::chrono::time_point<std::chrono::steady_clock>> last_alive_written;
-        // set while the transaction is kept for a reset; holds what the reset preparation changed
-        std::optional<ResetPreparation> reset_preparation;
+        // set while the transaction is kept for a reset
+        bool reset_prepared{false};
+        // set for a resumed transaction with a random delay: the EVSE pause ends at this time (e.g. OCPP 2.1
+        // E17.FR.18)
+        std::optional<std::chrono::steady_clock::time_point> resumed_session_pause_ends;
         // reason a transaction to resume ends with if its EV is not detected in time
         types::evse_manager::StopTransactionReason pending_resume_stop_reason{
             types::evse_manager::StopTransactionReason::PowerLoss};
@@ -816,6 +834,12 @@ protected:
     void finish_unresumed_transaction(const UnresumedTransaction& unresumed);
     // True when the last-alive time of the stored transaction is due; the caller writes it outside the lock
     bool update_last_alive(std::chrono::time_point<std::chrono::steady_clock> now);
+    // Draws the random delay before energy transfer continues in a resumed transaction, uniformly from 0 to range
+    std::function<std::chrono::seconds(std::chrono::seconds)> draw_random_delay = [](std::chrono::seconds range) {
+        std::random_device random_device;
+        std::uniform_int_distribution<std::chrono::seconds::rep> distribution(0, range.count());
+        return std::chrono::seconds(distribution(random_device));
+    };
     constexpr auto& get_shared_context() {
         return shared_context;
     }
