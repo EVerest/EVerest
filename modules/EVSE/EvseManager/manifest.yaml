@@ -679,6 +679,27 @@ config:
     type: integer
     minimum: 0
     default: 10000
+  resume_transaction_ev_identification_timeout_ms:
+    description: >-
+      Time in milliseconds to wait, after the EV of a transaction to resume is plugged in, for its
+      EVCCID (ISO 15118). Applies when the EV reported an EVCCID before the restart and HLC is enabled.
+      No energy flows before the EV is identified. A matching EVCCID resumes the transaction, a
+      different one ends it with reason Other and starts a new session that needs its own
+      authorization. An EV that does not report its EVCCID in time counts as not identified, like an EV
+      in basic charging: whether its transaction may continue the energy transfer is set with
+      resume_transaction_unidentified_ev.
+    type: integer
+    minimum: 0
+    default: 20000
+  resume_transaction_unidentified_ev:
+    description: >-
+      Whether energy transfer may continue in a resumed transaction when the EV can't be identified
+      as the one that started it: in basic charging, or when the EV doesn't report the EVCCID stored
+      with the transaction in time (ISO 15118, see resume_transaction_ev_identification_timeout_ms).
+      If false, such a transaction is resumed paused by the EVSE. An EV that reports a different
+      EVCCID never resumes the transaction.
+    type: boolean
+    default: true
   resume_transaction_storage_path:
     description: >-
       Directory in which EvseManager keeps the record of the active transaction itself, in the file

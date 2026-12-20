@@ -191,6 +191,25 @@ TEST(EvccIdMatchHash, IgnoresSeparatorsAndCase) {
     EXPECT_EQ(hash.find("aabb"), std::string::npos);
 }
 
+TEST(ResumptionPolicy, IdentificationIsRequiredOnlyWithStoredEvccId) {
+    StoredTransaction stored = stored_on_boot("boot-1", false);
+    EXPECT_FALSE(resume_requires_ev_identification(stored));
+    stored.evcc_id_hash = evcc_id_match_hash("AA:BB:CC:DD:EE:FF");
+    EXPECT_TRUE(resume_requires_ev_identification(stored));
+}
+
+TEST(ResumptionPolicy, UnidentifiedEvResumesPausedOnlyIfConfigured) {
+    StoredTransaction stored = stored_on_boot("boot-1", false);
+    EXPECT_FALSE(resumes_paused(stored, false, true));
+    EXPECT_TRUE(resumes_paused(stored, false, false));
+    // an identified EV is not affected
+    EXPECT_FALSE(resumes_paused(stored, true, false));
+    // also after a reset with resumption (OCPP 2.1 B13)
+    stored.resume_after_reset = true;
+    EXPECT_TRUE(resumes_paused(stored, false, false));
+    EXPECT_FALSE(resumes_paused(stored, true, false));
+}
+
 TEST(ResumptionPolicy, AppliesToTheRecord) {
     StoredTransaction stored = stored_on_boot("boot-1", false);
     apply_resumption_policy(stored, ResumptionPolicy{false, 60s});

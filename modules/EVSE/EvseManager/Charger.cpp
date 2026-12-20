@@ -298,6 +298,8 @@ void Charger::run_state_machine() {
                 internal_context.d20_pause_confirmed = false;
                 internal_context.hlc_paused_before_charging = false;
                 internal_context.start_session_after_unresumed = false;
+                internal_context.session_evcc_id.reset();
+                internal_context.resume_identification_deadline.reset();
                 cp_state_X1();
                 // The next PWM enable follows a plug-in (IEC 61851-1 Table A.6 seq. 1/2), not seq. 9.2: the EV has been
                 // in state A and no minimum time in X1 applies.
@@ -345,15 +347,30 @@ void Charger::run_state_machine() {
                 // First user interaction was plug in of car? Start session here, or continue the transaction of
                 // the previous run.
                 bool resumed{false};
+                bool identifying_ev{false};
                 if (not shared_context.session_active) {
                     if (internal_context.pending_resume.has_value()) {
-                        resume_session();
-                        resumed = true;
+                        const bool hlc_possible =
+                            config_context.charge_mode == ChargeMode::DC or
+                            (config_context.charge_mode == ChargeMode::AC and config_context.ac_hlc_enabled);
+                        if (hlc_possible and
+                            resume_requires_ev_identification(internal_context.pending_resume.value())) {
+                            // No energy before the EV is identified by its EVCCID
+                            internal_context.resume_identification_deadline =
+                                std::chrono::steady_clock::now() + config_context.resume_ev_identification_timeout;
+                            identifying_ev = true;
+                            EVLOG_info << "Waiting up to " << config_context.resume_ev_identification_timeout.count()
+                                       << " ms for the EVCCID of the EV to resume transaction with UUID "
+                                       << internal_context.pending_resume->session_uuid;
+                        } else {
+                            resume_session(false);
+                            resumed = true;
+                        }
                     } else {
                         start_session(false);
                     }
                 }
-                if (not resumed) {
+                if (not resumed and not identifying_ev) {
                     // External signal on MQTT
                     signal_simple_event(types::evse_manager::SessionEventEnum::AuthRequired);
                 }
@@ -409,6 +426,9 @@ void Charger::run_state_machine() {
                 break;
             }
 
+            if (identify_ev_to_resume(std::chrono::steady_clock::now())) {
+                break;
+            }
             if (internal_context.start_session_after_unresumed) {
                 // the session of the plugged-in EV starts once the transaction that was not resumed is finished
                 if (internal_context.awaiting_unresumed_finish) {
@@ -2000,6 +2020,9 @@ bool Charger::start_transaction() {
     stored.session_uuid = shared_context.session_uuid;
     stored.id_token = to_stored_id_token(shared_context.id_token);
     stored.transaction_started_at = Everest::Date::to_rfc3339(date::utc_clock::now());
+    if (internal_context.session_evcc_id.has_value()) {
+        stored.evcc_id_hash = evcc_id_match_hash(internal_context.session_evcc_id.value());
+    }
     store->store_transaction(stored);
     signal_transaction_started_event(shared_context.id_token);
     shared_context.flag_transaction_active = true;
@@ -2194,7 +2217,46 @@ bool Charger::restart_meter_transaction(const std::string& session_uuid, Interru
     return true;
 }
 
-void Charger::resume_session() {
+void Charger::set_evcc_id(const std::string& evcc_id) {
+    Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_set_evcc_id);
+    internal_context.session_evcc_id = evcc_id;
+    if (shared_context.flag_transaction_active) {
+        // e.g. authorized before the ISO 15118 session started
+        store->set_evcc_id_hash(evcc_id_match_hash(evcc_id));
+    }
+}
+
+bool Charger::identify_ev_to_resume(std::chrono::time_point<std::chrono::steady_clock> now) {
+    if (not internal_context.pending_resume.has_value() or
+        not internal_context.resume_identification_deadline.has_value()) {
+        return false;
+    }
+    const auto& transaction = internal_context.pending_resume.value();
+    if (internal_context.session_evcc_id.has_value()) {
+        internal_context.resume_identification_deadline.reset();
+        if (evcc_id_match_hash(internal_context.session_evcc_id.value()) == transaction.evcc_id_hash) {
+            EVLOG_info << "The EV is identified by its EVCCID as the EV of transaction " << transaction.session_uuid;
+            resume_session(true);
+            return false;
+        }
+        // A different EV: the transaction ends, the EV gets a session with its own authorization
+        EVLOG_info << "A different EV is plugged in, ending transaction " << transaction.session_uuid
+                   << " instead of resuming it";
+        session_log.evse(false, "Different EV plugged in, not resuming transaction " + transaction.session_uuid);
+        end_pending_resume(types::evse_manager::StopTransactionReason::Other);
+        return true;
+    }
+    if (now >= internal_context.resume_identification_deadline.value()) {
+        internal_context.resume_identification_deadline.reset();
+        EVLOG_info << "The EV did not report its EVCCID in time, it can't be identified as the EV of transaction "
+                   << transaction.session_uuid;
+        resume_session(false);
+        return false;
+    }
+    return true;
+}
+
+void Charger::resume_session(bool ev_identified) {
     const auto transaction = internal_context.pending_resume.value();
 
     shared_context.session_uuid = transaction.session_uuid;
@@ -2227,12 +2289,13 @@ void Charger::resume_session() {
     shared_context.start_signed_meter_value.reset();
     shared_context.stop_signed_meter_value.reset();
     shared_context.flag_transaction_active = true;
+    const bool paused = resumes_paused(transaction, ev_identified, config_context.resume_unidentified_ev);
     if (internal_context.reset_preparation.has_value()) {
         // a reset is coming: energy transfer stays paused, the pause of this resumption applies if it is called off
-        internal_context.reset_preparation->paused_by_evse = resumes_paused(transaction);
+        internal_context.reset_preparation->paused_by_evse = paused;
         shared_context.flag_paused_by_evse = true;
     } else {
-        if (resumes_paused(transaction)) {
+        if (paused) {
             shared_context.flag_paused_by_evse = true;
         }
         // the mark of a reset applies to the restart after it only
@@ -2410,6 +2473,9 @@ void Charger::setup(const SetupConfig& config) {
     connector_lock_confirmation.set_timeout(std::chrono::milliseconds(
         config.charge_mode == ChargeMode::AC ? config.connector_lock_confirmation_timeout_ms : 0));
     config_context.resume_transaction_alive_interval = std::chrono::seconds(config.resume_transaction_alive_interval_s);
+    config_context.resume_ev_identification_timeout =
+        std::chrono::milliseconds(config.resume_transaction_ev_identification_timeout_ms);
+    config_context.resume_unidentified_ev = config.resume_transaction_unidentified_ev;
 
     if (config_context.charge_mode == ChargeMode::DC) {
         shared_context.hlc_charging_active = true;

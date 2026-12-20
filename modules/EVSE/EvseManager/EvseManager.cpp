@@ -1183,19 +1183,22 @@ void EvseManager::ready() {
             }
         });
 
-        if (not config.autocharge_use_slac_instead_of_hlc) {
-            r_hlc[0]->subscribe_evcc_id([this](const std::string& token) {
-                autocharge_token = create_autocharge_token(token, config.connector_id);
-                car_manufacturer = get_manufacturer_from_mac(token);
-                p_evse->publish_car_manufacturer(car_manufacturer);
+        r_hlc[0]->subscribe_evcc_id([this](const std::string& token) {
+            // identifies the EV of a transaction to resume after a restart
+            charger->set_evcc_id(token);
+            if (config.autocharge_use_slac_instead_of_hlc) {
+                return;
+            }
+            autocharge_token = create_autocharge_token(token, config.connector_id);
+            car_manufacturer = get_manufacturer_from_mac(token);
+            p_evse->publish_car_manufacturer(car_manufacturer);
 
-                {
-                    Everest::scoped_lock_timeout lock(ev_info_mutex, Everest::MutexDescription::EVSE_subscribe_evcc_id);
-                    ev_info.evcc_id = token;
-                    p_evse->publish_ev_info(ev_info);
-                }
-            });
-        }
+            {
+                Everest::scoped_lock_timeout lock(ev_info_mutex, Everest::MutexDescription::EVSE_subscribe_evcc_id);
+                ev_info.evcc_id = token;
+                p_evse->publish_ev_info(ev_info);
+            }
+        });
 
         r_hlc[0]->subscribe_require_auth_pnc([this](types::authorization::ProvidedIdToken const& _token) {
             // Do we have auth already (i.e. delayed HLC after charging already running)?
@@ -1569,7 +1572,11 @@ void EvseManager::ready() {
 
     charger->signal_transaction_resumed_event.connect(
         [this, offer_external_payment_only](const StoredTransaction&, bool, const InterruptedMeterTransaction&) {
+            // Reset EV information as on session start, except the EVCCID: an EV identified by it reported it before
+            // the transaction resumed
+            const auto evcc_id = ev_info.evcc_id;
             ev_info = types::evse_manager::EVInfo();
+            ev_info.evcc_id = evcc_id;
             p_evse->publish_ev_info(ev_info);
             if (hlc_enabled) {
                 offer_external_payment_only();
@@ -1864,6 +1871,9 @@ Charger::SetupConfig EvseManager::get_charger_setup_config(Charger::ChargeMode c
     charger_setup.connector_lock_confirmation_timeout_ms =
         r_connector_lock.empty() ? 0 : config.connector_lock_confirmation_timeout_ms;
     charger_setup.resume_transaction_alive_interval_s = config.resume_transaction_alive_interval_s;
+    charger_setup.resume_transaction_ev_identification_timeout_ms =
+        config.resume_transaction_ev_identification_timeout_ms;
+    charger_setup.resume_transaction_unidentified_ev = config.resume_transaction_unidentified_ev;
     return charger_setup;
 }
 

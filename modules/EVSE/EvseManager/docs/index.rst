@@ -605,6 +605,20 @@ EV:
 
 Authorisations received while waiting for the EV are ignored.
 
+The plugged-in EV may not be the one that started the transaction. If that EV reported an EVCCID
+(ISO 15118) and HLC is enabled, EvseManager waits up to
+``resume_transaction_ev_identification_timeout_ms`` after the plug-in for the EVCCID of the
+plugged-in EV, without energy and without ``AuthRequired``:
+
+* Same EVCCID (separators and case are ignored): the transaction is resumed as above.
+* Different EVCCID: the transaction ends with reason ``Other``. Once ``TransactionFinished`` is
+  published, the EV gets a new session that needs its own authorisation.
+* No EVCCID in time: the EV counts as not identified.
+
+An EV that is not identified, also every EV in basic charging, continues the transaction if
+``resume_transaction_unidentified_ev`` is true (default). Otherwise the transaction is resumed
+paused by the EVSE (``paused_by_evse``), and only a ``resume_charging`` command lets energy flow.
+
 Limitations:
 
 * The ``powermeter`` interface cannot report whether the meter still has the transaction open. A

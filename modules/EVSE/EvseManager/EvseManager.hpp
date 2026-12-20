@@ -180,6 +180,8 @@ struct Conf {
     int resume_transaction_max_outage_s;
     int resume_transaction_alive_interval_s;
     int resume_transaction_ev_detect_timeout_ms;
+    int resume_transaction_ev_identification_timeout_ms;
+    bool resume_transaction_unidentified_ev;
     std::string resume_transaction_storage_path;
 
     const bool& keep_cable_locked;

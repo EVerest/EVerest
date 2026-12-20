@@ -98,6 +98,8 @@ public:
         int hlc_charge_loop_without_energy_timeout_s{0};
         int connector_lock_confirmation_timeout_ms{0};
         int resume_transaction_alive_interval_s{30};
+        int resume_transaction_ev_identification_timeout_ms{20000};
+        bool resume_transaction_unidentified_ev{true};
     };
 
     enum class EvseState {
@@ -160,6 +162,9 @@ public:
                         types::evse_manager::StopTransactionReason unresumed_reason =
                             types::evse_manager::StopTransactionReason::PowerLoss);
     void set_supports_cp_state_E(bool value);
+    // The EVCCID the EV reported (ISO 15118). Stored with the transaction, and identifies the EV of a transaction to
+    // resume.
+    void set_evcc_id(const std::string& evcc_id);
 
     // call when in state WaitingForAuthentication
     // Returns false if the authorization was ignored because the session was externally cancelled or a disable is
@@ -399,9 +404,13 @@ private:
     bool power_available();
 
     void start_session(bool authfirst);
-    // Ends the transaction instead (reason Other) if the power meter can't start a meter transaction for the resumed
-    // part and fail_on_powermeter_errors is set
-    void resume_session();
+    // ev_identified: the EV reported the EVCCID stored with the transaction. Ends the transaction instead (reason
+    // Other) if the power meter can't start a meter transaction for the resumed part and fail_on_powermeter_errors is
+    // set.
+    void resume_session(bool ev_identified);
+    // While the EV of a transaction to resume has to be identified by its EVCCID: resumes the transaction once it
+    // matches or the time is up, ends it for a different EV. True while the state machine has to wait.
+    bool identify_ev_to_resume(std::chrono::time_point<std::chrono::steady_clock> now);
     // Ends the transaction to resume; a session for the plugged-in EV starts once it is finished
     void end_pending_resume(types::evse_manager::StopTransactionReason reason,
                             std::optional<InterruptedMeterTransaction> closed_meter_transaction = std::nullopt);
@@ -556,6 +565,8 @@ private:
         int hlc_charge_loop_without_energy_timeout_s{300};
         // Interval for refreshing the last-alive time of the stored transaction (0 = disabled)
         std::chrono::seconds resume_transaction_alive_interval{30};
+        std::chrono::milliseconds resume_ev_identification_timeout{20000};
+        bool resume_unidentified_ev{true};
     } config_context;
 
     ConnectorLockConfirmation connector_lock_confirmation;
@@ -596,6 +607,10 @@ private:
         // set until unresumed_to_finish is finished; the session of the plugged-in EV starts after it
         bool awaiting_unresumed_finish{false};
         bool start_session_after_unresumed{false};
+        // waiting for the EVCCID of the EV to resume the transaction for, until this time
+        std::optional<std::chrono::time_point<std::chrono::steady_clock>> resume_identification_deadline;
+        // EVCCID the EV of the current plug-in reported
+        std::optional<std::string> session_evcc_id;
         // an ISO 15118 session was told to stop as the EVSE paused before charging started
         bool hlc_paused_before_charging{false};
         bool hlc_bcb_sequence_started{false};

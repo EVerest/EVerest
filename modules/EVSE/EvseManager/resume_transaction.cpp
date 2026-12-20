@@ -234,7 +234,14 @@ std::string evcc_id_match_hash(const std::string& evcc_id) {
     return everest::helpers::id_token_match_hash(value);
 }
 
-bool resumes_paused(const StoredTransaction& transaction) {
+bool resume_requires_ev_identification(const StoredTransaction& transaction) {
+    return transaction.evcc_id_hash.has_value();
+}
+
+bool resumes_paused(const StoredTransaction& transaction, bool ev_identified, bool resume_unidentified_ev) {
+    if (not ev_identified and not resume_unidentified_ev) {
+        return true;
+    }
     if (transaction.resume_after_reset) {
         return transaction.energy_transfer_paused;
     }

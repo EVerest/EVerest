@@ -3379,6 +3379,187 @@ TEST_F(ChargerResumeTest, ResumeReportsThePauseByTheEvse) {
     EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
 }
 
+// ---- identification of the EV by its EVCCID (ISO 15118)
+
+namespace {
+constexpr auto STORED_EVCC_ID = "AA:BB:CC:DD:EE:FF";
+}
+
+struct ChargerResumeIdentificationTest : public ChargerResumeTest {
+    void enable_hlc() {
+        auto& config = charger->get_config_context();
+        config.charge_mode = Charger::ChargeMode::AC;
+        config.ac_hlc_enabled = true;
+        config.ac_hlc_use_5percent = false;
+        config.sleep_before_enabling_pwm_hlc_mode_ms = 0;
+    }
+
+    static StoredTransaction stored_with_evcc_id() {
+        auto transaction = stored();
+        transaction.evcc_id_hash = evcc_id_match_hash(STORED_EVCC_ID);
+        return transaction;
+    }
+
+    bool event_seen(SessionEventEnum event) const {
+        return std::find(simple_events.begin(), simple_events.end(), event) != simple_events.end();
+    }
+
+    bool authorize_new_token() {
+        types::authorization::ValidationResult validation_result;
+        validation_result.authorization_status = types::authorization::AuthorizationStatus::Accepted;
+        return charger->authorize(true, token(types::authorization::AuthorizationType::RFID), validation_result);
+    }
+};
+
+TEST_F(ChargerResumeIdentificationTest, EvWithStoredEvccIdIsIdentifiedBeforeTheTransactionResumes) {
+    enable_hlc();
+    prepare(stored_with_evcc_id());
+    plug_in();
+
+    // no energy and no new session before the EV reported its EVCCID
+    EXPECT_TRUE(transactions_resumed.empty());
+    const auto& ctx = charger->get_shared_context();
+    EXPECT_EQ(ctx.current_state, Charger::EvseState::WaitingForAuthentication);
+    EXPECT_FALSE(ctx.session_active);
+    EXPECT_FALSE(ctx.flag_authorized);
+    EXPECT_FALSE(event_seen(SessionEventEnum::AuthRequired));
+    EXPECT_FALSE(authorize_new_token());
+    // still waiting later on
+    charger->run_state_machine();
+    EXPECT_TRUE(transactions_resumed.empty());
+    EXPECT_TRUE(charger->get_internal_context().pending_resume.has_value());
+}
+
+TEST_F(ChargerResumeIdentificationTest, MatchingEvccIdResumesTheTransaction) {
+    enable_hlc();
+    prepare(stored_with_evcc_id());
+    plug_in();
+    // same EVCCID, other notation
+    charger->set_evcc_id("aabbccddeeff");
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+    EXPECT_EQ(charger->get_session_id(), "stored-session");
+    EXPECT_TRUE(event_seen(SessionEventEnum::Authorized));
+    EXPECT_FALSE(event_seen(SessionEventEnum::AuthRequired));
+    EXPECT_TRUE(charger->get_shared_context().flag_authorized);
+}
+
+TEST_F(ChargerResumeIdentificationTest, DifferentEvEndsTheTransactionAndStartsANewSession) {
+    enable_hlc();
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->set_evcc_id("11:22:33:44:55:66");
+    charger->run_state_machine();
+
+    EXPECT_TRUE(transactions_resumed.empty());
+    const auto unresumed = charger->take_unresumed_transaction();
+    ASSERT_TRUE(unresumed.has_value());
+    EXPECT_EQ(unresumed->reason, StopTransactionReason::Other);
+    EXPECT_EQ(unresumed->transaction.session_uuid, "stored-session");
+    // cleared before the new session can start a transaction
+    EXPECT_FALSE(charger_store->get_transaction().has_value());
+
+    // the new session starts only after the transaction is reported finished
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_shared_context().session_active);
+    EXPECT_FALSE(event_seen(SessionEventEnum::AuthRequired));
+    EXPECT_FALSE(authorize_new_token());
+
+    charger->finish_unresumed_transaction(unresumed.value());
+    EXPECT_EQ(transactions_finished, std::vector<StopTransactionReason>{StopTransactionReason::Other});
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
+
+    charger->run_state_machine();
+    const auto& ctx = charger->get_shared_context();
+    EXPECT_TRUE(ctx.session_active);
+    EXPECT_NE(charger->get_session_id(), "stored-session");
+    EXPECT_TRUE(event_seen(SessionEventEnum::AuthRequired));
+    // the new EV needs its own authorization
+    EXPECT_FALSE(ctx.flag_authorized);
+    EXPECT_EQ(ctx.current_state, Charger::EvseState::WaitingForAuthentication);
+    EXPECT_TRUE(authorize_new_token());
+}
+
+TEST_F(ChargerResumeIdentificationTest, EvccIdNotReportedInTimeResumesAsUnidentifiedEv) {
+    enable_hlc();
+    auto& config = charger->get_config_context();
+    config.resume_ev_identification_timeout = std::chrono::milliseconds(0);
+    config.resume_unidentified_ev = false;
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeIdentificationTest, UnidentifiedEvContinuesByDefault) {
+    enable_hlc();
+    charger->get_config_context().resume_ev_identification_timeout = std::chrono::milliseconds(0);
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+}
+
+TEST_F(ChargerResumeIdentificationTest, BasicChargingResumesPausedIfConfiguredForUnidentifiedEvs) {
+    charger->get_config_context().resume_unidentified_ev = false;
+    prepare(stored());
+    plug_in();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+}
+
+TEST_F(ChargerResumeIdentificationTest, StoredEvccIdWithoutHlcCanNotIdentifyTheEv) {
+    charger->get_config_context().resume_unidentified_ev = false;
+    prepare(stored_with_evcc_id());
+    plug_in();
+
+    // no wait for an EVCCID that can't come
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+}
+
+TEST_F(ChargerResumeIdentificationTest, EvccIdIsStoredWithTheTransaction) {
+    charger->set_evcc_id(STORED_EVCC_ID);
+    start_new_transaction();
+
+    const auto record = charger_store->get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_EQ(record->evcc_id_hash, evcc_id_match_hash(STORED_EVCC_ID));
+    EXPECT_EQ(adapter.values.at("EVSETEST_session").dump().find("AA:BB"), std::string::npos);
+}
+
+TEST_F(ChargerResumeIdentificationTest, EvccIdReportedAfterTheTransactionStartIsStored) {
+    start_new_transaction();
+    EXPECT_FALSE(charger_store->get_transaction()->evcc_id_hash.has_value());
+
+    charger->set_evcc_id(STORED_EVCC_ID);
+    EXPECT_EQ(charger_store->get_transaction()->evcc_id_hash, evcc_id_match_hash(STORED_EVCC_ID));
+}
+
+TEST_F(ChargerResumeIdentificationTest, EvccIdOfAnEarlierPlugInDoesNotIdentifyTheEv) {
+    enable_hlc();
+    charger->set_evcc_id(STORED_EVCC_ID);
+    prepare(stored_with_evcc_id());
+    // the Idle state before the next plug-in forgets the EVCCID
+    auto& ctx = charger->get_shared_context();
+    ctx.current_state = Charger::EvseState::Finished;
+    charger->run_state_machine();
+    ctx.current_state = Charger::EvseState::Idle;
+    charger->run_state_machine();
+    plug_in();
+
+    EXPECT_TRUE(transactions_resumed.empty());
+    EXPECT_TRUE(charger->get_internal_context().pending_resume.has_value());
+}
+
 TEST_F(ChargerResumeTest, NoEvBeforeTheDeadlineReportsTheStartSignedMeterValueOfTheMeter) {
     std::optional<types::units_signed::SignedMeterValue> start_signed_meter_value;
     charger->signal_transaction_finished_event.connect(

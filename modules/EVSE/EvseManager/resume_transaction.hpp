@@ -90,8 +90,16 @@ void apply_resumption_policy(StoredTransaction& transaction, const ResumptionPol
 /// "AA:BB:CC:DD:EE:FF" and "aabbccddeeff" match
 std::string evcc_id_match_hash(const std::string& evcc_id);
 
+/// \brief Whether the EV has to be identified by its EVCCID before the transaction is resumed: the EV reported one
+/// during the transaction
+bool resume_requires_ev_identification(const StoredTransaction& transaction);
+
 /// \brief Whether the resumed transaction starts paused by the EVSE
-bool resumes_paused(const StoredTransaction& transaction);
+/// \param ev_identified the EV was identified as the one that started the transaction (matching EVCCID)
+/// \param resume_unidentified_ev energy transfer may continue for an EV that is not identified (config option
+/// resume_transaction_unidentified_ev)
+bool resumes_paused(const StoredTransaction& transaction, bool ev_identified = true,
+                    bool resume_unidentified_ev = true);
 
 /// \brief The meter transaction of the interrupted part of a resumed transaction, closed on resume. A new one starts
 /// for the resumed part, so that the transaction has one signed record per part (e.g. German calibration law).
