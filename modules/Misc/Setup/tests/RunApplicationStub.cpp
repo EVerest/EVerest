@@ -86,7 +86,7 @@ CmdOutput RunApplication::run_application(const std::string& name, std::vector<s
     if (it != results.end()) {
         result = it->second;
         if (!result.split_output.empty() && result.output.empty()) {
-            for (auto& line : result.output) {
+            for (const auto& line : result.split_output) {
                 result.output += line + "\n";
             }
         }
