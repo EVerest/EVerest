@@ -625,10 +625,12 @@ Limitations:
   meter that lost it during the outage reports an error when the transaction is stopped, and the
   interrupted part, or a transaction that is not resumed, has no signed meter values then. The
   signed start values come from the meter only, so a meter that does not return them with the stop
-  reports none. Whether a transaction with one signed record per part complies with calibration
-  law (for example Eichrecht) depends on the meter and its certification; such installations must
-  check whether continuing a transaction across a power loss is permitted before enabling this
-  feature.
+  reports none. The signed record of the resumed part assigns no user (OCMF: ``IS`` false, ``IL``
+  and ``IT`` ``NONE``), because only a hash of the id token is stored; it belongs to the
+  interrupted part only through the shared transaction ID. Whether a transaction with one signed
+  record per part complies with calibration law (for example Eichrecht) depends on the meter and
+  its certification; such installations must check whether continuing a transaction across a
+  power loss is permitted before enabling this feature.
 * Not restored: a pause (by the user, the CSMS or the EVSE), so charging starts again on
   resumption unless the resumption policy keeps it paused; the session log; tariff and validation messages of the authorisation; the
   reservation ID.

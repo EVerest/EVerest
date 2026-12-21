@@ -3315,6 +3315,32 @@ TEST_F(ChargerResumeTest, ResumeReportsTheSignedRecordOfTheInterruptedPart) {
     EXPECT_FALSE(charger->get_stop_signed_meter_value().has_value());
 }
 
+// OCMF: IS false, IL and IT NONE, no ID
+TEST_F(ChargerResumeTest, MeterRecordOfTheResumedPartAssignsNoUser) {
+    prepare(stored());
+    plug_in();
+
+    ASSERT_EQ(adapter.meter_start_requests.size(), 1);
+    const auto& request = adapter.meter_start_requests.at(0);
+    EXPECT_EQ(request.at("transaction_id"), "stored-session");
+    EXPECT_EQ(request.at("identification_status"), "NOT_ASSIGNED");
+    EXPECT_EQ(request.at("identification_type"), "NONE");
+    EXPECT_EQ(request.at("identification_level"), "NONE");
+    EXPECT_TRUE(request.at("identification_flags").empty());
+    EXPECT_FALSE(request.contains("identification_data"));
+    EXPECT_FALSE(request.contains("tariff_text"));
+}
+
+TEST_F(ChargerResumeTest, MeterRecordOfANewTransactionAssignsTheUser) {
+    start_new_transaction();
+
+    ASSERT_EQ(adapter.meter_start_requests.size(), 1);
+    const auto& request = adapter.meter_start_requests.at(0);
+    EXPECT_EQ(request.at("identification_status"), "ASSIGNED");
+    EXPECT_EQ(request.at("identification_type"), "ISO14443");
+    EXPECT_EQ(request.at("identification_data"), "STORED_TOKEN");
+}
+
 // e.g. the meter closed the record itself on the power loss
 TEST_F(ChargerResumeTest, MeterThatCanNotCloseTheInterruptedRecordStillStartsANewOne) {
     adapter.meter_stop_fails = true;

@@ -20,6 +20,7 @@ struct StoreAdapterStub : public QuietModuleAdapterStub {
     std::map<std::string, json> values;
     std::vector<std::string> stored_keys;
     std::vector<std::string> meter_started;
+    std::vector<json> meter_start_requests;
     std::vector<std::string> meter_stopped;
     // the power meter returns this start OCMF with stop_transaction
     std::optional<std::string> meter_start_signed_meter_data;
@@ -54,6 +55,7 @@ struct StoreAdapterStub : public QuietModuleAdapterStub {
         }
         if (cmd == "start_transaction") {
             meter_started.push_back(p.at("value").at("transaction_id"));
+            meter_start_requests.push_back(p.at("value"));
             if (meter_start_fails) {
                 return json{{"status", "UNEXPECTED_ERROR"}, {"error", "start failed"}};
             }

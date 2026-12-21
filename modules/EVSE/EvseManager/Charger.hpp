@@ -433,6 +433,8 @@ private:
     // can't be started and fail_on_powermeter_errors is set.
     bool restart_meter_transaction(const std::string& session_uuid, InterruptedMeterTransaction& interrupted);
     types::powermeter::TransactionReq meter_transaction_request() const;
+    // For the part of a transaction after its resumption: no user is assigned
+    types::powermeter::TransactionReq resumed_meter_transaction_request() const;
     // Called with the state machine lock held: updates evse_pause_reasons and flag_paused_by_evse
     void set_evse_pause_reason(EvsePauseReason reason, bool active);
     void clear_evse_pause_reasons();

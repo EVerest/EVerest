@@ -2009,6 +2009,18 @@ types::powermeter::TransactionReq Charger::meter_transaction_request() const {
     return req;
 }
 
+types::powermeter::TransactionReq Charger::resumed_meter_transaction_request() const {
+    types::powermeter::TransactionReq req;
+    req.evse_id = evse_id;
+    req.transaction_id = shared_context.session_uuid;
+    // Only a hash of the token is stored, so the record can't name the user. OCMF: IS false with IL and IT NONE.
+    req.identification_status = types::powermeter::OCMFUserIdentificationStatus::NOT_ASSIGNED;
+    req.identification_flags = {};
+    req.identification_type = types::powermeter::OCMFIdentificationType::NONE;
+    req.identification_level = types::powermeter::OCMFIdentificationLevel::NONE;
+    return req;
+}
+
 bool Charger::start_transaction() {
     shared_context.stop_transaction_id_token.reset();
     shared_context.last_stop_transaction_reason.reset();
@@ -2216,7 +2228,7 @@ bool Charger::restart_meter_transaction(const std::string& session_uuid, Interru
             break;
         }
     }
-    const auto req = meter_transaction_request();
+    const auto req = resumed_meter_transaction_request();
     for (const auto& meter : r_powermeter_billing) {
         const auto response = meter->call_start_transaction(req);
         if (response.status == types::powermeter::TransactionRequestStatus::UNEXPECTED_ERROR) {
