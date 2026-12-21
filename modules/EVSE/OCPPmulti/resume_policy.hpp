@@ -48,7 +48,8 @@ policy_for_ocpp_version(const std::optional<TransactionResumptionPolicy>& ocpp21
 /// \brief Whether a resumed transaction is reported with trigger reason TxResumed (B13.FR.30, E17.FR.14)
 /// \details TxResumed exists in OCPP 2.1 only. \p connected is the version of the current connection, Unknown while not
 /// connected: a transaction is resumed at startup, usually before the connection. Then a value for
-/// TxCtrlr.ResumptionTimeout, a variable of OCPP 2.1, tells that the station connects with OCPP 2.1.
+/// TxCtrlr.ResumptionTimeout, a variable of OCPP 2.1, tells that the station is meant to connect with OCPP 2.1. If
+/// the CSMS selects OCPP 2.0.1 instead, libocpp replaces the trigger reason of the queued event.
 bool report_tx_resumed(ocpp::OcppProtocolVersion connected, bool resumption_timeout_has_value);
 
 /// \brief Stop reason of a transaction that an unexpected restart interrupted

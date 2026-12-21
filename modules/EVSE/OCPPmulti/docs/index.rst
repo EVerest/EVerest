@@ -507,8 +507,9 @@ by ``TransactionResumed`` if the EV is still plugged in and EvseManager continue
     ``Transaction.Begin``. Their value is the latest energy reading, as no energy flows during an outage; without a
     reading since the startup the records are left out. Unless ``TxCtrlr.AllowEnergyTransferResumption`` is ``true`` (it
     defaults to ``false``), EvseManager resumes the transaction paused, after an unexpected restart (E17.FR.12) as after
-    a reset with resumption (B13.FR.25). Set ``ResumptionTimeout`` only on a station that connects with OCPP 2.1, as
-    ``TxResumed`` does not exist in OCPP 2.0.1.
+    a reset with resumption (B13.FR.25). ``TxResumed`` does not exist in OCPP 2.0.1: if the event was queued before
+    the connection and the CSMS then selects OCPP 2.0.1, libocpp sends it with trigger reason
+    ``ChargingStateChanged``, otherwise unchanged.
   * Otherwise, and connected with OCPP 2.0.1: the transaction continues as ``EVConnected``, reported with a
     **TransactionEvent.req** (``Updated``, trigger reason ``CablePluggedIn``) unless it was stored in that state. The
     CSMS learns about the resumption from this event and the charging state changes that follow.

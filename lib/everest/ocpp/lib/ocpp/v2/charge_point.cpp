@@ -639,7 +639,10 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
         }
 
         this->message_queue = std::make_unique<ocpp::MessageQueue<v2::MessageType>>(
-            [this](json message) -> bool { return this->connectivity_manager->send_to_websocket(message.dump()); },
+            [this](json message) -> bool {
+                return this->connectivity_manager->send_to_websocket(
+                    utils::adapt_call_to_ocpp_version(std::move(message), this->ocpp_version.load()).dump());
+            },
             MessageQueueConfig<v2::MessageType>{
                 this->device_model->get_value<int>(ControllerComponentVariables::MessageAttempts),
                 this->device_model->get_value<int>(ControllerComponentVariables::MessageAttemptInterval),
@@ -1353,8 +1356,9 @@ void ChargePoint::on_websocket_connected(const int configuration_slot,
             this->provisioning->retry_boot_notification_req();
         }
     }
-    this->message_queue->resume(this->message_queue_resume_delay);
+    // Queued messages are adapted to this version when they are sent
     this->ocpp_version = ocpp_version;
+    this->message_queue->resume(this->message_queue_resume_delay);
     const auto time_disconnected = this->connectivity_manager->get_time_disconnected();
     if (this->smart_charging != nullptr && time_disconnected.time_since_epoch() != 0s) {
         this->smart_charging->on_connection_restored(std::chrono::steady_clock::now() - time_disconnected);

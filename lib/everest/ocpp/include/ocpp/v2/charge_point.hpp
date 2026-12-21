@@ -259,7 +259,7 @@ public:
     /// on_charging_state_changed. It is ended with on_transaction_finished.
     /// \param evse_id          The evse id of the resumed transaction.
     /// \param charging_state   The charging state of the resumed transaction.
-    /// \param trigger_reason   TxResumed for OCPP 2.1.
+    /// \param trigger_reason   TxResumed for OCPP 2.1. Sent as ChargingStateChanged on an OCPP 2.0.1 connection.
     /// \param signed_interruption_values Optional sampled values with signed meter records of the interruption, e.g.
     /// the closed record of the interrupted part (context Interruption.Begin) and the start of a new one (context
     /// Interruption.End). Added to the message after the latest meter value, and left out unless

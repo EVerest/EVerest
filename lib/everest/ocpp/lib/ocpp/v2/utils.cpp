@@ -4,9 +4,11 @@
 #include <everest/logging.hpp>
 
 #include <algorithm>
+#include <array>
 #include <openssl/evp.h>
 #include <openssl/sha.h>
 
+#include <ocpp/common/call_types.hpp>
 #include <ocpp/common/utils.hpp>
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <ocpp/v2/utils.hpp>
@@ -298,6 +300,42 @@ bool transactions_persisted(DeviceModelAbstract& device_model) {
     return device_model.get_optional_value<bool>(ControllerComponentVariables::ResumeTransactionsOnBoot)
                .value_or(false) or
            device_model.get_optional_value<int>(ControllerComponentVariables::TxResumptionTimeout).has_value();
+}
+
+namespace {
+// OCPP 2.0.1 has no trigger reason TxResumed
+void replace_tx_resumed(json& payload) {
+    const auto trigger_reason = payload.find("triggerReason");
+    if (trigger_reason != payload.end() and
+        *trigger_reason == conversions::trigger_reason_enum_to_string(TriggerReasonEnum::TxResumed)) {
+        *trigger_reason = conversions::trigger_reason_enum_to_string(TriggerReasonEnum::ChargingStateChanged);
+    }
+}
+
+struct CallAdaptation {
+    OcppProtocolVersion ocpp_version;
+    MessageType message_type;
+    void (*adapt)(json& payload);
+};
+
+const std::array<CallAdaptation, 1> CALL_ADAPTATIONS = {{
+    {OcppProtocolVersion::v201, MessageType::TransactionEvent, replace_tx_resumed},
+}};
+} // namespace
+
+json adapt_call_to_ocpp_version(json message, const OcppProtocolVersion ocpp_version) {
+    if (not message.is_array() or message.size() <= CALL_PAYLOAD or
+        message.at(MESSAGE_TYPE_ID) != MessageTypeId::CALL or not message.at(CALL_PAYLOAD).is_object()) {
+        return message;
+    }
+    const auto& action = message.at(CALL_ACTION);
+    for (const auto& adaptation : CALL_ADAPTATIONS) {
+        if (adaptation.ocpp_version == ocpp_version and
+            action == conversions::messagetype_to_string(adaptation.message_type)) {
+            adaptation.adapt(message.at(CALL_PAYLOAD));
+        }
+    }
+    return message;
 }
 
 } // namespace utils

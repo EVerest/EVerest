@@ -105,6 +105,13 @@ bool transactions_persisted(DeviceModelAbstract& device_model);
 /// (OCPP 2.1 B13.FR.01)
 bool immediate_and_resume_supported(DeviceModelAbstract& device_model);
 
+/// \brief Adapts the CALL \p message to \p ocpp_version, the version of the connection it is sent on. A message may
+/// have been queued before that version was known.
+/// \details The adaptations are listed per version and message type in the implementation:
+/// - OCPP 2.0.1, TransactionEvent.req: trigger reason TxResumed (OCPP 2.1) becomes ChargingStateChanged
+/// \return \p message, unchanged if no adaptation applies or if it is not a CALL
+json adapt_call_to_ocpp_version(json message, OcppProtocolVersion ocpp_version);
+
 } // namespace utils
 } // namespace v2
 } // namespace ocpp
