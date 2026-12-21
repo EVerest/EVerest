@@ -149,7 +149,7 @@ TEST(ReadHoldingRegistersResponse, from_generic_exception_contains_original) {
 
     try {
         req.from_generic(req_generic);
-    } catch (modbus_server::pdu::DecodingError e) {
+    } catch (const modbus_server::pdu::DecodingError& e) {
         auto original = e.get_original_data();
         ASSERT_EQ(original.function_code, 0x04);
         ASSERT_EQ(original.data.size(), 1);

@@ -33,7 +33,7 @@ public:
         std::runtime_error(message), openssl_error(openssl_error) {
     }
 
-    int get_openssl_error() {
+    int get_openssl_error() const {
         return openssl_error;
     }
 };

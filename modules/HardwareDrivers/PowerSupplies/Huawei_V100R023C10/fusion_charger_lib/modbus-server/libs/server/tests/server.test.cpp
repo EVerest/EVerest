@@ -174,6 +174,35 @@ TEST(ModbusBasicServer, application_server_error_sends_error_pdu) {
     ASSERT_EQ(callback_called, 1);
 }
 
+TEST(ModbusBasicServer, unknown_exception_logs_message_and_sends_server_device_failure) {
+    auto correlation_layer = std::make_shared<DummyPDUCorrelationLayer>();
+    std::vector<std::string> errors;
+    const logs::LogFun ignore([](const std::string&) {});
+    const logs::LogIntf log{logs::LogFun([&errors](const std::string& message) { errors.push_back(message); }), ignore,
+                            ignore, ignore, ignore};
+    ModbusBasicServer server(correlation_layer, log);
+
+    server.set_read_holding_registers_request_cb(
+        [](const pdu::ReadHoldingRegistersRequest&) -> pdu::ReadHoldingRegistersResponse {
+            throw std::runtime_error("register backend unavailable");
+        });
+
+    pdu::ReadHoldingRegistersRequest req;
+    req.register_start = 0x1234;
+    req.register_count = 0x0002;
+
+    std::optional<pdu::GenericPDU> response = correlation_layer->call_on_pdu(req.to_generic());
+
+    ASSERT_TRUE(response.has_value());
+    pdu::ErrorPDU response_parsed;
+    ASSERT_NO_THROW(response_parsed.from_generic(response.value()));
+    ASSERT_EQ(response_parsed.function_code, 0x03);
+    ASSERT_EQ(response_parsed.exception_code, (std::uint8_t)pdu::PDUExceptionCode::SERVER_DEVICE_FAILURE);
+
+    ASSERT_EQ(errors.size(), 1);
+    ASSERT_NE(errors[0].find("register backend unavailable"), std::string::npos);
+}
+
 TEST(ModbusBasicServer, not_registered_cb_sends_illegal_function) {
     auto correlation_layer = std::make_shared<DummyPDUCorrelationLayer>();
     ModbusBasicServer server(correlation_layer);

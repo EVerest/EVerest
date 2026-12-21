@@ -145,7 +145,7 @@ int main() {
             while (1) {
                 pas->blocking_poll();
             }
-        } catch (modbus_server::transport_exceptions::ConnectionClosedException e) {
+        } catch (const modbus_server::transport_exceptions::ConnectionClosedException& e) {
             printf("Transport exception: %s\n", e.what());
             printf("Accepting new connection\n");
         }
