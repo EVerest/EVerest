@@ -57,7 +57,7 @@ public:
 
     class DCBMUnexpectedResponseException : public std::exception {
     public:
-        const char* what() {
+        [[nodiscard]] const char* what() const noexcept override {
             return this->reason.c_str();
         }
 

@@ -237,6 +237,15 @@ TEST_F(IsabellenhuetteIemDcrControllerTest, test_get_metervalue_invalid_response
     EXPECT_THROW(controller.get_metervalue(), IsaIemDcrController::UnexpectedIemDcrResponseCode);
 }
 
+/// \brief Test the reason of an unexpected response is reported when caught as std::exception
+TEST(IsaIemDcrControllerExceptionTest, test_unexpected_response_reason_through_std_exception) {
+    const IsaIemDcrController::UnexpectedIemDcrResponseCode error("/counter/v1/ocmf/metervalue", 200,
+                                                                  HttpResponse{403, ""});
+    const std::exception& base = error;
+
+    EXPECT_THAT(base.what(), testing::HasSubstr("/counter/v1/ocmf/metervalue"));
+}
+
 /// \brief Test get_metervalue() fails due to an invalid response status body
 TEST_F(IsabellenhuetteIemDcrControllerTest, test_get_metervalue_fail_invalid_response_body) {
 
