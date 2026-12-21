@@ -39,6 +39,11 @@ Everest::error::Error error_of(const std::string& uuid, std::string_view type, c
     return error;
 }
 
+Everest::error::Error with_trigger_value(Everest::error::Error error, const std::string& value) {
+    error.trigger_value = Everest::error::TriggerValue{value};
+    return error;
+}
+
 Everest::error::Error inoperative_of(const std::string& uuid, const std::vector<std::string>& causes,
                                      const std::string& first_cause_type = "ac_rcd/MREC2GroundFailure") {
     auto error = make_error("evse_manager/Inoperative", first_cause_type, {},
@@ -54,13 +59,24 @@ class V16ErrorReporterTest : public testing::Test {
 protected:
     // one line per call into libocpp
     std::vector<std::string> m_calls;
-    V16ErrorReporter m_reporter{
-        [](const Everest::error::Error& error) { return ocpp_module_common::to_v16_error_info(error); },
-        [](const Everest::error::Error& error) {
-            auto info = ocpp_module_common::to_v16_error_info(error);
-            info.info = ocpp::CiString<50>("caused_by:" + error.type, ocpp::StringTooLarge::Truncate);
-            return info;
-        }};
+    // a trigger value is reported in info, as a custom mapping entry with ${trigger_value} does
+    V16ErrorReporter m_reporter{[](const Everest::error::Error& error) {
+                                    auto info = ocpp_module_common::to_v16_error_info(error);
+                                    if (error.trigger_value.has_value()) {
+                                        info.info = ocpp::CiString<50>(error.trigger_value->text_repr,
+                                                                       ocpp::StringTooLarge::Truncate);
+                                    }
+                                    return info;
+                                },
+                                [](const Everest::error::Error& error) {
+                                    auto info = ocpp_module_common::to_v16_error_info(error);
+                                    auto text = "caused_by:" + error.type;
+                                    if (error.trigger_value.has_value()) {
+                                        text += " " + error.trigger_value->text_repr;
+                                    }
+                                    info.info = ocpp::CiString<50>(text, ocpp::StringTooLarge::Truncate);
+                                    return info;
+                                }};
 
     V16ErrorReporter::raised_t m_raised = [this](std::int32_t evse_id, const ocpp::v16::ErrorInfo& info) {
         m_calls.push_back(std::string(info.is_fault ? "fault " : "error ") + std::to_string(evse_id) + " " + info.uuid +
@@ -296,11 +312,48 @@ TEST_F(V16ErrorReporterTest, HeldInoperativeIsDroppedWhenAnUpdateNamesAKnownCaus
     EXPECT_THAT(take_calls(), IsEmpty());
 }
 
-TEST_F(V16ErrorReporterTest, UpdateOfAnErrorThatIsNotInoperativeIsNotReported) {
-    raise(error_of("warn", "evse_board_support/VendorWarning", "fan"));
+TEST_F(V16ErrorReporterTest, UpdateOfAReportedErrorWithChangedFieldsIsReported) {
+    raise(with_trigger_value(error_of("warn", "evse_board_support/VendorWarning", "fan"), "1"));
     take_calls();
 
-    update(error_of("warn", "evse_board_support/VendorWarning", "fan"));
+    update(with_trigger_value(error_of("warn", "evse_board_support/VendorWarning", "fan"), "2"));
+    EXPECT_THAT(take_calls(), ElementsAre("updated 1 warn OtherError VendorWarning/fan 2"));
+
+    clear(error_of("warn", "evse_board_support/VendorWarning", "fan"));
+    EXPECT_THAT(take_calls(), ElementsAre("cleared 1 warn"));
+}
+
+TEST_F(V16ErrorReporterTest, UpdateOfAReportedErrorWithUnchangedFieldsIsNotReported) {
+    raise(with_trigger_value(error_of("warn", "evse_board_support/VendorWarning", "fan"), "1"));
+    take_calls();
+
+    auto update_of_unreported_fields =
+        with_trigger_value(error_of("warn", "evse_board_support/VendorWarning", "fan"), "1");
+    update_of_unreported_fields.description = "another description";
+    update(update_of_unreported_fields);
+    EXPECT_THAT(take_calls(), IsEmpty());
+}
+
+TEST_F(V16ErrorReporterTest, UpdateOfAHeldErrorIsReportedWithItsNewFieldsWhenItsHoldTimeHasPassed) {
+    raise(with_trigger_value(error_of("warn", "evse_board_support/VendorWarning", "fan"), "1"), HOLD);
+    update(with_trigger_value(error_of("warn", "evse_board_support/VendorWarning", "fan"), "2"), HOLD);
+    EXPECT_THAT(take_calls(), IsEmpty());
+
+    let_hold_time_pass();
+    EXPECT_THAT(take_calls(), ElementsAre("error 1 warn OtherError VendorWarning/fan 2"));
+}
+
+TEST_F(V16ErrorReporterTest, UpdateOfACauseReportedAsFaultUpdatesTheFault) {
+    raise(with_trigger_value(error_of("rcd", "ac_rcd/MREC2GroundFailure"), "30 mA"), HOLD);
+    raise(inoperative_of("inop", {"rcd"}), HOLD);
+    EXPECT_THAT(take_calls(),
+                ElementsAre("fault 1 rcd/faulted/1 GroundFailure CX002 caused_by:ac_rcd/MREC2GroundFailure 30 mA"));
+
+    update(with_trigger_value(error_of("rcd", "ac_rcd/MREC2GroundFailure"), "40 mA"), HOLD);
+    EXPECT_THAT(take_calls(),
+                ElementsAre("updated 1 rcd/faulted/1 GroundFailure CX002 caused_by:ac_rcd/MREC2GroundFailure 40 mA"));
+
+    let_hold_time_pass();
     EXPECT_THAT(take_calls(), IsEmpty());
 }
 

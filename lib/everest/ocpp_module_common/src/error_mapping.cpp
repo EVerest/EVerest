@@ -4,6 +4,8 @@
 #include <everest/ocpp_module_common/error_mapping.hpp>
 
 #include <algorithm>
+#include <cstddef>
+#include <string>
 
 namespace ocpp_module_common {
 
@@ -13,6 +15,22 @@ namespace {
 template <typename Table> auto find_contained_key(const Table& table, const std::string& error_type) {
     return std::find_if(table.begin(), table.end(),
                         [&error_type](const auto& entry) { return error_type.find(entry.first) != std::string::npos; });
+}
+
+/// maximum length of EventData::actualValue in bytes
+constexpr std::size_t ACTUAL_VALUE_MAX_LENGTH = 2500;
+
+/// \returns the longest prefix of the UTF-8 string \p str that has at most \p max_bytes bytes and does not end
+/// inside a code point
+std::string utf8_prefix(const std::string& str, std::size_t max_bytes) {
+    if (str.size() <= max_bytes) {
+        return str;
+    }
+    std::size_t size = max_bytes;
+    while (size > 0 and (static_cast<unsigned char>(str[size]) & 0xC0) == 0x80) {
+        --size;
+    }
+    return str.substr(0, size);
 }
 
 } // namespace
@@ -32,7 +50,11 @@ ocpp::v2::EventData make_v2_event_data(const Everest::error::Error& error, const
     event_data.trigger = ocpp::v2::EventTriggerEnum::Alerting;
     event_data.cause = std::nullopt; // set by the caller, which knows the ids of the other events
 
-    event_data.actualValue = cleared ? "false" : "true";
+    if (error.trigger_value.has_value()) {
+        event_data.actualValue = utf8_prefix(error.trigger_value->text_repr, ACTUAL_VALUE_MAX_LENGTH);
+    } else {
+        event_data.actualValue = cleared ? "false" : "true";
+    }
 
     if (!error.message.empty()) {
         event_data.techInfo = ocpp::CiString<500>(error.message, ocpp::StringTooLarge::Truncate);

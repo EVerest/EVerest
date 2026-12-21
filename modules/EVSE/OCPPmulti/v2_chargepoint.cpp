@@ -14,6 +14,7 @@
 #include <everest/ocpp_module_common/error_handling.hpp>
 #include <ocpp/common/constants.hpp>
 #include <ocpp/v2/availability_state_registration.hpp>
+#include <ocpp/v2/comparators.hpp>
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <ocpp/v2/database_handler.hpp>
 #include <ocpp/v2/device_model.hpp>
@@ -536,6 +537,7 @@ void ChargePointV2::init(init_args_t& args) {
         std::make_unique<everest::db::sqlite::Connection>(args.v2_core_database_path / "cp.db"), sql_init_path);
 
     m_offered_limits.clear();
+    m_reported_errors.handle()->clear();
     // clang-format off
     m_charge_point =
         std::make_unique<ocpp::v2::ChargePoint>(
@@ -663,10 +665,17 @@ void ChargePointV2::on_enforced_limits(std::int32_t evse_id, const types::energy
 
 void ChargePointV2::on_event(const EventInfo& event) {
     check_configured("on_event");
-    // OCPP 2.x has no message for an event that changed
-    if (!event.error or event.event_updated) {
+    if (!event.error) {
         return;
     }
+    if (event.event_updated) {
+        report_error_update(event);
+    } else {
+        report_error(event);
+    }
+}
+
+void ChargePointV2::report_error(const EventInfo& event) {
     // an Inoperative that names no cause stays the only event that explains the fault of its EVSE
     const auto reported_by_its_causes = event.error->type == ocpp_module_common::EVSE_MANAGER_INOPERATIVE_ERROR and
                                         !event.error->caused_by.empty() and
@@ -675,7 +684,40 @@ void ChargePointV2::on_event(const EventInfo& event) {
         return;
     }
 
-    m_charge_point->on_event({convert_error(event)});
+    const auto event_data = convert_error(event);
+    // sent under the lock, so the stored report is the last one sent
+    auto reported = m_reported_errors.handle();
+    if (event.event_cleared) {
+        reported->erase(event.error->uuid.uuid);
+    } else {
+        reported->insert_or_assign(event.error->uuid.uuid, event_data);
+    }
+    m_charge_point->on_event({event_data});
+}
+
+namespace {
+bool reports_differ(const ocpp::v2::EventData& lhs, const ocpp::v2::EventData& rhs) {
+    const auto text = [](const auto& value) { return value ? std::optional<std::string>{value->get()} : std::nullopt; };
+    // what reaches the CSMS besides the eventId and timestamp, which every report renews
+    return lhs.actualValue.get() != rhs.actualValue.get() or text(lhs.techCode) != text(rhs.techCode) or
+           text(lhs.techInfo) != text(rhs.techInfo) or !(lhs.component == rhs.component) or
+           !(lhs.variable == rhs.variable) or lhs.severity != rhs.severity;
+}
+} // namespace
+
+void ChargePointV2::report_error_update(const EventInfo& event) {
+    // Inoperative is reported when raised and cleared only
+    if (event.error->type == ocpp_module_common::EVSE_MANAGER_INOPERATIVE_ERROR) {
+        return;
+    }
+    const auto event_data = convert_error(event);
+    auto reported = m_reported_errors.handle();
+    const auto last = reported->find(event.error->uuid.uuid);
+    if (last == reported->end() or !reports_differ(last->second, event_data)) {
+        return;
+    }
+    last->second = event_data;
+    m_charge_point->on_event({event_data});
 }
 
 ocpp::v2::EventData ChargePointV2::convert_error(const EventInfo& event) {

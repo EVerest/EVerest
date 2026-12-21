@@ -112,7 +112,8 @@ void OCPPmulti::init() {
     }
 
     subscribe_global_all_errors([this](const auto& arg) { m_ocpp.cb_error_handler(arg); },
-                                [this](const auto& arg) { m_ocpp.cb_error_cleared_handler(arg); });
+                                [this](const auto& arg) { m_ocpp.cb_error_cleared_handler(arg); },
+                                [this](const auto& arg) { m_ocpp.cb_error_updated_handler(arg); });
 
     auto mode = ocpp_multi::GenericChargePointInterface::modes_t::prefer_ocpp_2;
     // - Prefer1.6

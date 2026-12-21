@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -111,6 +112,44 @@ TEST(CustomFileErrorMappingTest, ClearedEventShowsTheClearTimeTriggerValue) {
     const auto event = mapping->overlay(error, to_v2_event_data(error, true, 3));
     EXPECT_EQ(event.techInfo.value().get(), "70.1 degC");
     EXPECT_EQ(event.cleared, true);
+}
+
+TEST(CustomFileErrorMappingTest, ActualValueIsTrueOrFalseWithoutTriggerValue) {
+    const auto error = error_of("generic/VendorError");
+
+    EXPECT_EQ(to_v2_event_data(error, false, 1).actualValue.get(), "true");
+    EXPECT_EQ(to_v2_event_data(error, true, 1).actualValue.get(), "false");
+}
+
+TEST(CustomFileErrorMappingTest, ActualValueIsTheTriggerValue) {
+    auto error = error_of("generic/VendorError");
+    error.trigger_value = Everest::error::TriggerValue{"85.3 degC"};
+    EXPECT_EQ(to_v2_event_data(error, false, 1).actualValue.get(), "85.3 degC");
+
+    error.trigger_value = Everest::error::TriggerValue{"70.1 degC"};
+    const auto cleared = to_v2_event_data(error, true, 1);
+    EXPECT_EQ(cleared.actualValue.get(), "70.1 degC");
+    EXPECT_EQ(cleared.cleared, true);
+}
+
+TEST(CustomFileErrorMappingTest, ActualValueTakesATriggerValueOfMaximumLengthWhole) {
+    auto error = error_of("generic/VendorError");
+    const std::string value(Everest::error::TriggerValue::text_repr_max_length, 'x');
+    error.trigger_value = Everest::error::TriggerValue{value};
+
+    EXPECT_EQ(to_v2_event_data(error, false, 1).actualValue.get(), value);
+}
+
+TEST(CustomFileErrorMappingTest, ActualValueCutsAMultibyteTriggerValueOnACodePointBoundary) {
+    auto error = error_of("generic/VendorError");
+    std::string value = "x";
+    for (std::size_t i = 1; i < Everest::error::TriggerValue::text_repr_max_length; ++i) {
+        value += "\xC3\xA4"; // ä
+    }
+    error.trigger_value = Everest::error::TriggerValue{value};
+
+    // 2500 bytes would end inside an ä
+    EXPECT_EQ(to_v2_event_data(error, false, 1).actualValue.get(), value.substr(0, 2499));
 }
 
 TEST(CustomFileErrorMappingTest, SubstitutesErrorPlaceholdersInCodes) {

@@ -47,8 +47,9 @@ The following stay outside the file:
 * **evse_manager/Inoperative.** This error drives the Faulted status and cannot be mapped. Over OCPP 1.6 the errors
   that caused it can be reported with status **Faulted** and the fields of their own entries instead, see
   `Make a connector Faulted`_.
-* ``actualValue`` and ``cleared`` of the OCPP 2.x event. ``actualValue`` is ``"true"`` while the error is active
-  and ``"false"`` once it is cleared.
+* ``actualValue`` and ``cleared`` of the OCPP 2.x event. ``actualValue`` is the trigger value of the error, if it
+  has one, see `Choose the variable for the actual value`_. Otherwise it is ``"true"`` while the error is active and
+  ``"false"`` once it is cleared.
 
 Write the file
 ==============
@@ -113,7 +114,8 @@ limits of 255 (``vendorId``), 500 (``techInfo``) and 50 (the others) characters 
 for the values; longer text is truncated.
 
 ``${trigger_value}`` is the value the error was raised, updated or cleared with. Over OCPP 2.x it shows in the event
-on raise and on clear, over OCPP 1.6 on raise; the cleared OCPP 1.6 StatusNotification keeps the format of libocpp.
+on raise, update and clear, over OCPP 1.6 on raise and update; the cleared OCPP 1.6 StatusNotification keeps the
+format of libocpp.
 
 Keep all texts and codes to printable ASCII characters, as OCPP requires for these fields.
 
@@ -149,8 +151,18 @@ module. To report errors of a module that has no hardware of its own on a partic
 module receiving errors from an external controller, give it a module mapping, or run one instance per EVSE with its
 own mapping.
 
-Since ``actualValue`` is always ``"true"`` or ``"false"``, map errors to a boolean variable, such as ``Problem``,
-the built-in choice.
+Choose the variable for the actual value
+========================================
+
+``actualValue`` is the ``text_repr`` of the trigger value of the error, as is and with its unit, never parsed. It
+is cut to the 2500 bytes of the field without splitting a character. A cleared error reports the trigger value it was
+cleared with, or its last one if the clear passed none. For an error without a trigger value it is ``"true"`` when the
+error is raised and ``"false"`` when it is cleared. ``cleared`` marks the clear in both cases.
+
+The built-in choice is the boolean variable ``Problem``, which receives the trigger value text too. Only a string
+variable formally fits such a text, so map errors that carry a trigger value to a string variable. Errors raised
+through the EVerest API can carry a trigger value, and then their ``actualValue`` is a text instead of ``"true"`` or
+``"false"``.
 
 Make a connector Faulted
 ========================

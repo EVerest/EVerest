@@ -615,6 +615,82 @@ TEST_F(ChargePointV2Test, otherErrorsAreReportedAsEventsWhenTheCausesOfInoperati
     m_chargepoint.on_event(event);
 }
 
+GenericChargePointInterface::EventInfo vendor_warning_event(std::int32_t event_id, const std::string& trigger_value,
+                                                            bool cleared = false, bool updated = false) {
+    GenericChargePointInterface::EventInfo event{};
+    event.event_id = event_id;
+    event.evse_id = EVSE_ID;
+    event.event_cleared = cleared;
+    event.event_updated = updated;
+    Everest::error::Error error;
+    error.type = "evse_board_support/VendorWarning";
+    error.message = "message";
+    error.description = "description";
+    error.uuid = Everest::error::UUID("vendor-warning-uuid");
+    error.trigger_value = Everest::error::TriggerValue{trigger_value};
+    event.error = error;
+    return event;
+}
+
+GenericChargePointInterface::EventInfo update_of(GenericChargePointInterface::EventInfo event, std::int32_t event_id) {
+    event.event_id = event_id;
+    event.event_updated = true;
+    return event;
+}
+
+TEST_F(ChargePointV2Test, updateWithChangedTriggerValueIsReportedAsAnEvent) {
+    std::vector<ocpp::v2::EventData> reported;
+    EXPECT_CALL(*m_libocpp, on_event(testing::SizeIs(1)))
+        .Times(2)
+        .WillRepeatedly(
+            [&reported](const std::vector<ocpp::v2::EventData>& events) { reported.push_back(events.at(0)); });
+
+    m_chargepoint.on_event(vendor_warning_event(1, "1"));
+    m_chargepoint.on_event(update_of(vendor_warning_event(1, "2"), 2));
+
+    ASSERT_EQ(reported.size(), 2);
+    EXPECT_EQ(reported.at(1).eventId, 2);
+    EXPECT_EQ(reported.at(1).actualValue.get(), "2");
+    EXPECT_EQ(reported.at(1).cleared, std::optional<bool>{false});
+}
+
+TEST_F(ChargePointV2Test, updateThatChangesNoReportedFieldIsNotReported) {
+    EXPECT_CALL(*m_libocpp, on_event(testing::SizeIs(1))).Times(1);
+
+    m_chargepoint.on_event(vendor_warning_event(1, "1"));
+    auto update = update_of(vendor_warning_event(1, "1"), 2);
+    // techInfo carries the message, so the description is not reported
+    update.error->description = "other description";
+    m_chargepoint.on_event(update);
+}
+
+TEST_F(ChargePointV2Test, updateOfAnErrorNeverReportedIsNotReported) {
+    EXPECT_CALL(*m_libocpp, on_event(_)).Times(0);
+
+    m_chargepoint.on_event(update_of(vendor_warning_event(1, "2"), 2));
+}
+
+TEST_F(ChargePointV2Test, updateOfInoperativeIsNotReported) {
+    EXPECT_CALL(*m_libocpp, on_event(testing::SizeIs(1))).Times(1);
+
+    auto raised = inoperative_event({});
+    raised.error->trigger_value = Everest::error::TriggerValue{"1"};
+    m_chargepoint.on_event(raised);
+    auto update = raised;
+    update.event_id = 0;
+    update.event_updated = true;
+    update.error->trigger_value = Everest::error::TriggerValue{"2"};
+    m_chargepoint.on_event(update);
+}
+
+TEST_F(ChargePointV2Test, updateAfterTheClearIsNotReported) {
+    EXPECT_CALL(*m_libocpp, on_event(testing::SizeIs(1))).Times(2);
+
+    m_chargepoint.on_event(vendor_warning_event(1, "1"));
+    m_chargepoint.on_event(vendor_warning_event(1, "1", true));
+    m_chargepoint.on_event(update_of(vendor_warning_event(1, "2"), 2));
+}
+
 // key-only (empty component) get request is passed through unchanged; rejection comes from libocpp
 TEST_F(ChargePointV2Test, getVariablesEmptyComponentIsPassedThrough) {
     ocpp::v2::GetVariableData data;

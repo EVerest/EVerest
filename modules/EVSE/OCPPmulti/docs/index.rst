@@ -656,6 +656,13 @@ as follows:
 The ``v16`` section of the error's custom error mapping entry then replaces each of ``errorCode``, ``vendorId``,
 ``vendorErrorCode`` and ``info`` that it sets.
 
+An update of an error, for example to a new trigger value that the custom error mapping reports through
+``${trigger_value}``, is converted again and reported with a **StatusNotification.req** of its own, whose
+``timestamp`` is the time of the update. It is only sent if one of ``errorCode``, ``vendorId``, ``vendorErrorCode``
+or ``info`` differs from the last report of that error, and only for an error that was reported; an error that is
+still held back, see below, is reported with the fields of its latest update. The updated error thereby becomes the
+latest error of its connector. Updates of **evse_manager/Inoperative** are described below.
+
 A connector is reported as **Faulted** exactly while **evse_manager/Inoperative** is active for its EVSE. An error
 that makes the EVSE inoperative is called a blocking error below. The module config ``ReportInoperativeError``
 selects how a blocking error and the **Faulted** status reach the CSMS:
@@ -751,10 +758,10 @@ status **Faulted** if that changes these fields. The two messages of one event c
      -
      -
 
-Each blocking error is reported once, with status **Faulted**. ``errorCode``, ``vendorId`` and ``vendorErrorCode``
-are converted as described above, including the custom error mapping entry of the error. ``info`` is the ``info`` of
-that entry if it sets one, and otherwise ``caused_by:`` followed by the type of the error, cut to the 50 characters of
-the field. **evse_manager/Inoperative** is not reported.
+Each blocking error is reported with status **Faulted**, again when an update changes its fields. ``errorCode``,
+``vendorId`` and ``vendorErrorCode`` are converted as described above, including the custom error mapping entry of the
+error. ``info`` is the ``info`` of that entry if it sets one, and otherwise ``caused_by:`` followed by the type of the
+error, cut to the 50 characters of the field. **evse_manager/Inoperative** is not reported.
 
 What to know about the hold time ``ErrorReportHoldTimeMs``, which only applies while ``ReportInoperativeError`` is
 ``false``:
@@ -813,8 +820,12 @@ The remaining **eventData** properties are filled as follows:
   without a message, the description of the error type is sent instead.
 * ``severity`` is only reported when the ``v2`` section of the error's custom error mapping entry sets it, and only
   over OCPP 2.1. It is a static value per entry, unrelated to the severity the EVerest error is raised with.
-* ``actualValue`` is ``"true"`` when the error is raised and ``"false"`` when it is cleared. The ``cleared``
-  property is set accordingly.
+* ``actualValue`` is the ``text_repr`` of the trigger value of the error, as is and with its unit, never parsed, cut to
+  the 2500 bytes of the field without splitting a character. A cleared error reports the trigger value it was cleared
+  with, or its last one if the clear passed none. For an error without a trigger value it is ``"true"`` when the error
+  is raised and ``"false"`` when it is cleared. ``cleared`` marks the clear in both cases. The text is sent also for the
+  boolean variable ``Problem``; only a string variable fits it formally. Errors raised through the EVerest API can carry
+  a trigger value, and then their ``actualValue`` is a text instead of ``"true"`` or ``"false"``.
 * ``cause`` is only set for **evse_manager/Inoperative**. It is the ``eventId`` of the event that reported the first
   error named in its ``caused_by`` attribute, that is the earliest error that blocks charging, see
   :ref:`the EvseManager error handling <everest_modules_handwritten_EvseManager>`. The event that clears
@@ -823,10 +834,14 @@ The remaining **eventData** properties are filled as follows:
   when **evse_manager/Inoperative** is raised is skipped in favour of the next one named. ``cause`` is left out if
   none of the named errors was reported, for example because **evse_manager/Inoperative** reaches the module before
   its cause, or because it names no cause.
+* An update of an error, for example to a new trigger value, is reported with a **NotifyEvent.req** of its own: a new
+  ``eventId``, ``cleared`` set to ``false``, ``timestamp`` the time of the update, and the custom error mapping applied
+  again. It is only sent if one of ``actualValue``, ``techCode``, ``techInfo``, ``severity``, the component or the
+  variable differs from the last event reported for that error, and only for an error whose raise was reported. An
+  update that is not sent still uses up an ``eventId``, which leaves a gap in the ``eventId`` sequence.
 * An update of **evse_manager/Inoperative**, which the EvseManager makes when the set of errors that block charging
-  changes, is not reported: OCPP 2.x has no message for an event that changed. ``cause`` therefore names the earliest
-  error that blocked charging when **evse_manager/Inoperative** was raised. The errors that block charging are
-  reported as events of their own.
+  changes, is not reported. ``cause`` therefore names the earliest error that blocked charging when
+  **evse_manager/Inoperative** was raised. The errors that block charging are reported as events of their own.
 
 With the module config ``ReportInoperativeError`` set to ``false``, no **NotifyEvent.req** is sent for
 **evse_manager/Inoperative**, neither when it is raised nor when it is cleared, because the errors that block charging
@@ -865,8 +880,9 @@ What to know when setting ``ReportInoperativeError`` to ``false`` over OCPP 2.x:
   gaps in the ``eventId`` sequence.
 
 The ``v2`` section of the error's custom error mapping entry then replaces each of ``techCode``, ``techInfo``,
-``severity`` and the component and variable names and instances that it sets. Since ``actualValue`` is always ``"true"`` or
-``"false"``, an entry should name a boolean variable.
+``severity`` and the component and variable names and instances that it sets. Since ``actualValue`` is the trigger
+value of the error if it has one, an entry for such errors should name a string variable, and otherwise a boolean
+variable.
 
 .. _handwritten_ocppmulti_error-placeholders:
 
@@ -913,8 +929,8 @@ error:
      - Unique id of the error instance
    * - ``${trigger_value}``
      - Value the error was raised, updated or cleared with, from the error's ``trigger_value``; empty when the error
-       names none. Over OCPP 2.x it shows in the event on raise and on clear, over OCPP 1.6 on raise; the cleared
-       OCPP 1.6 StatusNotification keeps the format of libocpp
+       names none. Over OCPP 2.x it shows in the event on raise, update and clear, over OCPP 1.6 on raise and
+       update; the cleared OCPP 1.6 StatusNotification keeps the format of libocpp
 
 Any other name, and a ``${`` without a closing ``}``, is warned about and sent as written. Substituted values are not
 scanned for placeholders again. The character limits of the OCPP fields, 255 for ``vendorId``, 500 for ``techInfo`` and
