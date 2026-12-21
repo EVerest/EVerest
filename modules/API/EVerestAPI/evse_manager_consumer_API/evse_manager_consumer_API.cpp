@@ -195,9 +195,17 @@ void evse_manager_consumer_API::generate_api_cmd_force_unlock() {
         std::optional<std::string> reply_to;
         int payload{};
         if (deserialize_request(data, reply_to, payload)) {
-            const bool result =
-                r_evse_manager->call_force_unlock(payload) == types::evse_manager::ForceUnlockResult::Unlocked;
-            mqtt_v.publish_reply(reply_to, result);
+            // The EvseManager can be configured to wait for the connector lock before it returns. Waiting here
+            // would hold up every other request and the communication check of this module.
+            force_unlock_worker.run([this, reply_to, payload] {
+                try {
+                    const bool result =
+                        r_evse_manager->call_force_unlock(payload) == types::evse_manager::ForceUnlockResult::Unlocked;
+                    mqtt_v.publish_reply(reply_to, result);
+                } catch (const std::exception& e) {
+                    EVLOG_warning << "force_unlock failed with -> " << e.what();
+                }
+            });
             return true;
         }
         return false;
