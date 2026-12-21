@@ -55,6 +55,9 @@ void from_json(json const& j, SessionFinished& k);
 void to_json(json& j, TransactionStarted const& k) noexcept;
 void from_json(json const& j, TransactionStarted& k);
 
+void to_json(json& j, TransactionResumed const& k) noexcept;
+void from_json(json const& j, TransactionResumed& k);
+
 void to_json(json& j, TransactionFinished const& k) noexcept;
 void from_json(json const& j, TransactionFinished& k);
 

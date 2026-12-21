@@ -597,15 +597,13 @@ TEST_F(EvseSessionRecorderTest, finish_of_the_resumed_session_closes_it) {
 }
 
 TEST_F(EvseSessionRecorderStrictTest, transaction_resumed_does_not_touch_the_store) {
-    auto resumed = make_transaction_started_event(SESSION_ID);
-    resumed.event = SessionEventEnum::TransactionResumed;
+    const auto resumed = make_session_event(SessionEventEnum::TransactionResumed, SESSION_ID);
     recorder.on_session_event(make_session_event(SessionEventEnum::SessionResumed, SESSION_ID));
     recorder.on_session_event(resumed);
 }
 
 TEST_F(EvseSessionRecorderStrictTest, transaction_resumed_consumes_the_resumed_session) {
-    auto resumed = make_transaction_started_event(SESSION_ID);
-    resumed.event = SessionEventEnum::TransactionResumed;
+    const auto resumed = make_session_event(SessionEventEnum::TransactionResumed, SESSION_ID);
     recorder.on_session_event(make_session_event(SessionEventEnum::SessionResumed, SESSION_ID));
     recorder.on_session_event(resumed);
     recorder.on_session_event(make_transaction_finished_event(""));
@@ -618,8 +616,7 @@ TEST_F(EvseSessionRecorderTest, resumed_transaction_finishes_with_its_session_id
         return true;
     });
 
-    auto resumed = make_transaction_started_event(SESSION_ID);
-    resumed.event = SessionEventEnum::TransactionResumed;
+    const auto resumed = make_session_event(SessionEventEnum::TransactionResumed, SESSION_ID);
     recorder.on_session_event(make_session_event(SessionEventEnum::SessionResumed, SESSION_ID));
     recorder.on_session_event(resumed);
     recorder.on_session_event(make_transaction_finished_event(SESSION_ID));

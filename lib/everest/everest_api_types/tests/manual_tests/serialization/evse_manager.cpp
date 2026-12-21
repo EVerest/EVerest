@@ -117,13 +117,21 @@ TEST(evse_manager, session_event_transaction_resumed_round_trips) {
     event.uuid = "session-1";
     event.timestamp = "2026-10-06T08:00:00.000Z";
     event.event = SessionEventEnum::TransactionResumed;
+    event.transaction_resumed.emplace();
+    event.transaction_resumed->id_token_hash = "hash-of-token";
+    event.transaction_resumed->start_meter_value.timestamp = "2026-10-06T08:00:00.000Z";
 
     const auto payload = nlohmann::json::parse(serialize(event));
     EXPECT_EQ(payload.at("event"), "TransactionResumed");
+    EXPECT_EQ(payload.at("transaction_resumed").at("id_token_hash"), "hash-of-token");
+    EXPECT_FALSE(payload.contains("transaction_started"));
 
     SessionEvent result;
     ASSERT_TRUE(everest::lib::API::deserialize(payload.dump(), result));
     EXPECT_EQ(result.event, SessionEventEnum::TransactionResumed);
+    ASSERT_TRUE(result.transaction_resumed.has_value());
+    EXPECT_EQ(result.transaction_resumed->id_token_hash, "hash-of-token");
+    EXPECT_FALSE(result.transaction_started.has_value());
 }
 
 TEST(evse_manager, session_resumed_event_round_trips) {
@@ -140,64 +148,63 @@ TEST(evse_manager, session_resumed_event_round_trips) {
     EXPECT_EQ(result.event, SessionEventEnum::SessionResumed);
 }
 
-TEST(evse_manager, transaction_started_id_token_hashes_round_trip) {
-    TransactionStarted started{};
-    started.meter_value.timestamp = "2026-10-06T08:00:00.000Z";
-    started.id_token_hash = "hash-of-token";
-    started.parent_id_token_hash = "hash-of-parent";
+TEST(evse_manager, transaction_resumed_round_trips) {
+    TransactionResumed resumed{};
+    resumed.id_token_type = everest::lib::API::V1_0::types::auth::IdTokenType::ISO14443;
+    resumed.authorization_type = everest::lib::API::V1_0::types::auth::AuthorizationType::RFID;
+    resumed.id_token_hash = "hash-of-token";
+    resumed.parent_id_token_hash = "hash-of-parent";
+    resumed.start_meter_value.timestamp = "2026-10-06T08:00:00.000Z";
+    resumed.start_meter_value.energy_Wh_import.total = 1234.0F;
+    resumed.paused_by_evse = true;
+    resumed.interrupted_signed_meter_value.emplace();
+    resumed.interrupted_signed_meter_value->signed_meter_data = "closed record";
+    resumed.interrupted_signed_meter_value->signing_method = "ECDSA";
+    resumed.interrupted_signed_meter_value->encoding_method = "OCMF";
+    resumed.interrupted_start_signed_meter_value.emplace();
+    resumed.interrupted_start_signed_meter_value->signed_meter_data = "start record";
+    resumed.interrupted_start_signed_meter_value->signing_method = "ECDSA";
+    resumed.interrupted_start_signed_meter_value->encoding_method = "OCMF";
 
-    const auto payload = nlohmann::json::parse(serialize(started));
+    const auto payload = nlohmann::json::parse(serialize(resumed));
+    EXPECT_EQ(payload.at("id_token_type"), "ISO14443");
+    EXPECT_EQ(payload.at("authorization_type"), "RFID");
     EXPECT_EQ(payload.at("id_token_hash"), "hash-of-token");
     EXPECT_EQ(payload.at("parent_id_token_hash"), "hash-of-parent");
-
-    TransactionStarted result;
-    ASSERT_TRUE(everest::lib::API::deserialize(payload.dump(), result));
-    EXPECT_EQ(result.id_token_hash, "hash-of-token");
-    EXPECT_EQ(result.parent_id_token_hash, "hash-of-parent");
-}
-
-TEST(evse_manager, transaction_started_without_id_token_hashes_omits_them) {
-    TransactionStarted started{};
-    started.meter_value.timestamp = "2026-10-06T08:00:00.000Z";
-
-    const auto payload = nlohmann::json::parse(serialize(started));
-    EXPECT_FALSE(payload.contains("id_token_hash"));
-    EXPECT_FALSE(payload.contains("parent_id_token_hash"));
-}
-
-TEST(evse_manager, transaction_started_interruption_fields_round_trip) {
-    TransactionStarted started{};
-    started.meter_value.timestamp = "2026-10-06T08:00:00.000Z";
-    started.paused_by_evse = true;
-    started.interrupted_signed_meter_value.emplace();
-    started.interrupted_signed_meter_value->signed_meter_data = "closed record";
-    started.interrupted_signed_meter_value->signing_method = "ECDSA";
-    started.interrupted_signed_meter_value->encoding_method = "OCMF";
-    started.interrupted_start_signed_meter_value.emplace();
-    started.interrupted_start_signed_meter_value->signed_meter_data = "start record";
-    started.interrupted_start_signed_meter_value->signing_method = "ECDSA";
-    started.interrupted_start_signed_meter_value->encoding_method = "OCMF";
-
-    const auto payload = nlohmann::json::parse(serialize(started));
     EXPECT_EQ(payload.at("paused_by_evse"), true);
     EXPECT_EQ(payload.at("interrupted_signed_meter_value").at("signed_meter_data"), "closed record");
     EXPECT_EQ(payload.at("interrupted_start_signed_meter_value").at("signed_meter_data"), "start record");
 
-    TransactionStarted result;
+    TransactionResumed result;
     ASSERT_TRUE(everest::lib::API::deserialize(payload.dump(), result));
-    EXPECT_EQ(result.paused_by_evse, true);
+    EXPECT_EQ(result.id_token_type, resumed.id_token_type);
+    EXPECT_EQ(result.authorization_type, resumed.authorization_type);
+    EXPECT_EQ(result.id_token_hash, "hash-of-token");
+    EXPECT_EQ(result.parent_id_token_hash, "hash-of-parent");
+    EXPECT_FLOAT_EQ(result.start_meter_value.energy_Wh_import.total, 1234.0F);
+    EXPECT_TRUE(result.paused_by_evse);
     ASSERT_TRUE(result.interrupted_signed_meter_value.has_value());
     EXPECT_EQ(result.interrupted_signed_meter_value->signed_meter_data, "closed record");
     ASSERT_TRUE(result.interrupted_start_signed_meter_value.has_value());
     EXPECT_EQ(result.interrupted_start_signed_meter_value->signed_meter_data, "start record");
 }
 
-TEST(evse_manager, transaction_started_without_interruption_fields_omits_them) {
-    TransactionStarted started{};
-    started.meter_value.timestamp = "2026-10-06T08:00:00.000Z";
+TEST(evse_manager, transaction_resumed_omits_unset_optional_fields) {
+    TransactionResumed resumed{};
+    resumed.start_meter_value.timestamp = "2026-10-06T08:00:00.000Z";
 
-    const auto payload = nlohmann::json::parse(serialize(started));
-    EXPECT_FALSE(payload.contains("paused_by_evse"));
+    const auto payload = nlohmann::json::parse(serialize(resumed));
+    EXPECT_FALSE(payload.contains("parent_id_token_hash"));
     EXPECT_FALSE(payload.contains("interrupted_signed_meter_value"));
     EXPECT_FALSE(payload.contains("interrupted_start_signed_meter_value"));
+}
+
+TEST(evse_manager, transaction_resumed_without_required_field_is_rejected) {
+    TransactionResumed resumed{};
+    resumed.start_meter_value.timestamp = "2026-10-06T08:00:00.000Z";
+    auto payload = nlohmann::json::parse(serialize(resumed));
+    payload.erase("id_token_hash");
+
+    TransactionResumed result;
+    EXPECT_FALSE(everest::lib::API::deserialize(payload.dump(), result));
 }

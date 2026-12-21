@@ -1158,12 +1158,11 @@ void AuthHandler::handle_session_event(const int evse_id, const SessionEvent& ev
         auto& evse = this->evses.at(evse_id);
         evse->plugged_in = true;
         evse->transaction_active = true;
-        if (event.transaction_started.has_value()) {
-            const auto& transaction_started = event.transaction_started.value();
-            const auto& id_tag = transaction_started.id_tag;
-            evse->identifier.emplace(Identifier{
-                id_tag.id_token, id_tag.authorization_type, AuthorizationStatus::Accepted, std::nullopt,
-                id_tag.parent_id_token, transaction_started.id_token_hash, transaction_started.parent_id_token_hash});
+        if (event.transaction_resumed.has_value()) {
+            const auto& resumed = event.transaction_resumed.value();
+            evse->identifier.emplace(Identifier{types::authorization::IdToken{"", resumed.id_token_type},
+                                                resumed.authorization_type, AuthorizationStatus::Accepted, std::nullopt,
+                                                std::nullopt, resumed.id_token_hash, resumed.parent_id_token_hash});
         }
         this->submit_event_for_connector(evse_id, connector_id, ConnectorEvent::TRANSACTION_STARTED);
         check_reservations = true;

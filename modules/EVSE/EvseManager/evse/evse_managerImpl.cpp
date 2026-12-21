@@ -413,9 +413,9 @@ void evse_managerImpl::ready() {
             transaction.transaction_started_at.value_or(Everest::Date::to_rfc3339(date::utc_clock::now()));
         session_event.event = types::evse_manager::SessionEventEnum::TransactionResumed;
 
-        const auto transaction_started = resumed_transaction_started(
-            transaction, mod->get_latest_powermeter_data_billing(), paused_by_evse, interrupted);
-        session_event.transaction_started = transaction_started;
+        const auto transaction_resumed =
+            to_transaction_resumed(transaction, mod->get_latest_powermeter_data_billing(), paused_by_evse, interrupted);
+        session_event.transaction_resumed = transaction_resumed;
 
         // the resumed transaction replaces SessionStarted, which starts the session log and sets the protocol
         this->mod->selected_protocol = "IEC61851-1";
@@ -428,7 +428,7 @@ void evse_managerImpl::ready() {
             {"timestamp", Everest::Date::to_rfc3339(date::utc_clock::now())},
             {"type", "transaction_resumed"},
             {"session_id", session_uuid},
-            {"energy_counter_import_wh", transaction_started.meter_value.energy_Wh_import.total}};
+            {"energy_counter_import_wh", transaction_resumed.start_meter_value.energy_Wh_import.total}};
         mod->telemetry.publish("session", "events", telemetry_data);
 
         publish_session_event(session_event);

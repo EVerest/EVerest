@@ -107,19 +107,22 @@ void RpcApi::check_evse_session_event(data::DataStoreEvse& evse_data,
         }
     }
 
-    if (session_event.event == types::evse_manager::SessionEventEnum::TransactionStarted or
-        session_event.event == types::evse_manager::SessionEventEnum::TransactionResumed) {
-        if (session_event.transaction_started.has_value()) {
-            const auto transaction_started = session_event.transaction_started.value();
-            const auto energy_Wh_import = transaction_started.meter_value.energy_Wh_import.total;
-            evse_data.sessioninfo.set_start_energy_import_wh(energy_Wh_import);
+    const auto set_start_energy = [&evse_data](const types::powermeter::Powermeter& meter_value) {
+        evse_data.sessioninfo.set_start_energy_import_wh(meter_value.energy_Wh_import.total);
+        if (meter_value.energy_Wh_export.has_value()) {
+            evse_data.sessioninfo.set_start_energy_export_wh(meter_value.energy_Wh_export.value().total);
+        } else {
+            evse_data.sessioninfo.start_energy_export_wh_was_set = false;
+        }
+    };
 
-            if (transaction_started.meter_value.energy_Wh_export.has_value()) {
-                const auto energy_Wh_export = transaction_started.meter_value.energy_Wh_export.value().total;
-                evse_data.sessioninfo.set_start_energy_export_wh(energy_Wh_export);
-            } else {
-                evse_data.sessioninfo.start_energy_export_wh_was_set = false;
-            }
+    if (session_event.event == types::evse_manager::SessionEventEnum::TransactionStarted) {
+        if (session_event.transaction_started.has_value()) {
+            set_start_energy(session_event.transaction_started->meter_value);
+        }
+    } else if (session_event.event == types::evse_manager::SessionEventEnum::TransactionResumed) {
+        if (session_event.transaction_resumed.has_value()) {
+            set_start_energy(session_event.transaction_resumed->start_meter_value);
         }
     } else if (session_event.event == types::evse_manager::SessionEventEnum::TransactionFinished) {
         if (session_event.transaction_finished.has_value()) {

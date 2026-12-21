@@ -59,16 +59,19 @@ static SessionEvent get_transaction_started_event(const ProvidedIdToken provided
 
 // as EvseManager announces a transaction resumed after a restart: hashes instead of token values
 static SessionEvent get_transaction_resumed_event(const ProvidedIdToken& provided_token) {
-    SessionEvent session_event = get_transaction_started_event(provided_token);
+    SessionEvent session_event;
     session_event.event = SessionEventEnum::TransactionResumed;
-    auto& transaction_started = session_event.transaction_started.value();
-    transaction_started.id_token_hash = everest::helpers::id_token_match_hash(provided_token.id_token.value);
+    session_event.timestamp = Everest::Date::to_rfc3339(date::utc_clock::now());
+    types::evse_manager::TransactionResumed resumed;
+    resumed.id_token_type = provided_token.id_token.type;
+    resumed.authorization_type = provided_token.authorization_type;
+    resumed.id_token_hash = everest::helpers::id_token_match_hash(provided_token.id_token.value);
     if (provided_token.parent_id_token.has_value()) {
-        transaction_started.parent_id_token_hash =
-            everest::helpers::id_token_match_hash(provided_token.parent_id_token->value);
+        resumed.parent_id_token_hash = everest::helpers::id_token_match_hash(provided_token.parent_id_token->value);
     }
-    transaction_started.id_tag.id_token.value.clear();
-    transaction_started.id_tag.parent_id_token.reset();
+    resumed.start_meter_value.energy_Wh_import.total = 0;
+    resumed.paused_by_evse = false;
+    session_event.transaction_resumed = resumed;
     return session_event;
 }
 

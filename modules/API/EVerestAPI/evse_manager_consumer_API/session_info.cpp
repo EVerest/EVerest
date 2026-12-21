@@ -57,7 +57,7 @@ void SessionInfo::update_state(const types::evse_manager::SessionEvent& session_
         case Event::TransactionResumed:
             // A transaction of the previous run continues without SessionStarted
             this->handle_session_started(session_event);
-            this->handle_transaction_started(session_event);
+            this->handle_transaction_resumed(session_event);
             break;
         case Event::ChargingStarted:
             this->ext.state = EvseStateEnum::Charging;
@@ -175,17 +175,30 @@ void SessionInfo::handle_transaction_started(const types::evse_manager::SessionE
     if (!session_event.transaction_started.has_value()) {
         return;
     }
+    this->start_transaction(session_event.timestamp, session_event.transaction_started->meter_value);
+}
 
-    auto transaction_started = session_event.transaction_started.value();
-    this->transaction_start_time_point = Everest::Date::from_rfc3339(session_event.timestamp);
+void SessionInfo::handle_transaction_resumed(const types::evse_manager::SessionEvent& session_event) {
+    this->ext.state = EvseStateEnum::Preparing;
+    this->transaction_running = true;
+
+    if (!session_event.transaction_resumed.has_value()) {
+        return;
+    }
+    this->start_transaction(session_event.timestamp, session_event.transaction_resumed->start_meter_value);
+}
+
+void SessionInfo::start_transaction(const std::string& timestamp,
+                                    const types::powermeter::Powermeter& start_meter_value) {
+    this->transaction_start_time_point = Everest::Date::from_rfc3339(timestamp);
     this->transaction_end_time_point = this->transaction_start_time_point;
-    this->start_energy_import_wh = transaction_started.meter_value.energy_Wh_import.total;
+    this->start_energy_import_wh = start_meter_value.energy_Wh_import.total;
 
     this->end_energy_import_wh = this->start_energy_import_wh;
     this->transaction_end_time_point = this->transaction_start_time_point;
 
-    if (transaction_started.meter_value.energy_Wh_export.has_value()) {
-        auto energy_Wh_export = transaction_started.meter_value.energy_Wh_export.value().total;
+    if (start_meter_value.energy_Wh_export.has_value()) {
+        auto energy_Wh_export = start_meter_value.energy_Wh_export.value().total;
         this->start_energy_export_wh = energy_Wh_export;
         this->end_energy_export_wh = energy_Wh_export;
         this->start_energy_export_wh_was_set = true;

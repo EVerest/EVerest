@@ -88,11 +88,13 @@ TEST_F(SessionInfoReservationTest, transaction_resumed_continues_energy_from_the
     // the start time of the original transaction
     session_event.timestamp = "2026-11-24T10:00:00.000Z";
     session_event.event = SessionEventEnum::TransactionResumed;
-    types::evse_manager::TransactionStarted transaction_started;
-    transaction_started.id_tag.id_token = {"RFID1", types::authorization::IdTokenType::ISO14443};
-    transaction_started.id_tag.authorization_type = types::authorization::AuthorizationType::RFID;
-    transaction_started.meter_value.energy_Wh_import.total = 1000;
-    session_event.transaction_started = transaction_started;
+    types::evse_manager::TransactionResumed transaction_resumed;
+    transaction_resumed.id_token_type = types::authorization::IdTokenType::ISO14443;
+    transaction_resumed.authorization_type = types::authorization::AuthorizationType::RFID;
+    transaction_resumed.id_token_hash = "hash-of-token";
+    transaction_resumed.start_meter_value.energy_Wh_import.total = 1000;
+    transaction_resumed.paused_by_evse = false;
+    session_event.transaction_resumed = transaction_resumed;
     session_info.update_state(session_event);
 
     EXPECT_EQ(published().state, EvseStateEnum::Preparing);

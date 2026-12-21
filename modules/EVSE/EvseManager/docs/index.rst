@@ -578,11 +578,12 @@ EV:
 * EV plugged in: the session continues with the stored session ID. EvseManager publishes
   ``TransactionResumed`` followed by ``Authorized``, but neither ``SessionStarted``,
   ``AuthRequired`` nor ``TransactionStarted``, so consumers do not open a second transaction.
-  ``TransactionResumed`` carries ``transaction_started`` with the meter value at the original
-  start of the transaction and the id token as stored: ``id_tag`` with the token type and
-  authorisation type but an empty value, and the hashes in ``id_token_hash`` and
-  ``parent_id_token_hash``. Auth matches a presented token against these hashes, so the token
-  that started the transaction, or one with the same parent id token, stops it.
+  ``TransactionResumed`` carries ``transaction_resumed`` with the meter value at the original
+  start of the transaction in ``start_meter_value`` and the id token as stored:
+  ``id_token_type``, ``authorization_type`` and the hashes ``id_token_hash`` and
+  ``parent_id_token_hash``, but no token value. Auth matches a presented token against these
+  hashes, so the token that started the transaction, or one with the same parent id token, stops
+  it.
   ``paused_by_evse`` tells whether the transaction starts paused by the EVSE (see
   `Resumption policy of the CSMS`_ and `Resuming transactions after a reset`_).
 

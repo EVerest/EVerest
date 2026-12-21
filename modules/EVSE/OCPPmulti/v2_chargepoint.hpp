@@ -90,7 +90,7 @@ private:
     std::optional<ocpp::v2::RestoredTransaction> get_restored_transaction(std::int32_t evse_id);
     std::optional<ocpp::v2::MeterValue>
     signed_interruption_values(std::int32_t evse_id,
-                               const types::evse_manager::TransactionStarted& transaction_started);
+                               const types::evse_manager::TransactionResumed& transaction_resumed);
 
 public:
     explicit ChargePointV2(ocpp_multi::GenericChargePointCallbacks& callbacks, evse_securityIntf& security) :

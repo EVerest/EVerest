@@ -477,14 +477,16 @@ TEST_F(ChargePointV2Test, transactionStartedWithoutReservationKeepsReservation) 
 types::evse_manager::SessionEvent transaction_resumed_event(bool paused_by_evse = false) {
     auto session_event = transaction_started_event(std::nullopt);
     session_event.event = types::evse_manager::SessionEventEnum::TransactionResumed;
-    // EvseManager keeps hashes of the token values only
-    auto id_tag = provided_id_token("TOKEN123", "PARENT456");
-    id_tag.id_token.value.clear();
-    id_tag.parent_id_token.reset();
-    session_event.transaction_started->id_tag = id_tag;
-    session_event.transaction_started->id_token_hash = "hash-of-token";
-    session_event.transaction_started->parent_id_token_hash = "hash-of-parent";
-    session_event.transaction_started->paused_by_evse = paused_by_evse;
+    const auto started = session_event.transaction_started.value();
+    session_event.transaction_started.reset();
+    types::evse_manager::TransactionResumed resumed;
+    resumed.id_token_type = started.id_tag.id_token.type;
+    resumed.authorization_type = started.id_tag.authorization_type;
+    resumed.id_token_hash = "hash-of-token";
+    resumed.parent_id_token_hash = "hash-of-parent";
+    resumed.start_meter_value = started.meter_value;
+    resumed.paused_by_evse = paused_by_evse;
+    session_event.transaction_resumed = resumed;
     return session_event;
 }
 
@@ -663,8 +665,8 @@ TEST_F(ChargePointV2Test, transactionResumedSendsTheSignedRecordsOfTheInterrupte
     transaction_data->started = true;
     m_chargepoint.on_meter_value(EVSE_ID, std::nullopt, meter_value_wh(1234.0F));
     auto session_event = transaction_resumed_event();
-    session_event.transaction_started->interrupted_start_signed_meter_value = signed_meter_value("START");
-    session_event.transaction_started->interrupted_signed_meter_value = signed_meter_value("INTERRUPTED");
+    session_event.transaction_resumed->interrupted_start_signed_meter_value = signed_meter_value("START");
+    session_event.transaction_resumed->interrupted_signed_meter_value = signed_meter_value("INTERRUPTED");
 
     std::optional<ocpp::v2::MeterValue> signed_values;
     EXPECT_CALL(*m_libocpp, on_transaction_resumed(EVSE_ID, _, ocpp::v2::TriggerReasonEnum::TxResumed, _))
@@ -688,7 +690,7 @@ TEST_F(ChargePointV2Test, transactionResumedWithoutMeterValueSendsNoSignedRecord
         make_transaction_data(ocpp::v2::TriggerReasonEnum::TxResumed, ocpp::v2::ChargingStateEnum::EVConnected);
     transaction_data->started = true;
     auto session_event = transaction_resumed_event();
-    session_event.transaction_started->interrupted_signed_meter_value = signed_meter_value("INTERRUPTED");
+    session_event.transaction_resumed->interrupted_signed_meter_value = signed_meter_value("INTERRUPTED");
 
     EXPECT_CALL(*m_libocpp, on_transaction_resumed(EVSE_ID, _, _, Eq(std::nullopt))).WillOnce(Return(true));
 

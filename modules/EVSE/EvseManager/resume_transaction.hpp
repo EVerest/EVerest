@@ -124,10 +124,10 @@ struct InterruptedMeterTransaction {
 
 /// \brief The data of the TransactionResumed event
 /// \param latest_meter_value used as start meter value if the record has none
-types::evse_manager::TransactionStarted
-resumed_transaction_started(const StoredTransaction& transaction,
-                            const types::powermeter::Powermeter& latest_meter_value, bool paused_by_evse,
-                            const InterruptedMeterTransaction& interrupted);
+types::evse_manager::TransactionResumed to_transaction_resumed(const StoredTransaction& transaction,
+                                                               const types::powermeter::Powermeter& latest_meter_value,
+                                                               bool paused_by_evse,
+                                                               const InterruptedMeterTransaction& interrupted);
 
 ResumeSituation detect_resume_situation(const StoredTransaction& stored,
                                         const std::optional<std::string>& current_boot_id);

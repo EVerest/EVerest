@@ -104,9 +104,15 @@ struct TransactionStarted {
     powermeter::PowermeterValues meter_value;
     std::optional<powermeter::SignedMeterValue> signed_meter_value;
     std::optional<int32_t> reservation_id;
-    std::optional<std::string> id_token_hash;
+};
+
+struct TransactionResumed {
+    auth::IdTokenType id_token_type;
+    auth::AuthorizationType authorization_type;
+    std::string id_token_hash;
     std::optional<std::string> parent_id_token_hash;
-    std::optional<bool> paused_by_evse;
+    powermeter::PowermeterValues start_meter_value;
+    bool paused_by_evse;
     std::optional<powermeter::SignedMeterValue> interrupted_signed_meter_value;
     std::optional<powermeter::SignedMeterValue> interrupted_start_signed_meter_value;
 };
@@ -276,6 +282,7 @@ struct SessionEvent {
     std::optional<SessionStarted> session_started;
     std::optional<SessionFinished> session_finished;
     std::optional<TransactionStarted> transaction_started;
+    std::optional<TransactionResumed> transaction_resumed;
     std::optional<TransactionFinished> transaction_finished;
     std::optional<ChargingPausedEVSEReasons> charging_paused_evse;
     std::optional<ChargingStateChangedEvent> charging_state_changed_event;

@@ -311,10 +311,11 @@ TEST(StoredIdToken, ResumedTokenHasTypesButNoValue) {
     EXPECT_FALSE(resumed.parent_id_token.has_value());
 }
 
-TEST(ResumedTransactionStarted, CarriesTheStoredTransactionAndTheInterruption) {
+TEST(TransactionResumed, CarriesTheStoredTransactionAndTheInterruption) {
     types::authorization::ProvidedIdToken token;
     token.id_token.value = "TOKEN";
     token.id_token.type = types::authorization::IdTokenType::ISO14443;
+    token.authorization_type = types::authorization::AuthorizationType::PlugAndCharge;
     token.parent_id_token = types::authorization::IdToken{"PARENT", types::authorization::IdTokenType::Central};
     StoredTransaction transaction;
     transaction.id_token = to_stored_id_token(token);
@@ -325,32 +326,32 @@ TEST(ResumedTransactionStarted, CarriesTheStoredTransactionAndTheInterruption) {
     interrupted.signed_meter_value = types::units_signed::SignedMeterValue{"closed record", "ECDSA", "OCMF"};
     interrupted.start_signed_meter_value = types::units_signed::SignedMeterValue{"start record", "ECDSA", "OCMF"};
 
-    const auto started = resumed_transaction_started(transaction, {}, true, interrupted);
+    const auto resumed = to_transaction_resumed(transaction, {}, true, interrupted);
 
-    EXPECT_TRUE(started.id_tag.id_token.value.empty());
-    EXPECT_EQ(started.id_tag.id_token.type, types::authorization::IdTokenType::ISO14443);
-    EXPECT_EQ(started.id_token_hash, everest::helpers::id_token_match_hash("TOKEN"));
-    EXPECT_EQ(started.parent_id_token_hash, everest::helpers::id_token_match_hash("PARENT"));
-    EXPECT_FLOAT_EQ(started.meter_value.energy_Wh_import.total, 1234.0F);
-    EXPECT_EQ(started.paused_by_evse, true);
-    ASSERT_TRUE(started.interrupted_signed_meter_value.has_value());
-    EXPECT_EQ(started.interrupted_signed_meter_value->signed_meter_data, "closed record");
-    ASSERT_TRUE(started.interrupted_start_signed_meter_value.has_value());
-    EXPECT_EQ(started.interrupted_start_signed_meter_value->signed_meter_data, "start record");
-    EXPECT_FALSE(started.signed_meter_value.has_value());
+    EXPECT_EQ(resumed.id_token_type, types::authorization::IdTokenType::ISO14443);
+    EXPECT_EQ(resumed.authorization_type, types::authorization::AuthorizationType::PlugAndCharge);
+    EXPECT_EQ(resumed.id_token_hash, everest::helpers::id_token_match_hash("TOKEN"));
+    EXPECT_EQ(resumed.parent_id_token_hash, everest::helpers::id_token_match_hash("PARENT"));
+    EXPECT_FLOAT_EQ(resumed.start_meter_value.energy_Wh_import.total, 1234.0F);
+    EXPECT_TRUE(resumed.paused_by_evse);
+    ASSERT_TRUE(resumed.interrupted_signed_meter_value.has_value());
+    EXPECT_EQ(resumed.interrupted_signed_meter_value->signed_meter_data, "closed record");
+    ASSERT_TRUE(resumed.interrupted_start_signed_meter_value.has_value());
+    EXPECT_EQ(resumed.interrupted_start_signed_meter_value->signed_meter_data, "start record");
 }
 
-TEST(ResumedTransactionStarted, LatestMeterValueWithoutStoredStartValue) {
+TEST(TransactionResumed, LatestMeterValueWithoutStoredStartValue) {
     StoredTransaction transaction;
     types::powermeter::Powermeter latest;
     latest.energy_Wh_import.total = 99.0F;
 
-    const auto started = resumed_transaction_started(transaction, latest, false, {});
+    const auto resumed = to_transaction_resumed(transaction, latest, false, {});
 
-    EXPECT_FLOAT_EQ(started.meter_value.energy_Wh_import.total, 99.0F);
-    EXPECT_EQ(started.paused_by_evse, false);
-    EXPECT_FALSE(started.interrupted_signed_meter_value.has_value());
-    EXPECT_FALSE(started.interrupted_start_signed_meter_value.has_value());
+    EXPECT_FLOAT_EQ(resumed.start_meter_value.energy_Wh_import.total, 99.0F);
+    EXPECT_FALSE(resumed.paused_by_evse);
+    EXPECT_FALSE(resumed.parent_id_token_hash.has_value());
+    EXPECT_FALSE(resumed.interrupted_signed_meter_value.has_value());
+    EXPECT_FALSE(resumed.interrupted_start_signed_meter_value.has_value());
 }
 
 TEST(StoredTransactionJson, OptionalFieldsMayBeMissing) {
