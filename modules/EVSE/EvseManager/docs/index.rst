@@ -179,7 +179,9 @@ stays with the connector lock driver.
 The timeout starts when the command arrives. If a transaction is running, the
 time to stop it and open the relays is part of it. Choose a value below the
 response timeout of the CSMS, because the OCPP response is only sent when the
-command returns.
+command returns. With OCPP 1.6 the ``StopTransaction.req`` of a session that
+ends with an unlock is sent only then as well, for example when the EV
+disconnects and ``UnlockConnectorOnEVSideDisconnect`` is set.
 
 As described above, an ``unlock`` command discards the lock state known to the
 EvseManager. The connector lock driver therefore has to publish ``Unlocked``

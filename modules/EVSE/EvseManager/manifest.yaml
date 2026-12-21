@@ -477,7 +477,8 @@ config:
       counts as well. Requires a connector_lock connection to a
       lock that publishes lock_state, also when an unlock command finds it already unlocked. 0 disables the wait:
       the command then returns Unlocked once the unlock is commanded. Keep it below the response timeout of the
-      CSMS.
+      CSMS. With OCPP 1.6 the wait also delays the StopTransaction.req of a session that ends with an unlock,
+      e.g. when the EV disconnects and UnlockConnectorOnEVSideDisconnect is set.
     type: integer
     default: 0
     minimum: 0

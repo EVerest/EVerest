@@ -466,7 +466,11 @@ EVSE. Commands used include:
   when the command returns, which the EvseManager can delay until the connector lock confirmed the unlock (see its
   ``connector_unlock_confirmation_timeout_ms``). The result ``Unlocked`` maps to **Unlocked** and ``UnlockFailed``
   to **UnlockFailed**. ``NotSupported`` (no connector lock) maps to **NotSupported** in OCPP 1.6 and to
-  **UnlockFailed** in OCPP 2.x, which has no such status
+  **UnlockFailed** in OCPP 2.x, which has no such status. In OCPP 1.6 the command is also called when the EV
+  disconnects and ``UnlockConnectorOnEVSideDisconnect`` is set. A wait for the unlock confirmation then delays
+  the **StopTransaction.req** and the following status notifications of that connector. This also applies to an
+  **UnlockConnector.req** during a transaction: the **StopTransaction.req** is sent after the
+  **UnlockConnector.conf**
 * **enable_disable** to set the EVSE (in)operative, e.g. on a **ChangeAvailability.req** (called with OCPP's
   mid-range priority of 5000)
 * **update_allowed_energy_transfer_modes** to apply energy transfer modes allowed by the CSMS
