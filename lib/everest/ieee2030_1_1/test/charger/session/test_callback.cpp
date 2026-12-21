@@ -40,4 +40,13 @@ SCENARIO("Testing callback") {
             REQUIRE(hw_signal.status == callback::Status::ON);
         }
     }
+
+    GIVEN("No callbacks set") {
+        auto callback = Callback(callback::Callbacks{});
+
+        THEN("Signals are ignored") {
+            REQUIRE_NOTHROW(callback.signal(callback::Signal::CHARGE_LOOP_STARTED));
+            REQUIRE_NOTHROW(callback.hw_signal({callback::ChargerSequence::CS1, callback::Status::ON}));
+        }
+    }
 }
