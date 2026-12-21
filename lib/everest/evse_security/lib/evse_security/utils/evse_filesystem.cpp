@@ -103,6 +103,9 @@ bool write_to_file(const fs::path& file_path, const std::string& data, std::ios:
         }
         fs.write(data.c_str(), static_cast<std::ptrdiff_t>(data.size()));
 
+        // A short file may only reach the disk here
+        fs.flush();
+
         if (!fs) {
             EVLOG_error << "Error writing to file: " << file_path;
             return false;

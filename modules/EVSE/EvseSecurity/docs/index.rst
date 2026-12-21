@@ -143,16 +143,37 @@ issuer with ``NoRootCertificateInstalled``.
 Storage Limits and Garbage Collection
 -------------------------------------
 
-Every ``garbage_collect_time_s`` seconds, the module checks whether the
+On start and every ``garbage_collect_time_s`` seconds, the module deletes the
+keys of CSRs that did not receive a signed certificate within ``csr_expiry_s``
+seconds. Only key files with a name that the module gave to a CSR key are
+deleted, and only if no leaf certificate carries the same name. Key files with
+any other name stay.
+
+Every ``garbage_collect_time_s`` seconds, the module also checks whether the
 certificates and keys in the configured bundles and directories exceed
 ``max_fs_certificate_store_entries`` files or ``max_fs_usage_bytes`` bytes.
-Only if one of the limits is exceeded, it deletes:
+Only if one of the limits is exceeded, it deletes expired leaf certificates
+and their keys, always keeping the newest ten certificate chains per leaf
+directory.
 
-* expired leaf certificates and their keys, always keeping the newest ten
-  certificate chains per leaf directory,
-* keys without a matching certificate,
-* keys of CSRs that did not receive a signed certificate within
-  ``csr_expiry_s`` seconds.
+Leaf Certificate and Key File Names
+-----------------------------------
+
+A leaf certificate installed with ``update_leaf_certificate`` is stored under
+the file name of its key: ``<name>.pem`` for the key ``<name>.key`` or
+``<name>.tkey``, and ``CPO_CERT_<type>CHAIN_<id>.pem`` for the file with the
+sub-CA chain, where ``<name>`` is ``<type><id>``. The key of a leaf certificate
+is looked up by this name first. A key with a different name than its
+certificate is found by loading the keys of the key directory one by one.
+
+On start, the module looks for the key of every leaf certificate that has no
+key by name. If the key has a name that the module gave to a CSR key,
+it is renamed to the name of the certificate. Keys with any other name keep
+it, and so do keys that a symbolic link in the key directory points to. A key
+in the directory that cannot be loaded may belong to such a certificate, the
+module never deletes it. If a leaf certificate directory did not exist on
+start, for example because of a wrong path, the module deletes no CSR keys in
+the key directory that belongs to it until the next start.
 
 ``max_fs_certificate_store_entries`` also limits the installation of CA
 certificates: ``install_ca_certificate`` with the V2G or MO domain is rejected

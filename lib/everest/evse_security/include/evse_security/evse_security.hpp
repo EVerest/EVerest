@@ -350,6 +350,14 @@ private:
     /// @brief Determines if the total filesize of certificates is > than the max_filesystem_usage bytes
     bool is_filesystem_full();
 
+    /// @brief Renames the key of every installed leaf that has no key by name to the name of the leaf, so
+    /// that the key is found without loading every key. Expects the security mutex to be held
+    void pair_leaf_keys();
+
+    /// @brief Deletes the CSR keys that no installed leaf certificate claims by name and whose CSR expired.
+    /// Expects the security mutex to be held
+    void delete_orphaned_csr_keys();
+
     static std::mutex security_mutex;
 
     // why not reusing the FilePaths here directly (storage duplication)
@@ -359,6 +367,12 @@ private:
 
     // CSRs that were generated and require an expiry time
     std::map<fs::path, std::chrono::time_point<std::chrono::steady_clock>> managed_csr;
+
+    // Key directories whose leaf certificates could not be read, their CSR keys are never deleted
+    std::set<fs::path> unpaired_key_directories;
+
+    // Keys that may belong to an installed leaf without carrying its name, they are never deleted
+    std::set<fs::path> unpaired_keys;
 
     // Maximum filesystem usage
     std::uintmax_t max_fs_usage_bytes;
@@ -382,6 +396,8 @@ private:
     FRIEND_TEST(EvseSecurityTests, verify_full_filesystem_install_reject);
     FRIEND_TEST(EvseSecurityTests, verify_full_filesystem);
     FRIEND_TEST(EvseSecurityTests, verify_expired_csr_deletion);
+    FRIEND_TEST(EvseSecurityTests, orphaned_csr_key_deleted);
+    FRIEND_TEST(EvseSecurityTests, pending_csr_key_kept);
     FRIEND_TEST(EvseSecurityTests, verify_secc_csr_profiles);
     FRIEND_TEST(EvseSecurityTests, verify_ocsp_garbage_collect);
     FRIEND_TEST(EvseSecurityTestsExpired, verify_expired_leaf_deletion);
