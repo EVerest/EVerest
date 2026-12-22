@@ -1156,6 +1156,7 @@ void AuthHandler::handle_session_event(const int evse_id, const SessionEvent& ev
         break;
     case SessionEventEnum::EVSECableRemoved:
         this->handle_cable_removed(evse_id, lk);
+        check_reservations = true;
         break;
     case SessionEventEnum::TransactionStarted: {
         this->evses.at(evse_id)->plugged_in = true;

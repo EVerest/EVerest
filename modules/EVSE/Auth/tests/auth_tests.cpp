@@ -1373,6 +1373,39 @@ TEST_P(AuthCablePlugInTest, not_registered_again_after_plug_in_timeout_without_t
     EXPECT_FALSE(this->auth_receiver->get_authorization(1));
 }
 
+/// \brief An inserted cable makes its EVSE unavailable for global reservations; removing it drops the reserved status
+/// of the EVSE that was needed to fulfill them
+TEST_F(AuthTest, test_cable_removed_updates_reserved_evses) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    std::vector<int> reserved;
+    std::vector<int> dropped;
+    this->auth_handler->register_reserved_callback(
+        [&reserved](const std::optional<int>& evse_id, const int&, const std::optional<Reservation>&) {
+            if (evse_id.has_value()) {
+                reserved.push_back(evse_id.value());
+            }
+            return true;
+        });
+    this->auth_handler->register_reservation_cancelled_callback(
+        [&dropped](const std::optional<int32_t> evse_id, const int32_t, const ReservationEndReason, const bool) {
+            if (evse_id.has_value()) {
+                dropped.push_back(evse_id.value());
+            }
+        });
+
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+    Reservation reservation;
+    reservation.reservation_id = 1;
+    reservation.id_token = VALID_TOKEN_2;
+    reservation.expiry_time = Everest::Date::to_rfc3339(date::utc_clock::now() + std::chrono::hours(1));
+    ASSERT_EQ(this->auth_handler->place_reservation(reservation), ReservationResult::Accepted);
+    ASSERT_THAT(reserved, ElementsAre(2));
+    ASSERT_TRUE(dropped.empty());
+
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableRemoved));
+    EXPECT_THAT(dropped, ElementsAre(2));
+}
+
 /// \brief Test if state permanent fault leads to not provide authorization
 TEST_F(AuthTest, test_faulted_state) {
     TokenHandlingResult result1;
