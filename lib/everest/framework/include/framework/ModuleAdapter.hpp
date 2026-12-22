@@ -81,11 +81,11 @@ protected:
 };
 
 namespace error {
-struct ErrorManagerImpl;
-struct ErrorManagerReq;
-struct ErrorManagerReqGlobal;
-struct ErrorStateMonitor;
-struct ErrorFactory;
+class ErrorManagerImpl;
+class ErrorManagerReq;
+class ErrorManagerReqGlobal;
+class ErrorStateMonitor;
+class ErrorFactory;
 } // namespace error
 struct ModuleAdapter {
     using CallFunc = std::function<Result(const Requirement&, const std::string&, const Parameters&)>;

@@ -44,12 +44,12 @@ struct CmdResultError;
 struct CmdResult;
 
 namespace error {
-struct ErrorDatabaseMap;
-struct ErrorManagerImpl;
-struct ErrorManagerReq;
-struct ErrorManagerReqGlobal;
-struct ErrorStateMonitor;
-struct ErrorFactory;
+class ErrorDatabaseMap;
+class ErrorManagerImpl;
+class ErrorManagerReq;
+class ErrorManagerReqGlobal;
+class ErrorStateMonitor;
+class ErrorFactory;
 } // namespace error
 
 ///

@@ -173,7 +173,7 @@ public:
     sigslot::signal<TelemetryMap> signalCapabilitiesUpdate;
 
 protected:
-    virtual void rx_handler(uint32_t can_id, const std::vector<uint8_t>& payload);
+    void rx_handler(uint32_t can_id, const std::vector<uint8_t>& payload) override;
 
 private:
     bool initialized{false}; // Set to true when we have received the very first module count packet

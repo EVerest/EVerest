@@ -576,16 +576,14 @@ DeleteResult EvseSecurity::delete_certificate(const CertificateHashData& certifi
         std::vector<X509Wrapper> base_roots;
 
         try {
-            base_roots =
-                std::move(deleted_roots.empty()
-                              ? X509CertificateBundle(ca_bundle_path_map[root_load], EncodingFormat::PEM).split()
-                              : deleted_roots);
+            base_roots = deleted_roots.empty()
+                             ? X509CertificateBundle(ca_bundle_path_map[root_load], EncodingFormat::PEM).split()
+                             : deleted_roots;
         } catch (const CertificateLoadException& e) {
             EVLOG_warning << "Could not load base roots: " << ca_bundle_path_map[root_load];
         }
 
-        X509CertificateHierarchy hierarchy =
-            std::move(X509CertificateHierarchy::build_hierarchy(base_roots, leaf_bundle.split()));
+        X509CertificateHierarchy hierarchy = X509CertificateHierarchy::build_hierarchy(base_roots, leaf_bundle.split());
 
         // Collect all the leafs that we have to delete
         auto leafs_to_delete = hierarchy.find_certificates_multi(certificate_hash_data, true);
@@ -1022,7 +1020,7 @@ OCSPRequestDataList EvseSecurity::get_v2g_ocsp_request_data() {
         std::vector<X509Wrapper> leaf_chain{};
 
         if (!chain.empty()) {
-            leaf_chain = std::move(X509CertificateBundle(chain, EncodingFormat::PEM).split());
+            leaf_chain = X509CertificateBundle(chain, EncodingFormat::PEM).split();
         }
 
         if (!leaf_chain.empty()) {
@@ -1086,7 +1084,7 @@ OCSPRequestDataList generate_ocsp_request_data_internal(const std::map<CaCertifi
     std::vector<OCSPRequestData> ocsp_request_data_list;
     try {
         // Build the full hierarchy
-        auto hierarchy = std::move(X509CertificateHierarchy::build_hierarchy(full_root_hierarchy, leaf_chain));
+        auto hierarchy = X509CertificateHierarchy::build_hierarchy(full_root_hierarchy, leaf_chain);
 
         // Search for the first valid root, and collect all the chain
         for (auto& root : hierarchy.get_hierarchy()) {
@@ -1184,8 +1182,7 @@ void EvseSecurity::update_ocsp_cache(const CertificateHashData& certificate_hash
         X509CertificateBundle ca_bundle(ca_bundle_path, EncodingFormat::PEM);
         X509CertificateBundle leaf_bundle(leaf_cert_dir, EncodingFormat::PEM);
 
-        auto certificate_hierarchy =
-            std::move(X509CertificateHierarchy::build_hierarchy(ca_bundle.split(), leaf_bundle.split()));
+        auto certificate_hierarchy = X509CertificateHierarchy::build_hierarchy(ca_bundle.split(), leaf_bundle.split());
 
         // If we already have the hash, over-write, else create a new one
         try {
@@ -1262,8 +1259,7 @@ std::optional<fs::path> EvseSecurity::retrieve_ocsp_cache_internal(const Certifi
         X509CertificateBundle ca_bundle(ca_bundle_path, EncodingFormat::PEM);
         X509CertificateBundle leaf_bundle(leaf_path, EncodingFormat::PEM);
 
-        auto certificate_hierarchy =
-            std::move(X509CertificateHierarchy::build_hierarchy(ca_bundle.split(), leaf_bundle.split()));
+        auto certificate_hierarchy = X509CertificateHierarchy::build_hierarchy(ca_bundle.split(), leaf_bundle.split());
 
         // Find the certificate
         std::optional<X509Wrapper> cert = certificate_hierarchy.find_certificate(certificate_hash_data);
@@ -2255,8 +2251,8 @@ void EvseSecurity::garbage_collect() {
                                 }
 
                                 const auto& leaf_chain = chain;
-                                X509CertificateHierarchy hierarchy = std::move(
-                                    X509CertificateHierarchy::build_hierarchy(root_bundle.split(), leaf_chain));
+                                X509CertificateHierarchy hierarchy =
+                                    X509CertificateHierarchy::build_hierarchy(root_bundle.split(), leaf_chain);
 
                                 CertificateHashData ocsp_hash;
                                 fs::path path_ocsp_hash;
@@ -2411,7 +2407,7 @@ void EvseSecurity::garbage_collect() {
             }
 
             X509CertificateHierarchy hierarchy =
-                std::move(X509CertificateHierarchy::build_hierarchy(root_bundle.split(), leaf_bundle.split()));
+                X509CertificateHierarchy::build_hierarchy(root_bundle.split(), leaf_bundle.split());
 
             // Iterate all hashes folders and see if any are missing
             for (auto& ocsp_dir : {leaf_ocsp, root_ocsp}) {

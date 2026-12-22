@@ -101,7 +101,7 @@ CmdOutput run_application(const std::string& name, std::vector<std::string> args
                           const std::function<CmdControl(const std::string& output_line)> output_callback) {
     CmdOutput result = {{}, {}, -1};
     if (stub::RunApplication::active_p != nullptr) {
-        result = std::move(stub::RunApplication::active_p->run_application(name, args));
+        result = stub::RunApplication::active_p->run_application(name, args);
     }
     return result;
 }

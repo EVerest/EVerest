@@ -210,7 +210,7 @@ std::string get_string(const std::vector<std::uint8_t>& vec) {
             str += vec[n];
         }
     }
-    return std::move(str);
+    return str;
 }
 
 std::string u32_epoch_to_rfc3339(std::uint32_t epoch_time) {
@@ -218,7 +218,7 @@ std::string u32_epoch_to_rfc3339(std::uint32_t epoch_time) {
     std::tm tm = *std::gmtime(&tt);
     std::stringstream ss;
     ss << std::put_time(&tm, "%Y-%m-%dT%H:%M:%S.000Z");
-    return std::move(ss.str());
+    return ss.str();
 }
 
 } // namespace conversions
