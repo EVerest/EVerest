@@ -48,6 +48,12 @@ void error_history_consumer_API::ready() {
     helper.publish_ready_beacon();
 }
 
+void error_history_consumer_API::shutdown() {
+    // nothing that is still queued may be executed once the framework is shutting down
+    helper.stop_requests();
+    invoke_shutdown(*p_main);
+}
+
 auto error_history_consumer_API::forward_and_cache_api_var(std::string const& var) {
     return helper.forward_and_cache_api_var(var, config.latch_variable_values, [](auto const& val) {
         using namespace API_types_ext;
@@ -57,33 +63,23 @@ auto error_history_consumer_API::forward_and_cache_api_var(std::string const& va
 
 void error_history_consumer_API::generate_api_cmd_active_errors() {
     using namespace API_types_ext;
-    helper.subscribe_api_topic("active_errors", [=](std::string const& data) {
-        std::optional<std::string> reply_to;
-        if (deserialize_request(data, reply_to)) {
-            types::error_history::FilterArguments&& filter{};
-            filter.state_filter = types::error_history::State::Active;
-            auto active_errors = r_error_history->call_get_errors(std::move(filter));
-            auto reply = to_external_api(active_errors);
-            mqtt_v.publish_reply(reply_to, serialize(reply));
-            return true;
-        }
-        return false;
+    helper.subscribe_api_request("active_errors", [this] {
+        types::error_history::FilterArguments filter{};
+        filter.state_filter = types::error_history::State::Active;
+        auto active_errors = r_error_history->call_get_errors(std::move(filter));
+        auto reply = to_external_api(active_errors);
+        return serialize(reply);
     });
 }
 
 void error_history_consumer_API::generate_api_cmd_get_errors() {
     using namespace API_types_ext;
-    helper.subscribe_api_topic("get_errors", [=](std::string const& data) {
-        std::optional<std::string> reply_to;
-        API_types_ext::FilterArguments_External payload;
-        if (deserialize_request(data, reply_to, payload)) {
+    helper.subscribe_api_request<API_types_ext::FilterArguments_External>(
+        "get_errors", [this](API_types_ext::FilterArguments_External const& payload) {
             auto errors = r_error_history->call_get_errors(to_internal_api(payload));
             auto reply = to_external_api(errors);
-            mqtt_v.publish_reply(reply_to, serialize(reply));
-            return true;
-        }
-        return false;
-    });
+            return serialize(reply);
+        });
 }
 
 void error_history_consumer_API::generate_api_var_error_events() {
