@@ -39,6 +39,12 @@ void external_energy_limits_consumer_API::ready() {
     helper.publish_ready_beacon();
 }
 
+void external_energy_limits_consumer_API::shutdown() {
+    // nothing that is still queued may be executed once the framework is shutting down
+    helper.stop_requests();
+    invoke_shutdown(*p_main);
+}
+
 auto external_energy_limits_consumer_API::forward_and_cache_api_var(std::string const& var) {
     return helper.forward_and_cache_api_var(var, config.latch_variable_values, [](auto const& val) {
         using namespace API_types_ext;
@@ -51,7 +57,7 @@ void external_energy_limits_consumer_API::generate_api_var_capabilities() {
 }
 
 void external_energy_limits_consumer_API::generate_api_cmd_set_external_limits() {
-    helper.subscribe_api_topic("set_external_limits", [this](std::string const& data) {
+    helper.subscribe_api_request_topic("set_external_limits", [this](std::string const& data) {
         API_types_ext::ExternalLimits val;
         if (deserialize(data, val)) {
             r_energy_node->call_set_external_limits(to_internal_api(val));
