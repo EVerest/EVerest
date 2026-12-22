@@ -1947,6 +1947,7 @@ bool Charger::cancel_transaction(const types::evse_manager::StopTransactionReque
         shared_context.authorized_pnc = false;
         shared_context.last_stop_transaction_reason = request.reason;
         shared_context.stop_transaction_id_token = request.id_tag;
+        store->set_stop_requested(request.reason);
         return true;
     }
 
@@ -2100,7 +2101,7 @@ void Charger::cleanup_transactions_on_startup(types::evse_manager::StopTransacti
     if (stored.has_value() and not stored->session_uuid.empty()) {
         EVLOG_info << "Cleaning up transaction with UUID " << stored->session_uuid << " on start up";
         store->clear_session();
-        finish_unresumed_transaction({stored.value(), reason});
+        finish_unresumed_transaction({stored.value(), stored->stop_requested.value_or(reason)});
         return;
     }
     stop_other_meter_transactions();

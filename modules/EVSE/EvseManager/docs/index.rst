@@ -505,6 +505,12 @@ loss or when the situation cannot be determined, ``Reboot`` after ``Crash``, ``R
 the last-alive time of the record, as no energy flowed after it; without one it is the time of the
 event.
 
+A stop requested with ``stop_transaction``, by the stop button or by a force unlock is stored with the
+transaction. If EVerest restarts before the transaction has ended, for example because an OCPP reset
+follows straight after the stop, the transaction is not resumed in any configuration. It ends with the
+reason of the stop request instead of ``PowerLoss`` or ``Reboot``, and without the id token of the
+request, as token values are not stored.
+
 ``resume_transaction_on_startup`` is a comma-separated list of the situations in which the
 transaction is continued instead. The situation is derived from the boot ID and the
 clean-shutdown mark of the stored record:

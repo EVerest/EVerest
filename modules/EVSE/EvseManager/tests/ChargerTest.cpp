@@ -3038,6 +3038,25 @@ TEST_F(ChargerResumeTest, CleanupEndsTheStoredTransactionWithTheGivenReason) {
     EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
 }
 
+// e.g. a reset that follows the stop before the transaction has ended
+TEST_F(ChargerResumeTest, TransactionWithARequestedStopEndsWithItsReasonAfterARestart) {
+    start_new_transaction();
+    types::evse_manager::StopTransactionRequest request;
+    request.reason = StopTransactionReason::HardReset;
+    ASSERT_TRUE(charger->cancel_transaction(request));
+    ASSERT_TRUE(transactions_finished.empty());
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    const ResumeLimits always{parse_resume_situations("Always").value()};
+    EXPECT_FALSE(decide_resume(record.value(), "boot-3", always, date::utc_clock::now()).resume);
+
+    charger->cleanup_transactions_on_startup(StopTransactionReason::Reboot);
+    EXPECT_EQ(transactions_finished, std::vector<StopTransactionReason>{StopTransactionReason::HardReset});
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"new-session"});
+}
+
 // No energy flowed after the last-alive time, so the transaction ended then
 TEST_F(ChargerResumeTest, UnresumedTransactionReportsItsLastAliveTimeAsEndTime) {
     auto transaction = stored();

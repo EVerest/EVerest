@@ -176,6 +176,9 @@ void to_json(nlohmann::json& j, const StoredTransaction& t) {
     if (t.paused_externally) {
         j["paused_externally"] = true;
     }
+    if (t.stop_requested.has_value()) {
+        j["stop_requested"] = types::evse_manager::stop_transaction_reason_to_string(t.stop_requested.value());
+    }
     if (not t.allow_energy_transfer_resumption) {
         j["allow_energy_transfer_resumption"] = false;
     }
@@ -222,6 +225,10 @@ void from_json(const nlohmann::json& j, StoredTransaction& t) {
     t.resume_after_reset = j.value("resume_after_reset", false);
     t.energy_transfer_paused = j.value("energy_transfer_paused", false);
     t.paused_externally = j.value("paused_externally", false);
+    if (j.contains("stop_requested")) {
+        t.stop_requested =
+            types::evse_manager::string_to_stop_transaction_reason(j.at("stop_requested").get<std::string>());
+    }
     t.allow_energy_transfer_resumption = j.value("allow_energy_transfer_resumption", true);
     t.allow_resumption = j.value("allow_resumption", true);
     t.max_outage = seconds_from_json(j, "max_outage_s");
@@ -297,6 +304,11 @@ ResumeDecision decide_resume(const StoredTransaction& stored, const std::optiona
     const auto decision = [situation](bool resume, std::string reason) {
         return ResumeDecision{resume, std::move(reason), situation};
     };
+    if (stored.stop_requested.has_value()) {
+        return decision(false,
+                        "a stop was requested with reason " +
+                            types::evse_manager::stop_transaction_reason_to_string(stored.stop_requested.value()));
+    }
     if (stored.resume_after_reset) {
         // OCPP 2.1 B13.FR.23: resumed even when the reset took longer than TxResumptionTimeout
         if (not stored.id_token.has_value()) {

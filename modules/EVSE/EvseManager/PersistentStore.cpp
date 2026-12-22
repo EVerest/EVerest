@@ -238,6 +238,16 @@ void PersistentStore::set_paused_externally(bool paused) {
     write((*handle).value());
 }
 
+void PersistentStore::set_stop_requested(types::evse_manager::StopTransactionReason reason) {
+    auto handle = m_record.handle();
+    if (not m_active or not(*handle).has_value() or (*handle).value().stop_requested == reason) {
+        return;
+    }
+    (*handle).value().stop_requested = reason;
+    (*handle).value().last_alive = Everest::Date::to_rfc3339(date::utc_clock::now());
+    write((*handle).value());
+}
+
 void PersistentStore::mark_clean_shutdown() {
     auto handle = m_record.handle();
     if (not m_active or not(*handle).has_value()) {

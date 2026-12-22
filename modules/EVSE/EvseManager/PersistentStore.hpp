@@ -69,6 +69,8 @@ public:
     /// \brief Record whether energy transfer of the stored transaction is paused by pause_charging, so that a
     /// resumed transaction stays paused
     void set_paused_externally(bool paused);
+    /// \brief Record that a stop of the stored transaction is requested, so that it is not resumed
+    void set_stop_requested(types::evse_manager::StopTransactionReason reason);
     void mark_clean_shutdown();
     /// \brief Keep the stored transaction for resumption after an OCPP reset
     /// \param energy_transfer_paused the resumed transaction stays paused by the EVSE

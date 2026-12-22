@@ -127,6 +127,14 @@ TEST(StoredTransactionJson, NoExternalPauseIsNotWritten) {
     EXPECT_FALSE(j.get<StoredTransaction>().paused_externally);
 }
 
+TEST(StoredTransactionJson, StopRequestRoundTrip) {
+    StoredTransaction stored = stored_on_boot("boot-1", true);
+    EXPECT_FALSE(nlohmann::json(stored).contains("stop_requested"));
+    stored.stop_requested = types::evse_manager::StopTransactionReason::HardReset;
+    const nlohmann::json j = stored;
+    EXPECT_EQ(j.get<StoredTransaction>().stop_requested, types::evse_manager::StopTransactionReason::HardReset);
+}
+
 TEST(StoredTransactionJson, ResumptionPolicyRoundTrip) {
     StoredTransaction stored = stored_on_boot("boot-1", false);
     stored.allow_energy_transfer_resumption = false;
@@ -403,6 +411,18 @@ TEST_F(DecideResumeTest, NeverResumesWhenDisabled) {
     const auto decision = decide_resume(stored, "boot-2", limits, now);
     EXPECT_FALSE(decision.resume);
     EXPECT_FALSE(decision.reason.empty());
+}
+
+TEST_F(DecideResumeTest, TransactionWithARequestedStopIsNeverResumed) {
+    limits.situations = parse_resume_situations("Always").value();
+    ASSERT_TRUE(decide_resume(stored, "boot-2", limits, now).resume);
+    stored.stop_requested = types::evse_manager::StopTransactionReason::Remote;
+    const auto decision = decide_resume(stored, "boot-2", limits, now);
+    EXPECT_FALSE(decision.resume);
+    EXPECT_EQ(decision.reason, "a stop was requested with reason Remote");
+    // stopped after it was kept for a reset
+    stored.resume_after_reset = true;
+    EXPECT_FALSE(decide_resume(stored, "boot-2", limits, now).resume);
 }
 
 TEST_F(DecideResumeTest, InvalidConfigurationIsReportedAsSuch) {

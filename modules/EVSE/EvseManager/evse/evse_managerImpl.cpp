@@ -19,6 +19,7 @@ namespace evse {
 
 namespace {
 constexpr std::chrono::milliseconds RESET_MARK_FLUSH_TIMEOUT{5000};
+constexpr std::chrono::milliseconds STOP_REQUEST_FLUSH_TIMEOUT{2000};
 } // namespace
 
 bool str_to_bool(const std::string& data) {
@@ -552,7 +553,12 @@ bool evse_managerImpl::handle_resume_charging() {
 };
 
 bool evse_managerImpl::handle_stop_transaction(types::evse_manager::StopTransactionRequest& request) {
-    return mod->charger->cancel_transaction(request);
+    const bool stopping = mod->charger->cancel_transaction(request);
+    // a reset may follow straight after, before the transaction has ended
+    if (stopping and mod->store != nullptr and not mod->store->flush(STOP_REQUEST_FLUSH_TIMEOUT)) {
+        EVLOG_warning << "The stop request is not in storage yet; after a restart the transaction may be resumed";
+    }
+    return stopping;
 };
 
 bool evse_managerImpl::handle_prepare_resume_after_reset(bool& allow_energy_transfer) {

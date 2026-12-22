@@ -76,6 +76,8 @@ struct StoredTransaction {
     bool energy_transfer_paused{false};
     /// energy transfer is paused by pause_charging; the resumed transaction stays paused until resume_charging
     bool paused_externally{false};
+    /// reason of a requested stop; the transaction ends with it and is never resumed
+    std::optional<types::evse_manager::StopTransactionReason> stop_requested;
     /// ResumptionPolicy in force when the record was written
     bool allow_energy_transfer_resumption{true};
     bool allow_resumption{true};

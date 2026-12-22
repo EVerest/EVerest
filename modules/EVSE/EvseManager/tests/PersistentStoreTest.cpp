@@ -294,6 +294,19 @@ TEST_F(PersistentStoreTest, StoreTransactionKeepsTheExternalPause) {
     EXPECT_TRUE(adapter.values["EVSE_session"].value("paused_externally", false));
 }
 
+TEST_F(PersistentStoreTest, StopRequestIsStored) {
+    store->store_transaction(transaction());
+    store->set_stop_requested(types::evse_manager::StopTransactionReason::Remote);
+    store->touch_last_alive();
+    PersistentStore reloaded(kvs, "EVSE", "boot-3", PersistentStore::Writes::Immediate);
+    EXPECT_EQ(reloaded.get_transaction()->stop_requested, types::evse_manager::StopTransactionReason::Remote);
+}
+
+TEST_F(PersistentStoreTest, StopRequestWithoutTransactionWritesNothing) {
+    store->set_stop_requested(types::evse_manager::StopTransactionReason::Remote);
+    EXPECT_TRUE(adapter.stored_keys.empty());
+}
+
 TEST_F(PersistentStoreTest, MarkResumeAfterReset) {
     store->store_transaction(transaction());
     adapter.values["EVSE_session"]["last_alive"] = "2020-01-01T00:00:00.000Z";
