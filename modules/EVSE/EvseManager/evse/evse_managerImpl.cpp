@@ -155,10 +155,11 @@ void evse_managerImpl::ready() {
                 std::thread authorize_thread([this]() {
                     types::authorization::ProvidedIdToken provided_token;
                     provided_token.authorization_type = types::authorization::AuthorizationType::RFID;
-                    provided_token.id_token = {"FREESERVICE", types::authorization::IdTokenType::Local};
+                    provided_token.id_token = {"FREESERVICE", types::authorization::IdTokenType::Local, std::nullopt};
                     provided_token.prevalidated = true;
-                    mod->charger->authorize(true, provided_token,
-                                            {types::authorization::AuthorizationStatus::Accepted});
+                    types::authorization::ValidationResult validation_result;
+                    validation_result.authorization_status = types::authorization::AuthorizationStatus::Accepted;
+                    mod->charger->authorize(true, provided_token, validation_result);
                     mod->charger_was_authorized();
                 });
                 authorize_thread.detach();

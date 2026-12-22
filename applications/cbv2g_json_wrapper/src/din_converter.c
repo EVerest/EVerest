@@ -1520,7 +1520,8 @@ static int json_to_din_charge_parameter_discovery_req(cJSON* json, struct din_Ch
 static cJSON* din_charge_parameter_discovery_req_to_json(const struct din_ChargeParameterDiscoveryReqType* msg) {
     cJSON* json = cJSON_CreateObject();
     cJSON_AddStringToObject(json, "EVRequestedEnergyTransferType",
-                            din_energy_transfer_type_to_string(msg->EVRequestedEnergyTransferType));
+                            din_energy_transfer_type_to_string(
+                                (din_EVSESupportedEnergyTransferType)msg->EVRequestedEnergyTransferType));
 
     if (msg->DC_EVChargeParameter_isUsed) {
         cJSON* dc_params = cJSON_CreateObject();

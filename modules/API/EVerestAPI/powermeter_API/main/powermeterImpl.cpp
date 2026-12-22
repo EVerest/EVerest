@@ -40,7 +40,7 @@ auto powermeterImpl::generic_request_reply(T const& default_value, ReqT const& r
 
 types_int::TransactionStartResponse powermeterImpl::handle_start_transaction(types::powermeter::TransactionReq& value) {
     static const types_int::TransactionStartResponse default_response{status::UNEXPECTED_ERROR, std::nullopt,
-                                                                      std::nullopt, std::nullopt};
+                                                                      std::nullopt, std::nullopt, std::nullopt};
     return generic_request_reply(default_response, value, "start_transaction");
 }
 

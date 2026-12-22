@@ -249,6 +249,8 @@ ParsedConfigMap parse_config_map(const json& config_map_schema,
                 return value.get<int>();
             case Datatype::Boolean:
                 return value.get<bool>();
+            case Datatype::Unknown:
+                break;
             }
             throw ConfigParseException(ConfigParseException::SCHEMA, config_entry_name,
                                        "Unsupported datatype in config: " + config_entry.at("type").get<std::string>());

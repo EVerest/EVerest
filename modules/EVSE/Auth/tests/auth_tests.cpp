@@ -2607,7 +2607,7 @@ TEST_F(AuthTest, test_rejected_token_with_unknown_evse) {
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Rejected));
 
-    TokenHandlingResult result;
+    TokenHandlingResult result{};
     ASSERT_NO_THROW(result = this->auth_handler->on_token(provided_token));
     ASSERT_TRUE(result == TokenHandlingResult::REJECTED);
     ASSERT_FALSE(this->auth_receiver->get_authorization(0));

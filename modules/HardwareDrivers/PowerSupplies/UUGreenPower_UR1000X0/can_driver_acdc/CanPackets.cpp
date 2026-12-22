@@ -27,6 +27,8 @@ static std::string to_string(CommandType m) {
         return "Vab";
     case CommandType::Vbc:
         return "Vbc";
+    case CommandType::Vca:
+        return "Vca";
     case CommandType::VfanReference:
         return "VfanReference";
     case CommandType::Tin:
@@ -92,7 +94,7 @@ std::ostream& operator<<(std::ostream& out, const Packet& self) {
 Packet::operator std::vector<uint8_t>() {
     std::vector<uint8_t> out;
     to_raw(static_cast<uint8_t>(((group_address & 0x0F) << 4) |
-                                static_cast<std::underlying_type<MessageType>::type>(message_type) & 0x0F),
+                                (static_cast<std::underlying_type<MessageType>::type>(message_type) & 0x0F)),
            out); // 4 bits group address, 4 bits message type
     to_raw(static_cast<uint8_t>(static_cast<std::underlying_type<MessageType>::type>(command_type) & 0x7F),
            out);                              // 7 bits of command type

@@ -71,6 +71,8 @@ void BUEvseBoardSupport::ready() {
                                                   .count());
 
                 break;
+            case types::board_support_common::Event::Disconnected:
+                break; // only used on the EV side
             }
         }
         screen.Post(Event::Custom);
