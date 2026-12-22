@@ -679,15 +679,26 @@ config:
     type: integer
     minimum: 0
     default: 10000
+  resume_transaction_identify_ev:
+    description: >-
+      Whether the EV of a transaction to resume is identified by its EVCCID (ISO 15118), see
+      resume_transaction_ev_identification_timeout_ms. If false, the EVCCID is not compared in AC or
+      DC: the transaction is resumed at plug-in for any EV, which counts as not identified (see
+      resume_transaction_unidentified_ev). Use it for EVs that change their EVCCID between sessions.
+    type: boolean
+    default: true
   resume_transaction_ev_identification_timeout_ms:
     description: >-
-      Time in milliseconds to wait, after the EV of a transaction to resume is plugged in, for its
-      EVCCID (ISO 15118). Applies when the EV reported an EVCCID before the restart and HLC is enabled.
+      Time in milliseconds to wait in AC, after the EV of a transaction to resume is plugged in, for
+      its EVCCID (ISO 15118). Applies when the EV reported an EVCCID before the restart, HLC is
+      enabled and resume_transaction_identify_ev is true. DC waits without this limit, as it delivers
+      no energy before the EV reported its EVCCID.
       No energy flows before the EV is identified. A matching EVCCID resumes the transaction, a
       different one ends it with reason Other and starts a new session that needs its own
       authorization. An EV that does not report its EVCCID in time counts as not identified, like an EV
       in basic charging: whether its transaction may continue the energy transfer is set with
-      resume_transaction_unidentified_ev.
+      resume_transaction_unidentified_ev. An EV that changes its EVCCID between sessions counts as a
+      different EV.
     type: integer
     minimum: 0
     default: 20000
@@ -697,7 +708,7 @@ config:
       as the one that started it: in basic charging, or when the EV doesn't report the EVCCID stored
       with the transaction in time (ISO 15118, see resume_transaction_ev_identification_timeout_ms).
       If false, such a transaction is resumed paused by the EVSE. An EV that reports a different
-      EVCCID never resumes the transaction.
+      EVCCID while EvseManager waits for it does not resume the transaction.
     type: boolean
     default: true
   resume_transaction_storage_path:

@@ -259,6 +259,17 @@ TEST_F(PersistentStoreTest, SameEvccIdHashIsNotWrittenAgain) {
     EXPECT_EQ(adapter.stored_keys.size(), writes);
 }
 
+TEST_F(PersistentStoreTest, DifferentEvccIdHashDoesNotReplaceTheStoredOne) {
+    store->store_transaction(transaction());
+    store->set_evcc_id_hash(evcc_id_match_hash("AA:BB:CC:DD:EE:FF"));
+    const auto writes = adapter.stored_keys.size();
+
+    store->set_evcc_id_hash(evcc_id_match_hash("11:22:33:44:55:66"));
+
+    EXPECT_EQ(adapter.stored_keys.size(), writes);
+    EXPECT_EQ(store->get_transaction()->evcc_id_hash, evcc_id_match_hash("AA:BB:CC:DD:EE:FF"));
+}
+
 TEST_F(PersistentStoreTest, EvccIdHashWithoutTransactionWritesNothing) {
     store->set_evcc_id_hash(evcc_id_match_hash("AA:BB:CC:DD:EE:FF"));
     EXPECT_TRUE(adapter.stored_keys.empty());

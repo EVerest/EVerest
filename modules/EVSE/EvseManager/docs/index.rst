@@ -618,14 +618,27 @@ EV:
 Authorisations received while waiting for the EV are ignored.
 
 The plugged-in EV may not be the one that started the transaction. If that EV reported an EVCCID
-(ISO 15118) and HLC is enabled, EvseManager waits up to
-``resume_transaction_ev_identification_timeout_ms`` after the plug-in for the EVCCID of the
-plugged-in EV, without energy and without ``AuthRequired``:
+(ISO 15118) and HLC is enabled, EvseManager waits after the plug-in for the EVCCID of the
+plugged-in EV, without energy and without ``AuthRequired``. In AC it waits up to
+``resume_transaction_ev_identification_timeout_ms``, since the EV may use basic charging instead.
+In DC it waits until the EVCCID arrives or the EV is unplugged: DC delivers no energy without an
+ISO 15118 session, and that session starts with the EVCCID.
 
 * Same EVCCID (separators and case are ignored): the transaction is resumed as above.
 * Different EVCCID: the transaction ends with reason ``Other``. Once ``TransactionFinished`` is
   published, the EV gets a new session that needs its own authorisation.
-* No EVCCID in time: the EV counts as not identified.
+* No EVCCID in time (AC only): the EV counts as not identified. An EVCCID it reports later is
+  not compared any more.
+
+The EVCCID stored with a transaction is the first one its EV reported; a later one does not
+replace it.
+
+The check is best effort. An EV that changes its EVCCID from session to session, for example by
+randomising its MAC address, counts as a different EV and loses its transaction. EVs that share
+an EVCCID with others can't be told apart.
+
+With ``resume_transaction_identify_ev`` set to false the EVCCID is not compared, in AC and in DC:
+the transaction is resumed at plug-in for any EV, which counts as not identified.
 
 An EV that is not identified, also every EV in basic charging, continues the transaction if
 ``resume_transaction_unidentified_ev`` is true (default). Otherwise the transaction is resumed

@@ -299,6 +299,7 @@ void Charger::run_state_machine() {
                 internal_context.hlc_paused_before_charging = false;
                 internal_context.start_session_after_unresumed = false;
                 internal_context.session_evcc_id.reset();
+                internal_context.identifying_ev_to_resume = false;
                 internal_context.resume_identification_deadline.reset();
                 internal_context.resumed_session_pause_ends.reset();
                 cp_state_X1();
@@ -354,15 +355,23 @@ void Charger::run_state_machine() {
                         const bool hlc_possible =
                             config_context.charge_mode == ChargeMode::DC or
                             (config_context.charge_mode == ChargeMode::AC and config_context.ac_hlc_enabled);
-                        if (hlc_possible and
+                        if (hlc_possible and config_context.resume_identify_ev and
                             resume_requires_ev_identification(internal_context.pending_resume.value())) {
                             // No energy before the EV is identified by its EVCCID
-                            internal_context.resume_identification_deadline =
-                                std::chrono::steady_clock::now() + config_context.resume_ev_identification_timeout;
+                            internal_context.identifying_ev_to_resume = true;
                             identifying_ev = true;
-                            EVLOG_info << "Waiting up to " << config_context.resume_ev_identification_timeout.count()
-                                       << " ms for the EVCCID of the EV to resume transaction with UUID "
-                                       << internal_context.pending_resume->session_uuid;
+                            if (config_context.charge_mode == ChargeMode::DC) {
+                                // DC needs an ISO 15118 session, and that starts with the EVCCID
+                                EVLOG_info << "Waiting for the EVCCID of the EV to resume transaction with UUID "
+                                           << internal_context.pending_resume->session_uuid;
+                            } else {
+                                internal_context.resume_identification_deadline =
+                                    std::chrono::steady_clock::now() + config_context.resume_ev_identification_timeout;
+                                EVLOG_info << "Waiting up to "
+                                           << config_context.resume_ev_identification_timeout.count()
+                                           << " ms for the EVCCID of the EV to resume transaction with UUID "
+                                           << internal_context.pending_resume->session_uuid;
+                            }
                         } else {
                             resume_session(false);
                             resumed = true;
@@ -2259,12 +2268,12 @@ void Charger::set_evcc_id(const std::string& evcc_id) {
 }
 
 bool Charger::identify_ev_to_resume(std::chrono::time_point<std::chrono::steady_clock> now) {
-    if (not internal_context.pending_resume.has_value() or
-        not internal_context.resume_identification_deadline.has_value()) {
+    if (not internal_context.pending_resume.has_value() or not internal_context.identifying_ev_to_resume) {
         return false;
     }
     const auto& transaction = internal_context.pending_resume.value();
     if (internal_context.session_evcc_id.has_value()) {
+        internal_context.identifying_ev_to_resume = false;
         internal_context.resume_identification_deadline.reset();
         if (evcc_id_match_hash(internal_context.session_evcc_id.value()) == transaction.evcc_id_hash) {
             EVLOG_info << "The EV is identified by its EVCCID as the EV of transaction " << transaction.session_uuid;
@@ -2278,14 +2287,16 @@ bool Charger::identify_ev_to_resume(std::chrono::time_point<std::chrono::steady_
         end_pending_resume(types::evse_manager::StopTransactionReason::Other);
         return true;
     }
-    if (now >= internal_context.resume_identification_deadline.value()) {
-        internal_context.resume_identification_deadline.reset();
-        EVLOG_info << "The EV did not report its EVCCID in time, it can't be identified as the EV of transaction "
-                   << transaction.session_uuid;
-        resume_session(false);
-        return false;
+    if (not internal_context.resume_identification_deadline.has_value() or
+        now < internal_context.resume_identification_deadline.value()) {
+        return true;
     }
-    return true;
+    internal_context.identifying_ev_to_resume = false;
+    internal_context.resume_identification_deadline.reset();
+    EVLOG_info << "The EV did not report its EVCCID in time, it can't be identified as the EV of transaction "
+               << transaction.session_uuid;
+    resume_session(false);
+    return false;
 }
 
 void Charger::resume_session(bool ev_identified) {
@@ -2526,6 +2537,7 @@ void Charger::setup(const SetupConfig& config) {
     connector_lock_confirmation.set_timeout(std::chrono::milliseconds(
         config.charge_mode == ChargeMode::AC ? config.connector_lock_confirmation_timeout_ms : 0));
     config_context.resume_transaction_alive_interval = std::chrono::seconds(config.resume_transaction_alive_interval_s);
+    config_context.resume_identify_ev = config.resume_transaction_identify_ev;
     config_context.resume_ev_identification_timeout =
         std::chrono::milliseconds(config.resume_transaction_ev_identification_timeout_ms);
     config_context.resume_unidentified_ev = config.resume_transaction_unidentified_ev;

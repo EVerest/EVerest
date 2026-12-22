@@ -3609,6 +3609,109 @@ TEST_F(ChargerResumeIdentificationTest, EvccIdNotReportedInTimeResumesAsUnidenti
     EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
 }
 
+// DC delivers no energy before the ISO 15118 session, which starts with the EVCCID
+TEST_F(ChargerResumeIdentificationTest, DcWaitsForTheEvccIdWithoutTimeout) {
+    auto& config = charger->get_config_context();
+    config.charge_mode = Charger::ChargeMode::DC;
+    config.sleep_before_enabling_pwm_hlc_mode_ms = 0;
+    config.resume_ev_identification_timeout = std::chrono::milliseconds(0);
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    EXPECT_TRUE(transactions_resumed.empty());
+    EXPECT_TRUE(charger->get_internal_context().pending_resume.has_value());
+    EXPECT_FALSE(charger->get_shared_context().flag_authorized);
+
+    charger->set_evcc_id(STORED_EVCC_ID);
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+}
+
+TEST_F(ChargerResumeIdentificationTest, DcEndsTheTransactionForADifferentEvAfterTheTimeout) {
+    auto& config = charger->get_config_context();
+    config.charge_mode = Charger::ChargeMode::DC;
+    config.sleep_before_enabling_pwm_hlc_mode_ms = 0;
+    config.resume_ev_identification_timeout = std::chrono::milliseconds(0);
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    charger->set_evcc_id("11:22:33:44:55:66");
+    charger->run_state_machine();
+
+    EXPECT_TRUE(transactions_resumed.empty());
+    EXPECT_FALSE(charger->get_internal_context().pending_resume.has_value());
+    EXPECT_FALSE(charger->get_shared_context().flag_authorized);
+}
+
+TEST_F(ChargerResumeIdentificationTest, AcResumesWithoutWaitingIfIdentificationIsDisabled) {
+    enable_hlc();
+    charger->get_config_context().resume_identify_ev = false;
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+
+    charger->set_evcc_id("11:22:33:44:55:66");
+    charger->run_state_machine();
+
+    EXPECT_EQ(transactions_resumed.size(), 1);
+    EXPECT_TRUE(transactions_finished.empty());
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+}
+
+TEST_F(ChargerResumeIdentificationTest, DcResumesForADifferentEvIfIdentificationIsDisabled) {
+    auto& config = charger->get_config_context();
+    config.charge_mode = Charger::ChargeMode::DC;
+    config.sleep_before_enabling_pwm_hlc_mode_ms = 0;
+    config.resume_identify_ev = false;
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+
+    charger->set_evcc_id("11:22:33:44:55:66");
+    charger->run_state_machine();
+
+    EXPECT_EQ(transactions_resumed.size(), 1);
+    EXPECT_TRUE(transactions_finished.empty());
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+}
+
+TEST_F(ChargerResumeIdentificationTest, DisabledIdentificationResumesPausedUnlessUnidentifiedEvsMayContinue) {
+    enable_hlc();
+    auto& config = charger->get_config_context();
+    config.resume_identify_ev = false;
+    config.resume_unidentified_ev = false;
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+}
+
+// The stored EVCCID identifies the EV that started the transaction, also at the next restart
+TEST_F(ChargerResumeIdentificationTest, EvccIdReportedAfterTheTimeoutDoesNotReplaceTheStoredOne) {
+    enable_hlc();
+    charger->get_config_context().resume_ev_identification_timeout = std::chrono::milliseconds(0);
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+    ASSERT_EQ(transactions_resumed.size(), 1);
+
+    charger->set_evcc_id("11:22:33:44:55:66");
+
+    EXPECT_EQ(charger_store->get_transaction()->evcc_id_hash, evcc_id_match_hash(STORED_EVCC_ID));
+}
+
 TEST_F(ChargerResumeIdentificationTest, UnidentifiedEvContinuesByDefault) {
     enable_hlc();
     charger->get_config_context().resume_ev_identification_timeout = std::chrono::milliseconds(0);

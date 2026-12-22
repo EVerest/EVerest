@@ -1871,6 +1871,7 @@ Charger::SetupConfig EvseManager::get_charger_setup_config(Charger::ChargeMode c
     charger_setup.connector_lock_confirmation_timeout_ms =
         r_connector_lock.empty() ? 0 : config.connector_lock_confirmation_timeout_ms;
     charger_setup.resume_transaction_alive_interval_s = config.resume_transaction_alive_interval_s;
+    charger_setup.resume_transaction_identify_ev = config.resume_transaction_identify_ev;
     charger_setup.resume_transaction_ev_identification_timeout_ms =
         config.resume_transaction_ev_identification_timeout_ms;
     charger_setup.resume_transaction_unidentified_ev = config.resume_transaction_unidentified_ev;

@@ -64,7 +64,8 @@ public:
     void touch_last_alive();
     /// \brief Add the meter value at the start of the stored transaction
     void set_start_meter_value(const types::powermeter::Powermeter& meter_value);
-    /// \brief Add the evcc_id_match_hash() of the EV's EVCCID to the stored transaction
+    /// \brief Add the evcc_id_match_hash() of the EV's EVCCID to the stored transaction. A hash that is already
+    /// stored is kept: it identifies the EV that started the transaction.
     void set_evcc_id_hash(const std::string& evcc_id_hash);
     /// \brief Record whether energy transfer of the stored transaction is paused by pause_charging, so that a
     /// resumed transaction stays paused

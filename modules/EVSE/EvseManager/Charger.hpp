@@ -101,6 +101,7 @@ public:
         int hlc_charge_loop_without_energy_timeout_s{0};
         int connector_lock_confirmation_timeout_ms{0};
         int resume_transaction_alive_interval_s{30};
+        bool resume_transaction_identify_ev{true};
         int resume_transaction_ev_identification_timeout_ms{20000};
         bool resume_transaction_unidentified_ev{true};
     };
@@ -424,7 +425,7 @@ private:
     // set.
     void resume_session(bool ev_identified);
     // While the EV of a transaction to resume has to be identified by its EVCCID: resumes the transaction once it
-    // matches or the time is up, ends it for a different EV. True while the state machine has to wait.
+    // matches or the time is up (AC only), ends it for a different EV. True while the state machine has to wait.
     bool identify_ev_to_resume(std::chrono::time_point<std::chrono::steady_clock> now);
     // Ends the transaction to resume; a session for the plugged-in EV starts once it is finished
     void end_pending_resume(types::evse_manager::StopTransactionReason reason,
@@ -587,6 +588,7 @@ private:
         int hlc_charge_loop_without_energy_timeout_s{300};
         // Interval for refreshing the last-alive time of the stored transaction (0 = disabled)
         std::chrono::seconds resume_transaction_alive_interval{30};
+        bool resume_identify_ev{true};
         std::chrono::milliseconds resume_ev_identification_timeout{20000};
         bool resume_unidentified_ev{true};
     } config_context;
@@ -627,7 +629,9 @@ private:
         // set until unresumed_to_finish is finished; the session of the plugged-in EV starts after it
         bool awaiting_unresumed_finish{false};
         bool start_session_after_unresumed{false};
-        // waiting for the EVCCID of the EV to resume the transaction for, until this time
+        // waiting for the EVCCID of the EV to resume the transaction for
+        bool identifying_ev_to_resume{false};
+        // the wait ends at this time; not set in DC, where no energy flows before the EV reported its EVCCID
         std::optional<std::chrono::time_point<std::chrono::steady_clock>> resume_identification_deadline;
         // EVCCID the EV of the current plug-in reported
         std::optional<std::string> session_evcc_id;
