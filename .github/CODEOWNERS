@@ -5,7 +5,7 @@
 /.ci/ @pietfried @hikinggrass @corneliusclaussen @andistorm @a-w50 @djchhp
 
 # .github
-/.github/ @pietfried @corneliusclaussen @djchhp
+/.github/ @pietfried @corneliusclaussen
 /.github/workflows/ @pietfried @corneliusclaussen @andistorm @mlitre @hikinggrass @djchhp
 /.github/workflows/on_label.yaml @andistorm @nzbr @pietfried @corneliusclaussen @djchhp
 /.github/workflows/on_pr_backport-decision.yaml @andistorm @nzbr @pietfried @corneliusclaussen @mlitre @hikinggrass @djchhp
