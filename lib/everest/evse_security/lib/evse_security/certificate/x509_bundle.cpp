@@ -37,12 +37,12 @@ X509Wrapper X509CertificateBundle::get_latest_valid_certificate(const std::vecto
 }
 
 X509CertificateBundle::X509CertificateBundle(const std::string& certificate, const EncodingFormat encoding) :
-    hierarchy_invalidated(true), source(X509CertificateSource::STRING) {
+    source(X509CertificateSource::STRING), hierarchy_invalidated(true) {
     add_certificates(certificate, encoding, std::nullopt);
 }
 
 X509CertificateBundle::X509CertificateBundle(const fs::path& path, const EncodingFormat encoding) :
-    hierarchy_invalidated(true), path(path) {
+    path(path), hierarchy_invalidated(true) {
 
     // Attempt creation
     filesystem_utils::create_file_or_dir_if_nonexistent(path);

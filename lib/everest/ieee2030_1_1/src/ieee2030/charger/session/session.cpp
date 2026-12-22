@@ -8,9 +8,9 @@ namespace ieee2030::charger {
 
 Session::Session(std::unique_ptr<io::CanBrokerCharger> can_broker_, const callback::Callbacks& callbacks) :
     can_broker(std::move(can_broker_)),
-    session_is_active(true),
     ctx(active_event, callbacks, message_100, message_101, message_102),
-    fsm(ctx.create_state<v20::state::StateB>()) {
+    fsm(ctx.create_state<v20::state::StateB>()),
+    session_is_active(true) {
 
     can_broker->set_event_callback([this](io::CanEvent event) { this->handle_can_event(event); });
 

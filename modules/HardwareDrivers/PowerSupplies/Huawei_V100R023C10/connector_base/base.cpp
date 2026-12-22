@@ -7,7 +7,7 @@
 namespace module {
 
 ConnectorBase::ConnectorBase(std::uint8_t connector, power_supply_DCImplBase* impl) :
-    connector_no(connector), impl(impl), log_prefix("Connector #" + std::to_string(connector + 1) + ": ") {
+    log_prefix("Connector #" + std::to_string(connector + 1) + ": "), connector_no(connector), impl(impl) {
 }
 
 void ConnectorBase::ev_set_config(EverestConnectorConfig config) {

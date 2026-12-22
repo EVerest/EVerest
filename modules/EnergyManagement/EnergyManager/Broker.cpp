@@ -9,11 +9,11 @@ namespace module {
 
 Broker::Broker(Market& _market, BrokerContext& _context, EnergyManagerConfig _config) :
     local_market(_market),
-    context(_context),
-    config(_config),
     first_trade(globals.schedule_length, true),
     slot_type(globals.schedule_length, SlotType::Undecided),
-    num_phases(globals.schedule_length, {0, "empty"}) {
+    num_phases(globals.schedule_length, {0, "empty"}),
+    context(_context),
+    config(_config) {
 }
 
 Market& Broker::get_local_market() {

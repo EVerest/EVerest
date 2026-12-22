@@ -14,9 +14,9 @@ bool mode_phase_is_export_mode(ModePhase mode_phase) {
 ConnectorFSM::ConnectorFSM(ConnectorFSM::Callbacks callbacks, logs::LogIntf log, std::string _log_prefix) :
     current_state(States::CarDisconnected),
     current_mode_phase(ModePhase::Off),
-    callbacks(callbacks),
     log(log),
-    log_prefix(_log_prefix) {
+    log_prefix(_log_prefix),
+    callbacks(callbacks) {
 }
 
 void ConnectorFSM::transition(std::optional<States> new_state, std::optional<ModePhase> new_mode_phase) {
@@ -163,12 +163,13 @@ std::string state_to_string(States state) {
 Connector::Connector(ConnectorConfig connector_config, uint16_t local_connector_number,
                      DispenserConfig dispenser_config, logs::LogIntf log,
                      std::function<void()> trigger_unsolicited_report_cb) :
-    connector_config(connector_config),
+    log(log),
+    log_prefix("Connector #" + std::to_string(local_connector_number) + ": "),
     local_connector_number(local_connector_number),
+    connector_config(connector_config),
     dispenser_config(dispenser_config),
     eth_interface(std::make_shared<goose_ethernet::EthernetInterface>(dispenser_config.eth_interface.c_str())),
     goose_sender(eth_interface, dispenser_config.send_secure_goose, log),
-    log_prefix("Connector #" + std::to_string(local_connector_number) + ": "),
     connector_registers_config([this, &connector_config, local_connector_number]() {
         ConnectorRegistersConfig config;
         const auto mac_address = eth_interface->get_mac_address();
@@ -192,7 +193,8 @@ Connector::Connector(ConnectorConfig connector_config, uint16_t local_connector_
         return config;
     }()),
     connector_registers(connector_registers_config),
-    log(log),
+    trigger_unsolicited_report_cb(trigger_unsolicited_report_cb),
+    dc_output_contactor_fault_alarm_active(false),
     fsm(
         [this]() {
             ConnectorFSM::Callbacks callbacks;
@@ -201,9 +203,7 @@ Connector::Connector(ConnectorConfig connector_config, uint16_t local_connector_
                                                  std::placeholders::_1, std::placeholders::_2);
             return callbacks;
         }(),
-        log, log_prefix),
-    trigger_unsolicited_report_cb(trigger_unsolicited_report_cb),
-    dc_output_contactor_fault_alarm_active(false) {
+        log, log_prefix) {
 }
 
 Connector::~Connector() {

@@ -163,10 +163,10 @@ struct Packet {
     // Constructor for Packets to be sent to modules
     Packet(MessageId _message_id, SignalId _signal_id, uint8_t _byte2, uint8_t _byte3, uint32_t _data) :
         message_id(_message_id),
-        signal_id(_signal_id),
         byte2(_byte2),
         byte3(_byte3),
         data(_data),
+        signal_id(_signal_id),
         packet_source_control_unit(true){};
 
     // Constructor for simple requests to module

@@ -61,7 +61,7 @@ GenericSetting::GenericSetting(const std::vector<uint8_t> raw) {
 }
 
 GenericSetting::GenericSetting(uint8_t _byte0, uint8_t _byte1, uint32_t _value) :
-    byte0(_byte0), byte1(_byte1), value(_value) {
+    value(_value), byte0(_byte0), byte1(_byte1) {
 }
 
 std::ostream& operator<<(std::ostream& out, const GenericSetting& self) {

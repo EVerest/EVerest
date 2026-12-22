@@ -61,9 +61,9 @@ MessageWithQOS::MessageWithQOS(const std::string& topic, const std::string& payl
 }
 
 MQTTAbstractionImpl::MQTTAbstractionImpl(const MQTTSettings& mqtt_settings) :
+    running(true),
     mqtt_everest_prefix(mqtt_settings.everest_prefix),
-    mqtt_external_prefix(mqtt_settings.external_prefix),
-    running(true) {
+    mqtt_external_prefix(mqtt_settings.external_prefix) {
     BOOST_LOG_FUNCTION();
 
     EVLOG_debug << "Initializing MQTT abstraction layer...";

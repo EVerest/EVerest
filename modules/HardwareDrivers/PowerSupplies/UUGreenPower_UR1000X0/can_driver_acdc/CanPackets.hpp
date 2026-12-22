@@ -75,7 +75,7 @@ enum class CommandType : uint8_t {
 
 struct Packet {
     Packet(MessageType _message_type, CommandType _command_type, uint32_t _data = 0x00, uint8_t _group_address = 0x00) :
-        message_type(_message_type), command_type(_command_type), data(_data), group_address(_group_address){};
+        group_address(_group_address), message_type(_message_type), command_type(_command_type), data(_data){};
 
     Packet(const std::vector<uint8_t> raw);
     friend std::ostream& operator<<(std::ostream& out, const Packet& self);

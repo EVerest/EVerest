@@ -22,7 +22,7 @@ namespace ieee2030::charger::io {
 CanBrokerCharger::CanBrokerCharger() {
 }
 
-CanBrokerCharger::CanBrokerCharger(const std::string& interface_name) : tx_active(false), rx_active{false} {
+CanBrokerCharger::CanBrokerCharger(const std::string& interface_name) : rx_active{false}, tx_active(false) {
     can_fd = socket(PF_CAN, SOCK_RAW, CAN_RAW);
 
     if (can_fd == -1) {

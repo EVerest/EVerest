@@ -133,7 +133,7 @@ void check_expected_errors_in_list(const std::vector<Everest::error::ErrorPtr>& 
 }
 
 TestDatabase::TestDatabase(const fs::path& db_path_, const bool reset_) :
-    db_path(db_path_), db(std::make_unique<module::ErrorDatabaseSqlite>(db_path_, reset_)) {
+    db(std::make_unique<module::ErrorDatabaseSqlite>(db_path_, reset_)), db_path(db_path_) {
 }
 
 TestDatabase::~TestDatabase() {
