@@ -573,6 +573,16 @@ After the restart the transactions continue as described above if the EV is stil
 cable once the reset is prepared (B13.FR.20). Not supported: resetting a single EVSE (``evseId`` in the request is
 rejected), and the random delay of ``TxCtrlr.EnergyTransferResumptionRandomRange`` (E17.FR.18) after a reset.
 
+**Known limitation: Inoperative scheduled before a restart.** A **ChangeAvailability.req** to ``Inoperative`` during a
+transaction is answered with ``Scheduled`` and applies once the transaction has ended. If the station restarts before
+that and the transaction is resumed, the request is not carried out as announced:
+
+* OCPP 1.6 stores the requested availability when it accepts the request and applies it at startup. The EVSE is
+  disabled right after the restart, which ends the resumed transaction with reason ``Other``.
+* OCPP 2.x stores the requested availability only once it applies. The transaction is resumed, but the request is lost
+  and the connector becomes ``Available`` after the transaction. The CSMS has to send the request again after the
+  restart.
+
 Requires: extensions_15118 (0-128)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
