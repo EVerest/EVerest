@@ -460,7 +460,7 @@ states and transitions.
      - When a cable is plugged into the EVSE socket, detected through the proximity pilot (``ac_pp_ampacity``). Not emitted with a fixed cable or in captive cable mode. Unrelated to the connection to the EV (CP state)
    * - any state
      - ``EVSECableRemoved``
-     - When the cable is removed from the EVSE socket. Not emitted with a fixed cable or in captive cable mode
+     - When the cable is removed from the EVSE socket, or when captive cable mode is enabled while a cable is inserted and no EV is connected. Not emitted with a fixed cable or in captive cable mode
 
 Authentication
 ==============

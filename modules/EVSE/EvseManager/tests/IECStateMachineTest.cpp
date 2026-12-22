@@ -949,6 +949,42 @@ TEST_F(CablePresenceTest, cp_state_changes_do_not_signal) {
     EXPECT_TRUE(signals.empty());
 }
 
+TEST_F(CablePresenceTest, enabling_captive_mode_signals_removal_of_inserted_cable_once) {
+    set_pp(Ampacity::A_32);
+    sm.set_keep_cable_locked(true);
+    sm.set_keep_cable_locked(true);
+    set_pp(Ampacity::None);
+
+    EXPECT_EQ(signals, (std::vector<std::string>{"inserted", "removed"}));
+}
+
+TEST_F(CablePresenceTest, enabling_captive_mode_with_ev_connected_does_not_signal_removal) {
+    sm.enable(true);
+    set_pp(Ampacity::A_32);
+    bsp.raise_event(Event::A);
+    bsp.raise_event(Event::B);
+    sm.set_keep_cable_locked(true);
+
+    EXPECT_EQ(signals, std::vector<std::string>{"inserted"});
+}
+
+TEST_F(CablePresenceTest, enabling_captive_mode_after_ev_disconnected_signals_removal) {
+    sm.enable(true);
+    set_pp(Ampacity::A_32);
+    bsp.raise_event(Event::A);
+    bsp.raise_event(Event::B);
+    bsp.raise_event(Event::A);
+    sm.set_keep_cable_locked(true);
+
+    EXPECT_EQ(signals, (std::vector<std::string>{"inserted", "removed"}));
+}
+
+TEST_F(CablePresenceTest, enabling_captive_mode_on_empty_socket_does_not_signal) {
+    sm.set_keep_cable_locked(true);
+
+    EXPECT_TRUE(signals.empty());
+}
+
 TEST_F(CablePresenceTest, no_signals_in_captive_mode) {
     sm.set_keep_cable_locked(true);
     set_pp(Ampacity::A_32);
