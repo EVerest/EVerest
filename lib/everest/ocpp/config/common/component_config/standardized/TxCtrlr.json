@@ -132,7 +132,7 @@
           "mutability": "ReadWrite"
         }
       ],
-      "description": "OCPP 2.1: maximum number of seconds that a transaction may be interrupted by a power outage and still be resumed afterwards. A value greater than zero also enables Reset of type ImmediateAndResume. Absent means 0. When present, with any value, transactions are stored persistently, so that a transaction that is not resumed can still be ended after an unexpected restart.",
+      "description": "Maximum number of seconds that a transaction may be interrupted by a power outage and still be resumed afterwards. 0 or absent: transactions are not resumed but ended after an unexpected restart. With OCPP 2.1, a value greater than zero also enables Reset of type ImmediateAndResume. Defined by OCPP 2.1, applied as an extension with OCPP 2.0.1 as well.",
       "type": "integer"
     },
     "AllowEnergyTransferResumption": {
@@ -147,7 +147,7 @@
           "mutability": "ReadWrite"
         }
       ],
-      "description": "OCPP 2.1: whether energy transfer is allowed to be resumed when the transaction is resumed after a reset or power outage. Absent means false.",
+      "description": "Whether energy transfer is allowed to be resumed when the transaction is resumed after a reset or power outage. Absent means false. Defined by OCPP 2.1, applied as an extension with OCPP 2.0.1 as well.",
       "type": "boolean"
     },
     "EnergyTransferResumptionRandomRange": {
@@ -164,7 +164,7 @@
           "mutability": "ReadWrite"
         }
       ],
-      "description": "OCPP 2.1: upper limit in seconds of a random delay before the energy transfer of a transaction resumed after a power outage continues (E17.FR.18). Absent means 0.",
+      "description": "Upper limit in seconds of a random delay before the energy transfer of a transaction resumed after a power outage continues (E17.FR.18). Absent means 0. Defined by OCPP 2.1, applied as an extension with OCPP 2.0.1 as well.",
       "type": "integer"
     },
     "TxStartPoint": {

@@ -619,20 +619,6 @@ async def test_id_token_info_updated_in_tx_event(
 @pytest.mark.ocpp_version("ocpp2.0.1")
 @pytest.mark.everest_core_config('everest-config-ocpp201-ps.yaml')
 @pytest.mark.use_temporary_persistent_store
-@pytest.mark.ocpp_config_adaptions(
-        GenericOCPP2XConfigAdjustment(
-            [
-                (
-                    OCPP2XConfigVariableIdentifier(
-                        "InternalCtrlr",
-                        "ResumeTransactionsOnBoot",
-                        "Actual",
-                    ),
-                    "true",
-                ),
-            ]
-        )
-    )
 async def test_stop_pending_transactions(
     central_system_v201: CentralSystem,
     test_controller: TestController,
@@ -712,19 +698,13 @@ def transaction_events(charge_point, event_type):
 @pytest.mark.use_temporary_persistent_store
 @pytest.mark.everest_config_adaptions(EvseManagerResumeTransactionStrategy("Crash,Restart"))
 @pytest.mark.ocpp_config_adaptions(
-        GenericOCPP2XConfigAdjustment(
-            [
-                (
-                    OCPP2XConfigVariableIdentifier(
-                        "InternalCtrlr",
-                        "ResumeTransactionsOnBoot",
-                        "Actual",
-                    ),
-                    "true",
-                ),
-            ]
-        )
+    GenericOCPP2XConfigAdjustment(
+        [
+            (OCPP2XConfigVariableIdentifier("TxCtrlr", "ResumptionTimeout", "Actual"), "300"),
+            (OCPP2XConfigVariableIdentifier("TxCtrlr", "AllowEnergyTransferResumption", "Actual"), "true"),
+        ]
     )
+)
 async def test_resume_transaction_after_restart(
     central_system_v201: CentralSystem,
     test_controller: TestController,

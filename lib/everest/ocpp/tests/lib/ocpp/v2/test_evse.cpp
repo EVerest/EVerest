@@ -56,13 +56,6 @@ protected:
                   SetVariableStatusEnum::Accepted);
     }
 
-    void set_resume_transactions_on_boot(const bool enabled) {
-        const auto& cv = ControllerComponentVariables::ResumeTransactionsOnBoot;
-        ASSERT_EQ(this->device_model->set_value(cv.component, cv.variable.value(), AttributeEnum::Actual,
-                                                enabled ? "true" : "false", "test", true),
-                  SetVariableStatusEnum::Accepted);
-    }
-
     /// \brief Persists a transaction on EVSE_ID, as it was before the restart
     void insert_transaction(const ChargingStateEnum charging_state) {
         EnhancedTransaction transaction(*this->database_handler, true);
@@ -129,16 +122,17 @@ TEST_F(EvseRestoredTransactionTest, ResumeWithoutRestoredTransactionFails) {
     EXPECT_FALSE(evse->resume_transaction(ChargingStateEnum::Charging));
 }
 
-TEST_F(EvseRestoredTransactionTest, TransactionIsNotRestoredWithoutResumptionTimeoutOrResumeTransactionsOnBoot) {
+// A transaction that may not be resumed is still restored, so that it can be ended (E17.FR.20, E17.FR.21)
+TEST_F(EvseRestoredTransactionTest, TransactionIsRestoredWithoutResumptionTimeout) {
     insert_transaction(ChargingStateEnum::Charging);
 
     const auto evse = create_evse();
 
-    EXPECT_FALSE(evse->has_active_transaction());
-    EXPECT_EQ(this->database_handler->transaction_get(EVSE_ID), nullptr);
+    ASSERT_TRUE(evse->has_active_transaction());
+    EXPECT_TRUE(evse->get_transaction()->restored);
+    EXPECT_EQ(evse->get_transaction()->transactionId.get(), TRANSACTION_ID);
 }
 
-// A transaction that may not be resumed is still restored, so that it can be ended (E17.FR.20, E17.FR.21)
 TEST_F(EvseRestoredTransactionTest, ResumptionTimeoutOfZeroRestoresTheTransaction) {
     set_resumption_timeout("0");
     insert_transaction(ChargingStateEnum::Charging);
@@ -149,35 +143,56 @@ TEST_F(EvseRestoredTransactionTest, ResumptionTimeoutOfZeroRestoresTheTransactio
     EXPECT_TRUE(evse->get_transaction()->restored);
 }
 
-TEST_F(EvseRestoredTransactionTest, ResumeTransactionsOnBootRestoresWithoutResumptionTimeout) {
-    insert_transaction(ChargingStateEnum::Charging);
-    set_resume_transactions_on_boot(true);
-
-    const auto evse = create_evse();
-
-    ASSERT_TRUE(evse->has_active_transaction());
-    EXPECT_TRUE(evse->get_transaction()->restored);
-}
-
-TEST_F(EvseRestoredTransactionTest, NewTransactionIsPersistedWithResumptionTimeout) {
-    set_resumption_timeout("0");
+// Stored, so it can be ended after an unexpected restart even if it may not be resumed (E17.FR.20, E17.FR.21)
+TEST_F(EvseRestoredTransactionTest, NewTransactionIsStoredWithoutResumptionTimeout) {
     const auto evse = create_evse();
 
     evse->open_transaction("new-transaction", 1, DateTime(), MeterValue{}, std::nullopt, std::nullopt, std::nullopt,
                            ChargingStateEnum::EVConnected);
 
-    // Persisted, so it can be ended after an unexpected restart even if it may not be resumed (E17.FR.20, FR.21)
+    EXPECT_TRUE(evse->get_transaction()->is_stored());
     const auto persisted = this->database_handler->transaction_get(EVSE_ID);
     ASSERT_NE(persisted, nullptr);
     EXPECT_EQ(persisted->transactionId.get(), "new-transaction");
 }
 
-TEST_F(EvseRestoredTransactionTest, NewTransactionIsNotPersistedWithoutResumptionTimeoutOrResumeTransactionsOnBoot) {
+TEST_F(EvseRestoredTransactionTest, ReleasedTransactionIsNotRestored) {
+    insert_transaction(ChargingStateEnum::Charging);
+    create_evse()->release_transaction();
+
+    EXPECT_FALSE(create_evse()->has_active_transaction());
+}
+
+// Otherwise it would be ended a second time after the next restart
+TEST_F(EvseRestoredTransactionTest, ReleasedTransactionIsDeletedIfItsMeterValuesCanNotBeCleared) {
+    insert_transaction(ChargingStateEnum::Charging);
     const auto evse = create_evse();
+    ASSERT_TRUE(this->keep_alive_connection->execute_statement("DROP TABLE METER_VALUES"));
+
+    evse->release_transaction();
+
+    EXPECT_EQ(this->database_handler->transaction_get(EVSE_ID), nullptr);
+}
+
+TEST_F(EvseRestoredTransactionTest, NewTransactionReplacesTheStoredOne) {
+    const auto evse = create_evse();
+    insert_transaction(ChargingStateEnum::Charging);
 
     evse->open_transaction("new-transaction", 1, DateTime(), MeterValue{}, std::nullopt, std::nullopt, std::nullopt,
                            ChargingStateEnum::EVConnected);
 
-    EXPECT_TRUE(evse->has_active_transaction());
-    EXPECT_EQ(this->database_handler->transaction_get(EVSE_ID), nullptr);
+    const auto persisted = this->database_handler->transaction_get(EVSE_ID);
+    ASSERT_NE(persisted, nullptr);
+    EXPECT_EQ(persisted->transactionId.get(), "new-transaction");
+}
+
+TEST_F(EvseRestoredTransactionTest, TransactionContinuesIfItCanNotBeStored) {
+    const auto evse = create_evse();
+    ASSERT_TRUE(this->keep_alive_connection->execute_statement("DROP TABLE TRANSACTIONS"));
+
+    EXPECT_NO_THROW(evse->open_transaction("new-transaction", 1, DateTime(), MeterValue{}, std::nullopt, std::nullopt,
+                                           std::nullopt, ChargingStateEnum::EVConnected));
+
+    ASSERT_TRUE(evse->has_active_transaction());
+    EXPECT_FALSE(evse->get_transaction()->is_stored());
 }

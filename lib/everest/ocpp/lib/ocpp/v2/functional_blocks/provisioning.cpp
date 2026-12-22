@@ -585,19 +585,19 @@ void Provisioning::handle_reset_req(Call<ResetRequest> call) {
     }
 
     // Deviation from OCPP 2.0.1: InternalCtrlr.ResumeTransactionsOnReset lets an Immediate reset keep the transactions,
-    // provided they are stored persistently
+    // provided that transactions may be resumed
     const bool resume_transactions =
         msg.type == ResetEnum::ImmediateAndResume or
         (msg.type == ResetEnum::Immediate and
          this->context.device_model.get_optional_value<bool>(ControllerComponentVariables::ResumeTransactionsOnReset)
              .value_or(false) and
-         utils::transactions_persisted(this->context.device_model));
+         utils::transaction_resumption_enabled(this->context.device_model));
     const auto reset_type = resume_transactions ? ResetEnum::ImmediateAndResume : msg.type;
 
     const auto is_reset_allowed = [&]() {
         // B13.FR.01
         if (msg.type == ResetEnum::ImmediateAndResume and
-            !utils::immediate_and_resume_supported(this->context.device_model)) {
+            !utils::transaction_resumption_enabled(this->context.device_model)) {
             EVLOG_info << "Rejecting ImmediateAndResume reset: TxCtrlr.ResumptionTimeout is not greater than zero";
             return false;
         }
@@ -649,7 +649,7 @@ void Provisioning::handle_reset_req(Call<ResetRequest> call) {
                 if (enhanced_transaction == nullptr) {
                     continue;
                 }
-                // started while resumption was disabled, so it would be lost with the reset
+                // it would be lost with the reset
                 if (!enhanced_transaction->is_stored()) {
                     stop_transaction_callback(evse_id, ReasonEnum::ImmediateReset);
                     continue;

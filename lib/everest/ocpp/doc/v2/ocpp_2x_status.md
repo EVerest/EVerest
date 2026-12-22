@@ -502,7 +502,7 @@ This document contains the status of which OCPP 2.0.1 and OCPP2.1 numbered funct
 | B13.FR.01 | ✅                         |                                                                                                 |
 | B13.FR.02 | ✅                         |                                                                                                 |
 | B13.FR.03 | ✅                         |                                                                                                 |
-| B13.FR.04 | ✅                         | A transaction not kept in the database is stopped with `ImmediateReset` instead                 |
+| B13.FR.04 | ✅                         | A transaction that could not be stored in the database is stopped with `ImmediateReset` instead |
 | B13.FR.05 |                           |                                                                                                 |
 | B13.FR.06 |                           |                                                                                                 |
 | B13.FR.07 |                           |                                                                                                 |
@@ -1139,7 +1139,7 @@ This document contains the status of which OCPP 2.0.1 and OCPP2.1 numbered funct
 
 | ID        | Status         | Remark                                                                                                                                                                                                                      |
 | --------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E17.FR.01 | ✅              | Transactions are stored if `TxCtrlr.ResumptionTimeout` exists, with any value, or `InternalCtrlr.ResumeTransactionsOnBoot` is true. `get_restored_transactions` lists the transactions restored at startup                  |
+| E17.FR.01 | ✅              | Transactions are always stored and restored. They may be resumed if `TxCtrlr.ResumptionTimeout` is greater than zero. `get_restored_transactions` lists the transactions restored at startup                                |
 | E17.FR.02 | ⛽️             |                                                                                                                                                                                                                             |
 |           | Within timeout |                                                                                                                                                                                                                             |
 | E17.FR.10 | ⛽️             | Charging station decides whether a restored transaction is resumed or ended                                                                                                                                                 |

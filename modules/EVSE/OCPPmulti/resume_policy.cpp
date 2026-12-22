@@ -30,8 +30,8 @@ bool TransactionResumptionPolicy::operator==(const TransactionResumptionPolicy& 
            max_outage_s == other.max_outage_s and random_delay_range_s == other.random_delay_range_s;
 }
 
-TransactionResumptionPolicy ocpp21_policy(const int resumption_timeout_s, const bool allow_energy_transfer,
-                                          const int random_range_s) {
+TransactionResumptionPolicy resumption_policy(const int resumption_timeout_s, const bool allow_energy_transfer,
+                                              const int random_range_s) {
     TransactionResumptionPolicy policy;
     policy.allow_resumption = resumption_timeout_s > 0;
     policy.allow_energy_transfer = allow_energy_transfer;
@@ -40,44 +40,8 @@ TransactionResumptionPolicy ocpp21_policy(const int resumption_timeout_s, const 
     return policy;
 }
 
-TransactionResumptionPolicy resume_transactions_on_boot_policy(const bool resume_transactions_on_boot) {
-    TransactionResumptionPolicy policy;
-    policy.allow_resumption = resume_transactions_on_boot;
-    policy.allow_energy_transfer = true;
-    return policy;
-}
-
-std::optional<TransactionResumptionPolicy>
-policy_for_ocpp_version(const std::optional<TransactionResumptionPolicy>& ocpp21,
-                        const TransactionResumptionPolicy& resume_transactions_on_boot,
-                        const ocpp::OcppProtocolVersion connected,
-                        const std::vector<ocpp::OcppProtocolVersion>& supported) {
-    if (not ocpp21.has_value() or ocpp21.value() == resume_transactions_on_boot) {
-        return resume_transactions_on_boot;
-    }
-    if (connected == ocpp::OcppProtocolVersion::v21) {
-        return ocpp21;
-    }
-    if (connected != ocpp::OcppProtocolVersion::Unknown) {
-        return resume_transactions_on_boot;
-    }
-    const auto supports = [&supported](const ocpp::OcppProtocolVersion version) {
-        return std::find(supported.begin(), supported.end(), version) != supported.end();
-    };
-    if (not supports(ocpp::OcppProtocolVersion::v21)) {
-        return resume_transactions_on_boot;
-    }
-    if (supports(ocpp::OcppProtocolVersion::v201)) {
-        return std::nullopt;
-    }
-    return ocpp21;
-}
-
-bool report_tx_resumed(const ocpp::OcppProtocolVersion connected, const bool resumption_timeout_has_value) {
-    if (connected == ocpp::OcppProtocolVersion::Unknown) {
-        return resumption_timeout_has_value;
-    }
-    return connected == ocpp::OcppProtocolVersion::v21;
+bool report_tx_resumed(const ocpp::OcppProtocolVersion connected) {
+    return connected == ocpp::OcppProtocolVersion::v21 or connected == ocpp::OcppProtocolVersion::Unknown;
 }
 
 ocpp::v2::ReasonEnum stop_reason_after_restart(const ocpp::v2::BootReasonEnum boot_reason,

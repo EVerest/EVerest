@@ -758,9 +758,6 @@ TEST_F(ChargePointConstructorTestFixtureV2, CreateChargePoint_InitializeInCorrec
     configure_callbacks_with_mocks();
     auto message_queue = create_message_queue(database_handler);
 
-    const auto cv = ControllerComponentVariables::ResumeTransactionsOnBoot;
-    this->device_model->set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "false", "TEST", true);
-
     auto profile = create_charging_profile(DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::TxProfile,
                                            create_charge_schedule(ChargingRateUnitEnum::A,
                                                                   create_charging_schedule_periods({0, 1, 2}),
@@ -1043,8 +1040,6 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, K02FR05_TransactionEnds_WillDelete
                 "functional block.");
     auto database_handler = create_database_handler();
     database_handler->open_connection();
-    const auto cv = ControllerComponentVariables::ResumeTransactionsOnBoot;
-    this->device_model->set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "true", "TEST", true);
     std::int32_t connector_id = 1;
     std::string session_id = "some-session-id";
     ocpp::DateTime timestamp("2024-01-17T17:00:00");
@@ -1061,10 +1056,6 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, K02FR05_TransactionEnds_WillDelete
 }
 
 TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_WhenSmartChargingAbsent_ReleasesTransaction) {
-    const auto& resume_cv = ControllerComponentVariables::ResumeTransactionsOnBoot;
-    device_model->set_value(resume_cv.component, resume_cv.variable.value(), AttributeEnum::Actual, "true", "TEST",
-                            true);
-
     auto database_handler = create_database_handler();
     auto charge_point_without_smart_charging = create_charge_point_without_smart_charging(database_handler);
     charge_point_without_smart_charging->start();
@@ -1087,9 +1078,6 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_WhenSmartCharg
 
 // OCPP 2.1 E17: a second charge point on the same database restores the transaction of the first, as after a restart
 TEST_F(ChargePointFunctionalityTestFixtureV2, RestoredTransaction_IsReportedUntilItsChargingStateIsReported) {
-    const auto& resume_cv = ControllerComponentVariables::ResumeTransactionsOnBoot;
-    device_model->set_value(resume_cv.component, resume_cv.variable.value(), AttributeEnum::Actual, "true", "TEST",
-                            true);
     auto database_handler = create_database_handler();
     {
         auto before_restart = start_charge_point_without_smart_charging(database_handler);
@@ -1119,9 +1107,6 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, RestoredTransaction_IsReportedUnti
 }
 
 TEST_F(ChargePointFunctionalityTestFixtureV2, RestoredTransaction_IsResumedOnce) {
-    const auto& resume_cv = ControllerComponentVariables::ResumeTransactionsOnBoot;
-    device_model->set_value(resume_cv.component, resume_cv.variable.value(), AttributeEnum::Actual, "true", "TEST",
-                            true);
     auto database_handler = create_database_handler();
     {
         auto before_restart = start_charge_point_without_smart_charging(database_handler);
@@ -1143,9 +1128,6 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, RestoredTransaction_IsResumedOnce)
 }
 
 TEST_F(ChargePointFunctionalityTestFixtureV2, ChargingStateChange_IsPersisted) {
-    const auto& resume_cv = ControllerComponentVariables::ResumeTransactionsOnBoot;
-    device_model->set_value(resume_cv.component, resume_cv.variable.value(), AttributeEnum::Actual, "true", "TEST",
-                            true);
     auto database_handler = create_database_handler();
     auto charge_point_with_database = start_charge_point_without_smart_charging(database_handler);
     charge_point_with_database->on_transaction_started(DEFAULT_EVSE_ID, 1, "some-session-id", ocpp::DateTime(),

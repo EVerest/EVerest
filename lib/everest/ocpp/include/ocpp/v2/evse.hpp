@@ -220,8 +220,13 @@ private:
     AverageMeterValues aligned_data_updated;
     AverageMeterValues aligned_data_tx_end;
 
-    /// \brief Perform a check to see if there is an open transaction and resume it if there is.
-    void try_resume_transaction();
+    /// \brief Restores the open transaction of this EVSE from the database, if there is one. It is neither resumed nor
+    /// ended yet.
+    void restore_transaction();
+
+    /// \brief Writes the current transaction to the database. If that fails the transaction continues, but is not
+    /// restored after a restart.
+    void store_transaction();
 
     /// \brief Delete the transaction related to this EVSE from the database, if there is one.
     void delete_database_transaction();

@@ -263,7 +263,7 @@ TEST_F(GenericOcppRequiresTester, callSetTransactionResumptionPolicy) {
         "evse_manager", "call_set_transaction_resumption_policy", 1,
         [&received_1](const auto&, const auto&, const auto& data) { received_1.push_back(data); });
 
-    ocpp->cb_transaction_resumption_policy(ocpp_multi::resume_policy::ocpp21_policy(60, false, 15));
+    ocpp->cb_transaction_resumption_policy(ocpp_multi::resume_policy::resumption_policy(60, false, 15));
 
     const json expected{{"allow_resumption", true},
                         {"allow_energy_transfer", false},

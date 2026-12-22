@@ -70,11 +70,7 @@ Evse::Evse(const std::int32_t evse_id, const std::int32_t number_of_connectors, 
             std::make_pair(connector_id, std::make_unique<Connector>(evse_id, connector_id, component_state_manager)));
     }
 
-    if (utils::transactions_persisted(this->device_model)) {
-        this->try_resume_transaction();
-    } else {
-        this->delete_database_transaction();
-    }
+    this->restore_transaction();
 }
 
 Evse::~Evse() {
@@ -182,8 +178,7 @@ std::optional<ConnectorStatusEnum> Evse::get_connector_status(std::optional<CiSt
     return found_status;
 }
 
-void Evse::try_resume_transaction() {
-    // Get an open transactions from the database and resume it if there is one
+void Evse::restore_transaction() {
     try {
         auto transaction = this->database_handler->transaction_get(evse_id);
         if (transaction == nullptr) {
@@ -197,7 +192,7 @@ void Evse::try_resume_transaction() {
                        << " from the database";
             this->transaction = std::move(transaction);
         } else {
-            EVLOG_error << "Can't resume transaction on evse_id " << evse_id << " for non existent connector "
+            EVLOG_error << "Can't restore transaction on evse_id " << evse_id << " for non existent connector "
                         << transaction->connector_id;
 
             try {
@@ -262,9 +257,7 @@ void Evse::open_transaction(const std::string& transaction_id, const std::int32_
                       << " on evse_id " << this->evse_id << " without being ended";
     }
 
-    const bool tx_database_enabled = utils::transactions_persisted(this->device_model);
-
-    this->transaction = std::make_unique<EnhancedTransaction>(*this->database_handler.get(), tx_database_enabled);
+    this->transaction = std::make_unique<EnhancedTransaction>(*this->database_handler.get(), true);
     this->transaction->transactionId = transaction_id;
     this->transaction->connector_id = connector_id;
     this->transaction->id_token_sent = id_token.has_value();
@@ -284,15 +277,22 @@ void Evse::open_transaction(const std::string& transaction_id, const std::int32_
 
     this->start_metering_timers(timestamp);
 
-    if (tx_database_enabled) {
+    this->store_transaction();
+}
+
+void Evse::store_transaction() {
+    try {
         try {
             this->database_handler->transaction_insert(*this->transaction, this->evse_id);
         } catch (const QueryExecutionException& e) {
-            // Delete previous transactions that should not exist anyway and try again. Otherwise throw to higher
-            // level
+            // Delete previous transactions that should not exist anyway and try again
             this->delete_database_transaction();
             this->database_handler->transaction_insert(*this->transaction, this->evse_id);
         }
+    } catch (const everest::db::Exception& e) {
+        EVLOG_error << "Could not store transaction " << this->transaction->transactionId.get() << " on evse_id "
+                    << this->evse_id << ", it can not be resumed or ended after a restart: " << e.what();
+        this->transaction->set_not_stored();
     }
 }
 
@@ -366,9 +366,14 @@ bool Evse::has_active_transaction(std::int32_t connector_id) const {
 }
 
 void Evse::release_transaction() {
+    // First of all: a transaction that is still stored would be restored and ended again after a restart
+    try {
+        this->database_handler->transaction_delete(this->transaction->transactionId);
+    } catch (const everest::db::Exception& e) {
+        EVLOG_error << "Could not delete transaction: " << e.what();
+    }
     try {
         this->database_handler->transaction_metervalues_clear(this->transaction->transactionId);
-        this->database_handler->transaction_delete(this->transaction->transactionId);
     } catch (const everest::db::Exception& e) {
         EVLOG_error << "Could not clear transaction meter values: " << e.what();
     }

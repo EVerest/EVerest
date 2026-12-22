@@ -656,8 +656,7 @@ Limitations:
   ``TransactionStarted``. The Auth module treats the EVSE as occupied by the transaction, and the
   token that started it stops it. OCPP 1.6 keeps the transaction open at startup and reports the
   connector as ``Preparing`` again. OCPP 2.x continues the transaction only with
-  ``InternalCtrlr.ResumeTransactionsOnBoot`` set to ``true`` or ``TxCtrlr.ResumptionTimeout``
-  greater than zero, see the OCPPmulti documentation.
+  ``TxCtrlr.ResumptionTimeout`` greater than zero, see the OCPPmulti documentation.
 * The timestamp of ``TransactionResumed`` is the start time of the original transaction. The
   ``evse_manager_consumer_API`` reports it as the transaction start; RpcApi reports the time of
   the resumption. Both count the energy from the original start.

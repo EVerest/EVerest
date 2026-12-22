@@ -48,9 +48,14 @@ struct EnhancedTransaction : public Transaction {
 
     void set_id_token_sent();
 
-    /// @brief Whether the transaction is kept in the database, so that it can be resumed after a restart
+    /// @brief Whether the transaction is kept in the database, so that it can be resumed or ended after a restart
     virtual bool is_stored() const {
         return database_enabled;
+    }
+
+    /// @brief Marks a transaction that could not be written to the database
+    void set_not_stored() {
+        database_enabled = false;
     }
 
 private:

@@ -330,11 +330,9 @@ void ChargePointV2::cb_reset(const std::optional<const std::int32_t>& evse_id, c
     // libocpp passes ImmediateAndResume also for an Immediate reset with InternalCtrlr.ResumeTransactionsOnReset
     if (type == ocpp::v2::ResetEnum::ImmediateAndResume) {
         resumption.emplace();
-        // B13.FR.24, B13.FR.25: only OCPP 2.1 resumption (TxCtrlr.ResumptionTimeout) knows this variable
-        if (ocpp21_resumption_enabled()) {
-            resumption->allow_energy_transfer =
-                get_bool_variable(ocpp::v2::ControllerComponentVariables::TxAllowEnergyTransferResumption);
-        }
+        // B13.FR.24, B13.FR.25
+        resumption->allow_energy_transfer =
+            get_bool_variable(ocpp::v2::ControllerComponentVariables::TxAllowEnergyTransferResumption);
         const auto& message_timeout = ocpp::v2::ControllerComponentVariables::MessageTimeout;
         resumption->message_timeout = std::chrono::seconds(std::max(
             0, get_int32(message_timeout.component, message_timeout.variable.value(), ocpp::v2::AttributeEnum::Actual)
@@ -400,8 +398,7 @@ bool ChargePointV2::is_resumption_policy_variable(const ocpp::v2::Component& com
     const auto is = [&component, &variable](const ocpp::v2::ComponentVariable& component_variable) {
         return component == component_variable.component and variable == component_variable.variable.value();
     };
-    return is(TxResumptionTimeout) or is(TxAllowEnergyTransferResumption) or
-           is(TxEnergyTransferResumptionRandomRange) or is(ResumeTransactionsOnBoot);
+    return is(TxResumptionTimeout) or is(TxAllowEnergyTransferResumption) or is(TxEnergyTransferResumptionRandomRange);
 }
 
 void ChargePointV2::send_transaction_resumption_policy() {
@@ -410,36 +407,15 @@ void ChargePointV2::send_transaction_resumption_policy() {
         return get_int32(component_variable.component, component_variable.variable.value(),
                          ocpp::v2::AttributeEnum::Actual);
     };
-    std::optional<resume_policy::TransactionResumptionPolicy> ocpp21;
-    if (const auto resumption_timeout_s = get_int(TxResumptionTimeout); resumption_timeout_s.has_value()) {
-        // E17.FR.12, E17.FR.18
-        ocpp21 = resume_policy::ocpp21_policy(resumption_timeout_s.value(),
-                                              get_bool_variable(TxAllowEnergyTransferResumption),
-                                              get_int(TxEnergyTransferResumptionRandomRange).value_or(0));
-    }
-    const auto resume_transactions_on_boot =
-        resume_policy::resume_transactions_on_boot_policy(get_bool_variable(ResumeTransactionsOnBoot));
-    const auto supported = ocpp::v2::utils::get_ocpp_protocol_versions(
-        get_string(SupportedOcppVersions.component, SupportedOcppVersions.variable.value(),
-                   ocpp::v2::AttributeEnum::Actual)
-            .value_or(""));
-    const auto policy = resume_policy::policy_for_ocpp_version(ocpp21, resume_transactions_on_boot,
-                                                               m_connected_ocpp_version.load(), supported);
-    if (not policy.has_value()) {
-        EVLOG_info << "Transaction resumption policy unchanged until the OCPP version of the connection is known";
-        return;
-    }
-    EVLOG_info << "Transaction resumption policy: " << (policy->allow_resumption ? "resume" : "do not resume")
-               << " after an outage of up to " << policy->max_outage_s << " s (0: no limit), "
-               << (policy->allow_energy_transfer ? "with" : "without") << " energy transfer, random delay up to "
-               << policy->random_delay_range_s << " s";
-    m_callbacks_ptr->cb_transaction_resumption_policy(policy.value());
-}
-
-bool ChargePointV2::ocpp21_resumption_enabled() {
-    const auto& resumption_timeout = ocpp::v2::ControllerComponentVariables::TxResumptionTimeout;
-    return get_int32(resumption_timeout.component, resumption_timeout.variable.value(), ocpp::v2::AttributeEnum::Actual)
-               .value_or(0) > 0;
+    // E17.FR.12, E17.FR.18
+    const auto policy = resume_policy::resumption_policy(get_int(TxResumptionTimeout).value_or(0),
+                                                         get_bool_variable(TxAllowEnergyTransferResumption),
+                                                         get_int(TxEnergyTransferResumptionRandomRange).value_or(0));
+    EVLOG_info << "Transaction resumption policy: " << (policy.allow_resumption ? "resume" : "do not resume")
+               << " after an outage of up to " << policy.max_outage_s << " s (0: no limit), "
+               << (policy.allow_energy_transfer ? "with" : "without") << " energy transfer, random delay up to "
+               << policy.random_delay_range_s << " s";
+    m_callbacks_ptr->cb_transaction_resumption_policy(policy);
 }
 
 void ChargePointV2::process_tx_event_effect(std::int32_t evse_id, module::TxEventEffect tx_event_effect,
@@ -454,6 +430,10 @@ void ChargePointV2::process_tx_event_effect(std::int32_t evse_id, module::TxEven
         transaction_data->timestamp = ocpp_conversions::to_ocpp_datetime_or_now(session_event.timestamp);
 
         if (tx_event_effect == module::TxEventEffect::START_TRANSACTION) {
+            // A session can start before on_startup_session_events_processed() ended the restored transaction
+            if (const auto restored = get_restored_transaction(evse_id)) {
+                end_unreported_transaction(restored.value());
+            }
             transaction_data->started = true;
             transaction_data->meter_value =
                 to_ocpp_meter_value(get_meter_value(session_event), ocpp::v2::ReadingContextEnum::Transaction_Begin,
@@ -665,8 +645,8 @@ bool ChargePointV2::restart() {
 void ChargePointV2::start(ocpp::v2::BootReasonEnum bootreason, const std::set<std::string>& resuming_session_ids,
                           bool start_connecting) {
     check_configured("start");
-    // resuming_session_ids is not used for OCPP2.x: resumed transactions are restored via
-    // InternalCtrlr::ResumeTransactionsOnBoot and on_event_session_resumed()
+    // resuming_session_ids is not used for OCPP2.x: libocpp restores the transactions from its database, see
+    // on_event_session_resumed()
     m_boot_reason = bootreason;
     m_charge_point->start(bootreason, start_connecting);
     send_transaction_resumption_policy();
@@ -685,16 +665,18 @@ void ChargePointV2::on_startup_session_events_processed() {
         if (transaction_data != nullptr and transaction_data->session_id == restored.transaction_id) {
             continue;
         }
-        EVLOG_info << "Ending transaction " << restored.transaction_id << " on EVSE " << restored.evse_id
-                   << " that was active before the restart and that EvseManager did not report";
-        // without a meter value: the time EvseManager was last alive and its meter reading are unknown
-        const ocpp::DateTime now;
-        m_charge_point->on_transaction_finished(restored.evse_id, now,
-                                                resume_policy::end_meter_value(std::nullopt, now),
-                                                resume_policy::stop_reason_after_restart(m_boot_reason.load()),
-                                                resume_policy::trigger_reason_after_restart(), std::nullopt,
-                                                std::nullopt, ocpp::v2::ChargingStateEnum::Idle);
+        end_unreported_transaction(restored);
     }
+}
+void ChargePointV2::end_unreported_transaction(const ocpp::v2::RestoredTransaction& restored) {
+    EVLOG_info << "Ending transaction " << restored.transaction_id << " on EVSE " << restored.evse_id
+               << " that was active before the restart and that EvseManager did not report";
+    // without a meter value: the time EvseManager was last alive and its meter reading are unknown
+    const ocpp::DateTime now;
+    m_charge_point->on_transaction_finished(restored.evse_id, now, resume_policy::end_meter_value(std::nullopt, now),
+                                            resume_policy::stop_reason_after_restart(m_boot_reason.load()),
+                                            resume_policy::trigger_reason_after_restart(), std::nullopt, std::nullopt,
+                                            ocpp::v2::ChargingStateEnum::Idle);
 }
 void ChargePointV2::stop() {
     check_configured("stop");
@@ -927,10 +909,6 @@ void ChargePointV2::on_event_session_resumed(std::int32_t evse_id, std::int32_t 
     // SessionResumed occurs at start up for a transaction of the previous run. It is followed either by
     // TransactionFinished or, if EvseManager continues the transaction, by TransactionResumed. Both need the
     // transaction data again.
-    // Currently, sending a TransactionEvent(Ended) after a power loss is only supported if
-    // the configuration variable InternalCtrlr::ResumeTransactionsOnBoot is set to true.
-    // If this is not the case, libocpp will not be able to process a TransactionFinished event
-    // after a power loss, because it does internally not restore transaction data on boot.
     const auto timestamp = ocpp_conversions::to_ocpp_datetime_or_now(session_event.timestamp);
     auto transaction_data = std::make_shared<module::TransactionData>(connector_id, session_event.uuid, timestamp,
                                                                       ocpp::v2::TriggerReasonEnum::TxResumed,
@@ -942,10 +920,9 @@ void ChargePointV2::on_event_transaction_resumed(std::int32_t evse_id, std::int3
                                                  const types::evse_manager::SessionEvent& session_event) {
     check_configured("on_event_transaction_resumed");
     using namespace module::conversions;
-    namespace ControllerComponentVariables = ocpp::v2::ControllerComponentVariables;
 
-    // libocpp keeps a transaction over a restart only if it was stored, see InternalCtrlr.ResumeTransactionsOnBoot
-    // and TxCtrlr.ResumptionTimeout. A transaction unknown to the CSMS must not deliver energy.
+    // libocpp does not know the transaction if storing it failed or if its database was deleted. A transaction unknown
+    // to the CSMS must not deliver energy.
     if (not m_charge_point->get_evse_transaction_id(evse_id).has_value()) {
         EVLOG_error << "Transaction of session " << session_event.uuid << " on EVSE " << evse_id
                     << " continues after a restart, but OCPP did not keep it: stopping it";
@@ -960,11 +937,7 @@ void ChargePointV2::on_event_transaction_resumed(std::int32_t evse_id, std::int3
                       << ", but transaction " << restored->transaction_id << " was restored";
     }
     const auto& transaction_resumed = session_event.transaction_resumed;
-    const auto& resumption_timeout = ControllerComponentVariables::TxResumptionTimeout;
-    const bool tx_resumed = resume_policy::report_tx_resumed(
-        m_connected_ocpp_version.load(),
-        get_int32(resumption_timeout.component, resumption_timeout.variable.value(), ocpp::v2::AttributeEnum::Actual)
-            .has_value());
+    const bool tx_resumed = resume_policy::report_tx_resumed(m_connected_ocpp_version.load());
     const auto trigger_reason =
         tx_resumed ? ocpp::v2::TriggerReasonEnum::TxResumed : ocpp::v2::TriggerReasonEnum::CablePluggedIn;
     // Without TxResumed the CSMS learns about the resumption from the charging state changes that follow EVConnected

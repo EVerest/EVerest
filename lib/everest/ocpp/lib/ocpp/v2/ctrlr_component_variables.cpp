@@ -344,12 +344,6 @@ const ComponentVariable MaxIncomingMessageSize = {
         "MaxIncomingMessageSize",
     }),
 };
-const ComponentVariable ResumeTransactionsOnBoot = {
-    ControllerComponents::InternalCtrlr,
-    std::optional<Variable>({
-        "ResumeTransactionsOnBoot",
-    }),
-};
 const ComponentVariable ResumeTransactionsOnReset = {
     ControllerComponents::InternalCtrlr,
     std::optional<Variable>({

@@ -3,7 +3,6 @@
 #pragma once
 
 #include <optional>
-#include <vector>
 
 #include <ocpp/common/types.hpp>
 #include <ocpp/v2/ocpp_enums.hpp>
@@ -24,33 +23,17 @@ struct TransactionResumptionPolicy {
     bool operator==(const TransactionResumptionPolicy& other) const;
 };
 
-/// \brief The policy of OCPP 2.1 TxCtrlr.ResumptionTimeout, AllowEnergyTransferResumption and
-/// EnergyTransferResumptionRandomRange
+/// \brief The policy of TxCtrlr.ResumptionTimeout, AllowEnergyTransferResumption and
+/// EnergyTransferResumptionRandomRange, which OCPP 2.1 defines and which apply with OCPP 2.0.1 as well
 /// \details A timeout of 0 (or less) means that transactions are not resumed (E17.FR.01, FR.20), otherwise it is the
 /// longest outage after which a transaction is resumed (FR.10). Negative values count as 0.
-TransactionResumptionPolicy ocpp21_policy(int resumption_timeout_s, bool allow_energy_transfer, int random_range_s);
-
-/// \brief The policy of InternalCtrlr.ResumeTransactionsOnBoot: resume with energy transfer, without a limit on the
-/// outage and without a random delay
-TransactionResumptionPolicy resume_transactions_on_boot_policy(bool resume_transactions_on_boot);
-
-/// \brief The policy to send to EvseManager, given the OCPP version
-/// \details The TxCtrlr resumption variables exist in OCPP 2.1 only. With OCPP 2.1 and \p ocpp21 (std::nullopt if
-/// TxCtrlr.ResumptionTimeout has no value) the TxCtrlr policy applies; otherwise \p resume_transactions_on_boot.
-/// \p connected is the version of the current connection, Unknown while not connected. Before a connection the version
-/// is known only if \p supported (InternalCtrlr.SupportedOcppVersions) lists either 2.1 or 2.0.1. If it lists both
-/// and the two policies differ, std::nullopt is returned: EvseManager keeps the policy of the last connection.
-std::optional<TransactionResumptionPolicy>
-policy_for_ocpp_version(const std::optional<TransactionResumptionPolicy>& ocpp21,
-                        const TransactionResumptionPolicy& resume_transactions_on_boot,
-                        ocpp::OcppProtocolVersion connected, const std::vector<ocpp::OcppProtocolVersion>& supported);
+TransactionResumptionPolicy resumption_policy(int resumption_timeout_s, bool allow_energy_transfer, int random_range_s);
 
 /// \brief Whether a resumed transaction is reported with trigger reason TxResumed (B13.FR.30, E17.FR.14)
 /// \details TxResumed exists in OCPP 2.1 only. \p connected is the version of the current connection, Unknown while not
-/// connected: a transaction is resumed at startup, usually before the connection. Then a value for
-/// TxCtrlr.ResumptionTimeout, a variable of OCPP 2.1, tells that the station is meant to connect with OCPP 2.1. If
-/// the CSMS selects OCPP 2.0.1 instead, libocpp replaces the trigger reason of the queued event.
-bool report_tx_resumed(ocpp::OcppProtocolVersion connected, bool resumption_timeout_has_value);
+/// connected: a transaction is resumed at startup, usually before the connection. Then TxResumed is reported; if the
+/// CSMS selects OCPP 2.0.1, libocpp replaces the trigger reason of the queued event.
+bool report_tx_resumed(ocpp::OcppProtocolVersion connected);
 
 /// \brief Stop reason of a transaction that an unexpected restart interrupted
 /// \details E17.FR.21: a power loss ends the transaction with PowerLoss. E17.FR.22: a restart that the station caused

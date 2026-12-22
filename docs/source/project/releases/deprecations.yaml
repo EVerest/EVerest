@@ -205,3 +205,15 @@
     option from the configuration afterwards.
   covers:
     - modules/OCPPmulti/config/EverestDeviceModelDatabasePath
+
+- id: ocpp-resume-transactions-on-boot
+  component: |-
+    OCPP 2.x device model variable ``InternalCtrlr.ResumeTransactionsOnBoot``
+  deprecated_in: 2027.04.0
+  earliest_removal: 2027.10.0
+  migration: |-
+    The variable has no effect. ``true`` made libocpp store transactions, so
+    that a transaction interrupted by a restart was ended towards the CSMS;
+    this is always done. Whether an interrupted transaction may be resumed
+    instead is set with ``TxCtrlr.ResumptionTimeout``, see
+    :ref:`OCPPmulti <everest_modules_OCPPmulti>`.

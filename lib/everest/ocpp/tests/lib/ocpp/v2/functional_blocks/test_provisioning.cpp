@@ -391,7 +391,7 @@ TEST_F(ProvisioningResetTest, OnIdleWithTransactionIsScheduledWithResumptionTime
     EXPECT_FALSE(reset_callback_type.has_value());
 }
 
-// A transaction started while TxCtrlr.ResumptionTimeout was zero is not in the database and cannot be resumed
+// A transaction that could not be written to the database cannot be resumed
 TEST_F(ProvisioningResetTest, ImmediateAndResumeStopsATransactionThatIsNotStored) {
     ocpp_version = OcppProtocolVersion::v21;
     set_variable(ControllerComponentVariables::TxResumptionTimeout, "60");
@@ -421,7 +421,7 @@ TEST_F(ProvisioningResetTest, ImmediateAndResumeWithoutTransactions) {
 }
 
 TEST_F(ProvisioningResetTest, ImmediateStopsTransactionsByDefault) {
-    set_variable(ControllerComponentVariables::ResumeTransactionsOnBoot, "true");
+    set_variable(ControllerComponentVariables::TxResumptionTimeout, "60");
     evse_manager->open_transaction(1, "test-transaction");
     provisioning->handle_message(make_reset_message(ResetEnum::Immediate));
     ASSERT_EQ(stopped_transactions.size(), 1);
@@ -432,7 +432,7 @@ TEST_F(ProvisioningResetTest, ImmediateStopsTransactionsByDefault) {
 
 // Deviation from OCPP 2.0.1: InternalCtrlr.ResumeTransactionsOnReset makes Immediate keep the transactions
 TEST_F(ProvisioningResetTest, ImmediateKeepsTransactionsWithResumeTransactionsOnReset) {
-    set_variable(ControllerComponentVariables::ResumeTransactionsOnBoot, "true");
+    set_variable(ControllerComponentVariables::TxResumptionTimeout, "60");
     set_variable(ControllerComponentVariables::ResumeTransactionsOnReset, "true");
     capture_reset_status();
     evse_manager->open_transaction(1, "test-transaction", DateTime(), true);
@@ -450,7 +450,7 @@ TEST_F(ProvisioningResetTest, ImmediateKeepsTransactionsWithResumeTransactionsOn
     EXPECT_EQ(reset_callback_type.value(), ResetEnum::ImmediateAndResume);
 }
 
-// Without stored transactions there is nothing to resume, so the reset stops them as usual
+// Transactions may not be resumed, so the reset stops them as usual
 TEST_F(ProvisioningResetTest, ResumeTransactionsOnResetWithoutTransactionResumptionStopsTransactions) {
     set_variable(ControllerComponentVariables::ResumeTransactionsOnReset, "true");
     capture_reset_status();

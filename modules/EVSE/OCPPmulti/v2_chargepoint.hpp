@@ -77,8 +77,6 @@ private:
                                           ocpp::v2::AttributeEnum attribute_enum);
     // Actual value of a boolean variable, false if absent
     bool get_bool_variable(const ocpp::v2::ComponentVariable& component_variable);
-    // OCPP 2.1 transaction resumption (B13, E17) is enabled by TxCtrlr.ResumptionTimeout > 0
-    bool ocpp21_resumption_enabled();
     static bool is_resumption_policy_variable(const ocpp::v2::Component& component, const ocpp::v2::Variable& variable);
     // E17: EvseManager decides at the next startup, before the CSMS is connected, whether a transaction is resumed
     void send_transaction_resumption_policy();
@@ -88,6 +86,7 @@ private:
 
     // OCPP 2.1 E17: the transaction libocpp restored at startup on the EVSE, until it is resumed or ended
     std::optional<ocpp::v2::RestoredTransaction> get_restored_transaction(std::int32_t evse_id);
+    void end_unreported_transaction(const ocpp::v2::RestoredTransaction& restored);
     std::optional<ocpp::v2::MeterValue>
     signed_interruption_values(std::int32_t evse_id,
                                const types::evse_manager::TransactionResumed& transaction_resumed);

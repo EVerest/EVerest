@@ -95,15 +95,10 @@ std::vector<OcppProtocolVersion> get_ocpp_protocol_versions(const std::string& c
 bool filter_criteria_monitor(const std::vector<MonitoringCriterionEnum>& criteria,
                              const VariableMonitoringMeta& monitor);
 
-/// \brief Whether transactions are stored persistently and restored after a restart: with
-/// InternalCtrlr.ResumeTransactionsOnBoot, or with TxCtrlr.ResumptionTimeout present in the device model, whatever its
-/// value. With ResumptionTimeout 0 a transaction is not resumed, but it is restored so that it can be ended after an
-/// unexpected restart (OCPP 2.1 E17.FR.01, E17.FR.20, E17.FR.21).
-bool transactions_persisted(DeviceModelAbstract& device_model);
-
-/// \brief Whether a Reset of type ImmediateAndResume is supported: TxCtrlr.ResumptionTimeout is greater than zero
-/// (OCPP 2.1 B13.FR.01)
-bool immediate_and_resume_supported(DeviceModelAbstract& device_model);
+/// \brief Whether transactions may be resumed after a restart or a reset: TxCtrlr.ResumptionTimeout is greater than
+/// zero (OCPP 2.1 B13.FR.01, E17.FR.01). Transactions are stored and restored in any case, so that a transaction that
+/// is not resumed can be ended (E17.FR.20, E17.FR.21).
+bool transaction_resumption_enabled(DeviceModelAbstract& device_model);
 
 /// \brief Adapts the CALL \p message to \p ocpp_version, the version of the connection it is sent on. A message may
 /// have been queued before that version was known.
