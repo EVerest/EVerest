@@ -264,6 +264,36 @@ TEST_F(PersistentStoreTest, EvccIdHashWithoutTransactionWritesNothing) {
     EXPECT_TRUE(adapter.stored_keys.empty());
 }
 
+TEST_F(PersistentStoreTest, ExternalPauseIsStoredAndLifted) {
+    store->store_transaction(transaction());
+    store->set_paused_externally(true);
+    EXPECT_TRUE(adapter.values["EVSE_session"].value("paused_externally", false));
+    EXPECT_TRUE(store->get_transaction()->paused_externally);
+
+    store->set_paused_externally(false);
+    EXPECT_FALSE(adapter.values["EVSE_session"].value("paused_externally", false));
+}
+
+TEST_F(PersistentStoreTest, UnchangedExternalPauseIsNotWrittenAgain) {
+    store->store_transaction(transaction());
+    store->set_paused_externally(true);
+    const auto writes = adapter.stored_keys.size();
+    store->set_paused_externally(true);
+    EXPECT_EQ(adapter.stored_keys.size(), writes);
+}
+
+TEST_F(PersistentStoreTest, ExternalPauseWithoutTransactionWritesNothing) {
+    store->set_paused_externally(true);
+    EXPECT_TRUE(adapter.stored_keys.empty());
+}
+
+TEST_F(PersistentStoreTest, StoreTransactionClearsTheExternalPause) {
+    auto stored = transaction();
+    stored.paused_externally = true;
+    store->store_transaction(stored);
+    EXPECT_FALSE(adapter.values["EVSE_session"].value("paused_externally", false));
+}
+
 TEST_F(PersistentStoreTest, MarkResumeAfterReset) {
     store->store_transaction(transaction());
     adapter.values["EVSE_session"]["last_alive"] = "2020-01-01T00:00:00.000Z";

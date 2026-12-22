@@ -637,9 +637,12 @@ Limitations:
   record per part complies with calibration law (for example Eichrecht) depends on the meter and
   its certification; such installations must check whether continuing a transaction across a
   power loss is permitted before enabling this feature.
-* Not restored: a pause (by the user, the CSMS or the EVSE), so charging starts again on
-  resumption unless the resumption policy keeps it paused; the session log; tariff and validation messages of the authorisation; the
-  reservation ID.
+* A pause requested with ``pause_charging`` is stored with the transaction: the resumed
+  transaction starts paused by the EVSE (``paused_by_evse``) until ``resume_charging`` is called.
+* Not restored: a pause by the EV, and a pause by the EVSE for another reason, for example no
+  energy available, so charging starts again on resumption unless one of the pauses above applies
+  or the resumption policy keeps it paused; the session log; tariff and validation messages of the
+  authorisation; the reservation ID.
 * ISO 15118 needs a new SLAC and V2G session. An EV that ended its session when the EVSE went
   dark may refuse it; the transaction then ends through the usual paths. The new session offers
   external payment only, so a transaction started by Plug and Charge continues as authorised by

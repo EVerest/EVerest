@@ -3115,6 +3115,41 @@ TEST_F(ChargerResumeTest, ResumeAfterResetWithoutEnergyTransferStartsPaused) {
     EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
 }
 
+TEST_F(ChargerResumeTest, PauseChargingIsStoredInTheRecord) {
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+    ASSERT_TRUE(charger->start_transaction());
+    ctx.flag_transaction_active = true;
+
+    ASSERT_TRUE(charger->pause_charging());
+    {
+        PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+        EXPECT_TRUE(reloaded.get_transaction()->paused_externally);
+    }
+
+    ASSERT_TRUE(charger->resume_charging());
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    EXPECT_FALSE(reloaded.get_transaction()->paused_externally);
+}
+
+// e.g. OCPP 2.1 E17.FR.11
+TEST_F(ChargerResumeTest, TransactionPausedByPauseChargingResumesPaused) {
+    auto transaction = stored();
+    transaction.paused_externally = true;
+    prepare(transaction);
+    plug_in();
+    auto& ctx = charger->get_shared_context();
+    EXPECT_TRUE(ctx.flag_transaction_active);
+    EXPECT_TRUE(ctx.flag_paused_by_evse);
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::External));
+
+    ASSERT_TRUE(charger->resume_charging());
+    EXPECT_FALSE(ctx.flag_paused_by_evse);
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    EXPECT_FALSE(reloaded.get_transaction()->paused_externally);
+}
+
 TEST_F(ChargerResumeTest, ResumeAfterResetWithEnergyTransferIsNotPaused) {
     auto transaction = stored();
     transaction.resume_after_reset = true;

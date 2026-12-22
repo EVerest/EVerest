@@ -99,6 +99,7 @@ void PersistentStore::store_transaction(StoredTransaction transaction) {
     transaction.clean_shutdown = false;
     transaction.resume_after_reset = false;
     transaction.energy_transfer_paused = false;
+    transaction.paused_externally = false;
     transaction.last_alive = Everest::Date::to_rfc3339(date::utc_clock::now());
     auto handle = m_record.handle();
     if (m_policy.has_value()) {
@@ -221,6 +222,15 @@ void PersistentStore::set_evcc_id_hash(const std::string& evcc_id_hash) {
         return;
     }
     (*handle).value().evcc_id_hash = evcc_id_hash;
+    write((*handle).value());
+}
+
+void PersistentStore::set_paused_externally(bool paused) {
+    auto handle = m_record.handle();
+    if (not m_active or not(*handle).has_value() or (*handle).value().paused_externally == paused) {
+        return;
+    }
+    (*handle).value().paused_externally = paused;
     write((*handle).value());
 }
 

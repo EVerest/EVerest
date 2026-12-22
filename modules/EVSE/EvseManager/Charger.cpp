@@ -1809,6 +1809,7 @@ bool Charger::pause_charging() {
     Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::Charger_pause_charging);
     if (shared_context.flag_transaction_active) {
         set_evse_pause_reason(EvsePauseReason::External, true);
+        store->set_paused_externally(true);
         return true;
     }
     return false;
@@ -1876,6 +1877,7 @@ bool Charger::resume_charging() {
         // A random delay runs out on its own (e.g. OCPP 2.1 E17.FR.18 spreads the restart of many stations), and energy
         // transfer stays paused until a coming reset is called off
         set_evse_pause_reason(EvsePauseReason::External, false);
+        store->set_paused_externally(false);
         set_evse_pause_reason(EvsePauseReason::EnergyTransferNotAllowed, false);
         set_evse_pause_reason(EvsePauseReason::EvNotIdentified, false);
         return true;
@@ -2322,6 +2324,11 @@ void Charger::resume_session(bool ev_identified) {
     const auto resume_unidentified_ev = config_context.resume_unidentified_ev;
     clear_evse_pause_reasons();
     std::string pause_info;
+    if (transaction.paused_externally) {
+        // e.g. OCPP 2.1 E17.FR.11: the transaction continues in the state it was interrupted in
+        set_evse_pause_reason(EvsePauseReason::External, true);
+        pause_info = ", paused by the EVSE as before the interruption";
+    }
     if (resumes_paused(transaction)) {
         set_evse_pause_reason(EvsePauseReason::EnergyTransferNotAllowed, true);
         pause_info = ", paused by the EVSE";

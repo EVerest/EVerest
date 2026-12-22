@@ -173,6 +173,9 @@ void to_json(nlohmann::json& j, const StoredTransaction& t) {
         j["resume_after_reset"] = true;
         j["energy_transfer_paused"] = t.energy_transfer_paused;
     }
+    if (t.paused_externally) {
+        j["paused_externally"] = true;
+    }
     if (not t.allow_energy_transfer_resumption) {
         j["allow_energy_transfer_resumption"] = false;
     }
@@ -218,6 +221,7 @@ void from_json(const nlohmann::json& j, StoredTransaction& t) {
     t.clean_shutdown = j.value("clean_shutdown", false);
     t.resume_after_reset = j.value("resume_after_reset", false);
     t.energy_transfer_paused = j.value("energy_transfer_paused", false);
+    t.paused_externally = j.value("paused_externally", false);
     t.allow_energy_transfer_resumption = j.value("allow_energy_transfer_resumption", true);
     t.allow_resumption = j.value("allow_resumption", true);
     t.max_outage = seconds_from_json(j, "max_outage_s");

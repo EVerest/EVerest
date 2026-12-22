@@ -113,6 +113,20 @@ TEST(StoredTransactionJson, ResumeAfterResetRoundTrip) {
     EXPECT_TRUE(parsed.energy_transfer_paused);
 }
 
+TEST(StoredTransactionJson, ExternalPauseRoundTrip) {
+    StoredTransaction stored = stored_on_boot("boot-1", true);
+    stored.paused_externally = true;
+    const nlohmann::json j = stored;
+    const StoredTransaction parsed = j;
+    EXPECT_TRUE(parsed.paused_externally);
+}
+
+TEST(StoredTransactionJson, NoExternalPauseIsNotWritten) {
+    const nlohmann::json j = stored_on_boot("boot-1", true);
+    EXPECT_FALSE(j.contains("paused_externally"));
+    EXPECT_FALSE(j.get<StoredTransaction>().paused_externally);
+}
+
 TEST(StoredTransactionJson, ResumptionPolicyRoundTrip) {
     StoredTransaction stored = stored_on_boot("boot-1", false);
     stored.allow_energy_transfer_resumption = false;

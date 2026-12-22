@@ -66,6 +66,9 @@ public:
     void set_start_meter_value(const types::powermeter::Powermeter& meter_value);
     /// \brief Add the evcc_id_match_hash() of the EV's EVCCID to the stored transaction
     void set_evcc_id_hash(const std::string& evcc_id_hash);
+    /// \brief Record whether energy transfer of the stored transaction is paused by pause_charging, so that a
+    /// resumed transaction stays paused
+    void set_paused_externally(bool paused);
     void mark_clean_shutdown();
     /// \brief Keep the stored transaction for resumption after an OCPP reset
     /// \param energy_transfer_paused the resumed transaction stays paused by the EVSE
