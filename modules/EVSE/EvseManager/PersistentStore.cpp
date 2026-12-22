@@ -173,7 +173,12 @@ std::optional<StoredTransaction> PersistentStore::load_from(TransactionStorage& 
         return std::nullopt;
     }
     try {
-        return value.get<StoredTransaction>();
+        auto stored = value.get<StoredTransaction>();
+        if (stored.session_uuid.empty()) {
+            discard_unusable_record(from, "it has no session ID");
+            return std::nullopt;
+        }
+        return stored;
     } catch (const std::exception& e) {
         // e.g. written by another version: the transaction is still finished, but not resumed
         const auto session_uuid = value.value("session_uuid", nlohmann::json{});

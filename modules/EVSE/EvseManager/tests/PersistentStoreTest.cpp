@@ -535,7 +535,7 @@ TEST_P(UnusableFileTest, IsRemoved) {
 
 INSTANTIATE_TEST_SUITE_P(PersistentFileStore, UnusableFileTest,
                          testing::Values("not json", "{\"session_uuid\": \"torn", "", "[1, 2]",
-                                         "{\"id_token\": {\"hash\": \"abc\"}}"));
+                                         "{\"id_token\": {\"hash\": \"abc\"}}", "{\"session_uuid\": \"\"}"));
 
 TEST_F(PersistentFileStoreTest, FileThatCannotBeOpenedIsKept) {
     std::filesystem::create_directories(file);
