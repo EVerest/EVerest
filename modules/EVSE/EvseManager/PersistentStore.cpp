@@ -145,36 +145,56 @@ std::optional<StoredTransaction> PersistentStore::get_transaction() {
 }
 
 std::optional<StoredTransaction> PersistentStore::load_from(TransactionStorage& from) {
+    nlohmann::json value;
     try {
-        const auto value = from.load();
-        if (value.is_string()) {
-            const auto session_uuid = value.get<std::string>();
-            if (session_uuid.empty()) {
-                return std::nullopt;
-            }
-            StoredTransaction legacy;
-            legacy.session_uuid = session_uuid;
-            return legacy;
-        }
-        if (value.is_object()) {
-            try {
-                return value.get<StoredTransaction>();
-            } catch (const std::exception& e) {
-                // e.g. written by another version: the transaction is still finished, but not resumed
-                const auto session_uuid = value.value("session_uuid", nlohmann::json{});
-                if (not session_uuid.is_string() or session_uuid.get<std::string>().empty()) {
-                    throw;
-                }
-                EVLOG_warning << "Only the session ID of the stored transaction could be loaded: " << e.what();
-                StoredTransaction partial;
-                partial.session_uuid = session_uuid.get<std::string>();
-                return partial;
-            }
-        }
+        value = from.load();
+    } catch (const nlohmann::json::exception& e) {
+        discard_unusable_record(from, e.what());
+        return std::nullopt;
     } catch (const std::exception& e) {
+        // the storage did not answer; what it holds is not known
         EVLOG_warning << "Could not load the stored transaction: " << e.what();
+        return std::nullopt;
     }
-    return std::nullopt;
+    if (value.is_null()) {
+        return std::nullopt;
+    }
+    if (value.is_string()) {
+        const auto session_uuid = value.get<std::string>();
+        if (session_uuid.empty()) {
+            return std::nullopt;
+        }
+        StoredTransaction legacy;
+        legacy.session_uuid = session_uuid;
+        return legacy;
+    }
+    if (not value.is_object()) {
+        discard_unusable_record(from, "it is neither an object nor a session ID");
+        return std::nullopt;
+    }
+    try {
+        return value.get<StoredTransaction>();
+    } catch (const std::exception& e) {
+        // e.g. written by another version: the transaction is still finished, but not resumed
+        const auto session_uuid = value.value("session_uuid", nlohmann::json{});
+        if (not session_uuid.is_string() or session_uuid.get<std::string>().empty()) {
+            discard_unusable_record(from, e.what());
+            return std::nullopt;
+        }
+        EVLOG_warning << "Only the session ID of the stored transaction could be loaded: " << e.what();
+        StoredTransaction partial;
+        partial.session_uuid = session_uuid.get<std::string>();
+        return partial;
+    }
+}
+
+void PersistentStore::discard_unusable_record(TransactionStorage& from, const std::string& reason) {
+    EVLOG_warning << "Removing the stored transaction, it cannot be used: " << reason;
+    try {
+        from.clear();
+    } catch (const std::exception& e) {
+        EVLOG_warning << "Could not remove the stored transaction: " << e.what();
+    }
 }
 
 void PersistentStore::touch_last_alive() {

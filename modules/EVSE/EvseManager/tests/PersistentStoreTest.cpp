@@ -161,6 +161,19 @@ TEST_F(PersistentStoreTest, RecordWithoutSessionIdMeansNoTransaction) {
     EXPECT_FALSE(store->get_transaction().has_value());
 }
 
+TEST_F(PersistentStoreTest, RecordWithoutSessionIdIsRemoved) {
+    adapter.values["EVSE_session"] = {{"id_token", {{"hash", "abc"}}}};
+    store->get_transaction();
+    EXPECT_EQ(adapter.values.at("EVSE_session"), "");
+}
+
+TEST_F(PersistentStoreTest, RecordThatCannotBeParsedButHasASessionIdIsKept) {
+    const json record = {{"session_uuid", "session-1"}, {"id_token", {{"hash", "abc"}}}};
+    adapter.values["EVSE_session"] = record;
+    store->get_transaction();
+    EXPECT_EQ(adapter.values.at("EVSE_session"), record);
+}
+
 TEST_F(PersistentStoreTest, ClearedSession) {
     store->store_transaction(transaction());
     store->clear_session();
@@ -476,6 +489,30 @@ TEST_F(PersistentFileStoreTest, UnreadableFileMeansNoTransaction) {
     std::filesystem::create_directories(directory);
     std::ofstream(file) << "not json";
     EXPECT_FALSE(make_store()->get_transaction().has_value());
+}
+
+struct UnusableFileTest : public PersistentFileStoreTest, public testing::WithParamInterface<std::string> {};
+
+TEST_P(UnusableFileTest, IsRemoved) {
+    std::filesystem::create_directories(directory);
+    std::ofstream(file) << GetParam();
+    ASSERT_TRUE(std::filesystem::exists(file));
+
+    EXPECT_FALSE(make_store()->get_transaction().has_value());
+
+    EXPECT_FALSE(std::filesystem::exists(file));
+}
+
+INSTANTIATE_TEST_SUITE_P(PersistentFileStore, UnusableFileTest,
+                         testing::Values("not json", "{\"session_uuid\": \"torn", "", "[1, 2]",
+                                         "{\"id_token\": {\"hash\": \"abc\"}}"));
+
+TEST_F(PersistentFileStoreTest, FileThatCannotBeOpenedIsKept) {
+    std::filesystem::create_directories(file);
+
+    EXPECT_FALSE(make_store()->get_transaction().has_value());
+
+    EXPECT_TRUE(std::filesystem::exists(file));
 }
 
 // A session ID that a run with the kvs storage left behind is still finished at startup

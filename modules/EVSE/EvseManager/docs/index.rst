@@ -491,6 +491,11 @@ Where the record is kept depends on ``resume_transaction_storage_path``:
   ``<module id>_session``. Without a ``store`` connection nothing is recorded and nothing can be
   resumed.
 
+A record that holds neither a transaction nor a session ID, for example a file that is not valid
+JSON, is removed at startup with a warning; no transaction is finished or resumed for it. A record
+that the storage could not return (the file cannot be opened, the ``kvs`` does not answer) is left
+in place.
+
 At startup, EvseManager publishes ``SessionResumed`` with the stored session ID and then decides
 whether to continue the transaction. By default (``resume_transaction_on_startup: Never``) it ends
 the transaction: it stops the power meter transaction and publishes ``TransactionFinished`` with

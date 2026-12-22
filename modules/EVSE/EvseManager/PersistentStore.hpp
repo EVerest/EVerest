@@ -92,6 +92,9 @@ private:
                     std::optional<std::string> boot_id, Writes writes);
 
     std::optional<StoredTransaction> load_from(TransactionStorage& from);
+    /// \brief Removes a record that holds no transaction that could be resumed or finished, so that it is not
+    /// read again at every start
+    static void discard_unusable_record(TransactionStorage& from, const std::string& reason);
     void write(const StoredTransaction& transaction);
     void write_value(nlohmann::json value);
     /// \returns false if the value could not be stored
