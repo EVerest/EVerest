@@ -2045,13 +2045,19 @@ void GenericOcpp::cb_transaction_event_response(const ocpp::v2::TransactionEvent
     }
 }
 
-std::optional<types::evse_manager::ForceUnlockResult> GenericOcpp::cb_unlock_connector(std::int32_t evse_id,
-                                                                                       std::int32_t connector_id) {
+ocpp::v2::UnlockConnectorResponse GenericOcpp::cb_unlock_connector(std::int32_t evse_id, std::int32_t connector_id) {
     // FIXME: This needs to properly handle different connectors
-    if (evse_id <= 0 or static_cast<std::size_t>(evse_id) > mv_requires.evse_manager.size()) {
-        return std::nullopt;
+    ocpp::v2::UnlockConnectorResponse response;
+    if (evse_id > 0 && static_cast<std::size_t>(evse_id) <= mv_requires.evse_manager.size()) {
+        if (mv_requires.evse_manager.at(evse_id - 1)->call_force_unlock(connector_id)) {
+            response.status = ocpp::v2::UnlockStatusEnum::Unlocked;
+        } else {
+            response.status = ocpp::v2::UnlockStatusEnum::UnlockFailed;
+        }
+    } else {
+        response.status = ocpp::v2::UnlockStatusEnum::UnknownConnector;
     }
-    return mv_requires.evse_manager.at(evse_id - 1)->call_force_unlock(connector_id);
+    return response;
 }
 
 bool GenericOcpp::cb_update_allowed_energy_transfer_modes(

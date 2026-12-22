@@ -515,30 +515,16 @@ bool evse_managerImpl::handle_external_ready_to_start_charging() {
     return false;
 }
 
-types::evse_manager::ForceUnlockResult evse_managerImpl::handle_force_unlock(int& connector_id) {
-    using types::evse_manager::ForceUnlockResult;
-
-    if (mod->r_connector_lock.empty()) {
-        return ForceUnlockResult::NotSupported;
+bool evse_managerImpl::handle_force_unlock(int& connector_id) {
+    if (not mod->r_connector_lock.empty()) {
+        types::evse_manager::StopTransactionRequest request;
+        request.reason = types::evse_manager::StopTransactionReason::UnlockCommand;
+        mod->charger->cancel_transaction(request);
+        mod->bsp->connector_force_unlock();
+        return true;
     }
-    auto& lock_confirmation = mod->charger->get_connector_lock_confirmation();
-    const auto unlock_commands_before = lock_confirmation.unlock_command_count();
-
-    types::evse_manager::StopTransactionRequest request;
-    request.reason = types::evse_manager::StopTransactionReason::UnlockCommand;
-    mod->charger->cancel_transaction(request);
-    mod->bsp->connector_force_unlock();
-
-    const std::chrono::milliseconds timeout{mod->config.connector_unlock_confirmation_timeout_ms};
-    if (timeout.count() == 0) {
-        return ForceUnlockResult::Unlocked;
-    }
-    if (lock_confirmation.wait_for_unlock_confirmation(unlock_commands_before, timeout)) {
-        return ForceUnlockResult::Unlocked;
-    }
-    EVLOG_warning << "Connector unlock not confirmed, timeout " << timeout.count() << " ms";
-    return ForceUnlockResult::UnlockFailed;
-}
+    return false;
+};
 
 void evse_managerImpl::handle_set_plug_and_charge_configuration(
     types::evse_manager::PlugAndChargeConfiguration& plug_and_charge_configuration) {

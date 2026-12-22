@@ -232,7 +232,7 @@ def probe_module(
         skip_implementation,
         "ProbeModuleConnectorA",
         "force_unlock",
-        lambda arg: "Unlocked",
+        lambda arg: True,
     )
     implement_command(
         module,
@@ -337,7 +337,7 @@ def probe_module(
         skip_implementation,
         "ProbeModuleConnectorB",
         "force_unlock",
-        lambda arg: "Unlocked",
+        lambda arg: True,
     )
     implement_command(
         module,

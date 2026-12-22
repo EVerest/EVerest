@@ -24,7 +24,6 @@
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
 // insert your custom include headers here
 #include <everest/util/async/monitor.hpp>
-#include <everest/util/async/thread_pool.hpp>
 #include <everest_api_module_helpers/ApiHelper.hpp>
 #include <everest_api_types/entrypoint/API.hpp>
 
@@ -132,10 +131,6 @@ private:
     ev_API::CommCheckHandler<generic_errorImplBase> comm_check{"generic/CommunicationFault",
                                                                ev_API::bridge_connection_lost_message, p_main};
     everest::lib::util::monitor<SessionInfo> session_info;
-    // force_unlock may only return once the connector lock confirmed the unlock. A single worker runs it, so
-    // the external MQTT thread stays free for the other requests and the communication check. Declared last:
-    // it is joined before the members its tasks use are destroyed.
-    everest::lib::util::thread_pool force_unlock_worker{1};
     // ev@211cfdbe-f69a-4cd6-a4ec-f8aaa3d1b6c8:v1
 };
 

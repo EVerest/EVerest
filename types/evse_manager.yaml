@@ -762,17 +762,6 @@ types:
       - IncompatibleEnergyTransfer
       - ServiceRenegotiationFailed
       - NoHlc
-  ForceUnlockResult:
-    description: >-
-      Outcome of a force_unlock command.
-        Unlocked: The connector lock reported Unlocked, or the unlock was commanded and no confirmation is configured
-        UnlockFailed: The connector lock did not report Unlocked in time
-        NotSupported: There is no connector lock
-    type: string
-    enum:
-      - Unlocked
-      - UnlockFailed
-      - NotSupported
   SetDerAvailableResult:
     description: Outcome of a set_der_available command.
     type: string

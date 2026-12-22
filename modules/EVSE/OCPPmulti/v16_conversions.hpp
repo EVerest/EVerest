@@ -27,7 +27,7 @@ ocpp::v16::AvailabilityType convert(ocpp::v2::OperationalStatusEnum value);
 ocpp::v16::ReservationStatus convert(ocpp::v2::ReserveNowStatusEnum value);
 GenericChargePointCallbacks::ResetType convert(ocpp::v16::ResetType value);
 ocpp::v16::DataTransferResponse convert(const ocpp::v2::SetDisplayMessageResponse& value);
-ocpp::v16::UnlockStatus convert(const std::optional<types::evse_manager::ForceUnlockResult>& value);
+ocpp::v16::UnlockStatus convert(const ocpp::v2::UnlockConnectorResponse& value);
 ocpp::v2::UpdateFirmwareRequest convert(const ocpp::v16::UpdateFirmwareRequest& value);
 ocpp::v2::UpdateFirmwareRequest convert(const ocpp::v16::SignedUpdateFirmwareRequest& value);
 ocpp::v16::UpdateFirmwareStatusEnumType convert(const ocpp::v2::UpdateFirmwareResponse& value);

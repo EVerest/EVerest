@@ -76,8 +76,9 @@ bool evse_managerImpl::handle_stop_transaction(types::evse_manager::StopTransact
     return true;
 }
 
-types::evse_manager::ForceUnlockResult evse_managerImpl::handle_force_unlock(int& connector_id) {
-    return types::evse_manager::ForceUnlockResult::Unlocked;
+bool evse_managerImpl::handle_force_unlock(int& connector_id) {
+    // your code for cmd force_unlock goes here
+    return true;
 }
 
 bool evse_managerImpl::handle_external_ready_to_start_charging() {

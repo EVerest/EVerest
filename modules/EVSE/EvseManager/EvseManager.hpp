@@ -155,7 +155,6 @@ struct Conf {
     bool unlock_when_deauthorized;
     int keep_cable_locked_lock_delay_ms;
     int connector_lock_confirmation_timeout_ms;
-    int connector_unlock_confirmation_timeout_ms;
     int state_F_after_fault_ms;
     bool fail_on_powermeter_errors;
     bool raise_mrec9;
