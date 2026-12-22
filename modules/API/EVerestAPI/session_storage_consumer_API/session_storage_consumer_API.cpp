@@ -50,11 +50,13 @@ void session_storage_consumer_API::ready() {
 }
 
 void session_storage_consumer_API::shutdown() {
+    // nothing that is still queued may be executed once the framework is shutting down
+    helper.stop_requests();
     invoke_shutdown(*p_main);
 }
 
 void session_storage_consumer_API::generate_api_cmd_get_sessions() {
-    helper.subscribe_api_topic("get_sessions", [this](std::string const& data) {
+    helper.subscribe_api_request_topic("get_sessions", [this](std::string const& data) {
         API_generic::RequestReply msg;
         if (not deserialize(data, msg)) {
             return false;
@@ -75,25 +77,19 @@ void session_storage_consumer_API::generate_api_cmd_get_sessions() {
 }
 
 void session_storage_consumer_API::generate_api_cmd_get_session() {
-    helper.subscribe_api_topic("get_session", [this](std::string const& data) {
-        std::optional<std::string> reply_to;
-        API_types_ext::SessionIdentifier_External payload;
-        if (deserialize_request(data, reply_to, payload)) {
+    helper.subscribe_api_request<API_types_ext::SessionIdentifier_External>(
+        "get_session", [this](API_types_ext::SessionIdentifier_External const& payload) {
             auto result = r_session_storage->call_get_session(API_types_ext::to_internal_api(payload));
             if (not result.session) {
-                mqtt_v.publish_reply(reply_to, std::string{"null"});
-                return true;
+                return std::string{"null"};
             }
             auto reply = API_types_ext::to_external_api(result.session.value());
-            mqtt_v.publish_reply(reply_to, serialize(reply));
-            return true;
-        }
-        return false;
-    });
+            return serialize(reply);
+        });
 }
 
 void session_storage_consumer_API::generate_api_cmd_clear_sessions() {
-    helper.subscribe_api_topic("clear_sessions", [this](std::string const& data) {
+    helper.subscribe_api_request_topic("clear_sessions", [this](std::string const& data) {
         API_generic::RequestReply msg;
         if (not deserialize(data, msg)) {
             return false;
