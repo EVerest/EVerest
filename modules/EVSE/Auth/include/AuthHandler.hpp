@@ -436,9 +436,8 @@ private:
     void restart_cable_plug_in_timeout(const int evse_id, std::unique_lock<std::mutex>& lk);
     /// \brief Ends the plug in of \p evse_id when its cable is removed, unless a transaction is active.
     void handle_cable_removed(const int evse_id, std::unique_lock<std::mutex>& lk);
-    /// \brief \p plugged_in_before_token: the plug in of \p evse_id was pending when the token was presented
     void notify_evse(int evse_id, const ProvidedIdToken& provided_token, const ValidationResult& validation_result,
-                     bool plugged_in_before_token, std::unique_lock<std::mutex>& lk);
+                     std::unique_lock<std::mutex>& lk);
     Identifier get_identifier(const ValidationResult& validation_result, const std::string& id_token,
                               const AuthorizationType& type);
     void submit_event_for_connector(const int32_t evse_id, const int32_t connector_id,

@@ -251,7 +251,6 @@ void AuthHandler::handle_token_validation_result_update(const ValidationResultUp
 
 TokenHandlingResult AuthHandler::handle_token(ProvidedIdToken& provided_token, std::unique_lock<std::mutex>& lk) {
     std::vector<int> referenced_evses = this->get_referenced_evses(provided_token);
-    const auto plug_ins_before_token = this->plug_in_queue;
 
     if (can_stop_or_deauthorize(provided_token)) {
         // check if id_token or parent id token is used for an authorization or an active transaction
@@ -552,10 +551,7 @@ TokenHandlingResult AuthHandler::handle_token(ProvidedIdToken& provided_token, s
                         validation_result.authorization_status = AuthorizationStatus::NotAtThisTime;
                     }
                 }
-                const bool plugged_in_before_token =
-                    std::find(plug_ins_before_token.begin(), plug_ins_before_token.end(), evse_id) !=
-                    plug_ins_before_token.end();
-                this->notify_evse(evse_id, provided_token, validation_result, plugged_in_before_token, lk);
+                this->notify_evse(evse_id, provided_token, validation_result, lk);
             }
             i++;
         }
@@ -571,7 +567,7 @@ TokenHandlingResult AuthHandler::handle_token(ProvidedIdToken& provided_token, s
                 std::for_each(connectors.begin(), connectors.end(),
                               [this, provided_token, validation_result, &lk](int32_t connector) {
                                   if (this->evses.find(connector) != this->evses.end()) {
-                                      this->notify_evse(connector, provided_token, validation_result, false, lk);
+                                      this->notify_evse(connector, provided_token, validation_result, lk);
                                   }
                               });
             }
@@ -929,8 +925,7 @@ bool AuthHandler::is_authorization_withdrawn(const std::vector<int>& selected_ev
 }
 
 void AuthHandler::notify_evse(int evse_id, const ProvidedIdToken& provided_token,
-                              const ValidationResult& validation_result, bool plugged_in_before_token,
-                              std::unique_lock<std::mutex>& lk) {
+                              const ValidationResult& validation_result, std::unique_lock<std::mutex>& lk) {
     const auto evse_index = this->evses.at(evse_id)->evse_index;
 
     if (validation_result.authorization_status == AuthorizationStatus::Accepted) {
@@ -941,12 +936,8 @@ void AuthHandler::notify_evse(int evse_id, const ProvidedIdToken& provided_token
         // wait for potentially running timeout task to finish execution
         this->cv.wait(lk, [&evse = this->evses.at(evse_id)]() { return !evse->timeout_in_progress.load(); });
 
-        // Small potential bugfix: Set identifier after the wait: an expiring authorization timeout could reset it
+        // Set after the wait: an expiring authorization timeout resets the identifier
         this->evses.at(evse_id)->identifier.emplace(identifier);
-        // Removing the cable before the EV is connected withdraws an authorization given at a pending cable plug in
-        this->evses.at(evse_id)->cable_holds_authorization =
-            (plugged_in_before_token or this->plug_in_timeout_applies()) and this->evses.at(evse_id)->cable_inserted and
-            std::find(this->plug_in_queue.begin(), this->plug_in_queue.end(), evse_id) != this->plug_in_queue.end();
         // Replaces a running plug in timeout: the time to start the transaction counts from the token
         this->evses.at(evse_id)->timeout_timer.stop();
         this->evses.at(evse_id)->timeout_timer.timeout(
@@ -956,7 +947,6 @@ void AuthHandler::notify_evse(int evse_id, const ProvidedIdToken& provided_token
                 EVLOG_info << "Authorization timeout for evse#" << evse->evse_id
                            << ". Authorization withdrawn, EV was not connected in time";
                 evse->identifier.reset();
-                evse->cable_holds_authorization = false;
                 this->withdraw_authorization_callback(evse_index);
                 this->publish_token_validation_status(provided_token, TokenValidationStatus::TimedOut);
                 evse->timeout_in_progress = false;
@@ -1170,6 +1160,7 @@ void AuthHandler::handle_session_event(const int evse_id, const SessionEvent& ev
     case SessionEventEnum::TransactionStarted: {
         this->evses.at(evse_id)->plugged_in = true;
         this->evses.at(evse_id)->transaction_active = true;
+        this->evses.at(evse_id)->cable_plug_in_active = false;
         this->submit_event_for_connector(evse_id, connector_id, ConnectorEvent::TRANSACTION_STARTED);
         // wait for potentially running timeout task to finish execution
         this->cv.wait(lk, [&evse = this->evses.at(evse_id)]() { return !evse->timeout_in_progress.load(); });
@@ -1292,10 +1283,10 @@ void AuthHandler::start_plug_in_timeout(const int evse_id) {
 
             EVLOG_info << "Plug In timeout for evse#" << evse_id << ". Replug required for this EVSE";
             this->withdraw_authorization_callback(this->evses.at(evse_id)->evse_index);
-            if (this->evses.at(evse_id)->cable_holds_authorization) {
+            if (this->evses.at(evse_id)->cable_plug_in_active) {
                 this->publish_authorization_status(*this->evses.at(evse_id), TokenValidationStatus::TimedOut);
                 this->evses.at(evse_id)->identifier.reset();
-                this->evses.at(evse_id)->cable_holds_authorization = false;
+                this->evses.at(evse_id)->cable_plug_in_active = false;
             }
 
             this->plug_in_queue.remove_if([evse_id](int value) { return value == evse_id; });
@@ -1312,13 +1303,13 @@ bool AuthHandler::plug_in_timeout_applies() const {
 
 void AuthHandler::handle_cable_inserted(const int evse_id, std::unique_lock<std::mutex>& lk) {
     auto& evse = this->evses.at(evse_id);
-    evse->cable_inserted = true;
     if (evse->transaction_active) {
         return;
     }
 
     // wait for potentially running timeout task to finish execution
     this->cv.wait(lk, [&evse]() { return !evse->timeout_in_progress.load(); });
+    evse->cable_plug_in_active = true;
 
     // Already registered by the EV connection of the same plug in
     if (evse->plugged_in) {
@@ -1326,11 +1317,10 @@ void AuthHandler::handle_cable_inserted(const int evse_id, std::unique_lock<std:
     }
 
     if (evse->identifier.has_value()) {
+        evse->plugged_in = true;
         if (this->plug_in_timeout_applies()) {
             EVLOG_info << "Cable inserted at authorized evse#" << evse_id
                        << ", replacing authorization timeout by plug in timeout";
-            evse->plugged_in = true;
-            evse->cable_holds_authorization = true;
             this->start_plug_in_timeout(evse_id);
         }
         return;
@@ -1357,7 +1347,6 @@ void AuthHandler::restart_cable_plug_in_timeout(const int evse_id, std::unique_l
 
 void AuthHandler::handle_cable_removed(const int evse_id, std::unique_lock<std::mutex>& lk) {
     auto& evse = this->evses.at(evse_id);
-    evse->cable_inserted = false;
 
     // The SessionFinished of the EV session ends the plug in
     if (this->selection_triggers.count(SelectionTrigger::EVSECableInserted) == 0 or evse->transaction_active) {
@@ -1367,14 +1356,14 @@ void AuthHandler::handle_cable_removed(const int evse_id, std::unique_lock<std::
     // wait for potentially running timeout task to finish execution
     this->cv.wait(lk, [&evse]() { return !evse->timeout_in_progress.load(); });
 
-    if (evse->cable_holds_authorization and evse->identifier.has_value()) {
+    if (evse->cable_plug_in_active and evse->identifier.has_value()) {
         EVLOG_info << "Cable removed from evse#" << evse_id
-                   << " before the EV was connected, withdrawing authorization";
+                   << " before the transaction started, withdrawing authorization";
         this->publish_authorization_status(*evse, TokenValidationStatus::Withdrawn);
         evse->identifier.reset();
         this->withdraw_authorization_callback(evse->evse_index);
     }
-    evse->cable_holds_authorization = false;
+    evse->cable_plug_in_active = false;
 
     // Once authorized, the timer runs the authorization timeout, which must keep running
     if (not evse->identifier.has_value()) {

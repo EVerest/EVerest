@@ -192,7 +192,7 @@ With ``EVSECableInserted``, the timeouts (``connection_timeout``) follow the ord
      - The cable insertion stops the authorization timeout and starts the plug-in timeout. The transaction start
        stops it. Without plug-in timeout, the authorization timeout counted from the token keeps running. A token
        still waiting for a plug-in (``PlugEvents``, ``PlugEventsLIFO``) is selected by the cable insertion, and its
-       authorization timeout starts then.
+       authorization timeout starts then. Removing the cable before the transaction starts withdraws the authorization.
    * - Token, cable, no EV
      - The plug-in timeout expires and withdraws the authorization. Without plug-in timeout, the authorization
        timeout does.
