@@ -1247,6 +1247,132 @@ TEST_F(AuthTest, test_cable_inserted_keeps_authorization_timeout_without_plug_in
     ASSERT_FALSE(this->auth_receiver->get_authorization(0));
 }
 
+/// \brief The SessionFinished that follows a withdrawn authorization registers the plug in of a cable that is still
+/// inserted again, so the next token selects the same EVSE
+class AuthCablePlugInTest : public AuthTest, public testing::WithParamInterface<SelectionAlgorithm> {
+protected:
+    void SetUp() override {
+        AuthTest::SetUp();
+        this->init_auth_handler(GetParam());
+        this->auth_handler->set_selection_triggers(
+            {SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+        EXPECT_CALL(mock_publish_token_validation_status_callback, Call(_, _)).Times(testing::AnyNumber());
+        EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(_)).Times(testing::AnyNumber());
+    }
+
+    void send_event(const int evse_id, const SessionEventEnum event) {
+        this->auth_handler->handle_session_event(evse_id, get_session_event(event));
+    }
+
+    // The EvseManager answers a withdrawn authorization with these events if no transaction is active
+    void finish_session(const int evse_id) {
+        this->send_event(evse_id, SessionEventEnum::Deauthorized);
+        this->send_event(evse_id, SessionEventEnum::SessionFinished);
+    }
+
+    void connect_ev(const int evse_id) {
+        this->auth_handler->handle_session_event(
+            evse_id, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+    }
+
+    TokenHandlingResult present_token(const std::vector<int32_t>& evse_ids = {1, 2}) {
+        return this->auth_handler->on_token(get_provided_token(VALID_TOKEN_1, evse_ids));
+    }
+
+    void wait_for_timeout() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 1000 + 500));
+    }
+
+    void expect_next_token_selects_evse_2() {
+        ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+        EXPECT_FALSE(this->auth_receiver->get_authorization(0));
+        EXPECT_TRUE(this->auth_receiver->get_authorization(1));
+    }
+};
+
+INSTANTIATE_TEST_SUITE_P(SelectionAlgorithms, AuthCablePlugInTest,
+                         testing::Values(SelectionAlgorithm::FindFirst, SelectionAlgorithm::PlugEvents,
+                                         SelectionAlgorithm::PlugEventsLIFO));
+
+TEST_P(AuthCablePlugInTest, registered_again_after_authorization_timeout) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    this->wait_for_timeout();
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+    this->finish_session(2);
+
+    this->expect_next_token_selects_evse_2();
+}
+
+TEST_P(AuthCablePlugInTest, registered_again_after_timeout_of_token_presented_before_cable) {
+    ASSERT_EQ(this->present_token({2}), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    this->wait_for_timeout();
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+    this->finish_session(2);
+
+    this->expect_next_token_selects_evse_2();
+}
+
+TEST_P(AuthCablePlugInTest, registered_again_after_withdraw_request) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    WithdrawAuthorizationRequest request;
+    request.evse_id = 2;
+    ASSERT_EQ(this->auth_handler->handle_withdraw_authorization(request), WithdrawAuthorizationResult::Accepted);
+    this->finish_session(2);
+
+    this->expect_next_token_selects_evse_2();
+}
+
+TEST_P(AuthCablePlugInTest, registered_again_after_ev_disconnected_without_token) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    this->connect_ev(2);
+    this->finish_session(2);
+
+    this->expect_next_token_selects_evse_2();
+}
+
+TEST_P(AuthCablePlugInTest, registered_again_restarts_plug_in_timeout) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    this->connect_ev(2);
+    this->finish_session(2);
+    this->wait_for_timeout();
+
+    // EVSE 2 requires a replug
+    EXPECT_EQ(this->present_token({2}), TokenHandlingResult::NO_CONNECTOR_AVAILABLE);
+    this->send_event(2, SessionEventEnum::EVSECableRemoved);
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    this->expect_next_token_selects_evse_2();
+}
+
+TEST_P(AuthCablePlugInTest, not_registered_again_after_transaction) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    this->auth_handler->handle_session_event(2, get_transaction_started_event(get_provided_token(VALID_TOKEN_1)));
+    this->send_event(2, SessionEventEnum::TransactionFinished);
+    this->send_event(2, SessionEventEnum::SessionFinished);
+    this->auth_receiver->reset();
+
+    // Only the EV at EVSE 1 is a plug in candidate
+    this->connect_ev(1);
+    ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    EXPECT_TRUE(this->auth_receiver->get_authorization(0));
+    EXPECT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+TEST_P(AuthCablePlugInTest, not_registered_again_after_plug_in_timeout_without_token) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    this->connect_ev(2);
+    this->wait_for_timeout();
+    this->finish_session(2);
+
+    this->connect_ev(1);
+    ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    EXPECT_TRUE(this->auth_receiver->get_authorization(0));
+    EXPECT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
 /// \brief Test if state permanent fault leads to not provide authorization
 TEST_F(AuthTest, test_faulted_state) {
     TokenHandlingResult result1;

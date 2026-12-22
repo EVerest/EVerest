@@ -199,6 +199,11 @@ With ``EVSECableInserted``, the timeouts (``connection_timeout``) follow the ord
 
 The plug-in timeout only runs with ``plug_in_timeout_enabled`` and more than one EVSE.
 
+A cable plug-in stays active until a transaction starts, the plug-in timeout expires without a token or the cable is
+removed. If the session ends before that with the cable still inserted, because the authorization was withdrawn or the EV
+was disconnected, the plug-in is registered again and a new plug-in timeout starts. The next token then selects the same
+EVSE without the cable being reinserted.
+
 Every withdrawal in this table is reported through ``token_validation_status``: ``TimedOut`` when a timeout withdraws
 the authorization, ``Withdrawn`` when the removal of the cable does.
 

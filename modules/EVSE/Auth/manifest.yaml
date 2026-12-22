@@ -29,6 +29,7 @@ config:
       A token accepted at a cable plug in replaces the plug in timeout by the authorization timeout
       (connection_timeout), counted from the token.
       Removing the cable before the transaction starts withdraws the authorization.
+      If the authorization is withdrawn while the cable stays inserted, the plug in is registered again.
       When only a cable is connected to the EVSE and EVSECableInserted is enabled, the reported CSMS state will still 
       be Available. This might cause an inconsistency if a new reservation request is made, as it will be rejected with Occupied.
       Unknown values are ignored; an empty list falls back to EVConnected.
