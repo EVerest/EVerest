@@ -100,7 +100,7 @@ bool Broker::time_slot_active(const int i, const ScheduleReq& offer) {
         active_slot = offer.size() - 1;
     } else {
         // Somewhere in between
-        for (int n = 0; n < offer.size() - 1; n++) {
+        for (int n = 0; n < static_cast<int>(offer.size()) - 1; n++) {
             if (now > to_timestamp(offer[n]) and now < to_timestamp(offer[n + 1])) {
                 active_slot = n;
                 break;

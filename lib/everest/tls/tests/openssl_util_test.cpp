@@ -143,7 +143,7 @@ inline const auto to_hex_string(const openssl::sha_1_digest_t& b) {
     std::stringstream string_stream;
     string_stream << std::hex;
 
-    for (int idx = 0; idx < sizeof(b); ++idx)
+    for (std::size_t idx = 0; idx < sizeof(b); ++idx)
         string_stream << std::setw(2) << std::setfill('0') << (int)b[idx];
 
     return string_stream.str();
@@ -764,7 +764,7 @@ TEST(certificate, loadPemMulti) {
 
     auto pem_certs = ::openssl::load_certificates_pem(pem.c_str());
     ASSERT_EQ(pem_certs.size(), certs.size());
-    for (auto i = 0; i < certs.size(); i++) {
+    for (std::size_t i = 0; i < certs.size(); i++) {
         SCOPED_TRACE(std::to_string(i));
         // std::cout << ::openssl::certificate_to_pem(pem_certs[i].get()) << std::endl;
         EXPECT_EQ(certs[i], pem_certs[i]);

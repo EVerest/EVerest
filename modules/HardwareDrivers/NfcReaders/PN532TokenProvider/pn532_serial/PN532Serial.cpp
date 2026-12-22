@@ -77,7 +77,7 @@ void PN532Serial::readThread() {
         // left-over buffer content to the front, then we must restart analyzing
         // to be sure to handle any following frame immediately and don't wait
         // until the next read call runs/returns
-        for (ssize_t i = 0; i <= n - 6; ++i) {
+        for (size_t i = 0; i <= n - 6; ++i) {
             // check for ACK or NACKs
             if (memcmp(&buf[i], ACK_FRAME.data(), ACK_FRAME.size()) == 0) {
                 EVLOG_debug << "Received ACK";
@@ -212,9 +212,10 @@ void PN532Serial::parseInListPassiveTargetResponse() {
                            << std::setw(2) << (int)target_data.nfcid_length;
             }
 
-            if (data.size() >= 6 + target_data.nfcid_length) {
+            const size_t nfcid_end = 6 + target_data.nfcid_length;
+            if (data.size() >= nfcid_end) {
                 response.valid = true;
-                for (ssize_t i = 6; i < 6 + target_data.nfcid_length; i++) {
+                for (size_t i = 6; i < nfcid_end; i++) {
                     target_data.nfcid.push_back(data.at(i));
                 }
 
@@ -225,12 +226,11 @@ void PN532Serial::parseInListPassiveTargetResponse() {
                     EVLOG_info << "NFCID: " << nfcid_stream.str();
                 }
 
-                if (data.size() >= 6 + target_data.nfcid_length + 1) {
-                    auto ats_length = data.at(6 + target_data.nfcid_length);
+                if (data.size() > nfcid_end) {
+                    const size_t ats_end = nfcid_end + data.at(nfcid_end);
 
-                    if (data.size() >= 6 + target_data.nfcid_length + ats_length) {
-                        for (size_t i = 6 + target_data.nfcid_length; i < 6 + target_data.nfcid_length + ats_length;
-                             i++) {
+                    if (data.size() >= ats_end) {
+                        for (size_t i = nfcid_end; i < ats_end; i++) {
                             target_data.ats.push_back(data.at(i));
                         }
                     }
@@ -282,7 +282,7 @@ std::future<PN532Response> PN532Serial::inListPassiveTarget() {
 bool PN532Serial::serialWrite(const std::vector<uint8_t>& data) {
     auto rv = write(fd, data.data(), data.size());
 
-    if (rv != data.size()) {
+    if (rv != static_cast<ssize_t>(data.size())) {
         EVLOG_error << "Write failed: " << strerror(errno) << " (" << errno << ")";
         return false;
     }

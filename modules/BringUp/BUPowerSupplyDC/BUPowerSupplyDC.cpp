@@ -205,7 +205,7 @@ void BUPowerSupplyDC::ready() {
         auto vars = Table(table_content);
 
         vars.SelectColumn(0).Border(LIGHT);
-        for (int i = 0; i < table_content.size(); i++) {
+        for (int i = 0; i < static_cast<int>(table_content.size()); i++) {
             vars.SelectRow(i).Border(LIGHT);
         }
         return vbox({
@@ -229,7 +229,7 @@ void BUPowerSupplyDC::ready() {
         auto caps = Table(caps_table_content);
 
         caps.SelectColumn(0).Border(LIGHT);
-        for (int i = 0; i < caps_table_content.size(); i++) {
+        for (int i = 0; i < static_cast<int>(caps_table_content.size()); i++) {
             caps.SelectRow(i).Border(LIGHT);
         }
         return vbox({

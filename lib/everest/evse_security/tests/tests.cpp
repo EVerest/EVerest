@@ -47,7 +47,7 @@ std::string read_file_to_string(const fs::path filepath) {
 }
 
 bool equal_certificate_strings(const std::string& cert1, const std::string& cert2) {
-    for (int i = 0; i < cert1.length(); ++i) {
+    for (std::size_t i = 0; i < cert1.length(); ++i) {
         if (i < cert1.length() && i < cert2.length()) {
             if (isalnum(cert1[i]) && isalnum(cert2[i]) && cert1[i] != cert2[i])
                 return false;
@@ -258,7 +258,7 @@ TEST_F(EvseSecurityTests, verify_basics) {
     auto certificates = bundle.split();
     ASSERT_TRUE(certificates.size() == 3);
 
-    for (int i = 0; i < certificate_strings.size() - 1; ++i) {
+    for (std::size_t i = 0; i < certificate_strings.size() - 1; ++i) {
         X509Wrapper cert(certificate_strings[i], EncodingFormat::PEM);
         X509Wrapper parent(certificate_strings[i + 1], EncodingFormat::PEM);
 
@@ -1464,7 +1464,7 @@ TEST_F(EvseSecurityTests, verify_ocsp_cache) {
     ASSERT_EQ(info.ocsp.size(), 3);
 
     // Skip first that does not have OCSP data
-    for (int i = 1; i < info.ocsp.size(); ++i) {
+    for (std::size_t i = 1; i < info.ocsp.size(); ++i) {
         auto& ocsp = info.ocsp[i];
 
         ASSERT_TRUE(ocsp.ocsp_path.has_value());
@@ -1582,7 +1582,7 @@ TEST_F(EvseSecurityTestsExpired, verify_expired_leaf_deletion) {
               [](X509Wrapper& a, X509Wrapper& b) { return (a.get_valid_to() > b.get_valid_to()); });
 
     // Collect all should-delete and kept certificates
-    int skipped = 0;
+    std::size_t skipped = 0;
 
     for (const auto& cert : sorted) {
         if (++skipped > DEFAULT_MINIMUM_CERTIFICATE_ENTRIES) {

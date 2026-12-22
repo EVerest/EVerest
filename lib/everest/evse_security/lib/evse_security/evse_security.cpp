@@ -2220,9 +2220,10 @@ void EvseSecurity::garbage_collect() {
             X509CertificateBundle expired_certs(cert_dir, EncodingFormat::PEM);
 
             // Only handle if we have more than the minimum certificates entry
-            if (expired_certs.get_certificate_chains_count() > DEFAULT_MINIMUM_CERTIFICATE_ENTRIES) {
+            if (static_cast<std::size_t>(expired_certs.get_certificate_chains_count()) >
+                DEFAULT_MINIMUM_CERTIFICATE_ENTRIES) {
                 fs::path key_directory = key_dir;
-                int skipped = 0;
+                std::size_t skipped = 0;
 
                 // Order by expiry date, and keep even expired certificates with a minimum of 10 certificates
                 expired_certs.for_each_chain_ordered(

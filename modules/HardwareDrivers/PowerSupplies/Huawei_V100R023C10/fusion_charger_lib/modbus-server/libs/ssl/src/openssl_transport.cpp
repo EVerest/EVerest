@@ -106,7 +106,7 @@ std::optional<std::vector<std::uint8_t>> OpenSSLTransport::try_read_bytes(size_t
         throw OpenSSLTransportException("SSL_read failed with error " + std::string(ERR_error_string(err, NULL)), err);
     }
 
-    if (ret != count) {
+    if (static_cast<size_t>(ret) != count) {
         throw std::runtime_error("SSL_read returned less data than requested");
     }
 

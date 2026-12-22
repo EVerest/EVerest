@@ -592,7 +592,8 @@ bool WinlineCanDevice::set_altitude_all_modules() {
     EVLOG_info << " Setting altitude to " << altitude_setting_m << "m on all modules";
 
     // Validate altitude setting
-    if (altitude_setting_m < WinlineProtocol::ALTITUDE_MIN || altitude_setting_m > WinlineProtocol::ALTITUDE_MAX) {
+    if (altitude_setting_m < static_cast<int>(WinlineProtocol::ALTITUDE_MIN) ||
+        altitude_setting_m > static_cast<int>(WinlineProtocol::ALTITUDE_MAX)) {
         EVLOG_error << " Invalid altitude setting " << altitude_setting_m
                     << "m. Valid range: " << WinlineProtocol::ALTITUDE_MIN << "-" << WinlineProtocol::ALTITUDE_MAX
                     << "m";
