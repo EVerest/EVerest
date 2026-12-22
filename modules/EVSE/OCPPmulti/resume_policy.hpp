@@ -72,9 +72,9 @@ signed_interruption_values(float energy_import_Wh, const ocpp::DateTime& timesta
 /// \brief Charging state a resumed transaction is reported in
 /// \details The state before the restart, except: if EvseManager resumed it paused by the EVSE (\p paused_by_evse: no
 /// energy transfer allowed, E17.FR.12, E17.FR.13, or during the random delay, E17.FR.18), Charging and SuspendedEV
-/// become SuspendedEVSE. A pause of the EVSE does not survive the restart (for example the pause before a Reset
-/// ImmediateAndResume, B13), so SuspendedEVSE becomes Charging if EvseManager resumed without a pause. A transaction is
-/// resumed only with the EV plugged in, so Idle or an unknown state becomes EVConnected.
+/// become SuspendedEVSE. Of the pauses of the EVSE only one by pause_charging survives the restart (not, for example,
+/// the pause before a Reset ImmediateAndResume, B13), so SuspendedEVSE becomes Charging if EvseManager resumed without
+/// a pause. A transaction is resumed only with the EV plugged in, so Idle or an unknown state becomes EVConnected.
 ocpp::v2::ChargingStateEnum resumed_charging_state(const std::optional<ocpp::v2::ChargingStateEnum>& previous_state,
                                                    bool paused_by_evse);
 

@@ -287,11 +287,11 @@ TEST_F(PersistentStoreTest, ExternalPauseWithoutTransactionWritesNothing) {
     EXPECT_TRUE(adapter.stored_keys.empty());
 }
 
-TEST_F(PersistentStoreTest, StoreTransactionClearsTheExternalPause) {
+TEST_F(PersistentStoreTest, StoreTransactionKeepsTheExternalPause) {
     auto stored = transaction();
     stored.paused_externally = true;
     store->store_transaction(stored);
-    EXPECT_FALSE(adapter.values["EVSE_session"].value("paused_externally", false));
+    EXPECT_TRUE(adapter.values["EVSE_session"].value("paused_externally", false));
 }
 
 TEST_F(PersistentStoreTest, MarkResumeAfterReset) {

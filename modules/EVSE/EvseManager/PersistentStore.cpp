@@ -99,7 +99,6 @@ void PersistentStore::store_transaction(StoredTransaction transaction) {
     transaction.clean_shutdown = false;
     transaction.resume_after_reset = false;
     transaction.energy_transfer_paused = false;
-    transaction.paused_externally = false;
     transaction.last_alive = Everest::Date::to_rfc3339(date::utc_clock::now());
     auto handle = m_record.handle();
     if (m_policy.has_value()) {

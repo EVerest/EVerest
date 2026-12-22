@@ -3150,6 +3150,21 @@ TEST_F(ChargerResumeTest, TransactionPausedByPauseChargingResumesPaused) {
     EXPECT_FALSE(reloaded.get_transaction()->paused_externally);
 }
 
+// A second restart finds the pause as well, whether the EV was detected before it or not
+TEST_F(ChargerResumeTest, PauseByPauseChargingSurvivesASecondRestart) {
+    const auto stored_pause = [this]() {
+        charger_store->flush();
+        PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+        return reloaded.get_transaction()->paused_externally;
+    };
+    auto transaction = stored();
+    transaction.paused_externally = true;
+    prepare(transaction);
+    EXPECT_TRUE(stored_pause());
+    plug_in();
+    EXPECT_TRUE(stored_pause());
+}
+
 TEST_F(ChargerResumeTest, ResumeAfterResetWithEnergyTransferIsNotPaused) {
     auto transaction = stored();
     transaction.resume_after_reset = true;
