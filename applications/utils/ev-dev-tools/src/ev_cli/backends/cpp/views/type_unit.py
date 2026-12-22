@@ -99,7 +99,7 @@ class TypeUnitView:
         target = f'k.{field.name}'
         access = f'j.at("{field.name}")'
         if self._is_vector(field):
-            return f'{target} = std::move({access}.get<{self._cpp_type(field)}>());'
+            return f'{target} = {access}.get<{self._cpp_type(field)}>();'
         return f'{target} = {access};'
 
     def from_json_optional(self, field: Field) -> str:

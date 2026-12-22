@@ -11,6 +11,7 @@ including ones nobody thought to write a case for.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import os
 from pathlib import Path
 
@@ -57,6 +58,17 @@ class TestFieldOrder:
         assert self.ordered(*(field(n) for n in 'zyxw')) == list('zyxw')
         assert self.ordered(*(field(n, required=True) for n in 'abc')) == list('abc')
         assert self.ordered() == []
+
+
+class TestFromJson:
+
+    def test_required_array_assigns_the_temporary_without_move(self, fixture_model):
+        """std::move on the temporary would prevent copy elision (-Wpessimizing-move)."""
+        unit = fixture_model.types['sample']
+        history = next(f for f in unit.struct('Reading').fields if f.name == 'history')
+        assert TypeUnitView(unit).from_json_required(dataclasses.replace(history, required=True)) == (
+            'k.history = j.at("history").get<std::vector<types::sample::Mood>>();'
+        )
 
 
 class TestTemplates:

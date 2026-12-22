@@ -51,10 +51,10 @@ protected:
     {{ u.blocks.protected_defs.render(4) }}
 
 private:
-    const Everest::PtrContainer<{{ u.module_class }}>& mod;
-    const Conf& config;
+    [[maybe_unused]] const Everest::PtrContainer<{{ u.module_class }}>& mod;
+    [[maybe_unused]] const Conf& config;
 {% if u.rwconfig %}
-    RwConf& rw_config;
+    [[maybe_unused]] RwConf& rw_config;
 {% endif %}
 
     virtual void init() override;
