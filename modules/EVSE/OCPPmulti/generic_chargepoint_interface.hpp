@@ -58,6 +58,13 @@ struct SetVariableOutcome {
 struct GenericChargePointCallbacks {
     virtual ~GenericChargePointCallbacks() = default;
 
+    enum class UnlockResult : std::uint8_t {
+        Unlocked,
+        UnlockFailed,
+        NotSupported,
+        UnknownEvse,
+    };
+
     enum class ResetType : std::uint8_t {
         // v1.6
         Hard,
@@ -111,6 +118,7 @@ struct GenericChargePointCallbacks {
     virtual void cb_der_active_directives(const std::vector<ocpp::v21::SetDERControlRequest>& active_controls) = 0;
     virtual void cb_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) = 0;
     virtual void cb_ev_info(std::int32_t evse_id, const types::evse_manager::EVInfo& ev_info) = 0;
+    virtual void cb_lock_state(std::int32_t evse_id, types::connector_lock::LockState lock_state) = 0;
     virtual void cb_fault_cleared_handler(std::int32_t evse_id, const Everest::error::Error& error) = 0;
     virtual void cb_fault_handler(std::int32_t evse_id, const Everest::error::Error& error) = 0;
     virtual void cb_firmware_update_status(types::system::FirmwareUpdateStatus status) = 0;
@@ -174,7 +182,10 @@ struct GenericChargePointCallbacks {
                                                const ocpp::v2::TransactionEventResponse& transaction_event_response,
                                                const std::optional<std::string>& transaction_id,
                                                const ocpp::DateTime& timestamp) = 0;
-    virtual ocpp::v2::UnlockConnectorResponse cb_unlock_connector(std::int32_t evse_id, std::int32_t connector_id) = 0;
+    /// \brief Unlocks the connector and, if configured, blocks until its lock reported the result
+    virtual UnlockResult cb_unlock_connector(std::int32_t evse_id, std::int32_t connector_id) = 0;
+    /// \brief Commands the unlock without waiting for the lock
+    virtual void cb_unlock_connector_on_ev_disconnect(std::int32_t evse_id, std::int32_t connector_id) = 0;
     virtual bool cb_update_allowed_energy_transfer_modes(
         const std::vector<ocpp::v2::EnergyTransferModeEnum>& allowed_energy_transfer_modes,
         const ocpp::CiString<36>& transaction_id) = 0;

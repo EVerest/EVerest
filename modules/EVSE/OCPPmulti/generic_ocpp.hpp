@@ -126,6 +126,7 @@ struct ConfigInterface {
 
     [[nodiscard]] virtual std::string getChargePointConfigPath() const = 0;
     [[nodiscard]] virtual int getCompositeScheduleIntervalS() const = 0;
+    [[nodiscard]] virtual int getConnectorUnlockConfirmationTimeoutMs() const = 0;
     [[nodiscard]] virtual std::string getCoreDatabasePath() const = 0;
     [[nodiscard]] virtual std::string getCustomErrorMappingPath() const = 0;
     [[nodiscard]] virtual std::string getDatabasePath() const = 0;
@@ -214,6 +215,11 @@ private:
     everest::lib::util::monitor<std::map<std::int32_t, std::string>> mv_evse_evcc_id;
     everest::lib::util::monitor<std::map<std::int32_t, bool>> mv_evse_ready_map;
     everest::lib::util::monitor<std::map<std::int32_t, std::optional<float>>> mv_evse_soc_map;
+
+    // Last lock state by evse_id; without an entry the EVSE has no lock feedback. Notified on every update and on
+    // shutdown.
+    everest::lib::util::monitor<std::map<std::int32_t, types::connector_lock::LockState>> mv_lock_states;
+    [[nodiscard]] bool is_known_evse(std::int32_t evse_id) const;
 
     // Pending configure_network requests, keyed by a unique request_id (not configuration_slot, which
     // repeats across libocpp's per-slot retries). The stored slot lets a re-request drop the stale attempt.
@@ -425,6 +431,7 @@ protected:
     void cb_der_active_directives(const std::vector<ocpp::v21::SetDERControlRequest>& active_controls) override;
     void cb_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) override;
     void cb_ev_info(std::int32_t evse_id, const types::evse_manager::EVInfo& ev_info) override;
+    void cb_lock_state(std::int32_t evse_id, types::connector_lock::LockState lock_state) override;
     void cb_fault_cleared_handler(std::int32_t evse_id, const Everest::error::Error& error) override;
     void cb_fault_handler(std::int32_t evse_id, const Everest::error::Error& error) override;
     void cb_fault_updated_handler(std::int32_t evse_id, const Everest::error::Error& error);
@@ -479,7 +486,8 @@ protected:
                                        const ocpp::v2::TransactionEventResponse& transaction_event_response,
                                        const std::optional<std::string>& transaction_id,
                                        const ocpp::DateTime& timestamp) override;
-    ocpp::v2::UnlockConnectorResponse cb_unlock_connector(std::int32_t evse_id, std::int32_t connector_id) override;
+    UnlockResult cb_unlock_connector(std::int32_t evse_id, std::int32_t connector_id) override;
+    void cb_unlock_connector_on_ev_disconnect(std::int32_t evse_id, std::int32_t connector_id) override;
     bool cb_update_allowed_energy_transfer_modes(
         const std::vector<ocpp::v2::EnergyTransferModeEnum>& allowed_energy_transfer_modes,
         const ocpp::CiString<36>& transaction_id) override;

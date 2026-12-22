@@ -297,7 +297,7 @@ void ChargePoint::register_cancel_reservation_callback(const std::function<bool(
 }
 
 void ChargePoint::register_unlock_connector_callback(
-    const std::function<UnlockStatus(std::int32_t connector)>& callback) {
+    const std::function<UnlockStatus(std::int32_t connector, UnlockConnectorTrigger trigger)>& callback) {
     this->charge_point->register_unlock_connector_callback(callback);
 }
 

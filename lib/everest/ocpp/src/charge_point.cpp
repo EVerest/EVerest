@@ -194,7 +194,7 @@ int main(int argc, char* argv[]) {
         return true;
     });
 
-    charge_point->register_unlock_connector_callback([](std::int32_t connector) {
+    charge_point->register_unlock_connector_callback([](std::int32_t connector, ocpp::v16::UnlockConnectorTrigger) {
         std::cout << "Callback: "
                   << "Unlock connector#" << connector;
         return ocpp::v16::UnlockStatus::Unlocked;

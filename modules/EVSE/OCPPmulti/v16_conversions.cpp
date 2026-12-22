@@ -290,14 +290,16 @@ ocpp::v16::DataTransferResponse convert(const ocpp::v2::SetDisplayMessageRespons
     return result;
 }
 
-ocpp::v16::UnlockStatus convert(const ocpp::v2::UnlockConnectorResponse& value) {
-    // OCPP module only returns Unlocked or NotSupported
-    switch (value.status) {
-    case ocpp::v2::UnlockStatusEnum::Unlocked:
+ocpp::v16::UnlockStatus convert(GenericChargePointCallbacks::UnlockResult value) {
+    using UnlockResult = GenericChargePointCallbacks::UnlockResult;
+
+    switch (value) {
+    case UnlockResult::Unlocked:
         return ocpp::v16::UnlockStatus::Unlocked;
-    case ocpp::v2::UnlockStatusEnum::UnlockFailed:
-    case ocpp::v2::UnlockStatusEnum::OngoingAuthorizedTransaction:
-    case ocpp::v2::UnlockStatusEnum::UnknownConnector:
+    case UnlockResult::UnlockFailed:
+        return ocpp::v16::UnlockStatus::UnlockFailed;
+    case UnlockResult::NotSupported:
+    case UnlockResult::UnknownEvse:
     default:
         return ocpp::v16::UnlockStatus::NotSupported;
     }

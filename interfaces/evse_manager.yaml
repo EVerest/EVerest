@@ -223,5 +223,12 @@ vars:
       type: object
       $ref: /iso15118#/EnergyTransferMode
     minItems: 1
+  lock_state:
+    description: >-
+      Physical state of the connector lock, republished from the connector_lock connected to this EVSE. Not
+      published if there is no connector lock or if it has no lock feedback. Published once at startup and
+      whenever the connector lock reports its state.
+    type: string
+    $ref: /connector_lock#/LockState
 errors:
   - reference: /errors/evse_manager
