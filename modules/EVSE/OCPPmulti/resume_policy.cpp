@@ -46,11 +46,15 @@ bool report_tx_resumed(const ocpp::OcppProtocolVersion connected) {
 
 ocpp::v2::ReasonEnum stop_reason_after_restart(const ocpp::v2::BootReasonEnum boot_reason,
                                                const std::optional<ocpp::v2::ReasonEnum> reported) {
-    if (reported == ocpp::v2::ReasonEnum::Other or reported == ocpp::v2::ReasonEnum::EVDisconnected or
-        reported == ocpp::v2::ReasonEnum::Reboot) {
+    if (reported.has_value() and reported != ocpp::v2::ReasonEnum::PowerLoss) {
         return reported.value();
     }
     return restart_caused_by_station(boot_reason) ? ocpp::v2::ReasonEnum::Reboot : ocpp::v2::ReasonEnum::PowerLoss;
+}
+
+bool stop_was_requested(const ocpp::v2::ReasonEnum stop_reason) {
+    return stop_reason != ocpp::v2::ReasonEnum::PowerLoss and stop_reason != ocpp::v2::ReasonEnum::Reboot and
+           stop_reason != ocpp::v2::ReasonEnum::Other and stop_reason != ocpp::v2::ReasonEnum::EVDisconnected;
 }
 
 ocpp::v2::TriggerReasonEnum trigger_reason_after_restart() {

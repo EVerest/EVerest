@@ -38,13 +38,18 @@ bool report_tx_resumed(ocpp::OcppProtocolVersion connected);
 /// \brief Stop reason of a transaction that an unexpected restart interrupted
 /// \details E17.FR.21: a power loss ends the transaction with PowerLoss. E17.FR.22: a restart that the station caused
 /// itself (software fault, watchdog, reset) ends it with Reboot. \p reported is the reason EvseManager reported. It
-/// tells a power loss (PowerLoss) from a restart with power (Reboot); Other (a different EV after the restart) and
-/// EVDisconnected (the EV left during a reset with resumption, B13) are kept as well. A watchdog or a reset looks like
+/// tells a power loss (PowerLoss) from a restart with power (Reboot); Other (a different EV after the restart),
+/// EVDisconnected (the EV left during a reset with resumption, B13) and the reason of a stop requested before the
+/// restart (e.g. Remote) are kept as well. A watchdog or a reset looks like
 /// a power loss to EvseManager, so a \p boot_reason that names such a cause turns PowerLoss into Reboot. Without a
 /// reported reason (EvseManager did not report the transaction) only \p boot_reason decides; a power up and an
 /// unknown cause count as a power loss.
 ocpp::v2::ReasonEnum stop_reason_after_restart(ocpp::v2::BootReasonEnum boot_reason,
                                                std::optional<ocpp::v2::ReasonEnum> reported = std::nullopt);
+
+/// \brief Whether \p stop_reason, returned by stop_reason_after_restart(), is that of a stop requested before the
+/// restart. The transaction ends with the trigger reason of the request then.
+bool stop_was_requested(ocpp::v2::ReasonEnum stop_reason);
 
 /// \brief Trigger reason for ending a transaction that an unexpected restart interrupted (E17.FR.21, E17.FR.22)
 ocpp::v2::TriggerReasonEnum trigger_reason_after_restart();

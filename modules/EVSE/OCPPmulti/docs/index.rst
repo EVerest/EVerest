@@ -517,8 +517,10 @@ by ``TransactionResumed`` if the EV is still plugged in and EvseManager continue
 
   A restored transaction ends with trigger reason ``AbnormalCondition`` and the timestamp of ``TransactionFinished``,
   which is the time EvseManager was last alive. Its meter value is the reading after the restart, or none if the meter
-  did not report one yet. The stop reason of EvseManager is kept if it is ``EVDisconnected``, ``Other`` or ``Reboot``.
-  Otherwise it is ``Reboot`` if the boot reason names a restart the station caused (a reset, a firmware update, a
+  did not report one yet. The stop reason of EvseManager is kept unless it is ``PowerLoss``. If a stop was requested
+  before the restart, for example by a **RequestStopTransactionRequest** or a reset of type ``Immediate``, that is the
+  reason of the request (``Remote``, ``ImmediateReset``), and the trigger reason is that of the request as well
+  (``RemoteStop``, ``ResetCommand``). For ``PowerLoss`` the stop reason is ``Reboot`` if the boot reason names a restart the station caused (a reset, a firmware update, a
   watchdog or a trigger), and ``PowerLoss`` if not (E17.FR.22). Once the events EvseManager published before the module
   started are processed, the module ends every restored transaction that no EvseManager reported, in the same way but
   with the current time and without a meter value.

@@ -720,6 +720,25 @@ TEST_F(ChargePointV2Test, restoredTransactionEndsWithAbnormalConditionAndTheReas
     EXPECT_EQ(energy->context, ocpp::v2::ReadingContextEnum::Transaction_End);
 }
 
+// A Reset Immediate (B12) can restart the station before the transaction it stops has ended
+TEST_F(ChargePointV2Test, restoredTransactionWithARequestedStopKeepsReasonAndTrigger) {
+    m_chargepoint.start(ocpp::v2::BootReasonEnum::RemoteReset, {}, true);
+    ON_CALL(*m_libocpp, get_restored_transactions())
+        .WillByDefault(Return(std::vector{restored_transaction(ocpp::v2::ChargingStateEnum::Charging)}));
+    make_transaction_data(ocpp::v2::TriggerReasonEnum::TxResumed, ocpp::v2::ChargingStateEnum::Charging);
+    EXPECT_CALL(m_callbacks, transaction_event(EVSE_ID, _)).WillRepeatedly(Return(module::TxEventEffect::NONE));
+    EXPECT_CALL(m_callbacks, transaction_event(EVSE_ID, module::TxEvent::IMMEDIATE_RESET))
+        .WillOnce(Return(module::TxEventEffect::STOP_TRANSACTION));
+
+    EXPECT_CALL(*m_libocpp,
+                on_transaction_finished(EVSE_ID, ocpp::DateTime(TIMESTAMP), _, ocpp::v2::ReasonEnum::ImmediateReset,
+                                        ocpp::v2::TriggerReasonEnum::ResetCommand, _, _, _, _));
+
+    m_chargepoint.on_event_transaction_finished(
+        EVSE_ID, CONNECTOR_ID,
+        transaction_finished_event(types::evse_manager::StopTransactionReason::HardReset, TIMESTAMP));
+}
+
 // The meter did not report after the restart yet: no value is better than a made up one
 TEST_F(ChargePointV2Test, restoredTransactionWithoutReadingEndsWithoutMeterValue) {
     m_chargepoint.start(ocpp::v2::BootReasonEnum::PowerUp, {}, true);

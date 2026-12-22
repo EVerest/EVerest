@@ -113,6 +113,18 @@ TEST(ResumePolicyTest, PowerLossReportedByEvseManagerIsARebootIfTheStationCaused
     EXPECT_EQ(stop_reason_after_restart(BootReasonEnum::Unknown, ReasonEnum::PowerLoss), ReasonEnum::PowerLoss);
 }
 
+TEST(ResumePolicyTest, ReasonOfARequestedStopIsKept) {
+    for (const auto reason : {ReasonEnum::Remote, ReasonEnum::ImmediateReset, ReasonEnum::Local}) {
+        EXPECT_EQ(stop_reason_after_restart(BootReasonEnum::Unknown, reason), reason);
+        EXPECT_EQ(stop_reason_after_restart(BootReasonEnum::RemoteReset, reason), reason);
+        EXPECT_TRUE(stop_was_requested(reason));
+    }
+    for (const auto reason :
+         {ReasonEnum::PowerLoss, ReasonEnum::Reboot, ReasonEnum::Other, ReasonEnum::EVDisconnected}) {
+        EXPECT_FALSE(stop_was_requested(reason));
+    }
+}
+
 TEST(ResumePolicyTest, TriggerReasonIsAbnormalCondition) {
     EXPECT_EQ(trigger_reason_after_restart(), ocpp::v2::TriggerReasonEnum::AbnormalCondition);
 }

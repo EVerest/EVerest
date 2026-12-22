@@ -458,9 +458,12 @@ void ChargePointV2::process_tx_event_effect(std::int32_t evse_id, module::TxEven
                 transaction_data->meter_value = resume_policy::end_meter_value(
                     has_reading ? std::make_optional(transaction_data->meter_value) : std::nullopt,
                     transaction_data->timestamp);
-                transaction_data->stop_reason =
+                const auto stop_reason =
                     resume_policy::stop_reason_after_restart(m_boot_reason.load(), transaction_data->stop_reason);
-                transaction_data->trigger_reason = resume_policy::trigger_reason_after_restart();
+                transaction_data->stop_reason = stop_reason;
+                if (not resume_policy::stop_was_requested(stop_reason)) {
+                    transaction_data->trigger_reason = resume_policy::trigger_reason_after_restart();
+                }
             }
             std::optional<ocpp::v2::SignedMeterValue> start_signed_meter_value;
             if (session_event.transaction_finished.has_value() &&
