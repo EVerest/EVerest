@@ -1412,7 +1412,10 @@ void Charger::process_cp_events_state(CPEvent cp_event) {
     switch (shared_context.current_state) {
 
     case EvseState::Idle:
-        if (cp_event == CPEvent::CarPluggedIn) {
+        // State F signals a fatal error here. No session starts, as an unplug can not be detected in state F.
+        // An EV that is still plugged in after the error is reported with EFtoBCD.
+        if ((cp_event == CPEvent::CarPluggedIn or cp_event == CPEvent::EFtoBCD) and
+            not internal_context.cp_state_F_active) {
             stopwatch.reset();
             stopwatch.mark_phase("ConnSetup");
             shared_context.current_state = EvseState::WaitingForAuthentication;
