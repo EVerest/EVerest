@@ -101,7 +101,6 @@ auto input_parameters_to_display_messages(
 auto comma_separated_ids_to_vector(const std::string& get_msg_id_str) {
     std::optional<std::vector<int32_t>> get_msg_ids = std::vector<int32_t>{};
 
-    int get_msg_id;
     std::stringstream msg_ids_ss(get_msg_id_str);
 
     while (msg_ids_ss.good()) {

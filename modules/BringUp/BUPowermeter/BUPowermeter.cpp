@@ -118,20 +118,6 @@ void BUPowermeter::ready() {
     Component start_transaction_button = Button(
         "Start transaction",
         [&] {
-            types::powermeter::OCMFUserIdentificationStatus
-                identification_status; ///< OCMF Identification Status (IS): General status for user assignment
-            std::vector<types::powermeter::OCMFIdentificationFlags>
-                identification_flags; ///< OCMF Identification Flags (IF): Detailed statements about the user
-                                      ///< assignment, represented by one or more identifiers
-            types::powermeter::OCMFIdentificationType
-                identification_type; ///< OCMF Identification Type (IT): Type of identification data
-            std::optional<types::powermeter::OCMFIdentificationLevel>
-                identification_level; ///< OCMF Identification Level (IL): Encoded overall status of the user assignment
-            std::optional<std::string>
-                identification_data; ///< OCMF Identification Data (ID): The actual identification data e.g. a hex-coded
-                                     ///< UID according to ISO 14443.
-            std::optional<std::string> tariff_text; ///< Tariff text
-
             last_command = "Start transaction";
             last_command_duration = "";
             screen.Post(Event::Custom);

@@ -113,46 +113,6 @@ void WinlineCanDevice::rx_handler(uint32_t can_id, const std::vector<uint8_t>& p
 
     const uint8_t source_address = can_packet_acdc::source_address_from_can_id(can_id);
 
-    // Universal Winline response validation helper
-    auto validate_response = [&](uint8_t expected_data_type) -> bool {
-        uint8_t data_type = payload[0];
-        uint8_t error_code = payload[1];
-
-        // Enhanced Winline error code validation
-        if (error_code != WinlineProtocol::ERROR_NORMAL) {
-            uint16_t register_number = (static_cast<uint16_t>(payload[2]) << 8) | payload[3];
-
-            // Provide specific error code descriptions based on Winline protocol
-            std::string error_description;
-            switch (error_code) {
-            case WinlineProtocol::ERROR_FAULT:
-                error_description = "General fault";
-                break;
-            default:
-                error_description = "Unknown error (frame should be discarded per Winline spec)";
-                break;
-            }
-
-            EVLOG_warning << " " << error_description << " response from module 0x" << std::hex
-                          << static_cast<int>(source_address) << " for register 0x" << register_number
-                          << " (error_code=0x" << static_cast<int>(error_code) << ")";
-
-            // Per Winline protocol: "F0: Normal, Others: Fault, discard frame"
-            return false;
-        }
-
-        if (data_type != expected_data_type) {
-            uint16_t register_number = (static_cast<uint16_t>(payload[2]) << 8) | payload[3];
-            EVLOG_warning << " Invalid data type from module 0x" << std::hex << static_cast<int>(source_address)
-                          << " for register 0x" << register_number << " (expected=0x"
-                          << static_cast<int>(expected_data_type) << ", received=0x" << static_cast<int>(data_type)
-                          << ")";
-            return false;
-        }
-
-        return true;
-    };
-
     // Basic Winline response parsing - extract common fields
     uint8_t data_type = payload[0];
     uint8_t error_code = payload[1];

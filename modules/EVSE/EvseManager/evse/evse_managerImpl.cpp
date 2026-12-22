@@ -67,13 +67,13 @@ void evse_managerImpl::init() {
     // Interface to Node-RED debug UI
     if (mod->config.enable_nodered_interface) {
         mod->mqtt.subscribe(fmt::format("everest_external/nodered/{}/cmd/enable", mod->config.connector_id),
-                            [&charger = mod->charger](const std::string& data) {
+                            [&charger = mod->charger](const std::string& /*data*/) {
                                 charger->enable_disable(0, {types::evse_manager::Enable_source::LocalAPI,
                                                             types::evse_manager::Enable_state::Enable, 100});
                             });
 
         mod->mqtt.subscribe(fmt::format("everest_external/nodered/{}/cmd/disable", mod->config.connector_id),
-                            [&charger = mod->charger](const std::string& data) {
+                            [&charger = mod->charger](const std::string& /*data*/) {
                                 charger->enable_disable(0, {types::evse_manager::Enable_source::LocalAPI,
                                                             types::evse_manager::Enable_state::Disable, 100});
                             });
@@ -85,10 +85,10 @@ void evse_managerImpl::init() {
             });
 
         mod->mqtt.subscribe(fmt::format("everest_external/nodered/{}/cmd/pause_charging", mod->config.connector_id),
-                            [&charger = mod->charger](const std::string& data) { charger->pause_charging(); });
+                            [&charger = mod->charger](const std::string& /*data*/) { charger->pause_charging(); });
 
         mod->mqtt.subscribe(fmt::format("everest_external/nodered/{}/cmd/resume_charging", mod->config.connector_id),
-                            [&charger = mod->charger](const std::string& data) { charger->resume_charging(); });
+                            [&charger = mod->charger](const std::string& /*data*/) { charger->resume_charging(); });
     }
     // /Interface to Node-RED debug UI
 
@@ -515,7 +515,7 @@ bool evse_managerImpl::handle_external_ready_to_start_charging() {
     return false;
 }
 
-bool evse_managerImpl::handle_force_unlock(int& connector_id) {
+bool evse_managerImpl::handle_force_unlock(int& /*connector_id*/) {
     if (not mod->r_connector_lock.empty()) {
         types::evse_manager::StopTransactionRequest request;
         request.reason = types::evse_manager::StopTransactionReason::UnlockCommand;

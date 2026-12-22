@@ -107,8 +107,6 @@ private:
 
     // true if the psu wrote its mac address via modbus
     bool psu_mac_received = false;
-    // true if the psu wrote the connectors hmac key via modbus
-    bool connector_hmac_received = false;
 
     void init();
 

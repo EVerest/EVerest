@@ -64,7 +64,7 @@ void slac_API::generate_api_var_dlink_ready() {
 }
 
 void slac_API::generate_api_var_request_error_routine() {
-    helper.subscribe_api_topic("request_error_routine", [=](const std::string& data) {
+    helper.subscribe_api_topic("request_error_routine", [=](const std::string& /*data*/) {
         p_main->publish_request_error_routine(nullptr);
         return true;
     });

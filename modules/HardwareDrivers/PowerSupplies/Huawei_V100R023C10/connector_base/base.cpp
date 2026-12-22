@@ -50,9 +50,7 @@ ConnectorConfig ConnectorBase::get_connector_config() {
     };
 
     // we just return LOCKED as default value
-    connector_callbacks.electronic_lock_status = [this]() -> ElectronicLockStatus {
-        return ElectronicLockStatus::LOCKED;
-    };
+    connector_callbacks.electronic_lock_status = []() -> ElectronicLockStatus { return ElectronicLockStatus::LOCKED; };
     connector_config.connector_callbacks = connector_callbacks;
     return connector_config;
 }

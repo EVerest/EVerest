@@ -130,9 +130,6 @@ protected:
         std::system("touch expired_bulk/index.txt");
         std::system("echo \"1000\" > expired_bulk/serial");
 
-        // Generate many expired certificates
-        int serial = 4096; // Hex 1000
-
         // Generate N certificates, N-5 expired, 5 non-expired
         std::time_t t = std::time(nullptr);
         std::tm* const time_info = std::localtime(&t);

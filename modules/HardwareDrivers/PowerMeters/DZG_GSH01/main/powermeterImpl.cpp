@@ -162,7 +162,6 @@ void powermeterImpl::time_sync() {
     get_device_time();
 
     std::chrono::time_point<std::chrono::system_clock> timepoint = std::chrono::system_clock::now();
-    int8_t gmt_offset_quarters_of_an_hour = app_layer.get_utc_offset_in_quarter_hours(timepoint);
 
     std::uint64_t diff = 0;
     const auto time_since_epoch_count = static_cast<std::uint32_t>(

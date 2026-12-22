@@ -869,14 +869,6 @@ void EvseManager::ready() {
 
             r_hlc[0]->subscribe_d20_dc_dynamic_charge_mode(
                 [this](types::iso15118::DcChargeDynamicModeValues const& values) {
-                    static bool last_is_actually_exporting_to_grid{false};
-
-                    const auto energy_flow_changed =
-                        is_actually_exporting_to_grid != last_is_actually_exporting_to_grid;
-                    last_is_actually_exporting_to_grid = is_actually_exporting_to_grid;
-
-                    bool target_changed{false};
-
                     double ev_min_power{0.0};
                     double ev_max_power{0.0};
                     double max_charge_power{0.0};
@@ -1542,7 +1534,7 @@ void EvseManager::ready() {
 
     charger->signal_session_started_event.connect(
         [this](types::evse_manager::StartSessionReason start_reason,
-               const std::optional<types::authorization::ProvidedIdToken>& provided_id_token) {
+               const std::optional<types::authorization::ProvidedIdToken>& /*provided_id_token*/) {
             // Reset EV information on Session start and end
             ev_info = types::evse_manager::EVInfo();
             p_evse->publish_ev_info(ev_info);

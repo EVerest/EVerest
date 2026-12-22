@@ -181,7 +181,6 @@ bool s_generate_key(const KeyGenerationInfo& key_info, KeyHandle_ptr& out_key, E
     std::string group_521 = "P-521";
     char* group = nullptr;
     std::size_t group_sz = 0;
-    int nid = NID_undef;
 
     bool bResult = true;
     bool bEC = true;
@@ -212,18 +211,15 @@ bool s_generate_key(const KeyGenerationInfo& key_info, KeyHandle_ptr& out_key, E
     case CryptoKeyType::EC_prime256v1:
         group = group_256.data();
         group_sz = group_256.length();
-        nid = NID_X9_62_prime256v1;
         break;
     case CryptoKeyType::EC_secp521r1:
         group = group_521.data();
         group_sz = group_521.length();
-        nid = NID_secp521r1;
         break;
     case CryptoKeyType::EC_secp384r1:
     default:
         group = group_384.data();
         group_sz = group_384.length();
-        nid = NID_secp384r1;
         break;
     }
 
@@ -684,7 +680,6 @@ KeyValidationResult OpenSSLSupplier::x509_check_private_key(X509Handle* handle, 
     const EVP_PKEY_ptr evp_pkey(
         PEM_read_bio_PrivateKey(bio.get(), nullptr, nullptr, (void*)password.value_or("").c_str()));
 
-    const bool bResult = true;
     if (!evp_pkey) {
         EVLOG_warning << "Invalid evp_pkey error: " << ERR_error_string(ERR_get_error(), nullptr)
                       << " Password configured correctly?";

@@ -89,7 +89,6 @@ date::utc_clock::time_point Broker::to_timestamp(const types::energy::ScheduleRe
 
 bool Broker::time_slot_active(const int i, const ScheduleReq& offer) {
     const auto& now = globals.start_time;
-    const auto t_i = to_timestamp(offer[i]);
 
     int active_slot = 0;
     // Get active slot:

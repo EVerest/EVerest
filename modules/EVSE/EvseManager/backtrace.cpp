@@ -15,7 +15,7 @@
 */
 namespace Everest {
 
-void signal_handler(int signo) {
+void signal_handler(int /*signo*/) {
     void* array[10];
     size_t size;
 

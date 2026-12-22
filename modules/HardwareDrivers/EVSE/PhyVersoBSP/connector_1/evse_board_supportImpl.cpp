@@ -45,7 +45,7 @@ void evse_board_supportImpl::init() {
         }
     });
 
-    mod->serial.signal_telemetry.connect([this](int connector, Telemetry t) {
+    mod->serial.signal_telemetry.connect([](int connector, Telemetry t) {
         if (connector == 1) {
             EVLOG_info << "[1] CP Voltage: " << t.cp_voltage_hi << " " << t.cp_voltage_lo;
         }

@@ -2123,9 +2123,6 @@ EvseSecurity::verify_certificate_internal(const std::string& certificate_chain,
         // The leaf is to be verified
         const auto& leaf_certificate = _certificate_chain.at(0);
 
-        // Retrieve the hierarchy in order to check if the chain contains a root certificate
-        const X509CertificateHierarchy& hierarchy = certificate.get_certificate_hierarchy();
-
         // Build all untrusted intermediary certificates, and exclude any root
         std::vector<X509Handle*> untrusted_subcas;
 

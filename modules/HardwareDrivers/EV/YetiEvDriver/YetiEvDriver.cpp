@@ -24,8 +24,8 @@ void YetiEvDriver::ready() {
         EVLOG_error << "EVYeti reset not successful.";
     }
 
-    serial.signalSpuriousReset.connect([this]() { EVLOG_error << "EVYeti uC spurious reset!"; });
-    serial.signalConnectionTimeout.connect([this]() { EVLOG_error << "EVYeti UART timeout!"; });
+    serial.signalSpuriousReset.connect([]() { EVLOG_error << "EVYeti uC spurious reset!"; });
+    serial.signalConnectionTimeout.connect([]() { EVLOG_error << "EVYeti UART timeout!"; });
 
     serial.signalEvent.connect([this](Event e) {
         types::board_support_common::BspEvent bspe;

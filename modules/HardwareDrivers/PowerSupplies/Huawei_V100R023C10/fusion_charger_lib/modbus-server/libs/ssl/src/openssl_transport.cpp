@@ -64,7 +64,6 @@ std::vector<std::uint8_t> OpenSSLTransport::read_bytes(size_t count) {
 
 std::optional<std::vector<std::uint8_t>> OpenSSLTransport::try_read_bytes(size_t count) {
     std::vector<std::uint8_t> buffer(count);
-    size_t read = 0;
 
     auto lock = std::lock_guard(mutex);
 

@@ -115,7 +115,7 @@ TEST_F(ThreadPoolTest, Test_Multi_Producer_Contention) {
     std::vector<std::thread> producers;
 
     for (int i = 0; i < num_producers; ++i) {
-        producers.emplace_back([this, &counter, tasks_per_producer]() {
+        producers.emplace_back([this, &counter]() {
             for (int j = 0; j < tasks_per_producer; ++j) {
                 pool->run([&counter]() { counter++; });
             }
@@ -211,9 +211,6 @@ TEST_F(ThreadPoolTest, Test_Parallel_Execution_Proved) {
     // Number of tasks equals the number of threads in the pool
     const unsigned int num_tasks = POOL_SIZE;
 
-    // Calculate the expected sequential time (N tasks * T duration)
-    const auto expected_sequential_duration = task_duration * num_tasks;
-
     // The expected parallel time should be slightly more than one task's duration
     // We use a large tolerance factor (e.g., 2.5x the single task duration)
     // to account for thread creation, scheduling, and I/O overhead.
@@ -242,7 +239,6 @@ TEST_F(ThreadPoolTest, Test_Parallel_Execution_Proved) {
     // std::cout << "\n[ PARALLELISM TEST ]" << std::endl;
     // std::cout << "  Pool Size: " << POOL_SIZE << " threads" << std::endl;
     // std::cout << "  Single Task Time: " << task_duration.count() << "ms" << std::endl;
-    // std::cout << "  Sequential Expected: " << expected_sequential_duration.count() << "ms" << std::endl;
     // std::cout << "  Parallel Limit: " << expected_parallel_limit.count() << "ms" << std::endl;
     // std::cout << "  Actual Time Taken: " << actual_duration.count() << "ms" << std::endl;
 

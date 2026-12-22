@@ -26,8 +26,8 @@ void TIDA010939::ready() {
         EVLOG_error << "TIDA010939 reset not successful.";
     }
 
-    serial.signalSpuriousReset.connect([this]() { EVLOG_error << "TIDA010939 uC spurious reset!"; });
-    serial.signalConnectionTimeout.connect([this]() { EVLOG_error << "TIDA010939 UART timeout!"; });
+    serial.signalSpuriousReset.connect([]() { EVLOG_error << "TIDA010939 uC spurious reset!"; });
+    serial.signalConnectionTimeout.connect([]() { EVLOG_error << "TIDA010939 UART timeout!"; });
 
     invoke_ready(*p_board_support);
     invoke_ready(*p_connector_lock);

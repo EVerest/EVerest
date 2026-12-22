@@ -44,7 +44,7 @@ void power_supply_DCImpl::init() {
         publish_voltage_current(vc);
     });
 
-    mod->acdc.signal_serial_number.connect([this](int module_id, const std::string& serial_number) {
+    mod->acdc.signal_serial_number.connect([](int module_id, const std::string& serial_number) {
         EVLOG_info << "Module ID " << module_id << ": " << serial_number;
     });
 
