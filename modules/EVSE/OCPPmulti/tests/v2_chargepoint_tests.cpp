@@ -938,7 +938,7 @@ TEST_F(ChargePointV2Test, resetWithResumptionPassesTheMessageTimeout) {
 
     ASSERT_TRUE(resumption.has_value());
     EXPECT_TRUE(resumption->allow_energy_transfer);
-    EXPECT_EQ(resumption->message_timeout, std::chrono::seconds(45));
+    EXPECT_EQ(resumption->report_timeout, std::chrono::seconds(45));
 }
 
 TEST_F(ChargePointV2Test, resetWithoutResumptionKeepsNothing) {

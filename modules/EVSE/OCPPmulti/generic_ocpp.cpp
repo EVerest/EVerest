@@ -1852,9 +1852,8 @@ void GenericOcpp::cb_reset(const std::optional<const std::int32_t>& evse_id, Res
                     const auto reset_stop_delay = std::chrono::seconds(mv_config.getResetStopDelay());
                     if (resumption.has_value()) {
                         // B13: energy transfer stops and the CSMS learns about it before the reset, as long as that
-                        // takes no longer than it may take to answer a message. ResetStopDelay is the least time the
-                        // reset waits.
-                        const auto deadline = reset_started + std::max(reset_stop_delay, resumption->message_timeout);
+                        // takes no longer than the report timeout. ResetStopDelay is the least time the reset waits.
+                        const auto deadline = reset_started + std::max(reset_stop_delay, resumption->report_timeout);
                         prepare_resume_after_reset(resumption.value(), r_type);
                         wait_for_reset_reports(deadline);
                         std::this_thread::sleep_until(reset_started + reset_stop_delay);
@@ -1888,17 +1887,10 @@ void GenericOcpp::cb_reset(const std::optional<const std::int32_t>& evse_id, Res
 void GenericOcpp::prepare_resume_after_reset(const TransactionResumption& resumption,
                                              types::system::ResetType reset_type) {
     {
-        // registered before the pauses, whose session events may be processed before the calls return
+        // registered before the pauses, whose session events may be processed before the calls return; locked while
+        // the charging EVSEs are read, so that a pause reported meanwhile is not waited for
         auto pending = m_reset_pending_pauses.handle();
-        pending->clear();
-        for (std::size_t index = 0; index < mv_requires.evse_manager.size(); ++index) {
-            const auto evse_id = static_cast<std::int32_t>(index + 1);
-            const auto transaction_data = this->transaction_data(evse_id);
-            if (transaction_data != nullptr and
-                transaction_data->charging_state == ocpp::v2::ChargingStateEnum::Charging) {
-                pending->insert(evse_id);
-            }
-        }
+        *pending = *m_charging_evses.handle();
     }
     for (std::size_t index = 0; index < mv_requires.evse_manager.size(); ++index) {
         const auto& evse_manager = mv_requires.evse_manager.at(index);
@@ -2781,9 +2773,26 @@ GenericOcpp::get_connector_structure() {
     return {evse_connector_structure, connector_mapping};
 }
 
+void GenericOcpp::track_charging_evse(std::int32_t evse_id, types::evse_manager::SessionEventEnum event) {
+    switch (event) {
+    case types::evse_manager::SessionEventEnum::ChargingStarted:
+        m_charging_evses.handle()->insert(evse_id);
+        break;
+    case types::evse_manager::SessionEventEnum::ChargingPausedEV:
+    case types::evse_manager::SessionEventEnum::ChargingPausedEVSE:
+    case types::evse_manager::SessionEventEnum::TransactionFinished:
+    case types::evse_manager::SessionEventEnum::SessionFinished:
+        m_charging_evses.handle()->erase(evse_id);
+        break;
+    default:
+        break;
+    }
+}
+
 void GenericOcpp::process_session_event(std::int32_t evse_id, const types::evse_manager::SessionEvent& session_event) {
     const auto connector_id = session_event.connector_id.value_or(1);
     std::lock_guard lock(m_session_event_mutex);
+    track_charging_evse(evse_id, session_event.event);
     try {
         switch (session_event.event) {
         case types::evse_manager::SessionEventEnum::Authorized:

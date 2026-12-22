@@ -109,7 +109,6 @@ private:
     ocpp::v16::ReservationStatus cb_reserve_now(std::int32_t reservation_id, std::int32_t ocpp_connector_id,
                                                 ocpp::DateTime expiryDate, ocpp::CiString<20> idTag,
                                                 std::optional<ocpp::CiString<20>> parent_id);
-    void cb_reset(const ocpp::v16::ResetType& reset_type);
     ocpp::v16::DataTransferResponse cb_session_cost(const ocpp::RunningCost& running_cost,
                                                     std::uint32_t number_of_decimals);
     ocpp::v16::DataTransferResponse cb_set_display_message(const std::vector<ocpp::DisplayMessage>& messages);
@@ -255,6 +254,7 @@ public:
 
 protected:
     // Access for unit tests
+    void cb_reset(const ocpp::v16::ResetType& reset_type);
     ocpp::v16::ErrorInfo convert_error(const Everest::error::Error& error);
     /// \returns the fields \p error is reported with as the fault of its EVSE: info names it as the cause unless its
     ///          custom error mapping entry sets info

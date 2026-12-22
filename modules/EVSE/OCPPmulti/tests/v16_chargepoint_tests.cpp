@@ -51,6 +51,12 @@ std::string vendor_error_code_orig(const Everest::error::Error& error) {
 
 namespace fs = std::filesystem;
 
+class ChargePointV16Tester : public ChargePointV16 {
+public:
+    using ChargePointV16::cb_reset;
+    using ChargePointV16::ChargePointV16;
+};
+
 // ChargePointV16 on a real OCPP 1.6 stack backed by the device model; never started or connected
 /// \brief Accepts every write and records the results
 class OwnerConnection : public ocpp_module_common::device_model::DeviceModelOwnerConnection {
@@ -84,7 +90,7 @@ protected:
     Requirement m_requirement{"ocpp", 0};
     evse_securityIntf m_security{&m_adapter, m_requirement, "security", std::nullopt};
     testing::NiceMock<stubs::GenericChargePointCallbacksMock> m_callbacks;
-    ChargePointV16 m_chargepoint{m_callbacks, m_security};
+    ChargePointV16Tester m_chargepoint{m_callbacks, m_security};
     fs::path m_work_dir;
 
     virtual fs::path message_log_path() const {
@@ -409,6 +415,29 @@ TEST_F(ChargePointV16ConfigurationTest, evConnectionTimeoutIsReadFromConnectionT
     ASSERT_EQ(result.attributeStatus, ocpp::v2::SetVariableStatusEnum::Accepted);
 
     EXPECT_EQ(m_chargepoint.get_ev_connection_timeout(), 45);
+}
+
+TEST_F(ChargePointV16ConfigurationTest, resetKeepingTransactionsPassesTheWaitForStopTransactionsTimeout) {
+    ASSERT_EQ(set_variable("InternalCtrlr", "ResumeTransactionsOnReset", "true").attributeStatus,
+              ocpp::v2::SetVariableStatusEnum::Accepted);
+    ASSERT_EQ(set_variable("OCPP16LegacyCtrlr", "WaitForStopTransactionsOnResetTimeout", "45").attributeStatus,
+              ocpp::v2::SetVariableStatusEnum::Accepted);
+
+    std::optional<GenericChargePointCallbacks::TransactionResumption> resumption;
+    EXPECT_CALL(m_callbacks,
+                cb_reset(testing::Eq(std::nullopt), GenericChargePointCallbacks::ResetType::Hard, testing::_))
+        .WillOnce(testing::SaveArg<2>(&resumption));
+    m_chargepoint.cb_reset(ocpp::v16::ResetType::Hard);
+
+    ASSERT_TRUE(resumption.has_value());
+    EXPECT_TRUE(resumption->allow_energy_transfer);
+    EXPECT_EQ(resumption->report_timeout, std::chrono::seconds(45));
+}
+
+TEST_F(ChargePointV16ConfigurationTest, resetKeepsNoTransactionsByDefault) {
+    EXPECT_CALL(m_callbacks, cb_reset(testing::Eq(std::nullopt), GenericChargePointCallbacks::ResetType::Soft,
+                                      testing::Eq(std::nullopt)));
+    m_chargepoint.cb_reset(ocpp::v16::ResetType::Soft);
 }
 
 } // namespace

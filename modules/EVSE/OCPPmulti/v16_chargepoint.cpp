@@ -42,6 +42,8 @@ constexpr const auto SUPPLY_VOLTAGE_CONFIG_KEY = "SupplyVoltage";
 constexpr const auto SWITCHING_PHASES_REASON = "SwitchingPhases";
 constexpr const auto REPORT_SUSPENDED_EVSE_REASON_CHANGE_CONFIG_KEY = "ReportSuspendedEVSEReasonChange";
 constexpr const auto RESUME_TRANSACTIONS_ON_RESET_CONFIG_KEY = "ResumeTransactionsOnReset";
+constexpr const auto WAIT_FOR_STOP_TRANSACTIONS_ON_RESET_TIMEOUT_CONFIG_KEY = "WaitForStopTransactionsOnResetTimeout";
+constexpr const std::int32_t DEFAULT_WAIT_FOR_STOP_TRANSACTIONS_ON_RESET_TIMEOUT_S = 60;
 
 template <typename T> std::optional<T> get(ocpp::v16::ChargePoint& charge_point, const std::string_view& variable) {
     std::optional<T> result;
@@ -280,6 +282,9 @@ void ChargePointV16::cb_reset(const ocpp::v16::ResetType& reset_type) {
     // Deviation from OCPP 1.6: libocpp has not stopped the transactions
     if (get<bool>(*m_charge_point, RESUME_TRANSACTIONS_ON_RESET_CONFIG_KEY).value_or(false)) {
         resumption.emplace();
+        resumption->report_timeout = std::chrono::seconds(
+            std::max(0, get<std::int32_t>(*m_charge_point, WAIT_FOR_STOP_TRANSACTIONS_ON_RESET_TIMEOUT_CONFIG_KEY)
+                            .value_or(DEFAULT_WAIT_FOR_STOP_TRANSACTIONS_ON_RESET_TIMEOUT_S)));
     }
     m_callbacks_ptr->cb_reset(std::nullopt, convert(reset_type), resumption);
 }
@@ -709,7 +714,7 @@ void ChargePointV16::stop_keeping_transactions() {
 }
 
 bool ChargePointV16::has_pending_transaction_messages() {
-    // libocpp offers no such query for OCPP 1.6, a reset waits ResetStopDelay only
+    // libocpp offers no such query for OCPP 1.6, a reset waits for the pauses only
     return false;
 }
 

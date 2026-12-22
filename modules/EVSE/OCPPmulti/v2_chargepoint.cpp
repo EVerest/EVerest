@@ -334,7 +334,7 @@ void ChargePointV2::cb_reset(const std::optional<const std::int32_t>& evse_id, c
         resumption->allow_energy_transfer =
             get_bool_variable(ocpp::v2::ControllerComponentVariables::TxAllowEnergyTransferResumption);
         const auto& message_timeout = ocpp::v2::ControllerComponentVariables::MessageTimeout;
-        resumption->message_timeout = std::chrono::seconds(std::max(
+        resumption->report_timeout = std::chrono::seconds(std::max(
             0, get_int32(message_timeout.component, message_timeout.variable.value(), ocpp::v2::AttributeEnum::Actual)
                    .value_or(DEFAULT_MESSAGE_TIMEOUT_S)));
     }

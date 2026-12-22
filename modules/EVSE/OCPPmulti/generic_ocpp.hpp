@@ -274,6 +274,9 @@ private:
     everest::lib::util::monitor<std::set<std::int32_t>> m_reset_pending_stops;
     // EVSEs that were charging when a reset with resumption started and have not reported their pause yet
     everest::lib::util::monitor<std::set<std::int32_t>> m_reset_pending_pauses;
+    // EVSEs that transfer energy according to their session events
+    everest::lib::util::monitor<std::set<std::int32_t>> m_charging_evses;
+    void track_charging_evse(std::int32_t evse_id, types::evse_manager::SessionEventEnum event);
     void join_reset_thread();
 
     // The remote start that was published for validation and whose response to the CSMS is not known yet.
