@@ -180,14 +180,14 @@ With ``EVSECableInserted``, the timeouts (``connection_timeout``) follow the ord
        a second plug-in, but restarts the plug-in timeout. The token selects the EVSE and replaces the plug-in
        timeout by the authorization timeout, which the transaction start stops.
    * - Cable, EV, no token
-     - The plug-in timeout expires. The cable has to be removed and inserted again; reconnecting only the EV does not
-       count as a new plug-in.
+     - The plug-in timeout expires. The cable has to be removed and inserted again. With ``EVConnected`` set,
+       disconnecting and reconnecting the EV counts as a new plug-in as well.
    * - Cable, token, EV
      - The token selects the EVSE through its cable plug-in and replaces the plug-in timeout by the authorization
        timeout, so the full ``connection_timeout`` is available to connect the EV, counted from the token. If it
        expires before the transaction starts, the authorization is withdrawn. Removing the cable withdraws it as well.
    * - Token, no cable, no EV
-     - The authorization timeout expires and withdraws the authorization. 
+     - The authorization timeout expires and withdraws the authorization.
    * - Token, cable, EV
      - The cable insertion stops the authorization timeout and starts the plug-in timeout. The transaction start
        stops it. Without plug-in timeout, the authorization timeout counted from the token keeps running. A token
@@ -215,9 +215,9 @@ With ``EVSECableInserted`` alone, EVSEs with a fixed cable or in captive cable m
 stayed in the socket after the previous session, never produce a plug-in. Use ``EVConnected,EVSECableInserted`` unless
 that is intended.
 
-When cable is inserted into an EVSE without connecting the EV and the ``EVSECableInserted`` is enabled, the reported 
-CSMS state will still be ``Available``. This might cause an inconsistency if a new reservation request is made, 
-as it will be rejected with ``Occupied``. 
+When cable is inserted into an EVSE without connecting the EV and the ``EVSECableInserted`` is enabled, the reported
+CSMS state will still be ``Available``. This might cause an inconsistency if a new reservation request is made,
+as it will be rejected with ``Occupied``.
 
 Unknown values are ignored with a warning; if no valid value remains, ``EVConnected`` is used.
 
