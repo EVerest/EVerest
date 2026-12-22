@@ -22,7 +22,6 @@ using ::testing::_;
 using ::testing::AllOf;
 using ::testing::Eq;
 using ::testing::Field;
-using ::testing::Invoke;
 using ::testing::MockFunction;
 using ::testing::Optional;
 using ::testing::Return;
@@ -236,11 +235,11 @@ TEST_F(AuthTest, test_multiple_referenced_connectors) {
     // Set up expectations for mock_publish_token_validation_status_callback
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token1.id_token), TokenValidationStatus::Processing))
-        .WillOnce(Invoke([&]() {
+        .WillOnce([&]() {
             std::unique_lock<std::mutex> lock(mtx);
             processing_called = true;
             cv.notify_all();
-        }));
+        });
 
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token1.id_token), TokenValidationStatus::Accepted));
@@ -1385,11 +1384,10 @@ TEST_F(AuthReservationTest, place_reservation_moved_releases_evse_for_global_res
 /// \brief Test that a reservation cancelled while the EvseManager is being reserved is cancelled there afterwards
 TEST_F(AuthReservationTest, place_reservation_cancelled_while_reserving_is_cancelled_at_evse_manager) {
     EXPECT_CALL(this->mock_reserved_callback, Call(std::optional<int>(1), 1, _))
-        .WillOnce(
-            Invoke([this](const std::optional<int>&, const int& reservation_id, const std::optional<Reservation>&) {
-                this->auth_handler->handle_cancel_reservation(reservation_id);
-                return true;
-            }));
+        .WillOnce([this](const std::optional<int>&, const int& reservation_id, const std::optional<Reservation>&) {
+            this->auth_handler->handle_cancel_reservation(reservation_id);
+            return true;
+        });
     EXPECT_CALL(this->mock_reservation_cancelled_callback,
                 Call(std::optional<int32_t>(1), 1, ReservationEndReason::Cancelled, false));
     EXPECT_EQ(this->auth_handler->place_reservation(make_reservation(1, VALID_TOKEN_1)), ReservationResult::Accepted);
@@ -1959,7 +1957,7 @@ protected:
         auto accepted = std::make_shared<std::promise<void>>();
         EXPECT_CALL(mock_publish_token_validation_status_callback,
                     Call(Field(&ProvidedIdToken::id_token, token.id_token), TokenValidationStatus::Accepted))
-            .WillOnce(testing::InvokeWithoutArgs([accepted]() { accepted->set_value(); }));
+            .WillOnce([accepted]() { accepted->set_value(); });
         return accepted->get_future();
     }
 
@@ -2842,7 +2840,7 @@ TEST_P(AuthMasterPassTest, test_master_pass_token_stops_or_withdraws) {
                                      {TokenValidationStatus::Processing, TokenValidationStatus::Withdrawn});
         EXPECT_CALL(mock_publish_token_validation_status_callback,
                     Call(Field(&ProvidedIdToken::id_token, first_token.id_token), TokenValidationStatus::Accepted))
-            .WillOnce(Invoke([this](const auto&, const auto&) { this->swipe_accepted.set_value(); }));
+            .WillOnce([this](const auto&, const auto&) { this->swipe_accepted.set_value(); });
     }
 
     switch (this->state()) {
@@ -3015,7 +3013,7 @@ TEST_F(AuthTest, test_deauthorize_on_reswipe_keeps_pending_authorization_at_unre
                 Call(Field(&ProvidedIdToken::id_token, waiting_token.id_token), TokenValidationStatus::Processing));
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, waiting_token.id_token), TokenValidationStatus::Accepted))
-        .WillOnce(Invoke([&waiting_swipe_accepted](const auto&, const auto&) { waiting_swipe_accepted.set_value(); }));
+        .WillOnce([&waiting_swipe_accepted](const auto&, const auto&) { waiting_swipe_accepted.set_value(); });
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, waiting_token.id_token), TokenValidationStatus::UsedToStart));
     EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(_)).Times(0);
@@ -3059,7 +3057,7 @@ TEST_F(AuthTest, test_master_pass_keeps_transaction_at_unreferenced_evse) {
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, charging_token.id_token), TokenValidationStatus::Accepted))
         .WillOnce(Return())
-        .WillOnce(Invoke([&waiting_swipe_accepted](const auto&, const auto&) { waiting_swipe_accepted.set_value(); }));
+        .WillOnce([&waiting_swipe_accepted](const auto&, const auto&) { waiting_swipe_accepted.set_value(); });
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, charging_token.id_token), TokenValidationStatus::UsedToStart));
     EXPECT_CALL(mock_publish_token_validation_status_callback,
@@ -3200,11 +3198,11 @@ protected:
         std::promise<void> parent_swipe_started;
         EXPECT_CALL(mock_publish_token_validation_status_callback, Call(_, _))
             .Times(::testing::AnyNumber())
-            .WillRepeatedly(Invoke([&parent_swipe_started](const ProvidedIdToken& token, TokenValidationStatus status) {
+            .WillRepeatedly([&parent_swipe_started](const ProvidedIdToken& token, TokenValidationStatus status) {
                 if (token.id_token.value == PARENT_ID_TOKEN && status == TokenValidationStatus::Processing) {
                     parent_swipe_started.set_value();
                 }
-            }));
+            });
 
         const auto authorized =
             this->auth_handler->on_token(get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1}));
@@ -3475,11 +3473,11 @@ TEST_F(AuthTest, test_withdraw_authorization_while_waiting_for_ev_plugin) {
 
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token1.id_token), TokenValidationStatus::Processing))
-        .WillOnce(Invoke([&]() {
+        .WillOnce([&]() {
             std::unique_lock<std::mutex> lock(mtx);
             processing_called1 = true;
             cv.notify_all(); // Notify that the processing call happened
-        }));
+        });
     ;
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token1.id_token), TokenValidationStatus::Accepted));
@@ -3490,11 +3488,11 @@ TEST_F(AuthTest, test_withdraw_authorization_while_waiting_for_ev_plugin) {
 
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token2.id_token), TokenValidationStatus::Processing))
-        .WillOnce(Invoke([&]() {
+        .WillOnce([&]() {
             std::unique_lock<std::mutex> lock(mtx);
             processing_called2 = true;
             cv.notify_all(); // Notify that the processing call happened
-        }));
+        });
     ;
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token2.id_token), TokenValidationStatus::Accepted));
@@ -3557,11 +3555,11 @@ TEST_F(AuthTest, test_withdraw_authorization_while_waiting_for_ev_plugin_timeout
 
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Processing))
-        .WillOnce(Invoke([&]() {
+        .WillOnce([&]() {
             std::unique_lock<std::mutex> lock(mtx);
             processing_called = true;
             cv.notify_all(); // Notify that the processing call happened
-        }));
+        });
     ;
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Accepted));
@@ -4058,14 +4056,13 @@ TEST_F(AuthRestoredReservationTest, refused_after_cancel_is_not_announced_again)
     this->auth_handler->initialize();
 
     EXPECT_CALL(this->mock_reserved_callback, Call(std::optional<int>(1), RESERVATION_ID, _))
-        .WillOnce(
-            Invoke([this](const std::optional<int>&, const int& reservation_id, const std::optional<Reservation>&) {
-                // Cancelled by the CSMS while the EvseManager is being called, as reservationImpl does.
-                const auto cancelled = this->auth_handler->handle_cancel_reservation(reservation_id);
-                this->auth_handler->call_reservation_cancelled(reservation_id, ReservationEndReason::Cancelled,
-                                                               cancelled.second, false);
-                return false;
-            }));
+        .WillOnce([this](const std::optional<int>&, const int& reservation_id, const std::optional<Reservation>&) {
+            // Cancelled by the CSMS while the EvseManager is being called, as reservationImpl does.
+            const auto cancelled = this->auth_handler->handle_cancel_reservation(reservation_id);
+            this->auth_handler->call_reservation_cancelled(reservation_id, ReservationEndReason::Cancelled,
+                                                           cancelled.second, false);
+            return false;
+        });
     EXPECT_CALL(this->mock_reservation_cancelled_callback,
                 Call(std::optional<int32_t>(1), RESERVATION_ID, ReservationEndReason::Cancelled, false));
     this->submit(1, SessionEventEnum::Enabled);
@@ -4076,11 +4073,10 @@ TEST_F(AuthRestoredReservationTest, cancelled_while_applying_is_cancelled_at_evs
     this->auth_handler->initialize();
 
     EXPECT_CALL(this->mock_reserved_callback, Call(std::optional<int>(1), RESERVATION_ID, _))
-        .WillOnce(
-            Invoke([this](const std::optional<int>&, const int& reservation_id, const std::optional<Reservation>&) {
-                this->auth_handler->handle_cancel_reservation(reservation_id);
-                return true;
-            }));
+        .WillOnce([this](const std::optional<int>&, const int& reservation_id, const std::optional<Reservation>&) {
+            this->auth_handler->handle_cancel_reservation(reservation_id);
+            return true;
+        });
     EXPECT_CALL(this->mock_reservation_cancelled_callback,
                 Call(std::optional<int32_t>(1), RESERVATION_ID, ReservationEndReason::Cancelled, false));
     this->submit(1, SessionEventEnum::Enabled);

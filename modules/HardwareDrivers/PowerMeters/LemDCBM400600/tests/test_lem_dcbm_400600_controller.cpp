@@ -625,7 +625,7 @@ TEST_F(LemDCBM400600ControllerTest, test_get_powermeter_does_not_fetch_fallback_
     EXPECT_CALL(*this->http_client, get("/v1/ocmf?transactionId=mock_transaction_id"))
         .Times(1)
         .InSequence(seq)
-        .WillOnce(testing::DoAll(testing::InvokeWithoutArgs([&ocmf_fetched] { ocmf_fetched = true; }),
+        .WillOnce(testing::DoAll([&ocmf_fetched] { ocmf_fetched = true; },
                                  testing::Return(HttpResponse{200, "mock_ocmf_string"})));
 
     LemDCBM400600Controller controller(std::move(this->http_client), std::move(this->time_sync_helper),

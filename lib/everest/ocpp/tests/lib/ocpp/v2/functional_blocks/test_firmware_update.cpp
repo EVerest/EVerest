@@ -29,7 +29,6 @@
 using namespace ocpp;
 using namespace ocpp::v2;
 using ::testing::_;
-using ::testing::Invoke;
 using ::testing::NiceMock;
 using ::testing::Return;
 
@@ -104,16 +103,16 @@ protected:
             std::make_unique<FunctionalBlockContext>(mock_dispatcher, *dm, connectivity_manager, *evse_manager,
                                                      db_handler, evse_security, component_state_manager, ocpp_version);
 
-        ON_CALL(mock_dispatcher, dispatch_call(_, _)).WillByDefault(Invoke([this](const json& call, bool) {
+        ON_CALL(mock_dispatcher, dispatch_call(_, _)).WillByDefault([this](const json& call, bool) {
             this->dispatched_calls.push_back(call);
-        }));
-        ON_CALL(mock_dispatcher, dispatch_call_async(_, _)).WillByDefault(Invoke([this](const json& call, bool) {
+        });
+        ON_CALL(mock_dispatcher, dispatch_call_async(_, _)).WillByDefault([this](const json& call, bool) {
             this->dispatched_calls.push_back(call);
             return std::promise<ocpp::EnhancedMessage<MessageType>>().get_future();
-        }));
-        ON_CALL(mock_dispatcher, dispatch_call_result(_)).WillByDefault(Invoke([this](const json& call_result) {
+        });
+        ON_CALL(mock_dispatcher, dispatch_call_result(_)).WillByDefault([this](const json& call_result) {
             this->dispatched_call_results.push_back(call_result);
-        }));
+        });
 
         firmware_update = std::make_unique<FirmwareUpdate>(
             *fb_context, availability, security,
@@ -430,10 +429,10 @@ TEST_F(FirmwareUpdateDeferredDownloadTest, InstallScheduledQueuesBusyEvseAsNonPe
     ON_CALL(evse, has_active_transaction()).WillByDefault(Return(true));
 
     EXPECT_CALL(availability, set_scheduled_change_availability_requests(1, _))
-        .WillOnce(Invoke([](std::int32_t, const AvailabilityChange& change) {
+        .WillOnce([](std::int32_t, const AvailabilityChange& change) {
             EXPECT_FALSE(change.persist);
             EXPECT_EQ(change.request.operationalStatus, OperationalStatusEnum::Inoperative);
-        }));
+        });
 
     firmware_update->on_firmware_update_status_notification(1, FirmwareStatusEnum::InstallScheduled, true);
 }

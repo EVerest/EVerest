@@ -1858,9 +1858,9 @@ TEST_F(SmartChargingTestV21, OfflineDuration_ZeroExpiresWithinOneSecond) {
     profile.maxOfflineDuration = 0;
     database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
 
-    EXPECT_CALL(connectivity_manager, get_time_disconnected()).WillRepeatedly(testing::Invoke([] {
+    EXPECT_CALL(connectivity_manager, get_time_disconnected()).WillRepeatedly([] {
         return std::chrono::steady_clock::now() - std::chrono::milliseconds(100);
-    }));
+    });
     evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
     EXPECT_CALL(set_charging_profiles_callback_mock, Call()).Times(0);
     EXPECT_TRUE(smart_charging.get_valid_profiles_for_evse(DEFAULT_EVSE_ID, {}).empty());
