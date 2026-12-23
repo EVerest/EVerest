@@ -27,7 +27,6 @@ using ocpp::RunningCost;
 using ocpp::RunningCostState;
 using ocpp::TariffMessage;
 using ::testing::_;
-using ::testing::Invoke;
 using ::testing::MockFunction;
 using ::testing::NiceMock;
 using ::testing::Return;
@@ -232,10 +231,10 @@ TEST_F(TariffAndCostTest, SendTotalCostFallbackMessage_CostEnabled_MessageConfig
     tariff_message_callback_opt = tariff_message_mock.AsStdFunction();
     auto tc = make_tariff_and_cost();
 
-    EXPECT_CALL(tariff_message_mock, Call(_)).WillOnce(Invoke([](const TariffMessage& msg) {
+    EXPECT_CALL(tariff_message_mock, Call(_)).WillOnce([](const TariffMessage& msg) {
         ASSERT_EQ(msg.message.size(), 1u);
         EXPECT_EQ(msg.message[0].message, TOTAL_COST_FALLBACK_MESSAGE);
-    }));
+    });
     tc->send_total_cost_fallback_message(TRANSACTION_ID);
 }
 
@@ -245,10 +244,10 @@ TEST_F(TariffAndCostTest, SendTotalCostFallbackMessage_SetsTransactionId) {
     tariff_message_callback_opt = tariff_message_mock.AsStdFunction();
     auto tc = make_tariff_and_cost();
 
-    EXPECT_CALL(tariff_message_mock, Call(_)).WillOnce(Invoke([](const TariffMessage& msg) {
+    EXPECT_CALL(tariff_message_mock, Call(_)).WillOnce([](const TariffMessage& msg) {
         EXPECT_EQ(msg.identifier_id, TRANSACTION_ID);
         EXPECT_EQ(msg.identifier_type, IdentifierType::TransactionId);
-    }));
+    });
     tc->send_total_cost_fallback_message(TRANSACTION_ID);
 }
 
@@ -464,11 +463,11 @@ TEST_F(TariffAndCostTest, HandleCostAndTariff_TariffEnabled_WithUpdatedPersonalM
     tariff_message_callback_opt = tariff_message_mock.AsStdFunction();
     auto tc = make_tariff_and_cost();
 
-    EXPECT_CALL(tariff_message_mock, Call(_)).WillOnce(Invoke([](const TariffMessage& msg) {
+    EXPECT_CALL(tariff_message_mock, Call(_)).WillOnce([](const TariffMessage& msg) {
         ASSERT_EQ(msg.message.size(), 1u);
         EXPECT_EQ(msg.message[0].message, "Tariff: 0.25 EUR/kWh");
         EXPECT_EQ(msg.identifier_type, IdentifierType::TransactionId);
-    }));
+    });
 
     TransactionEventResponse response;
     MessageContent personal_msg;
@@ -500,10 +499,10 @@ TEST_F(TariffAndCostTest, HandleCostAndTariff_CostEnabled_WithTotalCost_CallsRun
     auto tc = make_tariff_and_cost();
 
     EXPECT_CALL(running_cost_mock, Call(_, _, _))
-        .WillOnce(Invoke([](const RunningCost& cost, std::uint32_t decimals, std::optional<std::string> currency) {
+        .WillOnce([](const RunningCost& cost, std::uint32_t decimals, std::optional<std::string> currency) {
             EXPECT_DOUBLE_EQ(cost.cost, 5.0);
             EXPECT_EQ(cost.state, RunningCostState::Finished);
-        }));
+        });
 
     TransactionEventResponse response;
     response.totalCost = 5.0f;
@@ -554,11 +553,11 @@ TEST_F(TariffAndCostTest, HandleCostAndTariff_CostEnabled_RunningCostIncludesTar
     auto tc = make_tariff_and_cost();
 
     EXPECT_CALL(running_cost_mock, Call(_, _, _))
-        .WillOnce(Invoke([](const RunningCost& cost, std::uint32_t, std::optional<std::string>) {
+        .WillOnce([](const RunningCost& cost, std::uint32_t, std::optional<std::string>) {
             ASSERT_TRUE(cost.cost_messages.has_value());
             ASSERT_EQ(cost.cost_messages->size(), 1u);
             EXPECT_EQ(cost.cost_messages->at(0).message, "Tariff info");
-        }));
+        });
 
     TransactionEventResponse response;
     MessageContent personal_msg;
@@ -577,9 +576,9 @@ TEST_F(TariffAndCostTest, HandleCostAndTariff_ChargingState_RunningCostIsChargin
     auto tc = make_tariff_and_cost();
 
     EXPECT_CALL(running_cost_mock, Call(_, _, _))
-        .WillOnce(Invoke([](const RunningCost& cost, std::uint32_t, std::optional<std::string>) {
+        .WillOnce([](const RunningCost& cost, std::uint32_t, std::optional<std::string>) {
             EXPECT_EQ(cost.state, RunningCostState::Charging);
-        }));
+        });
 
     TransactionEventResponse response;
     response.totalCost = 1.0f;

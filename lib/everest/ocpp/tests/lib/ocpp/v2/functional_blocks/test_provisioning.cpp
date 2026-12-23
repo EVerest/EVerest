@@ -369,7 +369,7 @@ TEST_F(ProvisioningBasicAuthPasswordTest, PasswordAppliedAtOnceWhenNothingInFlig
     std::promise<void> key_set;
     auto key_set_future = key_set.get_future();
     EXPECT_CALL(connectivity_manager, set_websocket_authorization_key("0123456789abcdef"))
-        .WillOnce(::testing::Invoke([&key_set](const std::string&) { key_set.set_value(); }));
+        .WillOnce([&key_set](const std::string&) { key_set.set_value(); });
     provisioning->on_variable_changed(make_basic_auth_password("0123456789abcdef"));
     EXPECT_EQ(key_set_future.wait_for(std::chrono::seconds(1)), std::future_status::ready);
 }
@@ -378,7 +378,7 @@ TEST_F(ProvisioningBasicAuthPasswordTest, PasswordAppliedAfterCallInFlightIsAnsw
     std::promise<std::string> key_set;
     auto key_set_future = key_set.get_future();
     EXPECT_CALL(connectivity_manager, set_websocket_authorization_key(::testing::_))
-        .WillOnce(::testing::Invoke([&key_set](const std::string& key) { key_set.set_value(key); }));
+        .WillOnce([&key_set](const std::string& key) { key_set.set_value(key); });
 
     message_queue->push_call(json{2, "in-flight", "Heartbeat", json::object()});
     ASSERT_EQ(call_sent.get_future().wait_for(std::chrono::seconds(1)), std::future_status::ready);
