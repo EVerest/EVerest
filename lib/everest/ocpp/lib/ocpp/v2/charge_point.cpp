@@ -58,10 +58,10 @@ ChargePoint::ChargePoint(const std::map<std::int32_t, std::int32_t>& evse_connec
                          const std::string& message_log_path, const Callbacks& callbacks) :
     ocpp::ChargingStationBase(evse_security),
     device_model(device_model),
-    database_handler(database_handler),
     connectivity_manager(connectivity_manager),
-    ocsp_updater(make_ocsp_updater()),
-    callbacks(callbacks) {
+    database_handler(database_handler),
+    callbacks(callbacks),
+    ocsp_updater(make_ocsp_updater()) {
     initialize(evse_connector_structure, message_log_path);
 }
 
@@ -72,12 +72,12 @@ ChargePoint::ChargePoint(const std::map<int32_t, int32_t>& evse_connector_struct
                          const std::string& message_log_path, const std::shared_ptr<EvseSecurity> evse_security,
                          const Callbacks& callbacks, const fs::path& share_path) :
     ocpp::ChargingStationBase(evse_security),
-    message_queue(message_queue),
     device_model(device_model),
+    message_queue(message_queue),
     database_handler(database_handler),
     share_path(share_path),
-    ocsp_updater(make_ocsp_updater()),
-    callbacks(callbacks) {
+    callbacks(callbacks),
+    ocsp_updater(make_ocsp_updater()) {
     initialize(evse_connector_structure, message_log_path);
 }
 
@@ -815,7 +815,6 @@ GetCertificateStatusResponse ChargePoint::get_certificate_status_from_csms(const
 }
 
 void ChargePoint::handle_message(const EnhancedMessage<v2::MessageType>& message) {
-    const auto& json_message = message.message;
     try {
         switch (message.messageType) {
         case MessageType::BootNotificationResponse:

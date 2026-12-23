@@ -60,11 +60,11 @@ WebsocketBase::WebsocketBase() :
     stopped_connecting_callback(nullptr),
     message_callback(nullptr),
     reconnect_timer(nullptr),
-    connection_attempts(1),
     ping_cleared(true),
     ping_elapsed_s(0),
     pong_elapsed_s(0),
     reconnect_backoff_ms(0),
+    connection_attempts(1),
     shutting_down(false),
     reconnect_suppressed(false) {
     this->ping_timer = std::make_unique<Everest::SteadyTimer>();

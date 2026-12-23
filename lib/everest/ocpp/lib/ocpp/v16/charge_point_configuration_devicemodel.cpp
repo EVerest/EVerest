@@ -691,7 +691,7 @@ ChargePointConfigurationDeviceModel::setInternalOcspRequestInterval(const std::s
         try {
             const auto [valid, ocsp_request_interval] = is_positive_integer(value);
             result = valid;
-            if (ocsp_request_interval < OCSP_REQUEST_INTERVAL_MIN) {
+            if (ocsp_request_interval < static_cast<int>(OCSP_REQUEST_INTERVAL_MIN)) {
                 result = false;
             }
         } catch (const std::invalid_argument& e) {
@@ -2488,7 +2488,7 @@ std::optional<std::vector<KeyValue>> ChargePointConfigurationDeviceModel::getAll
 
     const auto max = getNumberOfConnectors();
 
-    for (std::uint32_t i = 1; i <= max; i++) {
+    for (std::int32_t i = 1; i <= max; i++) {
         auto res = getPublicKeyKeyValue(i);
         if (res) {
             list.push_back(std::move(res.value()));

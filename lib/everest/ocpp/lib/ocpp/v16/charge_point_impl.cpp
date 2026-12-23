@@ -166,7 +166,8 @@ ChargePointImpl::ChargePointImpl(
         [this](const std::int32_t connector, const ChargePointErrorCode errorCode, const ChargePointStatus status,
                const ocpp::DateTime& timestamp, const std::optional<CiString<50>>& info,
                const std::optional<CiString<255>>& vendor_id, const std::optional<CiString<50>>& vendor_error_code) {
-            if (connector >= this->status_notification_timers.size() or connector >= this->connectors.size()) {
+            if (static_cast<std::size_t>(connector) >= this->status_notification_timers.size() or
+                static_cast<std::size_t>(connector) >= this->connectors.size()) {
                 EVLOG_error << "Attempting to stop status notification timer for connector " << connector
                             << " when there are only " << this->status_notification_timers.size() << " timers and "
                             << this->connectors.size() << " connectors including connector 0.";
@@ -3088,7 +3089,6 @@ void ChargePointImpl::sign_certificate(const ocpp::CertificateSigningUseEnum& ce
     EVLOG_info << "Create CSR (TPM=" << use_tpm << ")";
     SignCertificateRequest req;
 
-    auto result = GetCertificateSignRequestStatus::GenerationError;
     const auto& cpo_name = this->configuration.getCpoName();
     if (not cpo_name.has_value()) {
         std::string gen_error = "Sign certificate failed due to CPO name not being set";
@@ -4701,7 +4701,7 @@ void ChargePointImpl::on_transaction_stopped(const std::int32_t connector, const
                     << ", with session_id: " << session_id;
         return;
     }
-    if (connector <= 0 or connector > this->connectors.size()) {
+    if (connector <= 0 or static_cast<std::size_t>(connector) > this->connectors.size()) {
         EVLOG_error << "Attempting to stop transaction for invalid connector id: " << connector;
     }
 
@@ -4783,7 +4783,7 @@ void ChargePointImpl::stop_transaction(std::int32_t connector, Reason reason, st
     ocpp::Call<StopTransactionRequest> call(req, message_id);
 
     const auto max_message_size = this->configuration.getMaxMessageSize();
-    if (utils::get_message_size(call) > max_message_size) {
+    if (utils::get_message_size(call) > static_cast<std::size_t>(max_message_size)) {
         EVLOG_warning << "StopTransaction.req is too large. Dropping transaction data";
         utils::drop_transaction_data(max_message_size, call);
     }

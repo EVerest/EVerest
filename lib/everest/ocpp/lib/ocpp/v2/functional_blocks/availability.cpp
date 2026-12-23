@@ -175,7 +175,8 @@ void Availability::action_change_availability_req(bool transaction_active, const
             } else {
                 // A single EVSE is being addressed. We need to prevent further transactions from starting on it.
                 // To do that, make all connectors of the EVSE without an active transaction Inoperative.
-                const auto number_of_connectors = context.evse_manager.get_evse(evse_id).get_number_of_connectors();
+                const auto number_of_connectors =
+                    static_cast<std::int32_t>(context.evse_manager.get_evse(evse_id).get_number_of_connectors());
                 for (auto connector_id = 1; connector_id <= number_of_connectors; connector_id++) {
                     if (!context.evse_manager.get_evse(evse_id).has_active_transaction(connector_id)) {
                         // FIXME: This will linger after the update too! We probably need another mechanism...

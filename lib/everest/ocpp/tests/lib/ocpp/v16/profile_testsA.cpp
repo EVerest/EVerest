@@ -21,9 +21,6 @@ using ocpp::v16::period_entry_t;
 using std::chrono::minutes;
 using std::chrono::seconds;
 
-constexpr CompositeScheduleDefaultLimits DEFAULT_LIMITS = {48, 33120, 3};
-constexpr int default_supply_voltage = 230;
-
 // ----------------------------------------------------------------------------
 // Test charging profiles
 

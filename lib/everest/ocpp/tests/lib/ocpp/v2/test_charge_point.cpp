@@ -38,8 +38,6 @@
 #include <optional>
 #include <thread>
 
-static const ocpp::v2::AddChargingProfileSource DEFAULT_REQUEST_TO_ADD_PROFILE_SOURCE =
-    ocpp::v2::AddChargingProfileSource::SetChargingProfile;
 static const std::string TEMP_OUTPUT_PATH = libocpp_test::unique_temp_directory("ocpp201_message_log").string();
 static const std::string DEFAULT_TX_ID = "10c75ff7-74f5-44f5-9d01-f649f3ac7b78";
 
@@ -789,7 +787,7 @@ TEST_F(ChargePointConstructorTestFixtureV2,
 TEST_F(ChargePointConstructorTestFixtureV2, CreateChargePoint_MissingDeviceModel_ThrowsInvalidArgument) {
     configure_callbacks_with_mocks();
     auto message_queue = std::make_shared<ocpp::MessageQueue<v2::MessageType>>(
-        [this](json message) -> bool { return false; }, MessageQueueConfig<v2::MessageType>{}, database_handler);
+        [](json message) -> bool { return false; }, MessageQueueConfig<v2::MessageType>{}, database_handler);
 
     EXPECT_THROW(ocpp::v2::ChargePoint(evse_connector_structure, nullptr, database_handler, message_queue, "/tmp",
                                        evse_security, callbacks),
@@ -799,7 +797,7 @@ TEST_F(ChargePointConstructorTestFixtureV2, CreateChargePoint_MissingDeviceModel
 TEST_F(ChargePointConstructorTestFixtureV2, CreateChargePoint_MissingDatabaseHandler_ThrowsInvalidArgument) {
     configure_callbacks_with_mocks();
     auto message_queue = std::make_shared<ocpp::MessageQueue<v2::MessageType>>(
-        [this](json message) -> bool { return false; }, MessageQueueConfig<v2::MessageType>{}, nullptr);
+        [](json message) -> bool { return false; }, MessageQueueConfig<v2::MessageType>{}, nullptr);
 
     auto database_handler = nullptr;
 

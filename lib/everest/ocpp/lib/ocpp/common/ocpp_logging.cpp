@@ -69,11 +69,11 @@ MessageLogging::MessageLogging(
     log_security(log_security),
     session_logging(session_logging),
     message_callback(message_callback),
+    status_callback(status_callback),
     rotate_logs(true),
     date_suffix(log_rotation_config.date_suffix),
     maximum_file_size_bytes(log_rotation_config.maximum_file_size_bytes),
-    maximum_file_count(log_rotation_config.maximum_file_count),
-    status_callback(status_callback) {
+    maximum_file_count(log_rotation_config.maximum_file_count) {
     this->initialize();
 }
 
@@ -114,8 +114,8 @@ void MessageLogging::initialize() {
                 this->html_raw_log_file = std::filesystem::path(raw_html_file_path);
                 this->html_raw_log_os.open(html_raw_log_file, std::ofstream::app);
                 this->rotate_log_if_needed(
-                    this->html_raw_log_file, this->html_raw_log_os, [this](std::ofstream& os) { close_html_tags(os); },
-                    [this](std::ofstream& os) { open_html_tags(os); });
+                    this->html_raw_log_file, this->html_raw_log_os, [](std::ofstream& os) { close_html_tags(os); },
+                    [](std::ofstream& os) { open_html_tags(os); });
 
                 if (safe_file_size(this->html_raw_log_file) > 0) {
                     // TODO: try to remove the end tags in the HTML if present
@@ -128,8 +128,8 @@ void MessageLogging::initialize() {
             this->html_log_file = std::filesystem::path(html_file_path);
             this->html_log_os.open(html_log_file, std::ofstream::app);
             this->rotate_log_if_needed(
-                this->html_log_file, this->html_log_os, [this](std::ofstream& os) { close_html_tags(os); },
-                [this](std::ofstream& os) { open_html_tags(os); });
+                this->html_log_file, this->html_log_os, [](std::ofstream& os) { close_html_tags(os); },
+                [](std::ofstream& os) { open_html_tags(os); });
 
             if (safe_file_size(this->html_log_file) > 0) {
                 // TODO: try to remove the end tags in the HTML if present
@@ -355,7 +355,7 @@ void MessageLogging::sys(const std::string& msg) {
     if (this->session_logging) {
         const std::scoped_lock lock(this->session_id_logging_mutex);
         for (const auto& [session_id, logging] : this->session_id_logging) {
-            log_output(LogType::System, msg, "");
+            logging->sys(msg);
         }
     }
 }
@@ -382,7 +382,7 @@ void MessageLogging::raw(const std::string& msg, LogType log_type) {
         if (this->session_logging) {
             const std::scoped_lock lock(this->session_id_logging_mutex);
             for (const auto& [session_id, logging] : this->session_id_logging) {
-                log_output(log_type, "", msg, true);
+                logging->raw(msg, log_type);
             }
         }
     }
@@ -407,9 +407,11 @@ void write_log_to_file(std::ofstream& log_os, LogType typ, const std::string& ts
 
 void write_html_log_to_file(std::ofstream& html_log_os, LogType typ, const std::string& ts, const std::string& origin,
                             const std::string& target, const std::string& message_type, const std::string& json_str) {
+    const auto encoded_message_type = html_encode(message_type);
     html_log_os << "<tr class=\"" << origin << "\"> <td>" << ts << "</td> <td>" << origin + "-&gt;<br>" + target
-                << "</td> <td><b>" << (typ == LogType::ChargePoint || typ == LogType::System ? message_type : "")
-                << "</b></td><td><b>" << (typ == LogType::CentralSystem ? message_type : "")
+                << "</td> <td><b>"
+                << (typ == LogType::ChargePoint || typ == LogType::System ? encoded_message_type : "")
+                << "</b></td><td><b>" << (typ == LogType::CentralSystem ? encoded_message_type : "")
                 << "</b></td> <td><pre lang=\"json\">" << html_encode(json_str) << "</pre></td> </tr>\n";
     html_log_os.flush();
 }
@@ -461,13 +463,13 @@ void MessageLogging::log_output(LogType typ, const std::string& message_type, co
         if (this->log_to_html) {
             if (raw and this->log_raw) {
                 this->rotate_log_if_needed(
-                    this->html_raw_log_file, this->html_raw_log_os, [this](std::ofstream& os) { close_html_tags(os); },
-                    [this](std::ofstream& os) { open_html_tags(os); });
+                    this->html_raw_log_file, this->html_raw_log_os, [](std::ofstream& os) { close_html_tags(os); },
+                    [](std::ofstream& os) { open_html_tags(os); });
                 write_html_log_to_file(this->html_raw_log_os, typ, ts, origin, target, message_type, json_str);
             } else {
                 this->rotate_log_if_needed(
-                    this->html_log_file, this->html_log_os, [this](std::ofstream& os) { close_html_tags(os); },
-                    [this](std::ofstream& os) { open_html_tags(os); });
+                    this->html_log_file, this->html_log_os, [](std::ofstream& os) { close_html_tags(os); },
+                    [](std::ofstream& os) { open_html_tags(os); });
                 write_html_log_to_file(this->html_log_os, typ, ts, origin, target, message_type, json_str);
             }
         }

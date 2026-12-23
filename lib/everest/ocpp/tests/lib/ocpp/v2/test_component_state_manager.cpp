@@ -77,7 +77,7 @@ protected:
     ComponentStateManager component_state_manager(std::shared_ptr<DatabaseHandler> database,
                                                   std::vector<std::uint32_t> connector_structure) {
         std::map<std::int32_t, std::int32_t> evse_connector_structure;
-        for (int i = 0; i < connector_structure.size(); i++) {
+        for (std::size_t i = 0; i < connector_structure.size(); i++) {
             evse_connector_structure.insert_or_assign(i + 1, connector_structure[i]);
         }
 

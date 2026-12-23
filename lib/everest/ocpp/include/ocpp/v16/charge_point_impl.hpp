@@ -111,7 +111,6 @@ private:
     std::string message_log_path;
     fs::path share_path;
 
-    bool boot_notification_callerror;
     struct FirmwareInstallState {
         bool pending{false};
         bool disable_connectors{true};

@@ -549,9 +549,8 @@ void MonitoringUpdater::process_monitor_meta_internal(State& state, UpdaterMonit
 
             const auto current_value = get_value<std::string>(this->device_model, comp_var);
 
-            EventData notify_event =
-                std::move(create_notify_event(state.unique_id++, current_value, updater_meta_data.component,
-                                              updater_meta_data.variable, monitor_meta));
+            EventData notify_event = create_notify_event(state.unique_id++, current_value, updater_meta_data.component,
+                                                         updater_meta_data.variable, monitor_meta);
 
             // Generate one event that will either be sent now, or later based on the offline state
             updater_meta_data.generated_monitor_events.push_back(std::move(notify_event));
@@ -569,9 +568,8 @@ void MonitoringUpdater::process_monitor_meta_internal(State& state, UpdaterMonit
                 reported_value = updater_meta_data.value_current;
             }
 
-            EventData notify_event =
-                std::move(create_notify_event(state.unique_id++, reported_value, updater_meta_data.component,
-                                              updater_meta_data.variable, updater_meta_data.monitor_meta));
+            EventData notify_event = create_notify_event(state.unique_id++, reported_value, updater_meta_data.component,
+                                                         updater_meta_data.variable, updater_meta_data.monitor_meta);
 
             // N07.FR.18, N07.FR.19 - the cleared attribute does not apply to deltas. The reference is the value at the
             // time of the event when it can be evaluated, otherwise none. A WriteOnly variable reports '' but keeps
@@ -652,7 +650,6 @@ void MonitoringUpdater::process_monitors_internal(bool allow_periodics, bool all
         // Iterate all internal monitors and process them
         for (auto it = std::begin(updater_monitors_meta); it != std::end(updater_monitors_meta);) {
             auto& updater_monitor_meta = it->second;
-            const auto& meta_monitor_id = it->first;
             const auto& monitor_meta = updater_monitor_meta.monitor_meta;
 
             if (((allow_periodics == false) && (updater_monitor_meta.type == UpdateMonitorMetaType::PERIODIC)) ||
