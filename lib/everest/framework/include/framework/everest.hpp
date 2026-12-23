@@ -13,6 +13,7 @@
 #include <variant>
 
 #include <everest/exceptions.hpp>
+#include <everest/util/async/monitor.hpp>
 
 #include <utils/config.hpp>
 #include <utils/error.hpp>
@@ -208,8 +209,9 @@ public:
     /// Receiving the shutdown signal stops all module communication: after the registered handler
     /// has returned, the MQTT connection is disconnected, so no further variable publications or
     /// command calls are sent or received. Commands still waiting for their result at that point
-    /// fail with a Shutdown exception. Commands invoked from within the handler itself are still
-    /// processed normally. An empty \p handler is ignored.
+    /// fail with a Shutdown exception, as they do once this object is being destroyed. Commands
+    /// invoked from within the handler itself are still processed normally. An empty \p handler
+    /// is ignored.
     ///
     void register_on_shutdown_handler(const std::function<void()>& handler);
 
@@ -236,6 +238,9 @@ private:
     std::atomic<bool> ready_processed;
     std::atomic<bool> shutdown_received;
     std::atomic<bool> shutdown_processed;
+    // One entry per command call in progress, keyed by its call id, holding the result once it has arrived.
+    // Notified on every arriving result, when shutdown_processed is set and when a call returns.
+    everest::lib::util::monitor<std::map<std::string, std::optional<CmdResult>>> cmd_calls;
     std::chrono::seconds remote_cmd_res_timeout;
     bool validate_data_with_schema;
     std::unique_ptr<std::function<void()>> on_ready;

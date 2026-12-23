@@ -124,8 +124,9 @@ We can now continue to build ``EVerest``.
 .. code-block:: bash
 
   git clone https://github.com/EVerest/EVerest
+  cd EVerest
   mkdir build && cd build
-  cmake ../EVerest/
+  cmake ..
   make -j$(nproc) install
 
 .. _htg_getting_started_sw_simulate:
@@ -186,9 +187,9 @@ Now we can start EVerest with a software-in-the-loop configuration via script.
 
   ./run-scripts/run-sil.sh
 
-This script starts EVerest with EVerest with a pre-defined
-configuration for software-in-the-loop simulation. Every module specified in
-that configuration is started as an independent process.
+This script starts EVerest with a pre-defined configuration for
+software-in-the-loop simulation. Every module specified in that configuration
+is started as an independent process.
 
 In a new terminal window, run the following Node-RED script:
 

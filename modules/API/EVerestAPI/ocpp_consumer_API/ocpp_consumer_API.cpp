@@ -68,6 +68,13 @@ void ocpp_consumer_API::ready() {
     helper.publish_ready_beacon();
 }
 
+void ocpp_consumer_API::shutdown() {
+    // nothing that is still queued may be executed once the framework is shutting down
+    helper.stop_requests();
+    invoke_shutdown(*p_main);
+    invoke_shutdown(*p_generic_error);
+}
+
 auto ocpp_consumer_API::forward_and_cache_api_var(std::string const& var) {
     return helper.forward_and_cache_api_var(var, config.latch_variable_values, [](auto const& val) {
         using namespace API_types_ext;
@@ -78,52 +85,36 @@ auto ocpp_consumer_API::forward_and_cache_api_var(std::string const& var) {
 
 void ocpp_consumer_API::generate_api_cmd_data_transfer() {
     using namespace API_types_ext;
-    helper.subscribe_api_topic("data_transfer_outgoing", [=](std::string const& data) {
-        std::optional<std::string> reply_to;
-        DataTransferRequest request;
-        if (deserialize_request(data, reply_to, request)) {
+    helper.subscribe_api_request<DataTransferRequest>(
+        "data_transfer_outgoing", [this](DataTransferRequest const& request) {
             auto int_reply = r_data_transfer->call_data_transfer(to_internal_api(request));
             auto reply = to_external_api(int_reply);
-            mqtt_v.publish_reply(reply_to, serialize(reply));
-            return true;
-        }
-        return false;
-    });
+            return serialize(reply);
+        });
 }
 
 void ocpp_consumer_API::generate_api_cmd_get_variables() {
     using namespace API_types_ext;
-    helper.subscribe_api_topic("get_variables", [=](std::string const& data) {
-        std::optional<std::string> reply_to;
-        GetVariableRequestList request;
-        if (deserialize_request(data, reply_to, request)) {
+    helper.subscribe_api_request<GetVariableRequestList>(
+        "get_variables", [this](GetVariableRequestList const& request) {
             auto int_reply = r_ocpp->call_get_variables(to_internal_api(request));
             auto reply = to_external_api(int_reply);
-            mqtt_v.publish_reply(reply_to, serialize(reply));
-            return true;
-        }
-        return false;
-    });
+            return serialize(reply);
+        });
 }
 
 void ocpp_consumer_API::generate_api_cmd_set_variables() {
     using namespace API_types_ext;
-    helper.subscribe_api_topic("set_variables", [=](std::string const& data) {
-        std::optional<std::string> reply_to;
-        SetVariablesArgs request;
-        if (deserialize_request(data, reply_to, request)) {
-            auto int_reply = r_ocpp->call_set_variables(to_internal_api(request.variables), request.source);
-            auto reply = to_external_api(int_reply);
-            mqtt_v.publish_reply(reply_to, serialize(reply));
-            return true;
-        }
-        return false;
+    helper.subscribe_api_request<SetVariablesArgs>("set_variables", [this](SetVariablesArgs const& request) {
+        auto int_reply = r_ocpp->call_set_variables(to_internal_api(request.variables), request.source);
+        auto reply = to_external_api(int_reply);
+        return serialize(reply);
     });
 }
 
 void ocpp_consumer_API::generate_api_cmd_monitor_variables() {
     using namespace API_types_ext;
-    helper.subscribe_api_topic("monitor_variables", [=](std::string const& data) {
+    helper.subscribe_api_request_topic("monitor_variables", [=](std::string const& data) {
         MonitorVariableRequestList request;
         if (deserialize(data, request)) {
             r_ocpp->call_monitor_variables(to_internal_api(request));
@@ -135,7 +126,7 @@ void ocpp_consumer_API::generate_api_cmd_monitor_variables() {
 
 void ocpp_consumer_API::generate_api_cmd_monitor_and_get_variables() {
     using namespace API_types_ext;
-    helper.subscribe_api_topic("monitor_and_get_variables", [=](std::string const& data) {
+    helper.subscribe_api_request_topic("monitor_and_get_variables", [=](std::string const& data) {
         API_generic::RequestReply msg;
         if (deserialize(data, msg)) {
             MonitorVariableRequestList request;
@@ -152,22 +143,17 @@ void ocpp_consumer_API::generate_api_cmd_monitor_and_get_variables() {
 
 void ocpp_consumer_API::generate_api_cmd_change_availability() {
     using namespace API_types_ext;
-    helper.subscribe_api_topic("change_availability", [=](std::string const& data) {
-        std::optional<std::string> reply_to;
-        ChangeAvailabilityRequest request;
-        if (deserialize_request(data, reply_to, request)) {
+    helper.subscribe_api_request<ChangeAvailabilityRequest>(
+        "change_availability", [this](ChangeAvailabilityRequest const& request) {
             auto int_reply = r_ocpp->call_change_availability(to_internal_api(request));
             auto reply = to_external_api(int_reply);
-            mqtt_v.publish_reply(reply_to, serialize(reply));
-            return true;
-        }
-        return false;
-    });
+            return serialize(reply);
+        });
 }
 
 void ocpp_consumer_API::generate_api_cmd_security_event() {
     using namespace API_types_ext;
-    helper.subscribe_api_topic("security_event", [=](std::string const& data) {
+    helper.subscribe_api_request_topic("security_event", [=](std::string const& data) {
         SecurityEvent event;
         if (deserialize(data, event)) {
             r_ocpp->call_security_event(to_internal_api(event));
@@ -179,16 +165,11 @@ void ocpp_consumer_API::generate_api_cmd_security_event() {
 
 void ocpp_consumer_API::generate_api_cmd_remote_start_verdict() {
     using namespace API_types_ext;
-    helper.subscribe_api_topic("remote_start_verdict", [=](std::string const& data) {
-        std::optional<std::string> reply_to;
-        RemoteStartValidationResponse verdict;
-        if (deserialize_request(data, reply_to, verdict)) {
+    helper.subscribe_api_request<RemoteStartValidationResponse>(
+        "remote_start_verdict", [this](RemoteStartValidationResponse const& verdict) {
             const auto used = r_ocpp->call_remote_start_verdict(to_internal_api(verdict));
-            mqtt_v.publish_reply(reply_to, API_generic::serialize(used));
-            return true;
-        }
-        return false;
-    });
+            return API_generic::serialize(used);
+        });
 }
 
 void ocpp_consumer_API::generate_api_var_security_event() {
