@@ -61,9 +61,9 @@ Evse::Evse(const std::int32_t evse_id, const std::int32_t number_of_connectors, 
     device_model(device_model),
     transaction_meter_value_req(transaction_meter_value_req),
     pause_charging_callback(pause_charging_callback),
+    transaction(nullptr),
     database_handler(database_handler),
-    component_state_manager(component_state_manager),
-    transaction(nullptr) {
+    component_state_manager(component_state_manager) {
     for (int connector_id = 1; connector_id <= number_of_connectors; connector_id++) {
         this->id_connector_map.insert(
             std::make_pair(connector_id, std::make_unique<Connector>(evse_id, connector_id, component_state_manager)));

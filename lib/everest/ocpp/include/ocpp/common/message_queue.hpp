@@ -587,17 +587,17 @@ public:
         const std::function<void(const std::string& new_message_id, const std::string& old_message_id)>&
             start_transaction_message_retry_callback =
                 [](const std::string& new_message_id, const std::string& old_message_id) {}) :
-        database_handler(std::move(database_handler)),
         config(config),
+        database_handler(std::move(database_handler)),
+        in_flight(nullptr),
+        send_callback(send_callback),
         external_notify(external_notify),
         paused(true),
         resuming(false),
         running(true),
         new_message(false),
         is_registration_status_accepted(false),
-        start_transaction_message_retry_callback(start_transaction_message_retry_callback),
-        send_callback(send_callback),
-        in_flight(nullptr) {
+        start_transaction_message_retry_callback(start_transaction_message_retry_callback) {
     }
 
     MessageQueue(const std::function<bool(json message)>& send_callback, const MessageQueueConfig<M>& config,

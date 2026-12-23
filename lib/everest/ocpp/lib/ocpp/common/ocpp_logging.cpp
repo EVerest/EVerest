@@ -69,11 +69,11 @@ MessageLogging::MessageLogging(
     log_security(log_security),
     session_logging(session_logging),
     message_callback(message_callback),
+    status_callback(status_callback),
     rotate_logs(true),
     date_suffix(log_rotation_config.date_suffix),
     maximum_file_size_bytes(log_rotation_config.maximum_file_size_bytes),
-    maximum_file_count(log_rotation_config.maximum_file_count),
-    status_callback(status_callback) {
+    maximum_file_count(log_rotation_config.maximum_file_count) {
     this->initialize();
 }
 
