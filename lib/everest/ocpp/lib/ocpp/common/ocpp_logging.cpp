@@ -355,7 +355,7 @@ void MessageLogging::sys(const std::string& msg) {
     if (this->session_logging) {
         const std::scoped_lock lock(this->session_id_logging_mutex);
         for (const auto& [session_id, logging] : this->session_id_logging) {
-            log_output(LogType::System, msg, "");
+            logging->sys(msg);
         }
     }
 }
@@ -382,7 +382,7 @@ void MessageLogging::raw(const std::string& msg, LogType log_type) {
         if (this->session_logging) {
             const std::scoped_lock lock(this->session_id_logging_mutex);
             for (const auto& [session_id, logging] : this->session_id_logging) {
-                log_output(log_type, "", msg, true);
+                logging->raw(msg, log_type);
             }
         }
     }

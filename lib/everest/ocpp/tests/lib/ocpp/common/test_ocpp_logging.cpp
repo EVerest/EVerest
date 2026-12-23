@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -85,6 +86,65 @@ TEST_F(MessageLoggingRotationTest, status_callback_can_log_security_event) {
     // the old file with "first" was deleted, the new one has the SecurityLogWasCleared event followed by the event
     // that caused the rotation
     EXPECT_EQ(this->read_security_log(), "SecurityLogWasCleared\nsecond\n");
+}
+
+class MessageLoggingSessionTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        this->log_dir = libocpp_test::unique_temp_directory("ocpp_logging_session_test");
+        this->logging = std::make_unique<MessageLogging>(true, this->log_dir.string(), "test", false, false, true, true,
+                                                         true, false, true, nullptr);
+        for (const auto& session : sessions) {
+            std::filesystem::create_directories(this->log_dir / session);
+            this->logging->start_session_logging(session, (this->log_dir / session).string());
+        }
+    }
+
+    void TearDown() override {
+        this->logging.reset();
+        std::error_code ec;
+        std::filesystem::remove_all(this->log_dir, ec);
+    }
+
+    int count_in_log(const std::filesystem::path& log_file, const std::string& text) const {
+        std::ifstream is(this->log_dir / log_file);
+        EXPECT_TRUE(is.is_open()) << log_file;
+        std::stringstream buffer;
+        buffer << is.rdbuf();
+        const auto content = buffer.str();
+        int count = 0;
+        for (auto pos = content.find(text); pos != std::string::npos; pos = content.find(text, pos + text.size())) {
+            count++;
+        }
+        return count;
+    }
+
+    const std::vector<std::string> sessions{"session_1", "session_2"};
+    std::filesystem::path log_dir;
+    std::unique_ptr<MessageLogging> logging;
+};
+
+TEST_F(MessageLoggingSessionTest, system_message_is_logged_once_per_log) {
+    this->logging->sys("Disconnected");
+
+    EXPECT_EQ(this->count_in_log("test.log", "Disconnected"), 1);
+    EXPECT_EQ(this->count_in_log("test.html", "Disconnected"), 1);
+    for (const auto& session : sessions) {
+        EXPECT_EQ(this->count_in_log(std::filesystem::path(session) / "incomplete-ocpp.html", "Disconnected"), 1);
+    }
+}
+
+TEST_F(MessageLoggingSessionTest, raw_message_is_logged_once_per_raw_log) {
+    this->logging->raw("raw message", LogType::ChargePoint);
+
+    EXPECT_EQ(this->count_in_log("test_raw.log", "raw message"), 1);
+    EXPECT_EQ(this->count_in_log("test_raw.html", "raw message"), 1);
+    EXPECT_EQ(this->count_in_log("test.html", "raw message"), 0);
+    for (const auto& session : sessions) {
+        const std::filesystem::path session_dir(session);
+        EXPECT_EQ(this->count_in_log(session_dir / "incomplete-ocpp_raw.html", "raw message"), 1);
+        EXPECT_EQ(this->count_in_log(session_dir / "incomplete-ocpp.html", "raw message"), 0);
+    }
 }
 
 } // namespace ocpp
