@@ -311,6 +311,14 @@ order to relate replies to requests. A client that is not interested in
 the reply omits *replyTo*: EVerest executes the request and discards the
 reply.
 
+API modules that consume an interface (*..._consumer_API*) execute the requests
+of a client one after the other in the order they arrive, across all topics.
+A request is finished once the EVerest module it is forwarded to has executed
+the command, whether or not the command returns a value. Most commands return
+quickly, but one that takes longer delays the requests sent after it. The
+*communication_check*, ``<var>/get`` and ``discover`` messages and the client's
+replies to requests of EVerest are not delayed.
+
 EVerest rejects a request without executing it if
 
 - the request is not a JSON object, or its *headers* is present but not
