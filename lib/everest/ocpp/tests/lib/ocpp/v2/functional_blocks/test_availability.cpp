@@ -25,7 +25,6 @@
 
 using namespace ocpp::v2;
 using testing::_;
-using testing::Invoke;
 using testing::MockFunction;
 using testing::Return;
 using testing::ReturnRef;
@@ -104,22 +103,22 @@ protected: // Functions
 
 TEST_F(AvailabilityTest, heartbeat_req) {
     // When heartbeat request is called, a HeartBeatRequest should be sent to the message dispatcher.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*triggered*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*triggered*/) {
         const auto message = call[ocpp::CALL_PAYLOAD].get<HeartbeatRequest>();
         EXPECT_EQ(message.get_type(), "Heartbeat");
-    }));
+    });
     availability->heartbeat_req(false);
 }
 
 TEST_F(AvailabilityTest, status_notification_req) {
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool triggered) {
         const auto message = call[ocpp::CALL_PAYLOAD].get<StatusNotificationRequest>();
         EXPECT_EQ(message.connectorStatus, ConnectorStatusEnum::Unavailable);
         EXPECT_EQ(message.connectorId, 2);
         EXPECT_EQ(message.evseId, 1);
         EXPECT_LE(message.timestamp, ocpp::DateTime());
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     availability->status_notification_req(1, 2, ConnectorStatusEnum::Unavailable, false);
 }
@@ -260,10 +259,10 @@ TEST_F(AvailabilityTest, handle_message_change_availability_cs_operative) {
         .WillByDefault(Return(OperationalStatusEnum::Operative));
     EXPECT_CALL(component_state_manager, set_cs_individual_operational_status(OperationalStatusEnum::Operative, true));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         const auto message = call_result[ocpp::CALLRESULT_PAYLOAD].get<ChangeAvailabilityResponse>();
         EXPECT_EQ(message.status, ChangeAvailabilityStatusEnum::Accepted);
-    }));
+    });
 
     this->availability->handle_message(request);
 }
@@ -290,10 +289,10 @@ TEST_F(AvailabilityTest, handle_message_change_availability_cs_inoperative_trans
     EXPECT_CALL(evse_2, set_evse_operative_status(OperationalStatusEnum::Inoperative, false)).Times(0);
 
     // And since there is an active transaction, changing of the availability will be scheduled.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         const auto message = call_result[ocpp::CALLRESULT_PAYLOAD].get<ChangeAvailabilityResponse>();
         EXPECT_EQ(message.status, ChangeAvailabilityStatusEnum::Scheduled);
-    }));
+    });
 
     this->availability->handle_message(request);
 }
@@ -318,10 +317,10 @@ TEST_F(AvailabilityTest, handle_message_change_availability_cs_inoperative_trans
                 set_cs_individual_operational_status(OperationalStatusEnum::Inoperative, true));
 
     // And since there is an active transaction, changing of the availability will be scheduled.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         const auto message = call_result[ocpp::CALLRESULT_PAYLOAD].get<ChangeAvailabilityResponse>();
         EXPECT_EQ(message.status, ChangeAvailabilityStatusEnum::Accepted);
-    }));
+    });
 
     this->availability->handle_message(request);
 }
@@ -345,10 +344,10 @@ TEST_F(AvailabilityTest, handle_message_change_availability_cs_operative_transac
     EXPECT_CALL(component_state_manager, set_cs_individual_operational_status(OperationalStatusEnum::Operative, true));
 
     // And since the CS is already in the Operative state, the status is 'accepted'.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         const auto message = call_result[ocpp::CALLRESULT_PAYLOAD].get<ChangeAvailabilityResponse>();
         EXPECT_EQ(message.status, ChangeAvailabilityStatusEnum::Accepted);
-    }));
+    });
 
     this->availability->handle_message(request);
 }
@@ -358,10 +357,10 @@ TEST_F(AvailabilityTest, handle_message_change_availability_wrong_evse) {
         create_example_change_availability_request(OperationalStatusEnum::Operative, 42, std::nullopt);
 
     // Because the evse id does not exist, 'Rejected' is returned.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         const auto message = call_result[ocpp::CALLRESULT_PAYLOAD].get<ChangeAvailabilityResponse>();
         EXPECT_EQ(message.status, ChangeAvailabilityStatusEnum::Rejected);
-    }));
+    });
 
     this->availability->handle_message(request);
 }
@@ -378,10 +377,10 @@ TEST_F(AvailabilityTest, handle_message_change_availability_evse_operative_trans
         .WillByDefault(Return(OperationalStatusEnum::Operative));
 
     // And since the EVSE is already in the Operative state, 'Accepted' is returned.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         const auto message = call_result[ocpp::CALLRESULT_PAYLOAD].get<ChangeAvailabilityResponse>();
         EXPECT_EQ(message.status, ChangeAvailabilityStatusEnum::Accepted);
-    }));
+    });
 
     EXPECT_CALL(component_state_manager, set_cs_individual_operational_status(OperationalStatusEnum::Operative, _))
         .Times(0);
@@ -406,10 +405,10 @@ TEST_F(AvailabilityTest, handle_message_change_availability_connector_operative_
         .WillByDefault(Return(OperationalStatusEnum::Inoperative));
 
     // And since the EVSE is already in the Operative state, 'Accepted' is returned.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         const auto message = call_result[ocpp::CALLRESULT_PAYLOAD].get<ChangeAvailabilityResponse>();
         EXPECT_EQ(message.status, ChangeAvailabilityStatusEnum::Accepted);
-    }));
+    });
 
     EXPECT_CALL(component_state_manager, set_cs_individual_operational_status(OperationalStatusEnum::Operative, _))
         .Times(0);
@@ -434,10 +433,10 @@ TEST_F(AvailabilityTest, handle_message_change_availability_evse_inoperative_tra
         .WillByDefault(Return(OperationalStatusEnum::Operative));
 
     // And since the EVSE is already in the Operative state, 'Accepted' is returned.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         const auto message = call_result[ocpp::CALLRESULT_PAYLOAD].get<ChangeAvailabilityResponse>();
         EXPECT_EQ(message.status, ChangeAvailabilityStatusEnum::Scheduled);
-    }));
+    });
 
     EXPECT_CALL(component_state_manager, set_cs_individual_operational_status(OperationalStatusEnum::Inoperative, _))
         .Times(0);
@@ -464,10 +463,10 @@ TEST_F(AvailabilityTest, handle_message_change_availability_evse_inoperative_tra
         .WillByDefault(Return(OperationalStatusEnum::Operative));
 
     // And since the EVSE is already in the Operative state, 'Accepted' is returned.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         const auto message = call_result[ocpp::CALLRESULT_PAYLOAD].get<ChangeAvailabilityResponse>();
         EXPECT_EQ(message.status, ChangeAvailabilityStatusEnum::Scheduled);
-    }));
+    });
 
     // All connectors of the evse are set to inoperative.
     EXPECT_CALL(component_state_manager, set_cs_individual_operational_status(OperationalStatusEnum::Inoperative, _))
@@ -500,10 +499,10 @@ TEST_F(AvailabilityTest,
         .WillByDefault(Return(OperationalStatusEnum::Operative));
 
     // And since the EVSE is already in the Operative state, 'Accepted' is returned.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         const auto message = call_result[ocpp::CALLRESULT_PAYLOAD].get<ChangeAvailabilityResponse>();
         EXPECT_EQ(message.status, ChangeAvailabilityStatusEnum::Scheduled);
-    }));
+    });
 
     // All connectors of the evse are set to inoperative.
     EXPECT_CALL(component_state_manager, set_cs_individual_operational_status(OperationalStatusEnum::Inoperative, _))
@@ -526,10 +525,10 @@ TEST_F(AvailabilityTest,
 
 TEST_F(AvailabilityTest, set_heartbeat_timer_interval) {
     // When setting the heartbeat timer interval, a heartbeat request should be sent after the interval has ended.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*triggered*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*triggered*/) {
         const auto message = call[ocpp::CALL_PAYLOAD].get<HeartbeatRequest>();
         EXPECT_EQ(message.get_type(), "Heartbeat");
-    }));
+    });
 
     // std::chrono::milliseconds ms(100);
     this->availability->set_heartbeat_timer_interval(std::chrono::seconds(1));

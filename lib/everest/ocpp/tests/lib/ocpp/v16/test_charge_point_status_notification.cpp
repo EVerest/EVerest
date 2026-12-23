@@ -37,7 +37,6 @@
 namespace fs = std::filesystem;
 
 using ::testing::_;
-using ::testing::Invoke;
 using ::testing::NiceMock;
 using ::testing::Return;
 
@@ -66,10 +65,11 @@ protected:
 
         ON_CALL(*this->connectivity_manager, is_websocket_connected()).WillByDefault(Return(true));
         ON_CALL(*this->connectivity_manager, set_message_callback(_))
-            .WillByDefault(Invoke(
-                [this](const std::function<void(const std::string&)>& callback) { this->to_charge_point = callback; }));
-        ON_CALL(*this->connectivity_manager, send_to_websocket(_))
-            .WillByDefault(Invoke([this](const std::string& message) { return this->record_and_answer(message); }));
+            .WillByDefault(
+                [this](const std::function<void(const std::string&)>& callback) { this->to_charge_point = callback; });
+        ON_CALL(*this->connectivity_manager, send_to_websocket(_)).WillByDefault([this](const std::string& message) {
+            return this->record_and_answer(message);
+        });
 
         this->responder = std::thread([this]() { this->run_responder(); });
     }

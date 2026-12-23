@@ -1970,10 +1970,9 @@ protected:
 
     // Capture the dispatched response payload from the mock dispatcher into the provided slot.
     void expect_response(SetNetworkProfileResponse& out) {
-        EXPECT_CALL(mock_dispatcher, dispatch_call_result(::testing::_))
-            .WillOnce(::testing::Invoke([&out](const json& call_result) {
-                out = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetNetworkProfileResponse>();
-            }));
+        EXPECT_CALL(mock_dispatcher, dispatch_call_result(::testing::_)).WillOnce([&out](const json& call_result) {
+            out = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetNetworkProfileResponse>();
+        });
     }
 };
 
@@ -2081,9 +2080,9 @@ TEST_F(ProvisioningSetNetworkProfileTest, SecurityProfile3WithoutLeafCertRejects
     ON_CALL(evse_security, is_ca_certificate_installed(testing::_)).WillByDefault(testing::Return(true));
     make_provisioning([](auto, auto) { return SetNetworkProfileStatusEnum::Accepted; });
     EXPECT_CALL(connectivity_manager, set_network_profile(testing::_, testing::_, testing::_))
-        .WillOnce(testing::Invoke([this](int32_t slot, const NetworkConnectionProfile& profile, const std::string&) {
+        .WillOnce([this](int32_t slot, const NetworkConnectionProfile& profile, const std::string&) {
             return NetworkConfigurationComponentVariables::write_profile_to_device_model(*dm, slot, profile, "test");
-        }));
+        });
 
     SetNetworkProfileResponse response;
     expect_response(response);

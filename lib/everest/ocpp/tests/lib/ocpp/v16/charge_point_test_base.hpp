@@ -52,11 +52,10 @@ protected:
 
         ON_CALL(*this->connectivity_manager, is_websocket_connected()).WillByDefault(::testing::Return(true));
         ON_CALL(*this->connectivity_manager, set_message_callback(::testing::_))
-            .WillByDefault(::testing::Invoke(
-                [this](const std::function<void(const std::string&)>& callback) { this->to_charge_point = callback; }));
-        ON_CALL(*this->connectivity_manager, send_to_websocket(::testing::_))
             .WillByDefault(
-                ::testing::Invoke([this](const std::string& message) { return this->record_and_answer(message); }));
+                [this](const std::function<void(const std::string&)>& callback) { this->to_charge_point = callback; });
+        ON_CALL(*this->connectivity_manager, send_to_websocket(::testing::_))
+            .WillByDefault([this](const std::string& message) { return this->record_and_answer(message); });
 
         this->responder = std::thread([this]() { this->run_responder(); });
     }
