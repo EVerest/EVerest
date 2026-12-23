@@ -102,7 +102,7 @@ public:
             return false;
         }
 
-        std::string request;
+        request.clear();
         while (request.find("\r\n\r\n") == std::string::npos) {
             const auto chunk = read_some();
             if (chunk.empty()) {
@@ -204,6 +204,11 @@ public:
         }
     }
 
+    /// \brief The HTTP request of the last handshake
+    const std::string& handshake_request() const {
+        return request;
+    }
+
     void close_client() {
         if (client_fd >= 0) {
             ::close(client_fd);
@@ -217,6 +222,7 @@ private:
     int client_fd{-1};
     std::uint16_t listen_port{0};
     std::string buffer;
+    std::string request;
 
     std::string read_some() {
         pollfd pfd{client_fd, POLLIN, 0};
@@ -257,9 +263,10 @@ protected:
         }
     }
 
-    void connect(std::size_t max_incoming_message_size) {
+    void connect(std::size_t max_incoming_message_size, const std::string& chargepoint_id = "cp001") {
         WebsocketConnectionOptions options;
-        options.csms_uri = Uri::parse_and_validate("ws://127.0.0.1:" + std::to_string(server.port()), "cp001", 1);
+        options.csms_uri =
+            Uri::parse_and_validate("ws://127.0.0.1:" + std::to_string(server.port()), chargepoint_id, 1);
         options.security_profile = 1;
         options.ocpp_versions = {OcppProtocolVersion::v201};
         options.authorization_key = "DummyAuthorizationKey123";
@@ -308,6 +315,22 @@ TEST_F(WebsocketReceiveTest, FragmentedMessageIsDeliveredWhole) {
     ASSERT_TRUE(server.send_frame(OPCODE_TEXT, true, R"([2,"2","Heartbeat",{}])"));
 
     EXPECT_THAT(wait_for_messages(2), testing::ElementsAre(R"([2,"1","Heartbeat",{}])", R"([2,"2","Heartbeat",{}])"));
+}
+
+TEST_F(WebsocketReceiveTest, HandshakePercentEncodesChargepointIdInPathOnly) {
+    connect(DEFAULT_MAX_INCOMING_MESSAGE_SIZE, "cp|001");
+
+    const auto& request = server.handshake_request();
+    EXPECT_THAT(request, testing::StartsWith("GET /cp%7C001 HTTP/1.1\r\n"));
+    // The HTTP Basic user name is the identity itself
+    const std::string credentials = "cp|001:DummyAuthorizationKey123";
+    std::array<unsigned char, 64> encoded{};
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): OpenSSL API
+    const auto encoded_size =
+        EVP_EncodeBlock(encoded.data(), reinterpret_cast<const unsigned char*>(credentials.data()),
+                        static_cast<int>(credentials.size()));
+    EXPECT_THAT(request,
+                testing::HasSubstr("Basic " + std::string(encoded.begin(), encoded.begin() + encoded_size) + "\r\n"));
 }
 
 TEST_F(WebsocketReceiveTest, MessageAtMaximumSizeIsDelivered) {
