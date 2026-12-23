@@ -43,6 +43,9 @@ OTHER_COMMANDS = {
     "set_plug_and_charge_configuration": None,
     "update_allowed_energy_transfer_modes": "Rejected",
     "set_der_available": "Rejected",
+    "prepare_resume_after_reset": True,
+    "cancel_resume_after_reset": None,
+    "set_transaction_resumption_policy": None,
 }
 
 
