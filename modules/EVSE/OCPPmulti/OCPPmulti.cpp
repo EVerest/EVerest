@@ -14,6 +14,9 @@ std::string ConfigAccess::getChargePointConfigPath() const {
 int ConfigAccess::getCompositeScheduleIntervalS() const {
     return m_config.CompositeScheduleIntervalS;
 }
+int ConfigAccess::getConnectorUnlockConfirmationTimeoutMs() const {
+    return m_config.ConnectorUnlockConfirmationTimeoutMs;
+}
 std::string ConfigAccess::getCoreDatabasePath() const {
     return m_config.CoreDatabasePath;
 }

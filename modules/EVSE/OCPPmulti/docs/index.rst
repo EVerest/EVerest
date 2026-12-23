@@ -462,7 +462,8 @@ EVSE. Commands used include:
 * **get_evse** to get the EVSE id of each connection at startup
 * **pause_charging** / **resume_charging** to control charging on CSMS request
 * **stop_transaction** to stop a transaction (e.g. on a remote stop request)
-* **force_unlock** to force the unlock of a connector on an **UnlockConnector.req**
+* **force_unlock** to force the unlock of a connector on an **UnlockConnector.req**, see
+  :ref:`Unlocking a connector <handwritten_ocppmulti_unlocking-a-connector>`
 * **enable_disable** to set the EVSE (in)operative, e.g. on a **ChangeAvailability.req** (called with OCPP's
   mid-range priority of 5000)
 * **update_allowed_energy_transfer_modes** to apply energy transfer modes allowed by the CSMS
@@ -472,7 +473,7 @@ EVSE. Commands used include:
 
 Variables received include **session_event** (drives the state machine and transaction handling), **powermeter** and
 **powermeter_public_key_ocmf**, **ev_info**, **hw_capabilities**, **supported_energy_transfer_modes**,
-**waiting_for_external_ready** and **ready**.
+**waiting_for_external_ready**, **ready** and **lock_state**.
 
 **enforced_limits** provides the ``Current.Offered`` and ``Power.Offered`` measurands in all OCPP versions; they are
 sent when the configured measurands of the meter values include them. A current limit without a power limit, the usual
@@ -596,6 +597,47 @@ for production use without modification). Used to execute and control system-wid
 The **log_status** and **firmware_update_status** variables are received to report the corresponding status
 notifications to the CSMS, and **configure_network_status** (subscribed only when ``DelegateNetworkConfigurationToSystem``
 is ``true``) reports the asynchronous outcome of **configure_network** requests.
+
+.. _handwritten_ocppmulti_unlocking-a-connector:
+
+Unlocking a connector
+=====================
+
+An **UnlockConnector.req** calls **force_unlock** of the ``evse_manager``. The command only commands the unlock; what the
+connector lock did is reported with the variable **lock_state**. ``ConnectorUnlockConfirmationTimeoutMs`` sets how long
+the module waits for that report before it responds:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Situation
+     - OCPP 1.6
+     - OCPP 2.x
+   * - The timeout is ``0`` (default)
+     - **Unlocked**
+     - **Unlocked**
+   * - The EVSE never published a **lock_state**, so its lock has no feedback
+     - **Unlocked**
+     - **Unlocked**
+   * - **lock_state** is ``Unlocked`` or becomes ``Unlocked`` within the timeout
+     - **Unlocked**
+     - **Unlocked**
+   * - **lock_state** does not become ``Unlocked`` within the timeout
+     - **UnlockFailed**
+     - **UnlockFailed**
+   * - **force_unlock** returns false because the EVSE has no connector lock
+     - **NotSupported**
+     - **UnlockFailed**
+
+In the first two cases the response only means that the unlock was commanded.
+
+The module handles no other message of the CSMS while it waits, so keep the timeout below the response timeout of the
+CSMS. In OCPP 1.6 an **UnlockConnector.req** also stops a running transaction. The time to stop it and to open the relays
+is then part of the wait, and the **StopTransaction.req** is sent after the **UnlockConnector.conf**. In OCPP 2.x the
+request is answered with **OngoingAuthorizedTransaction** during a transaction and nothing is unlocked.
+
+In OCPP 1.6 the connector is also unlocked when the EV disconnects during a transaction and
+``UnlockConnectorOnEVSideDisconnect`` is ``true``. No response depends on that unlock, so the module does not wait for it.
 
 .. _handwritten_ocppmulti_error-reporting:
 

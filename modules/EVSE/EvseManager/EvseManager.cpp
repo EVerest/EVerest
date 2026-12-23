@@ -1367,6 +1367,7 @@ void EvseManager::ready() {
         session_log.evse(false,
                          fmt::format("Connector lock state: {}", types::connector_lock::lock_state_to_string(state)));
         charger->get_connector_lock_confirmation().lock_state_reported(state);
+        p_evse->publish_lock_state(state);
     });
 
     if (r_powermeter_billing().size() > 0) {

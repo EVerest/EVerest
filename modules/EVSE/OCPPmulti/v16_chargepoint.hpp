@@ -122,7 +122,8 @@ private:
                                 const ocpp::v16::StopTransactionRequest& request);
     void cb_transaction_updated(const std::string& session_id, const ocpp::v16::StartTransactionRequest& request,
                                 const ocpp::v16::StartTransactionResponse& response);
-    ocpp::v16::UnlockStatus cb_unlock_connector(std::int32_t ocpp_connector_id);
+    ocpp::v16::UnlockStatus cb_unlock_connector(std::int32_t ocpp_connector_id,
+                                                ocpp::v16::UnlockConnectorTrigger trigger);
     void cb_update_firmware(ocpp::v16::UpdateFirmwareRequest msg);
     ocpp::v16::GetLogResponse cb_upload_diagnostics(const ocpp::v16::GetDiagnosticsRequest& request);
     ocpp::v16::GetLogResponse cb_upload_logs(ocpp::v16::GetLogRequest request);

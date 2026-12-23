@@ -13,6 +13,7 @@ struct ConfigStub : public ocpp_multi::ConfigInterface {
     std::string CoreDatabasePath{"core.db"};
     std::string CustomErrorMappingPath{};
     std::string DatabasePath{};
+    int ConnectorUnlockConfirmationTimeoutMs{0};
     int DelayOcppStart{1};
     int ErrorReportHoldTimeMs{500};
     bool ReportInoperativeError{true};
@@ -41,6 +42,9 @@ struct ConfigStub : public ocpp_multi::ConfigInterface {
     }
     [[nodiscard]] int getCompositeScheduleIntervalS() const override {
         return CompositeScheduleIntervalS;
+    }
+    [[nodiscard]] int getConnectorUnlockConfirmationTimeoutMs() const override {
+        return ConnectorUnlockConfirmationTimeoutMs;
     }
     [[nodiscard]] std::string getCoreDatabasePath() const override {
         return CoreDatabasePath;

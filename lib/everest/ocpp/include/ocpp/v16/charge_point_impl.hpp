@@ -200,7 +200,7 @@ private:
         provide_token_callback;
     std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)> validate_remote_start_callback;
     std::function<bool(std::int32_t connector, Reason reason)> stop_transaction_callback;
-    std::function<UnlockStatus(std::int32_t connector)> unlock_connector_callback;
+    std::function<UnlockStatus(std::int32_t connector, UnlockConnectorTrigger trigger)> unlock_connector_callback;
     std::function<bool(std::int32_t connector, std::int32_t max_current)> set_max_current_callback;
     std::function<bool(const ResetType& reset_type)> is_reset_allowed_callback;
     std::function<void(const ResetType& reset_type)> reset_callback;
@@ -912,8 +912,10 @@ public:
     /// - when receiving a UnlockConnector.req and
     /// - when a transaction has on_transaction_stopped is called and the configuration key
     /// UnlockConnectorOnEVSideDisconnect is true
+    /// The trigger argument tells the two apart.
     /// \param callback
-    void register_unlock_connector_callback(const std::function<UnlockStatus(std::int32_t connector)>& callback);
+    void register_unlock_connector_callback(
+        const std::function<UnlockStatus(std::int32_t connector, UnlockConnectorTrigger trigger)>& callback);
 
     /// \brief registers a \p callback function that can be used to trigger an upload of diagnostics. This callback
     /// should trigger a process of a diagnostics upload using the given parameters of the request. This process should

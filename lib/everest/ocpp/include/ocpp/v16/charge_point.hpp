@@ -534,8 +534,10 @@ public:
     /// - when receiving a UnlockConnector.req and
     /// - when a transaction has on_transaction_stopped is called and the configuration key
     /// UnlockConnectorOnEVSideDisconnect is true
+    /// The trigger argument tells the two apart.
     /// \param callback
-    void register_unlock_connector_callback(const std::function<UnlockStatus(std::int32_t connector)>& callback);
+    void register_unlock_connector_callback(
+        const std::function<UnlockStatus(std::int32_t connector, UnlockConnectorTrigger trigger)>& callback);
 
     /// \brief registers a \p callback function that can be used to trigger an upload of diagnostics. This callback
     /// should trigger a process of a diagnostics upload using the given parameters of the request. This process should

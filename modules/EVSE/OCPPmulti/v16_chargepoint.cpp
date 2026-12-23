@@ -369,12 +369,18 @@ void ChargePointV16::cb_transaction_updated(const std::string& session_id,
     }
 }
 
-ocpp::v16::UnlockStatus ChargePointV16::cb_unlock_connector(std::int32_t ocpp_connector_id) {
-    auto status = ocpp::v16::UnlockStatus::NotSupported;
-    if (const auto evse = evse_from_ocpp_connector(ocpp_connector_id)) {
-        status = convert(m_callbacks_ptr->cb_unlock_connector(evse->evse_id, evse->connector_id));
+ocpp::v16::UnlockStatus ChargePointV16::cb_unlock_connector(std::int32_t ocpp_connector_id,
+                                                            ocpp::v16::UnlockConnectorTrigger trigger) {
+    const auto evse = evse_from_ocpp_connector(ocpp_connector_id);
+    if (not evse) {
+        return ocpp::v16::UnlockStatus::NotSupported;
     }
-    return status;
+    if (trigger == ocpp::v16::UnlockConnectorTrigger::EVDisconnected) {
+        // libocpp ignores the status and holds the StopTransaction.req back until this returns
+        m_callbacks_ptr->cb_unlock_connector_on_ev_disconnect(evse->evse_id, evse->connector_id);
+        return ocpp::v16::UnlockStatus::Unlocked;
+    }
+    return convert(m_callbacks_ptr->cb_unlock_connector(evse->evse_id, evse->connector_id));
 }
 
 void ChargePointV16::cb_update_firmware(const ocpp::v16::UpdateFirmwareRequest msg) {
