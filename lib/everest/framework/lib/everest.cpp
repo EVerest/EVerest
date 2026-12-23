@@ -36,7 +36,8 @@ using json_uri = nlohmann::json_uri;
 using json_validator = nlohmann::json_schema::json_validator;
 
 const auto remote_cmd_res_timeout_seconds = 120;
-const auto remote_cmd_res_timeout_step = std::chrono::seconds(1);
+// how long the destructor waits for command calls of module threads to unwind
+const auto cmd_calls_unwind_timeout = std::chrono::seconds(1);
 const std::array<std::string_view, 3> TELEMETRY_RESERVED_KEYS = {{"connector_id"}};
 constexpr auto ensure_ready_timeout_ms = 100;
 
@@ -287,9 +288,26 @@ Everest::~Everest() {
     //
     // This destructor body runs before any member is destroyed, so it is the correct place
     // to tear the threads down while everything they may touch is still alive.
+    //
+    // Pending command calls are woken first: a handler thread that waits for a command result would otherwise
+    // keep the join below waiting until the command timeout.
+    {
+        const auto calls = this->cmd_calls.handle();
+        this->shutdown_processed = true;
+    }
+    this->cmd_calls.notify_all();
+
     if (this->mqtt_abstraction) {
         this->mqtt_abstraction->disconnect();            // signal the MQTT main loop to stop
         this->mqtt_abstraction->stop_message_handling(); // join all handler threads
+    }
+
+    // A module may call a command from a thread of its own, which is not joined above. Such a call still uses
+    // this object while it unwinds, so wait for it. With shutdown_processed set it returns at once.
+    auto calls = this->cmd_calls.handle();
+    if (not calls.wait_for([&calls] { return calls->empty(); }, cmd_calls_unwind_timeout)) {
+        EVLOG_warning << fmt::format("{} command call(s) of module {} still pending at shutdown", calls->size(),
+                                     this->module_id);
     }
 }
 
@@ -413,6 +431,16 @@ void Everest::disconnect() {
 json Everest::call_cmd(const Requirement& req, const std::string& cmd_name, const json& json_args) {
     BOOST_LOG_FUNCTION();
 
+    // Registered for as long as this call uses this object, see the destructor.
+    const std::string call_id = everest::helpers::get_uuid();
+    this->cmd_calls.handle()->emplace(call_id, std::nullopt);
+    const std::shared_ptr<void> registration(nullptr, [this, &call_id](void*) {
+        // Notified with the lock held: the destructor may return as soon as the lock is released.
+        auto calls = this->cmd_calls.handle();
+        calls->erase(call_id);
+        this->cmd_calls.notify_all();
+    });
+
     // resolve requirement
     const auto& connections = this->config.resolve_requirement(this->module_id, req.id);
     const auto& connection = connections.at(req.index);
@@ -465,13 +493,19 @@ json Everest::call_cmd(const Requirement& req, const std::string& cmd_name, cons
         }
     }
 
-    const std::string call_id = everest::helpers::get_uuid();
+    const auto deliver = [this, call_id](CmdResult result) {
+        {
+            auto calls = this->cmd_calls.handle();
+            const auto call = calls->find(call_id);
+            if (call != calls->end() and not call->second.has_value()) {
+                call->second = std::move(result);
+            }
+        }
+        this->cmd_calls.notify_all();
+    };
 
-    const auto res_promise = std::make_shared<std::promise<CmdResult>>();
-    std::future<CmdResult> res_future = res_promise->get_future();
-
-    const auto res_handler = [this, res_promise, call_id, connection, cmd_name, return_type](const std::string&,
-                                                                                             json data) {
+    const auto res_handler = [this, deliver, call_id, connection, cmd_name, return_type](const std::string&,
+                                                                                         json data) {
         const auto& data_id = data.at("id");
         if (data_id != call_id) {
             EVLOG_debug << fmt::format("RES: data_id != call_id ({} != {})", data_id, call_id);
@@ -483,13 +517,13 @@ json Everest::call_cmd(const Requirement& req, const std::string& cmd_name, cons
             EVLOG_error << fmt::format(
                 "{}: {} during command call: {}->{}()", conversions::cmd_error_type_to_string(error.event), error.msg,
                 this->config.printable_identifier(connection.module_id, connection.implementation_id), cmd_name);
-            res_promise->set_value(CmdResult{std::nullopt, std::move(error)});
+            deliver(CmdResult{std::nullopt, std::move(error)});
         } else {
             EVLOG_verbose << fmt::format(
                 "Incoming res {} for {}->{}()", data_id,
                 this->config.printable_identifier(connection.module_id, connection.implementation_id), cmd_name);
 
-            res_promise->set_value(CmdResult{std::move(data["retval"]), std::nullopt});
+            deliver(CmdResult{std::move(data["retval"]), std::nullopt});
         }
     };
 
@@ -507,19 +541,20 @@ json Everest::call_cmd(const Requirement& req, const std::string& cmd_name, cons
 
     this->mqtt_abstraction->publish(cmd_topic, payload, QOS::QOS2);
 
-    // wait for result future
+    // wait for the result, the shutdown or the command timeout, whichever comes first
     const std::chrono::time_point<std::chrono::steady_clock> res_wait =
         std::chrono::steady_clock::now() + this->remote_cmd_res_timeout;
-    std::future_status res_future_status = std::future_status::deferred;
-    do {
-        res_future_status = res_future.wait_for(remote_cmd_res_timeout_step);
-    } while (!this->shutdown_processed &&
-             (res_future_status == std::future_status::deferred ||
-              (res_future_status == std::future_status::timeout && std::chrono::steady_clock::now() < res_wait)));
+    std::optional<CmdResult> received;
+    {
+        auto calls = this->cmd_calls.handle();
+        auto& result = calls->at(call_id);
+        calls.wait_until(res_wait, [this, &result] { return result.has_value() or this->shutdown_processed; });
+        received = std::move(result);
+    }
 
     this->mqtt_abstraction->unregister_handler(cmd_response_topic, res_token);
 
-    if (res_future_status != std::future_status::ready && this->shutdown_processed) {
+    if (not received.has_value() and this->shutdown_processed) {
         // Once the shutdown handler has returned, module communication is stopped (MQTT is
         // disconnected), so a still-pending command result can never arrive. Throw to unwind the
         // caller blocked on this command instead of letting it run into the command timeout.
@@ -531,15 +566,14 @@ json Everest::call_cmd(const Requirement& req, const std::string& cmd_name, cons
     }
 
     CmdResult result;
-    if (res_future_status == std::future_status::timeout) {
+    if (not received.has_value()) {
         result.error = CmdResultError{
             CmdErrorType::CmdTimeout,
             fmt::format("Timeout while waiting for result of {}->{}()",
                         this->config.printable_identifier(connection.module_id, connection.implementation_id),
                         cmd_name)};
-    }
-    if (res_future_status == std::future_status::ready) {
-        result = res_future.get();
+    } else {
+        result = std::move(received.value());
     }
 
     if (result.error.has_value()) {
@@ -1028,7 +1062,11 @@ void Everest::handle_shutdown(const json& data) {
     // Only after the shutdown handler has returned is communication cut; commands issued from
     // within the handler are processed normally, pending commands fail with Shutdown from here on.
     // Disconnect MQTT so the module main loop ends and the process exits via normal main() return.
-    this->shutdown_processed = true;
+    {
+        const auto calls = this->cmd_calls.handle();
+        this->shutdown_processed = true;
+    }
+    this->cmd_calls.notify_all();
     this->mqtt_abstraction->disconnect();
 }
 
