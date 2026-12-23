@@ -26,7 +26,6 @@
 using namespace ocpp::v2;
 using ::testing::_;
 using ::testing::InSequence;
-using ::testing::Invoke;
 using ::testing::Return;
 using ::testing::Throw;
 
@@ -76,20 +75,20 @@ protected: // Functions
     }
 
     auto update_count_and_notify(std::atomic<std::uint32_t>& variable) {
-        return testing::Invoke([this, &variable]() {
+        return [this, &variable]() {
             std::unique_lock<std::mutex> lock(this->call_mutex);
             variable++;
             this->call_condition_variable.notify_all();
-        });
+        };
     }
 
     auto update_count_and_notify(const size_t return_value, std::atomic<std::uint32_t>& variable) {
-        return testing::Invoke([this, &variable, return_value]() -> size_t {
+        return [this, &variable, return_value]() -> size_t {
             std::unique_lock<std::mutex> lock(this->call_mutex);
             variable++;
             this->call_condition_variable.notify_all();
             return return_value;
-        });
+        };
     }
 
     void wait_for_calls(const std::uint32_t expected_delete_expired_entries_count,
@@ -1408,10 +1407,10 @@ TEST_F(AuthorizationTest, handle_message_clear_cache) {
     EXPECT_CALL(this->database_handler_mock, authorization_cache_get_binary_size()).WillRepeatedly(Return(45));
 
     // Clear cache is accepted, and the result is sent.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearCacheResponse>();
         EXPECT_EQ(response.status, ClearCacheStatusEnum::Accepted);
-    }));
+    });
 
     authorization->handle_message(request);
 
@@ -1429,10 +1428,10 @@ TEST_F(AuthorizationTest, handle_message_clear_cache_auth_cache_ctrlr_disabled) 
     const auto request = create_example_clear_cache_request();
 
     // Clear cache is rejected, and the result is sent.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearCacheResponse>();
         EXPECT_EQ(response.status, ClearCacheStatusEnum::Rejected);
-    }));
+    });
 
     authorization->handle_message(request);
 }
@@ -1468,10 +1467,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list) {
         .WillRepeatedly(Return(2));
 
     // Local list is stored, everything is successful, 'Accepted' is sent.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Accepted);
-    }));
+    });
 
     authorization->handle_message(request);
 
@@ -1501,10 +1500,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_get_entries_excep
 
     // Local list is stored, only setting the number of entries is the device model failed, but the call is still
     // 'Accepted'.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Accepted);
-    }));
+    });
 
     authorization->handle_message(request);
 
@@ -1534,10 +1533,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_get_entries_excep
 
     // Local list is stored, only setting the number of entries is the device model failed, but the call is still
     // 'Accepted'.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Accepted);
-    }));
+    });
 
     authorization->handle_message(request);
 
@@ -1567,10 +1566,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_get_entries_excep
 
     // Local list is stored, only setting the number of entries is the device model failed, but the call is still
     // 'Accepted'.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Accepted);
-    }));
+    });
 
     authorization->handle_message(request);
 }
@@ -1590,10 +1589,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_set_version_excep
         .WillRepeatedly(Throw(everest::db::Exception("Oh no!")));
 
     // Local list is stored, but setting the list version throwd an exception. So the response is 'failed' in this case.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Failed);
-    }));
+    });
 
     authorization->handle_message(request);
 
@@ -1612,10 +1611,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_disabled) {
         33, UpdateEnum::Full, this->create_example_authorization_data_local_list(false, true));
 
     // The local auth list ctrlr is not enabled, so the call fails.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Failed);
-    }));
+    });
 
     authorization->handle_message(request);
 }
@@ -1629,10 +1628,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_version_number_0)
         0, UpdateEnum::Full, this->create_example_authorization_data_local_list(false, true));
 
     // The version should not be 0, so this call fails.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Failed);
-    }));
+    });
     authorization->handle_message(request);
 }
 
@@ -1645,10 +1644,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_version_number_ne
         INT32_MIN, UpdateEnum::Differential, this->create_example_authorization_data_local_list(false, true));
 
     // The version should not be < 0, so this call fails.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Failed);
-    }));
+    });
     authorization->handle_message(request);
 }
 
@@ -1670,10 +1669,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_empty) {
         .WillRepeatedly(Return(42));
 
     // The authorization list should now be cleared and is accepted.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Accepted);
-    }));
+    });
     authorization->handle_message(request);
 
     // Number of entries should now be set in the device model, check if the number is correct.
@@ -1701,10 +1700,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_empty2) {
         .WillRepeatedly(Return(6));
 
     // The authorization list should now be cleared and is accepted.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Accepted);
-    }));
+    });
     authorization->handle_message(request);
 
     // Number of entries should now be set in the device model, check if the number is correct.
@@ -1726,10 +1725,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_duplicate) {
     EXPECT_CALL(this->database_handler_mock, insert_or_update_local_authorization_list(_)).Times(0);
 
     // The authorization list should now be cleared and is accepted.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Failed);
-    }));
+    });
     authorization->handle_message(request);
 }
 
@@ -1745,10 +1744,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_no_token_info) {
     EXPECT_CALL(this->database_handler_mock, insert_or_update_local_authorization_list(_)).Times(0);
 
     // The authorization list should now be cleared and is accepted.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Failed);
-    }));
+    });
     authorization->handle_message(request);
 }
 
@@ -1766,10 +1765,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_clear_list_except
         .WillRepeatedly(Throw(everest::db::Exception("exception :(")));
 
     // The authorization list should now be cleared and is accepted.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Failed);
-    }));
+    });
     authorization->handle_message(request);
 }
 
@@ -1785,10 +1784,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_empty_clear_list_
         .WillRepeatedly(Throw(everest::db::Exception("exception :(")));
 
     // The authorization list should now be cleared and is accepted.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Failed);
-    }));
+    });
     authorization->handle_message(request);
 }
 
@@ -1812,10 +1811,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_differential) {
         .WillRepeatedly(Return(7));
 
     // Local list is stored, everything is successful, 'Accepted' is sent.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Accepted);
-    }));
+    });
 
     authorization->handle_message(request);
 
@@ -1846,10 +1845,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_differential_empt
         .WillRepeatedly(Return(7));
 
     // Local list is stored, everything is successful, 'Accepted' is sent.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Accepted);
-    }));
+    });
 
     authorization->handle_message(request);
 
@@ -1880,10 +1879,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_differential_empt
         .WillRepeatedly(Return(7));
 
     // Local list is stored, everything is successful, 'Accepted' is sent.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Accepted);
-    }));
+    });
 
     authorization->handle_message(request);
 }
@@ -1904,10 +1903,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_differential_vers
     EXPECT_CALL(this->database_handler_mock, get_local_authorization_list_number_of_entries()).Times(0);
 
     // Local list is not stored, version mismatch.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::VersionMismatch);
-    }));
+    });
 
     authorization->handle_message(request);
 }
@@ -1927,10 +1926,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_differential_dupl
     EXPECT_CALL(this->database_handler_mock, get_local_authorization_list_number_of_entries()).Times(0);
 
     // Local list is not stored because there is a duplicate, failed is sent..
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Failed);
-    }));
+    });
 
     authorization->handle_message(request);
 }
@@ -1953,10 +1952,10 @@ TEST_F(AuthorizationTest, handle_send_local_authorization_list_differential_inse
     EXPECT_CALL(this->database_handler_mock, get_local_authorization_list_number_of_entries()).Times(0);
 
     // And 'Failed' is sent.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SendLocalListResponse>();
         EXPECT_EQ(response.status, SendLocalListStatusEnum::Failed);
-    }));
+    });
 
     authorization->handle_message(request);
 }
@@ -1966,10 +1965,10 @@ TEST_F(AuthorizationTest, handle_get_local_authorization_list_version) {
     this->set_local_auth_list_ctrlr_enabled(this->device_model, true);
     const auto request = this->create_get_local_list_version_request();
     EXPECT_CALL(this->database_handler_mock, get_local_authorization_list_version).WillOnce(Return(42));
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetLocalListVersionResponse>();
         EXPECT_EQ(response.versionNumber, 42);
-    }));
+    });
 
     authorization->handle_message(request);
 }
@@ -1981,10 +1980,10 @@ TEST_F(AuthorizationTest, handle_get_local_authorization_list_version_disabled) 
     // Because the local auth list is not enabled, the get_local_authorization_list_version of the database handler will
     // not even get called.
     EXPECT_CALL(this->database_handler_mock, get_local_authorization_list_version).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetLocalListVersionResponse>();
         EXPECT_EQ(response.versionNumber, 0);
-    }));
+    });
 
     authorization->handle_message(request);
 }

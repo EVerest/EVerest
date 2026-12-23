@@ -30,7 +30,6 @@ using namespace ocpp::v21;
 using ::testing::_;
 using ::testing::ByMove;
 using ::testing::InSequence;
-using ::testing::Invoke;
 using ::testing::Return;
 
 namespace {
@@ -74,9 +73,9 @@ protected:
         // out a fresh NiceMock transaction so tests that don't care about the
         // transaction lifecycle still work; tests that DO care set their own
         // expectation with WillOnce(Return(ByMove(...))) which takes precedence.
-        ON_CALL(database_handler_mock, begin_transaction()).WillByDefault(Invoke([] {
+        ON_CALL(database_handler_mock, begin_transaction()).WillByDefault([] {
             return std::make_unique<::testing::NiceMock<TransactionMock>>();
-        }));
+        });
 
         // DC admission gates on Available; the test config ships it false.
         const auto dc_available_cv =
@@ -207,10 +206,10 @@ TEST_F(DERControlTest, SetDERControl_UnsupportedType_ReturnsNotSupported) {
 
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotSupported);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -242,10 +241,10 @@ TEST_F(DERControlTest, SetDERControl_UnsupportedType_AcDerAvailable_Accepted) {
         .WillOnce(Return(std::vector<std::string>{}));
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -269,10 +268,10 @@ TEST_F(DERControlTest, SetDERControl_NewDefault_Accepted) {
                 insert_or_update_der_control("ctrl-default-1", true, "FreqDroop", false, 0, _, _, _))
         .Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -308,10 +307,10 @@ TEST_F(DERControlEnabledTest, SetDERControl_EvseDisabled_ReturnsNotSupported) {
     auto req = make_freq_droop_request("ctrl-disabled", true, 0);
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotSupported);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -331,10 +330,10 @@ TEST_F(DERControlEnabledTest, SetDERControl_EvseReEnabled_Accepted) {
                 insert_or_update_der_control("ctrl-reenabled", true, "FreqDroop", false, 0, _, _, _))
         .Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -348,10 +347,10 @@ TEST_F(DERControlEnabledTest, SetDERControl_AcAvailableButDisabled_ReturnsNotSup
     DERControl der_control(functional_block_context);
     auto msg = make_set_der_control_msg(make_hf_must_trip_request("ctrl-ac-disabled"));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotSupported);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -373,10 +372,10 @@ TEST_F(DERControlEnabledTest, SetDERControl_AcAvailableAndEnabled_AcceptsUnliste
                 insert_or_update_der_control("ctrl-ac-enabled", true, "HFMustTrip", false, 0, _, _, _))
         .Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -391,10 +390,10 @@ TEST_F(DERControlEnabledTest, SetDERControl_DcUnavailable_ReturnsNotSupported) {
     auto req = make_freq_droop_request("ctrl-dc-unavailable", true, 0);
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotSupported);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -404,10 +403,10 @@ TEST_F(DERControlAbsentEnabledTest, SetDERControl_DcNoEnabledVariable_ReturnsNot
     auto req = make_freq_droop_request("ctrl-dc-no-enabled", true, 0);
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotSupported);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -419,10 +418,10 @@ TEST_F(DERControlAbsentEnabledTest, SetDERControl_AcNoEnabledVariable_ReturnsNot
     DERControl der_control(functional_block_context);
     auto msg = make_set_der_control_msg(make_hf_must_trip_request("ctrl-ac-no-enabled"));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotSupported);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -437,10 +436,10 @@ TEST_F(DERControlTest, SetDERControl_DefaultWithStartTime_Rejected) {
 
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -464,10 +463,10 @@ TEST_F(DERControlTest, SetDERControl_ScheduledEnterService_Rejected) {
 
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -489,10 +488,10 @@ TEST_F(DERControlTest, SetDERControl_ScheduledGradients_Rejected) {
 
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -518,10 +517,10 @@ TEST_F(DERControlTest, SetDERControl_WrongControlField_Rejected) {
 
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -544,10 +543,10 @@ TEST_F(DERControlTest, SetDERControl_MultipleControlFields_Rejected) {
 
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -572,10 +571,10 @@ TEST_F(DERControlTest, SetDERControl_NewScheduled_Accepted) {
                 insert_or_update_der_control("ctrl-sched-1", false, "FreqDroop", false, 0, _, _, _))
         .Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -632,10 +631,10 @@ TEST_F(DERControlTest, SetDERControl_PersistsToDatabase) {
                 insert_or_update_der_control("ctrl-persist", true, "VoltWatt", false, 0, _, _, _))
         .Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -657,10 +656,10 @@ TEST_F(DERControlTest, GetDERControl_NoControls_NotFound) {
     EXPECT_CALL(database_handler_mock, get_der_controls_matching_criteria(_, _, _))
         .WillOnce(Return(std::vector<std::string>{}));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotFound);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -675,10 +674,10 @@ TEST_F(DERControlTest, GetDERControl_UnsupportedType_NotSupported) {
 
     auto msg = make_get_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotSupported);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -697,10 +696,10 @@ TEST_F(DERControlTest, GetDERControl_UnsupportedType_AcDerAvailable_NotFound) {
     EXPECT_CALL(database_handler_mock, get_der_controls_matching_criteria(_, _, _))
         .WillOnce(Return(std::vector<std::string>{}));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotFound);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -719,10 +718,10 @@ TEST_F(DERControlTest, GetDERControl_NoFilters_ReturnsAll) {
     EXPECT_CALL(database_handler_mock, get_der_controls_matching_criteria(_, _, _))
         .WillOnce(Return(std::vector<std::string>{control_json}));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     // Expect ReportDERControl to be dispatched
     EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).Times(1);
@@ -746,10 +745,10 @@ TEST_F(DERControlTest, GetDERControl_ByType_ReportsMatching) {
                 get_der_controls_matching_criteria(_, std::optional<std::string>("FreqDroop"), _))
         .WillOnce(Return(std::vector<std::string>{control_json}));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).Times(1);
 
@@ -774,10 +773,10 @@ TEST_F(DERControlTest, ClearDERControl_TypeNotFound_NotFound) {
                 delete_der_controls_matching_criteria(true, std::optional<std::string>("FreqDroop")))
         .WillOnce(Return(0));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotFound);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -795,10 +794,10 @@ TEST_F(DERControlTest, ClearDERControl_ControlIdNotFound_NotFound) {
     EXPECT_CALL(database_handler_mock, delete_der_control_by_id_and_default("nonexistent-id", true))
         .WillOnce(Return(false));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotFound);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -819,10 +818,10 @@ TEST_F(DERControlTest, ClearDERControl_ControlIdWithWrongIsDefault_NotFound) {
     EXPECT_CALL(database_handler_mock, delete_der_control_by_id_and_default("ctrl-x", true)).WillOnce(Return(false));
     EXPECT_CALL(database_handler_mock, delete_der_control(_)).Times(0);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotFound);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -837,10 +836,10 @@ TEST_F(DERControlTest, ClearDERControl_UnsupportedType_NotSupported) {
 
     auto msg = make_clear_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotSupported);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -861,10 +860,10 @@ TEST_F(DERControlTest, ClearDERControl_UnsupportedType_AcDerAvailable_NotFound) 
                 delete_der_controls_matching_criteria(true, std::optional<std::string>("HFMustTrip")))
         .WillOnce(Return(0));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::NotFound);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -882,10 +881,10 @@ TEST_F(DERControlTest, ClearDERControl_AllByDefault_Accepted) {
                 delete_der_controls_matching_criteria(true, std::optional<std::string>(std::nullopt)))
         .WillOnce(Return(3));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -907,10 +906,10 @@ TEST_F(DERControlTest, ClearDERControl_AllByDefault_EmptyDb_Accepted) {
                 delete_der_controls_matching_criteria(true, std::optional<std::string>(std::nullopt)))
         .WillOnce(Return(0));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -930,10 +929,10 @@ TEST_F(DERControlTest, ClearDERControl_AllByScheduled_EmptyDb_Accepted) {
                 delete_der_controls_matching_criteria(false, std::optional<std::string>(std::nullopt)))
         .WillOnce(Return(0));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -952,10 +951,10 @@ TEST_F(DERControlTest, ClearDERControl_ByType_Accepted) {
                 delete_der_controls_matching_criteria(false, std::optional<std::string>("VoltWatt")))
         .WillOnce(Return(2));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -973,10 +972,10 @@ TEST_F(DERControlTest, ClearDERControl_ByControlId_Accepted) {
     EXPECT_CALL(database_handler_mock, delete_der_control_by_id_and_default("ctrl-to-delete", true))
         .WillOnce(Return(true));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1006,20 +1005,20 @@ TEST_F(DERControlTest, NotifyStartStop_ImmediateStart_SendsNotification) {
         .Times(1);
 
     // Expect SetDERControlResponse (Accepted)
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     // R04.FR.20: Expect NotifyDERStartStop with started=true
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*triggered*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*triggered*/) {
         // Verify it's a NotifyDERStartStop call
         auto action = call[ocpp::CALL_ACTION].get<std::string>();
         EXPECT_EQ(action, "NotifyDERStartStop");
         auto payload = call[ocpp::CALL_PAYLOAD];
         EXPECT_EQ(payload["controlId"], "ctrl-immediate");
         EXPECT_TRUE(payload["started"].get<bool>());
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1047,23 +1046,23 @@ TEST_F(DERControlTest, NotifyStartStop_SupersedingControl_SendsSupersededIds) {
         .Times(1);
 
     // Expect SetDERControlResponse with supersededIds
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
         ASSERT_TRUE(response.supersededIds.has_value());
         EXPECT_EQ(response.supersededIds->size(), 1);
         EXPECT_EQ(response.supersededIds->at(0).get(), "ctrl-lower-prio");
-    }));
+    });
 
     // Expect NotifyDERStartStop with started=true and supersededIds
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*triggered*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*triggered*/) {
         auto payload = call[ocpp::CALL_PAYLOAD];
         EXPECT_EQ(payload["controlId"], "ctrl-higher-prio");
         EXPECT_TRUE(payload["started"].get<bool>());
         ASSERT_TRUE(payload.contains("supersededIds"));
         EXPECT_EQ(payload["supersededIds"].size(), 1);
         EXPECT_EQ(payload["supersededIds"][0], "ctrl-lower-prio");
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1091,10 +1090,10 @@ TEST_F(DERControlTest, SetDERControl_FreqWatt_WrongYUnit_Rejected) {
 
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1122,10 +1121,10 @@ TEST_F(DERControlTest, SetDERControl_FreqWatt_ValidYUnit_Accepted) {
         .WillOnce(Return(std::vector<std::string>{}));
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1149,10 +1148,10 @@ TEST_F(DERControlTest, SetDERControl_VoltVar_WrongYUnit_Rejected) {
 
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1166,10 +1165,10 @@ TEST_F(DERControlTest, SetDERControl_VoltWatt_WrongYUnit_Rejected) {
 
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1197,10 +1196,10 @@ TEST_F(DERControlTest, SetDERControl_FreqWatt_PctWAvail_Accepted) {
         .WillOnce(Return(std::vector<std::string>{}));
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1228,10 +1227,10 @@ TEST_F(DERControlTest, SetDERControl_VoltVar_PctVarAvail_Accepted) {
         .WillOnce(Return(std::vector<std::string>{}));
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1249,10 +1248,10 @@ TEST_F(DERControlTest, SetDERControl_VoltWatt_PctWAvail_Accepted) {
         .WillOnce(Return(std::vector<std::string>{}));
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1280,10 +1279,10 @@ TEST_F(DERControlTest, SetDERControl_LimitMaxDischarge_PowerMonitoringMustTrip_W
 
     auto msg = make_set_der_control_msg(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1315,10 +1314,10 @@ TEST_F(DERControlTest, SetDERControl_LimitMaxDischarge_PowerMonitoringMustTrip_N
         .WillOnce(Return(std::vector<std::string>{}));
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(1);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1357,12 +1356,12 @@ TEST_F(DERControlTest, GetDERControl_ReportPopulatesCurveField) {
     EXPECT_CALL(database_handler_mock, get_der_controls_matching_criteria(_, _, _))
         .WillOnce(Return(std::vector<std::string>{stored.dump()}));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*t*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*t*/) {
         auto action = call[ocpp::CALL_ACTION].get<std::string>();
         EXPECT_EQ(action, "ReportDERControl");
         auto payload = call[ocpp::CALL_PAYLOAD];
@@ -1377,7 +1376,7 @@ TEST_F(DERControlTest, GetDERControl_ReportPopulatesCurveField) {
         if (payload.contains("tbc")) {
             EXPECT_FALSE(payload["tbc"].get<bool>());
         }
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1411,14 +1410,14 @@ TEST_F(DERControlTest, GetDERControl_ReportPopulatesFreqDroopField) {
     EXPECT_CALL(database_handler_mock, get_der_controls_matching_criteria(_, _, _))
         .WillOnce(Return(std::vector<std::string>{stored.dump()}));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& /*c*/) {}));
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*t*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& /*c*/) {});
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*t*/) {
         auto payload = call[ocpp::CALL_PAYLOAD];
         ASSERT_TRUE(payload.contains("freqDroop"));
         EXPECT_EQ(payload["freqDroop"].size(), 1);
         EXPECT_EQ(payload["freqDroop"][0]["id"], "ctrl-fd-1");
         EXPECT_FALSE(payload.contains("curve"));
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1515,10 +1514,10 @@ TEST_F(DERControlTest, SetDERControl_RejectsCurveWithExcessivePoints) {
     auto msg = make_set_der_control_msg(req);
 
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1548,10 +1547,10 @@ TEST_F(DERControlTest, SetDERControl_RejectsNegativeDuration) {
     auto msg = make_set_der_control_msg(req);
 
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1564,10 +1563,10 @@ TEST_F(DERControlTest, SetDERControl_RejectsNegativePriority) {
     auto msg = make_set_der_control_msg(req);
 
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1596,13 +1595,13 @@ TEST_F(DERControlTest, SetDERControl_FR08_NewLowerPriorityScheduledIsSelfSuperse
     EXPECT_CALL(database_handler_mock,
                 insert_or_update_der_control("ctrl-new-low", false, "FreqDroop", /*is_superseded=*/true, 7, _, _, _));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
         ASSERT_TRUE(response.supersededIds.has_value());
         ASSERT_EQ(response.supersededIds->size(), 1u);
         EXPECT_EQ(response.supersededIds->at(0).get(), "ctrl-new-low");
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1621,11 +1620,11 @@ TEST_F(DERControlTest, SetDERControl_EqualPriorityDoesNotSupersede) {
 
     EXPECT_CALL(database_handler_mock, update_der_control_superseded(_, _)).Times(0);
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _));
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
         EXPECT_FALSE(response.supersededIds.has_value());
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1678,13 +1677,13 @@ TEST_F(DERControlTest, SetDERControl_FR07_ExistingActiveDefersSupersede) {
                                                                     /*is_superseded=*/false, 1, _, _, _));
     EXPECT_CALL(database_handler_mock, set_der_control_pending_supersede("ctrl-new-future", "ctrl-existing-active"));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
         // TC_R_105 step 10: when the supersede is deferred, supersededIds is OMITTED
         // from the response; CSMS will be told via NotifyDERStartStop later.
         EXPECT_FALSE(response.supersededIds.has_value());
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1719,14 +1718,14 @@ TEST_F(DERControlTest, SetDERControl_FR06_ExistingNotYetStartedFlipsImmediatelyE
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control("ctrl-new-later", false, "FreqDroop",
                                                                     /*is_superseded=*/false, 4, _, _, _));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
         // TC_R_104 step 16: response.supersededIds[0] = id of immediately-superseded existing.
         ASSERT_TRUE(response.supersededIds.has_value());
         ASSERT_EQ(response.supersededIds->size(), 1u);
         EXPECT_EQ(response.supersededIds->at(0).get(), "ctrl-existing-future");
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -1746,11 +1745,11 @@ TEST_F(DERControlTest, CheckScheduledControls_FR20_NotifiesStartWhenStartTimeBec
         .WillOnce(Return(std::vector<std::string>{}));
 
     EXPECT_CALL(database_handler_mock, mark_der_control_started_notified("ctrl-just-started"));
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*t*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*t*/) {
         auto payload = call[ocpp::CALL_PAYLOAD];
         EXPECT_EQ(payload["controlId"], "ctrl-just-started");
         EXPECT_EQ(payload["started"], true);
-    }));
+    });
 
     der_control.check_scheduled_controls();
 }
@@ -1777,7 +1776,7 @@ TEST_F(DERControlTest, CheckScheduledControls_FR07_ActivatesDeferredSupersede) {
     // — started=true on the new control with supersededIds pointing at the
     // existing one. The spec does not mandate a started=false on the existing
     // control here; that's reserved for FR.22 genuine expiry.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*t*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*t*/) {
         auto action = call[ocpp::CALL_ACTION].get<std::string>();
         EXPECT_EQ(action, "NotifyDERStartStop");
         auto payload = call[ocpp::CALL_PAYLOAD];
@@ -1786,7 +1785,7 @@ TEST_F(DERControlTest, CheckScheduledControls_FR07_ActivatesDeferredSupersede) {
         ASSERT_TRUE(payload.contains("supersededIds"));
         EXPECT_EQ(payload["supersededIds"].size(), 1);
         EXPECT_EQ(payload["supersededIds"][0], "ctrl-existing-superseded");
-    }));
+    });
 
     der_control.check_scheduled_controls();
 }
@@ -1908,9 +1907,9 @@ TEST_F(DERControlTest, CheckScheduledControls_DispatcherThrowsAfterCommitDoesNot
     // The second dispatch throws. The first has already been observed by CSMS;
     // the DB is already committed so state stays consistent.
     EXPECT_CALL(mock_dispatcher, dispatch_call(_, _));
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json&, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json&, bool) {
         throw std::runtime_error("simulated dispatcher failure");
-    }));
+    });
     // Rollback MUST NOT be called — the transaction already committed.
     EXPECT_CALL(*transaction_raw, rollback()).Times(0);
 
@@ -2075,14 +2074,14 @@ TEST_F(DERControlTest, SetDERControl_Rejects_When_At_Cap) {
     EXPECT_CALL(database_handler_mock, get_der_control("ctrl-overflow")).WillOnce(Return(std::nullopt));
 
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         EXPECT_EQ(response.statusInfo->reasonCode.get(), "InvalidValue");
         ASSERT_TRUE(response.statusInfo->additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo->additionalInfo->get(), "DERControlLimitExceeded");
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -2103,10 +2102,10 @@ TEST_F(DERControlTest, SetDERControl_Update_Allowed_At_Cap) {
     EXPECT_CALL(database_handler_mock, get_der_controls_matching_criteria(_, _, _))
         .WillOnce(Return(std::vector<std::string>{}));
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(1);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -2129,10 +2128,10 @@ TEST_F(DERControlTest, SetDERControl_Rejects_StartTime_Beyond_Horizon) {
     auto msg = make_set_der_control_msg(req);
 
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Rejected);
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -2181,12 +2180,12 @@ TEST_F(DERControlTest, GetDERControl_ReportOrdersMultiRowByIsSuperseded) {
             make_stored("ctrl-self-superseded", /*priority=*/5, /*is_superseded=*/true),
         }));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
-    }));
+    });
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*t*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*t*/) {
         auto action = call[ocpp::CALL_ACTION].get<std::string>();
         EXPECT_EQ(action, "ReportDERControl");
         auto payload = call[ocpp::CALL_PAYLOAD];
@@ -2199,7 +2198,7 @@ TEST_F(DERControlTest, GetDERControl_ReportOrdersMultiRowByIsSuperseded) {
         if (payload.contains("tbc")) {
             EXPECT_FALSE(payload["tbc"].get<bool>());
         }
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -2242,18 +2241,18 @@ TEST_F(DERControlTest, GetDERControl_ReportChunksAndSetsTbc) {
         stored.emplace_back(make_stored("ctrl-" + std::to_string(i)));
     }
     EXPECT_CALL(database_handler_mock, get_der_controls_matching_criteria(_, _, _)).WillOnce(Return(std::move(stored)));
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& /*c*/) {}));
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& /*c*/) {});
 
     InSequence sequence;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*t*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*t*/) {
         auto payload = call[ocpp::CALL_PAYLOAD];
         EXPECT_EQ(payload["requestId"], 11);
         ASSERT_TRUE(payload.contains("freqDroop"));
         EXPECT_EQ(payload["freqDroop"].size(), 10);
         ASSERT_TRUE(payload.contains("tbc"));
         EXPECT_TRUE(payload["tbc"].get<bool>());
-    }));
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*t*/) {
+    });
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*t*/) {
         auto payload = call[ocpp::CALL_PAYLOAD];
         EXPECT_EQ(payload["requestId"], 11);
         ASSERT_TRUE(payload.contains("freqDroop"));
@@ -2262,7 +2261,7 @@ TEST_F(DERControlTest, GetDERControl_ReportChunksAndSetsTbc) {
         if (payload.contains("tbc")) {
             EXPECT_FALSE(payload["tbc"].get<bool>());
         }
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -2331,7 +2330,7 @@ TEST_F(DERControlTest, CheckScheduledControls_FR22_ExpiryNotify_EchoesDisplacedI
         .WillOnce(Return(std::vector<std::string>{expired.dump()}));
     EXPECT_CALL(database_handler_mock, delete_der_control("ctrl-expired"));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*t*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*t*/) {
         auto action = call[ocpp::CALL_ACTION].get<std::string>();
         EXPECT_EQ(action, "NotifyDERStartStop");
         auto payload = call[ocpp::CALL_PAYLOAD];
@@ -2342,7 +2341,7 @@ TEST_F(DERControlTest, CheckScheduledControls_FR22_ExpiryNotify_EchoesDisplacedI
         EXPECT_EQ(payload["supersededIds"][0], "ctrl-A");
         EXPECT_EQ(payload["supersededIds"][1], "ctrl-B");
         EXPECT_EQ(payload["supersededIds"][2], "ctrl-C");
-    }));
+    });
 
     der_control.check_scheduled_controls();
 }
@@ -2367,12 +2366,12 @@ TEST_F(DERControlTest, CheckScheduledControls_FR22_ExpiryNotify_OmitsSupersededI
         .WillOnce(Return(std::vector<std::string>{expired.dump()}));
     EXPECT_CALL(database_handler_mock, delete_der_control("ctrl-solo"));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool /*t*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool /*t*/) {
         auto payload = call[ocpp::CALL_PAYLOAD];
         EXPECT_EQ(payload["controlId"], "ctrl-solo");
         EXPECT_FALSE(payload["started"].get<bool>());
         EXPECT_FALSE(payload.contains("supersededIds"));
-    }));
+    });
 
     der_control.check_scheduled_controls();
 }
@@ -2399,23 +2398,23 @@ TEST_F(DERControlTest, SetDERControl_PersistsImmediateSupersedeInDisplacedIds) {
     EXPECT_CALL(database_handler_mock, update_der_control_superseded("ctrl-loser", true));
 
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _))
-        .WillOnce(Invoke([](const std::string& /*id*/, bool /*isd*/, const std::string& /*ct*/, bool /*sup*/,
-                            int32_t /*p*/, const std::optional<std::string>& /*st*/, const std::optional<float>& /*d*/,
-                            const std::string& control_json) {
+        .WillOnce([](const std::string& /*id*/, bool /*isd*/, const std::string& /*ct*/, bool /*sup*/, int32_t /*p*/,
+                     const std::optional<std::string>& /*st*/, const std::optional<float>& /*d*/,
+                     const std::string& control_json) {
             auto j = json::parse(control_json);
             ASSERT_TRUE(j.contains("displacedIds")) << control_json;
             ASSERT_TRUE(j["displacedIds"].is_array());
             ASSERT_EQ(j["displacedIds"].size(), 1);
             EXPECT_EQ(j["displacedIds"][0], "ctrl-loser");
-        }));
+        });
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
         ASSERT_TRUE(response.supersededIds.has_value());
         ASSERT_EQ(response.supersededIds->size(), 1u);
         EXPECT_EQ(response.supersededIds->at(0).get(), "ctrl-loser");
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -2449,21 +2448,21 @@ TEST_F(DERControlTest, SetDERControl_CapsSupersededIdsAndDisplacedIdsAt24) {
     EXPECT_CALL(database_handler_mock, update_der_control_superseded(_, true)).Times(30);
 
     EXPECT_CALL(database_handler_mock, insert_or_update_der_control(_, _, _, _, _, _, _, _))
-        .WillOnce(Invoke([](const std::string& /*id*/, bool /*isd*/, const std::string& /*ct*/, bool /*sup*/,
-                            int32_t /*p*/, const std::optional<std::string>& /*st*/, const std::optional<float>& /*d*/,
-                            const std::string& control_json) {
+        .WillOnce([](const std::string& /*id*/, bool /*isd*/, const std::string& /*ct*/, bool /*sup*/, int32_t /*p*/,
+                     const std::optional<std::string>& /*st*/, const std::optional<float>& /*d*/,
+                     const std::string& control_json) {
             auto j = json::parse(control_json);
             ASSERT_TRUE(j.contains("displacedIds"));
             EXPECT_EQ(j["displacedIds"].size(), 24u)
                 << "displacedIds must be capped at 24 to match OCPP 2.1 §1.48.1 cardinality";
-        }));
+        });
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetDERControlResponse>();
         EXPECT_EQ(response.status, DERControlStatusEnum::Accepted);
         ASSERT_TRUE(response.supersededIds.has_value());
         EXPECT_EQ(response.supersededIds->size(), 24u) << "response.supersededIds must be capped at 24 to match schema";
-    }));
+    });
 
     der_control.handle_message(msg);
 }
@@ -2861,13 +2860,13 @@ TEST_F(DERControlTest, NotifyDerAlarm_DispatchesNotifyDERAlarmRequest) {
     req.timestamp = ocpp::DateTime("2020-01-01T00:00:00Z");
     req.gridEventFault = GridEventFaultEnum::OverFrequency;
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, false)).WillOnce(Invoke([](const json& call, bool /*t*/) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, false)).WillOnce([](const json& call, bool /*t*/) {
         auto action = call[ocpp::CALL_ACTION].get<std::string>();
         EXPECT_EQ(action, "NotifyDERAlarm");
         auto payload = call[ocpp::CALL_PAYLOAD];
         EXPECT_EQ(payload["controlType"], "FreqDroop");
         EXPECT_EQ(payload["gridEventFault"], "OverFrequency");
-    }));
+    });
 
     der_control.notify_der_alarm(req);
 }
