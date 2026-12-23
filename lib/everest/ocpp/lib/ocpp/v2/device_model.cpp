@@ -296,6 +296,66 @@ bool validate_value(const VariableCharacteristics& characteristics, const std::s
     return false;
 }
 
+<<<<<<< HEAD
+=======
+/// \brief Checks \p value, which fits the data type of the variable, against its minLimit and maxLimit
+bool within_limits(const VariableCharacteristics& characteristics, const std::string& value, bool allow_zero) {
+    switch (characteristics.dataType) {
+    case DataEnum::string:
+        if (characteristics.minLimit.has_value() and
+            value.size() < convert_to_positive_size_t(characteristics.minLimit.value())) {
+            return false;
+        }
+        if (characteristics.maxLimit.has_value() and
+            value.size() > convert_to_positive_size_t(characteristics.maxLimit.value())) {
+            return false;
+        }
+        return true;
+    case DataEnum::decimal: {
+        const float f = std::stof(value);
+
+        if (allow_zero and f == 0) {
+            return true;
+        }
+        if (characteristics.minLimit.has_value() and f < characteristics.minLimit.value()) {
+            return false;
+        }
+        if (characteristics.maxLimit.has_value() and f > characteristics.maxLimit.value()) {
+            return false;
+        }
+        return true;
+    }
+    case DataEnum::integer: {
+        const int i = std::stoi(value);
+
+        if (allow_zero and i == 0) {
+            return true;
+        }
+        if (characteristics.minLimit.has_value() and
+            static_cast<double>(i) < static_cast<double>(characteristics.minLimit.value())) {
+            return false;
+        }
+        if (characteristics.maxLimit.has_value() and
+            static_cast<double>(i) > static_cast<double>(characteristics.maxLimit.value())) {
+            return false;
+        }
+        return true;
+    }
+    case DataEnum::dateTime:
+    case DataEnum::boolean:
+    case DataEnum::OptionList:
+    case DataEnum::SequenceList:
+    case DataEnum::MemberList:
+        return true;
+    }
+    return true;
+}
+
+bool validate_value(const VariableCharacteristics& characteristics, const std::string& value, bool allow_zero) {
+    return fits_data_type(characteristics, value) and within_limits(characteristics, value, allow_zero);
+}
+
+>>>>>>> 35361e0 (fix(ocpp): compare integer limits as signed values (#3617))
 /// \brief Converts a monitor \p value to a string suitable for validate_value() given the variable's \p data_type.
 /// std::to_string(float) always renders six decimals (e.g. "950.000000"), which would fail integer validation even
 /// for integral values, so integral values for integer-typed variables are rendered without decimals.
