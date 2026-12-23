@@ -147,4 +147,25 @@ TEST_F(MessageLoggingSessionTest, raw_message_is_logged_once_per_raw_log) {
     }
 }
 
+// The action of a request comes from the CSMS unchecked, so it must not end up as markup in the HTML log
+TEST_F(MessageLoggingSessionTest, message_type_is_escaped_in_html_logs) {
+    const std::string markup = "<script>alert(1)</script>";
+    const std::string escaped = "&lt;script&gt;alert(1)&lt;/script&gt;";
+    const std::string message = R"([2,"1",")" + markup + R"(",{}])";
+
+    this->logging->central_system("Unknown", message);
+    this->logging->raw(message, LogType::CentralSystem);
+
+    // The action is logged as message type and again as part of the message
+    EXPECT_EQ(this->count_in_log("test.html", escaped), 2);
+    EXPECT_EQ(this->count_in_log("test.html", markup), 0);
+    EXPECT_EQ(this->count_in_log("test_raw.html", escaped), 1);
+    EXPECT_EQ(this->count_in_log("test_raw.html", markup), 0);
+    for (const auto& session : sessions) {
+        const std::filesystem::path session_dir(session);
+        EXPECT_EQ(this->count_in_log(session_dir / "incomplete-ocpp.html", markup), 0);
+        EXPECT_EQ(this->count_in_log(session_dir / "incomplete-ocpp_raw.html", markup), 0);
+    }
+}
+
 } // namespace ocpp

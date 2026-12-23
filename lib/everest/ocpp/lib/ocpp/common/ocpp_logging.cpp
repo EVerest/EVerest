@@ -407,9 +407,11 @@ void write_log_to_file(std::ofstream& log_os, LogType typ, const std::string& ts
 
 void write_html_log_to_file(std::ofstream& html_log_os, LogType typ, const std::string& ts, const std::string& origin,
                             const std::string& target, const std::string& message_type, const std::string& json_str) {
+    const auto encoded_message_type = html_encode(message_type);
     html_log_os << "<tr class=\"" << origin << "\"> <td>" << ts << "</td> <td>" << origin + "-&gt;<br>" + target
-                << "</td> <td><b>" << (typ == LogType::ChargePoint || typ == LogType::System ? message_type : "")
-                << "</b></td><td><b>" << (typ == LogType::CentralSystem ? message_type : "")
+                << "</td> <td><b>"
+                << (typ == LogType::ChargePoint || typ == LogType::System ? encoded_message_type : "")
+                << "</b></td><td><b>" << (typ == LogType::CentralSystem ? encoded_message_type : "")
                 << "</b></td> <td><pre lang=\"json\">" << html_encode(json_str) << "</pre></td> </tr>\n";
     html_log_os.flush();
 }
