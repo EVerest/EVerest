@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 
+#include <numeric>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -164,5 +166,86 @@ TEST_P(DiagnosticsItemsPerMessageTest, GetMonitoringReportOverItemsPerMessageIsA
 }
 
 INSTANTIATE_TEST_SUITE_P(Ocpp201, DiagnosticsItemsPerMessageTest, ::testing::Values(ocpp::OcppProtocolVersion::v201));
+
+class DiagnosticsMonitoringReportTest : public DiagnosticsTest {
+protected:
+    /// \brief Sets one monitor on each of \p count variables
+    /// \returns the monitored variables, in the format of the NotifyMonitoringReport.req
+    std::vector<json> monitor_variables(const std::size_t count) {
+        auto& device_model = *dm_helper.get_device_model();
+        std::vector<json> monitored;
+        for (const auto& entry : device_model.get_base_report_data(ReportBaseEnum::FullInventory)) {
+            if (monitored.size() == count) {
+                break;
+            }
+            SetMonitoringData data;
+            data.value = 1;
+            data.type = MonitorEnum::Delta;
+            data.severity = 5;
+            data.component = entry.component;
+            data.variable = entry.variable;
+            if (device_model.set_monitors({data}).at(0).status == SetMonitoringStatusEnum::Accepted) {
+                monitored.push_back({{"component", entry.component}, {"variable", entry.variable}});
+            }
+        }
+        return monitored;
+    }
+
+    /// \returns the payloads of the NotifyMonitoringReport.req messages that report all monitors
+    std::vector<json> dispatched_reports() {
+        std::vector<json> reports;
+        ON_CALL(mock_dispatcher, dispatch_call(_, _)).WillByDefault([&reports](const json& call, bool) {
+            reports.push_back(call.at(ocpp::CALL_PAYLOAD));
+        });
+        GetMonitoringReportRequest request;
+        request.requestId = 7;
+        diagnostics.handle_message(make_message(request, MessageType::GetMonitoringReport));
+        return reports;
+    }
+
+    void expect_split_report(const std::vector<std::size_t>& expected_sizes) {
+        const auto count = std::accumulate(expected_sizes.begin(), expected_sizes.end(), std::size_t{0});
+        ASSERT_TRUE(dm_helper.get_device_model()->get_monitors({}, {}).empty());
+        const auto monitored = monitor_variables(count);
+        ASSERT_EQ(monitored.size(), count);
+
+        const auto reports = dispatched_reports();
+
+        std::vector<std::size_t> sizes;
+        std::vector<json> reported;
+        for (std::size_t i = 0; i < reports.size(); ++i) {
+            const auto& report = reports.at(i);
+            EXPECT_EQ(report.at("requestId"), 7);
+            EXPECT_EQ(report.at("seqNo"), i);
+            EXPECT_EQ(report.at("tbc"), i + 1 < reports.size());
+            sizes.push_back(report.at("monitor").size());
+            for (const auto& entry : report.at("monitor")) {
+                EXPECT_EQ(entry.at("variableMonitoring").size(), 1U);
+                reported.push_back({{"component", entry.at("component")}, {"variable", entry.at("variable")}});
+            }
+        }
+        EXPECT_EQ(sizes, expected_sizes);
+        EXPECT_THAT(reported, ::testing::UnorderedElementsAreArray(monitored));
+    }
+};
+
+TEST_P(DiagnosticsMonitoringReportTest, ReportOfTenVariablesFitsInOneMessage) {
+    expect_split_report({10});
+}
+
+TEST_P(DiagnosticsMonitoringReportTest, ReportOfElevenVariablesIsSplit) {
+    expect_split_report({10, 1});
+}
+
+TEST_P(DiagnosticsMonitoringReportTest, SplitReportEndsWithAFullMessage) {
+    expect_split_report({10, 10});
+}
+
+TEST_P(DiagnosticsMonitoringReportTest, SplitReportContainsEveryVariableOnce) {
+    expect_split_report({10, 10, 5});
+}
+
+INSTANTIATE_TEST_SUITE_P(AllVersions, DiagnosticsMonitoringReportTest,
+                         ::testing::Values(ocpp::OcppProtocolVersion::v201, ocpp::OcppProtocolVersion::v21));
 
 } // namespace

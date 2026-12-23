@@ -122,7 +122,7 @@ void Diagnostics::notify_customer_information_req(const std::string& data, const
 }
 
 void Diagnostics::notify_monitoring_report_req(const int request_id, std::vector<MonitoringData>& montoring_data) {
-    static constexpr std::int32_t MAXIMUM_VARIABLE_SEND = 10;
+    static constexpr std::size_t MAXIMUM_VARIABLE_SEND = 10;
 
     for (auto& element : montoring_data) {
         for (auto& variable_monitoring : element.variableMonitoring) {
@@ -149,7 +149,7 @@ void Diagnostics::notify_monitoring_report_req(const int request_id, std::vector
         std::int32_t sequence_num = 0;
         auto generated_at = ocpp::DateTime();
 
-        for (std::int32_t i = 0; i < montoring_data.size(); i += MAXIMUM_VARIABLE_SEND) {
+        for (std::size_t i = 0; i < montoring_data.size(); i += MAXIMUM_VARIABLE_SEND) {
             // If our next index is >= than the last index then we're finished
             const bool last_part = ((i + MAXIMUM_VARIABLE_SEND) >= montoring_data.size());
 
@@ -162,8 +162,8 @@ void Diagnostics::notify_monitoring_report_req(const int request_id, std::vector
             // Construct sub-message part
             std::vector<MonitoringData> sub_data;
 
-            for (std::int32_t j = i; j < MAXIMUM_VARIABLE_SEND and j < montoring_data.size(); ++j) {
-                sub_data.push_back(std::move(montoring_data[i + j]));
+            for (std::size_t j = i; j < i + MAXIMUM_VARIABLE_SEND and j < montoring_data.size(); ++j) {
+                sub_data.push_back(std::move(montoring_data[j]));
             }
 
             req.monitor = sub_data;
