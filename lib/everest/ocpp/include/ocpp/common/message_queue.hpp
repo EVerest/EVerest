@@ -341,6 +341,19 @@ private:
         EVLOG_debug << "Notified message queue worker";
     }
 
+    /// \brief Makes the worker look for a message to send at \p time
+    void notify_queue_at(const DateTime& time) {
+        this->notify_queue_timer.at(
+            [this]() {
+                {
+                    const std::lock_guard<std::recursive_mutex> lk(this->message_mutex);
+                    this->new_message = true;
+                }
+                this->cv.notify_all();
+            },
+            time.to_time_point());
+    }
+
     /// \brief Handles a message timeout or a CALLERROR. \p enhanced_message_opt is set only in case of CALLERROR
     void handle_timeout_or_callerror(const std::optional<EnhancedMessage<M>>& enhanced_message_opt) {
         const std::lock_guard<std::recursive_mutex> lk(this->message_mutex);
@@ -383,12 +396,7 @@ private:
                     DateTime(DateTime().to_time_point() +
                              std::chrono::seconds(this->config.boot_notification_retry_interval_seconds));
                 this->normal_message_queue.push_front(this->in_flight);
-                this->notify_queue_timer.at(
-                    [this]() {
-                        this->new_message = true;
-                        this->cv.notify_all();
-                    },
-                    this->in_flight->timestamp.to_time_point());
+                this->notify_queue_at(this->in_flight->timestamp);
             }
         } else if (is_transaction_message(*this->in_flight) or this->config.check_queue(this->in_flight->messageType)) {
             if (this->in_flight->message_attempts < this->config.transaction_message_attempts) {
@@ -423,12 +431,7 @@ private:
                     this->start_transaction_message_retry_callback(this->in_flight->message[MESSAGE_ID],
                                                                    old_message_id);
                 }
-                this->notify_queue_timer.at(
-                    [this]() {
-                        this->new_message = true;
-                        this->cv.notify_all();
-                    },
-                    this->in_flight->timestamp.to_time_point());
+                this->notify_queue_at(this->in_flight->timestamp);
             } else {
                 EVLOG_error << "Could not deliver message within the configured amount of attempts, "
                                "dropping message";

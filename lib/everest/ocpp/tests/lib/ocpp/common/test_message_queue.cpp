@@ -188,14 +188,22 @@ protected:
 
     /// \brief Answers \p message with an empty CALLRESULT and counts it as sent
     bool answer_and_mark(const json& message) {
+        return respond_and_mark(json{3, message.at(1), json::object()});
+    }
+
+    /// \brief Answers \p message with a CALLERROR and counts it as sent
+    bool reject_and_mark(const json& message) {
+        return respond_and_mark(json{4, message.at(1), "InternalError", "", json::object()});
+    }
+
+    bool respond_and_mark(const json& response) {
         {
             std::lock_guard<std::mutex> lock(call_marker_mutex);
             this->responses_scheduled++;
         }
-        const std::string message_id = message.at(1);
         reception_timer.timeout(
-            [this, message_id]() {
-                this->message_queue->receive(json{3, message_id, json::object()}.dump());
+            [this, response]() {
+                this->message_queue->receive(response.dump());
                 std::lock_guard<std::mutex> lock(call_marker_mutex);
                 this->responses_delivered++;
                 this->call_marker_cond_var.notify_all();
@@ -744,6 +752,8 @@ TEST_F(MessageQueueTest, test_boot_notification_retries_keep_their_message_timeo
     // Each attempt times out after message_timeout_seconds + transaction_message_retry_interval * 1 = 4 s. A timeout
     // that grows with the attempts makes the second wait 7 s.
     wait_for_calls(3, std::chrono::seconds(16));
+    // No further attempt may use the locals above once they are gone
+    message_queue->pause();
 
     const std::lock_guard<std::mutex> lock(times_mutex);
     ASSERT_GE(sent_at.size(), 3);
@@ -751,6 +761,20 @@ TEST_F(MessageQueueTest, test_boot_notification_retries_keep_their_message_timeo
     const auto second_wait = sent_at.at(2) - sent_at.at(1);
     EXPECT_LT(second_wait, first_wait + std::chrono::milliseconds(1500))
         << "the second retry waited longer than the first for the message timeout";
+}
+
+// \brief A retry that is due at once is always sent, even if its timer fires while the worker is about to wait
+TEST_F(MessageQueueTest, test_boot_notification_retry_wakeup_is_not_lost) {
+    constexpr int RETRIES = 1000;
+    config.boot_notification_retry_interval_seconds = 0;
+    restart_message_queue();
+    EXPECT_CALL(send_callback_mock, Call(testing::_)).WillRepeatedly([this](const json& message) {
+        return reject_and_mark(message);
+    });
+
+    push_message_call(TestMessageType::BootNotification, "boot");
+    wait_for_calls(RETRIES, std::chrono::seconds(20));
+    message_queue->pause();
 }
 
 // \brief The retry interval of a BootNotification counts from its timeout, not from when it was first queued, so a
@@ -776,6 +800,8 @@ TEST_F(MessageQueueTest, test_boot_notification_retry_interval_counts_from_timeo
     std::this_thread::sleep_for(std::chrono::seconds(3));
     message_queue->resume(std::chrono::seconds(0));
     wait_for_calls(2, std::chrono::seconds(6));
+    // No further attempt may use the locals above once they are gone
+    message_queue->pause();
 
     const std::lock_guard<std::mutex> lock(times_mutex);
     ASSERT_GE(sent_at.size(), 2);
@@ -1098,18 +1124,12 @@ TEST_F(MessageQueueTest, test_transactional_order_strictness) {
             call_order.push_back(data);
         }
 
-        this->mark_call_sent();
-
         if (data == "TX1") {
+            this->mark_call_sent();
             return false; // Trigger retry logic
         }
 
-        reception_timer.timeout(
-            [this, msg]() {
-                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-            },
-            std::chrono::milliseconds(0));
-        return true;
+        return answer_and_mark(msg);
     });
 
     // 1. Push TX1 (blocks TX2)
@@ -1159,17 +1179,12 @@ TEST_F(MessageQueueTest, test_message_dropped_after_max_retries_then_next_messag
             std::lock_guard<std::mutex> lk(actions_mutex);
             observed_actions.push_back(action);
         }
-        this->mark_call_sent();
         if (action == "transactional" && current <= 2) {
+            this->mark_call_sent();
             return false; // fail the first transactional message both times
         }
         // Succeed and respond to everything else
-        reception_timer.timeout(
-            [this, msg]() {
-                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-            },
-            std::chrono::milliseconds(0));
-        return true;
+        return answer_and_mark(msg);
     });
 
     EXPECT_CALL(*db, insert_message_queue_message(testing::_, testing::_)).Times(2);
@@ -1332,13 +1347,7 @@ TEST_F(MessageQueueTest, test_boot_notification_not_dropped_on_queue_overflow) {
         if (data == boot_id) {
             boot_sent = true;
         }
-        this->mark_call_sent();
-        reception_timer.timeout(
-            [this, msg]() {
-                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-            },
-            std::chrono::milliseconds(0));
-        return true;
+        return answer_and_mark(msg);
     });
 
     // go online again
@@ -1384,13 +1393,7 @@ TEST_F(MessageQueueTest, test_boot_notification_survives_when_only_message_in_no
         if (data == boot_id) {
             boot_sent = true;
         }
-        this->mark_call_sent();
-        reception_timer.timeout(
-            [this, msg]() {
-                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-            },
-            std::chrono::milliseconds(0));
-        return true;
+        return answer_and_mark(msg);
     });
 
     // go online - this must not hang (the break guard prevents infinite loop)
