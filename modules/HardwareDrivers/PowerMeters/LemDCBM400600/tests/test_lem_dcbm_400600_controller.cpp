@@ -189,6 +189,14 @@ TEST_F(LemDCBM400600ControllerTest, test_get_powermeter_fail_invalid_response_co
     EXPECT_THROW(controller.get_powermeter(), LemDCBM400600Controller::DCBMUnexpectedResponseException);
 }
 
+/// \brief Test the reason of an unexpected response is reported when caught as std::exception
+TEST(LemDCBM400600ControllerExceptionTest, test_unexpected_response_reason_through_std_exception) {
+    const LemDCBM400600Controller::UnexpectedDCBMResponseCode error("/v1/livemeasure", 200, HttpResponse{403, ""});
+    const std::exception& base = error;
+
+    EXPECT_THAT(base.what(), testing::HasSubstr("/v1/livemeasure"));
+}
+
 /// \brief Test get_powermeter fails due to an invalid response status body
 TEST_F(LemDCBM400600ControllerTest, test_get_powermeter_fail_invalid_response_body) {
 

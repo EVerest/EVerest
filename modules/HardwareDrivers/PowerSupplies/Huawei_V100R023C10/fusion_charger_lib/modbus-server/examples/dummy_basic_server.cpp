@@ -61,7 +61,7 @@ int main() {
             while (1) {
                 pas->blocking_poll();
             }
-        } catch (transport_exceptions::ConnectionClosedException e) {
+        } catch (const transport_exceptions::ConnectionClosedException& e) {
             printf("Transport exception: %s\n", e.what());
             printf("Accepting new connection\n");
         }

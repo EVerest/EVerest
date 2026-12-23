@@ -29,18 +29,18 @@ std::optional<pdu::GenericPDU> ModbusBasicServer::on_pdu_error_handled(const pdu
     //! don't forget to change doxygen comment if exception-pdu mapping changes
     try {
         return this->on_pdu(input);
-    } catch (pdu::DecodingError e) {
+    } catch (const pdu::DecodingError& e) {
         log.error << "Decoding error: " + std::string(e.what());
         log.verbose << "\tOriginal data: " + e.get_original_data().to_string();
 
         return pdu::ErrorPDU(input.function_code, (std::uint8_t)pdu::PDUExceptionCode::ILLEGAL_DATA_VALUE).to_generic();
-    } catch (pdu::EncodingError e) {
+    } catch (const pdu::EncodingError& e) {
         log.error << "Encoding error: " + std::string(e.what());
 
         // fallthrough to SERVER_DEVICE_FAILURE
-    } catch (ApplicationServerError e) {
+    } catch (const ApplicationServerError& e) {
         return e.to_pdu(input.function_code);
-    } catch (std::exception e) {
+    } catch (const std::exception& e) {
         log.error << "Unknown exception: " + std::string(e.what());
 
         // fallthrough to SERVER_DEVICE_FAILURE

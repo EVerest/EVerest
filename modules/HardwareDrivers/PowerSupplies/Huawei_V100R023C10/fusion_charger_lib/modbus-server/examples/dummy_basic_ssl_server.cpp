@@ -119,18 +119,18 @@ int main() {
             while (1) {
                 pas->blocking_poll();
             }
-        } catch (modbus_server::transport_exceptions::ConnectionClosedException e) {
+        } catch (const modbus_server::transport_exceptions::ConnectionClosedException& e) {
             printf("Connection closed by peer\n");
 
             SSL_shutdown(ssl);
-        } catch (modbus_ssl::OpenSSLTransportException e) {
+        } catch (const modbus_ssl::OpenSSLTransportException& e) {
             printf("Exception: %s\n", e.what());
 
             // see man SSL_GET_ERROR(3ssl)
             if (e.get_openssl_error() != SSL_ERROR_SSL) {
                 SSL_shutdown(ssl);
             }
-        } catch (std::exception e) {
+        } catch (const std::exception& e) {
             printf("Other Exception: %s\n", e.what());
             SSL_shutdown(ssl);
         }

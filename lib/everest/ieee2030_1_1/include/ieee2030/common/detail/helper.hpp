@@ -15,7 +15,7 @@ void log(const std::string&);
 
 template <typename CallbackType, typename... Args> bool call_if_available(const CallbackType& callback, Args... args) {
     if (not callback) {
-        false;
+        return false;
     }
 
     callback(std::forward<Args>(args)...);
