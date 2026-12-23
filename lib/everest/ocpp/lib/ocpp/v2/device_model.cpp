@@ -1154,7 +1154,7 @@ void DeviceModel::check_integrity(const std::map<std::int32_t, std::int32_t>& ev
         }
 
         // check if number of EVSE in the device model matches the configured number
-        if (nr_evse_components != evse_connector_structure.size()) {
+        if (static_cast<std::size_t>(nr_evse_components) != evse_connector_structure.size()) {
             throw DeviceModelError("Number of EVSE configured in device model is incompatible with number of "
                                    "configured EVSEs of the ChargePoint");
         }
@@ -1209,7 +1209,7 @@ void DeviceModel::check_integrity(const std::map<std::int32_t, std::int32_t>& ev
                 }
             }
 
-            for (size_t connector_id = 1; connector_id <= nr_of_connectors; connector_id++) {
+            for (std::int32_t connector_id = 1; connector_id <= nr_of_connectors; connector_id++) {
                 evse_component.name = "Connector";
                 evse_component.evse.value().connectorId = connector_id;
                 if (this->view.count(evse_component) == 0) {

@@ -653,7 +653,7 @@ std::vector<EnhancedCompositeSchedule> SmartCharging::get_all_composite_schedule
                                                                                   const ChargingRateUnitEnum& unit) {
     std::vector<EnhancedCompositeSchedule> composite_schedules;
 
-    const auto number_of_evses = this->context.evse_manager.get_number_of_evses();
+    const auto number_of_evses = static_cast<std::int32_t>(this->context.evse_manager.get_number_of_evses());
     // get all composite schedules including the one for evse_id == 0
     for (std::int32_t evse_id = 0; evse_id <= number_of_evses; evse_id++) {
         GetCompositeScheduleRequest request;
@@ -880,7 +880,7 @@ SmartCharging::calculate_composite_schedule(const ocpp::DateTime& start_t, const
     std::vector<IntermediateProfile> combined_profiles{};
 
     if (evse_id == STATION_WIDE_ID) {
-        auto nr_of_evses = this->context.evse_manager.get_number_of_evses();
+        const auto nr_of_evses = static_cast<std::int32_t>(this->context.evse_manager.get_number_of_evses());
 
         // Get the ChargingStationExternalConstraints and Combined Tx(Default)Profiles per evse
         std::vector<IntermediateProfile> evse_schedules{};
@@ -1176,7 +1176,7 @@ ProfileValidationResultEnum SmartCharging::validate_profile_schedules(ChargingPr
             }
         }
 
-        for (auto i = 0; i < schedule.chargingSchedulePeriod.size(); i++) {
+        for (std::size_t i = 0; i < schedule.chargingSchedulePeriod.size(); i++) {
             auto& charging_schedule_period = schedule.chargingSchedulePeriod[i];
 
             if (has_non_finite_float(charging_schedule_period)) {

@@ -688,7 +688,7 @@ OperationalStatusEnum Evse::get_effective_operational_status() {
 }
 
 Connector* Evse::get_connector(std::int32_t connector_id) const {
-    if (connector_id <= 0 or connector_id > this->get_number_of_connectors()) {
+    if (connector_id <= 0 or static_cast<std::uint32_t>(connector_id) > this->get_number_of_connectors()) {
         std::stringstream err_msg;
         err_msg << "ConnectorID " << connector_id << " out of bounds for EVSE " << this->evse_id;
         throw std::logic_error(err_msg.str());

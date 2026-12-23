@@ -326,7 +326,7 @@ void Provisioning::handle_set_variables_req(const EnhancedMessage<MessageType>& 
     // request could outlast the message timeout of the CSMS.
     const auto max_variables_per_message =
         this->context.device_model.get_value<int>(ControllerComponentVariables::ItemsPerMessageSetVariables);
-    if (msg.setVariableData.size() > max_variables_per_message) {
+    if (msg.setVariableData.size() > static_cast<std::size_t>(max_variables_per_message)) {
         const auto call_error = CallError(call.uniqueId, "OccurrenceConstraintViolation", "", json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
         return;
@@ -358,7 +358,7 @@ void Provisioning::handle_get_variables_req(const EnhancedMessage<MessageType>& 
         this->context.device_model.get_value<int>(ControllerComponentVariables::BytesPerMessageGetVariables);
 
     // B06.FR.16
-    if (msg.getVariableData.size() > max_variables_per_message) {
+    if (msg.getVariableData.size() > static_cast<std::size_t>(max_variables_per_message)) {
         // send a CALLERROR
         const auto call_error = CallError(call.uniqueId, "OccurrenceConstraintViolation", "", json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
@@ -366,7 +366,7 @@ void Provisioning::handle_get_variables_req(const EnhancedMessage<MessageType>& 
     }
 
     // B06.FR.17
-    if (message.message_size > max_bytes_per_message) {
+    if (message.message_size > static_cast<std::size_t>(max_bytes_per_message)) {
         // send a CALLERROR
         const auto call_error = CallError(call.uniqueId, "FormatViolation", "", json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
@@ -406,7 +406,8 @@ void Provisioning::handle_get_report_req(const EnhancedMessage<MessageType>& mes
         this->context.device_model.get_value<int>(ControllerComponentVariables::BytesPerMessageGetReport);
 
     // B08.FR.17
-    if (msg.componentVariable.has_value() and msg.componentVariable->size() > max_items_per_message) {
+    if (msg.componentVariable.has_value() and
+        msg.componentVariable->size() > static_cast<std::size_t>(max_items_per_message)) {
         // send a CALLERROR
         const auto call_error = CallError(call.uniqueId, "OccurrenceConstraintViolation", "", json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
@@ -414,7 +415,7 @@ void Provisioning::handle_get_report_req(const EnhancedMessage<MessageType>& mes
     }
 
     // B08.FR.18
-    if (message.message_size > max_bytes_per_message) {
+    if (message.message_size > static_cast<std::size_t>(max_bytes_per_message)) {
         // send a CALLERROR
         const auto call_error = CallError(call.uniqueId, "FormatViolation", "", json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);

@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 
 namespace ocpp {
@@ -52,7 +53,9 @@ std::string trim_string(const std::string& string_to_trim);
 /// \param len The value to clamp
 /// \return The clamped value
 template <typename T, typename U> T constexpr clamp_to(U len) {
-    return (len <= std::numeric_limits<T>::max()) ? static_cast<T>(len) : std::numeric_limits<T>::max();
+    using Common = std::common_type_t<T, U>;
+    constexpr auto max = std::numeric_limits<T>::max();
+    return (static_cast<Common>(len) <= static_cast<Common>(max)) ? static_cast<T>(len) : max;
 }
 
 std::size_t convert_to_positive_size_t(float value);

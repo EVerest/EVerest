@@ -3178,7 +3178,7 @@ bool ChargePointConfiguration::setMeterPublicKey(const std::int32_t connector_id
 
     if (!this->config["Internal"].contains("MeterPublicKeys") or this->config["Internal"]["MeterPublicKeys"].empty()) {
         this->config["Internal"]["MeterPublicKeys"] = json::array();
-        for (size_t i = 0; i < this->getNumberOfConnectors(); i++) {
+        for (std::int32_t i = 0; i < this->getNumberOfConnectors(); i++) {
             this->config["Internal"]["MeterPublicKeys"].push_back("");
         }
     }

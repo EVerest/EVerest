@@ -464,16 +464,16 @@ private:
     }
 
     void check_queue_sizes() {
-        if (this->transaction_message_queue.size() + this->normal_message_queue.size() <=
-            this->config.queues_total_size_threshold) {
+        // A negative threshold becomes a huge one, so the queues are never trimmed
+        const auto threshold = static_cast<std::size_t>(this->config.queues_total_size_threshold);
+        if (this->transaction_message_queue.size() + this->normal_message_queue.size() <= threshold) {
             return;
         }
         EVLOG_warning << "Queue sizes exceed threshold (" << this->config.queues_total_size_threshold << ") with "
                       << this->transaction_message_queue.size() << " transaction and "
                       << this->normal_message_queue.size() << " normal messages in queue";
 
-        while (this->transaction_message_queue.size() + this->normal_message_queue.size() >
-                   this->config.queues_total_size_threshold &&
+        while (this->transaction_message_queue.size() + this->normal_message_queue.size() > threshold &&
                !this->normal_message_queue.empty()) {
             auto size_before = this->normal_message_queue.size();
             this->drop_messages_from_normal_message_queue();
@@ -482,8 +482,7 @@ private:
             }
         }
 
-        while (this->transaction_message_queue.size() + this->normal_message_queue.size() >
-                   this->config.queues_total_size_threshold &&
+        while (this->transaction_message_queue.size() + this->normal_message_queue.size() > threshold &&
                this->drop_update_messages_from_transactional_message_queue()) {
         }
     }
