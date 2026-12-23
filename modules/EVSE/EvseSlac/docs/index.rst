@@ -50,7 +50,10 @@ How a session unfolds
 EvseSlac is driven by the EvseManager module: when the car is plugged in
 (Control Pilot state changes from A/E/F to B/C/D), EvseManager calls
 ``enter_bcd`` and the module starts listening. From the user's perspective
-the whole procedure takes well under a second on a good connection.
+the whole procedure takes well under a second on a good connection. An
+``enter_bcd`` that arrives while the modem is still being set up, for example
+when EVerest starts with a car already plugged in, takes effect as soon as the
+module is ready.
 
 ::
 
