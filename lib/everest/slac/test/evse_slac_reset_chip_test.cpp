@@ -3,7 +3,7 @@
 //
 // ResetChip sub-machine: the optional modem reset between CM_SET_KEY.CNF and Idle must always end in
 // Idle, whether the modem confirms (Qualcomm), never confirms (Lumissil), cannot be reset, or stays
-// silent past chip_reset.timeout.
+// silent past chip_reset.timeout. An EV that enters BCD before Idle is reached must still be matched.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -278,15 +278,151 @@ bool test_reset_while_waiting_for_cnf_restarts() {
     return assert_true(h.errors.empty(), test_name, "reset during ResetChip logged an error");
 }
 
+// Runs the bring-up from power-on to Idle and calls `in_state` once, as soon as the machine is in `state`.
+template <typename Command>
+bool bring_up_to_idle(Harness const& h, Context const& ctx, slac_fsm& machine, SlacState state, Command&& in_state,
+                      const char* test_name) {
+    auto const step = [&](SlacState reached) {
+        if (not wait_for_match_state(ctx, reached, machine, 200)) {
+            return false;
+        }
+        if (reached == state) {
+            in_state();
+        }
+        return true;
+    };
+    machine.restart_fsm();
+    if (not step(SlacState::Init)) {
+        return assert_true(false, test_name, "did not start in Init");
+    }
+    if (not step(SlacState::Reset)) {
+        return assert_true(false, test_name, "did not enter Reset");
+    }
+    machine.message(create_cm_set_key_cnf());
+    if (not step(SlacState::ResetChip)) {
+        return assert_true(false, test_name, "did not enter ResetChip after CM_SET_KEY.CNF");
+    }
+    if (not wait_for(std::chrono::milliseconds(chip_reset_delay_ms + 5), machine,
+                     [&h]() { return count_reset_requests(h.sent) == 1; })) {
+        return assert_true(false, test_name, "did not send CM_RESET_DEVICE.REQ");
+    }
+    machine.message(create_qualcomm_reset_device_cnf());
+    return true;
+}
+
+constexpr std::array<std::pair<SlacState, const char*>, 3> states_before_idle{
+    {{SlacState::Init, "Init"}, {SlacState::Reset, "Reset"}, {SlacState::ResetChip, "ResetChip"}}};
+
+bool test_enter_bcd_before_idle_starts_matching() {
+    for (auto const& [state, name] : states_before_idle) {
+        auto const test_name = std::string("enter_bcd_before_idle_starts_matching/") + name;
+        Harness h;
+        wire(h);
+        Context ctx(h.callbacks);
+        configure(ctx, defs::ModemVendor::Qualcomm);
+        slac_fsm machine(ctx);
+        if (not bring_up_to_idle(
+                h, ctx, machine, state, [&machine]() { machine.enter_bcd(); }, test_name.c_str())) {
+            return false;
+        }
+        if (not wait_for_match_state(ctx, SlacState::Matching, machine, 20)) {
+            return assert_true(false, test_name.c_str(), "enter_bcd was lost, did not start matching");
+        }
+    }
+    return true;
+}
+
+// The last command before Idle decides, as it would for a machine that was in Idle all along.
+bool test_withdrawn_enter_bcd_before_idle_stays_idle() {
+    using Withdraw = void (slac_fsm::*)();
+    constexpr std::array<std::pair<Withdraw, const char*>, 2> commands{
+        {{&slac_fsm::leave_bcd, "leave_bcd"}, {&slac_fsm::reset, "reset"}}};
+    for (auto const& [withdraw, name] : commands) {
+        auto const test_name = std::string("withdrawn_enter_bcd_before_idle_stays_idle/") + name;
+        Harness h;
+        wire(h);
+        Context ctx(h.callbacks);
+        configure(ctx, defs::ModemVendor::Qualcomm);
+        slac_fsm machine(ctx);
+        auto const enter_and_withdraw = [&machine, command = withdraw]() {
+            machine.enter_bcd();
+            (machine.*command)();
+        };
+        if (not bring_up_to_idle(h, ctx, machine, SlacState::Reset, enter_and_withdraw, test_name.c_str())) {
+            return false;
+        }
+        if (not wait_for_match_state(ctx, SlacState::Idle, machine, 20)) {
+            return assert_true(false, test_name.c_str(), "did not reach Idle");
+        }
+        if (not stays_in_state(ctx, SlacState::Idle, machine, 50)) {
+            return assert_true(false, test_name.c_str(), "started matching although the EV left BCD");
+        }
+    }
+    return true;
+}
+
+// One enter_bcd arms one matching process.
+bool test_enter_bcd_before_idle_is_used_once() {
+    const char* test_name = "enter_bcd_before_idle_is_used_once";
+    Harness h;
+    wire(h);
+    Context ctx(h.callbacks);
+    configure(ctx, defs::ModemVendor::Qualcomm);
+    slac_fsm machine(ctx);
+    if (not bring_up_to_idle(
+            h, ctx, machine, SlacState::Reset, [&machine]() { machine.enter_bcd(); }, test_name)) {
+        return false;
+    }
+    if (not wait_for_match_state(ctx, SlacState::Matching, machine, 20)) {
+        return assert_true(false, test_name, "did not start matching");
+    }
+    machine.leave_bcd();
+    if (not wait_for_match_state(ctx, SlacState::Idle, machine, 20)) {
+        return assert_true(false, test_name, "leave_bcd did not end matching");
+    }
+    return assert_true(stays_in_state(ctx, SlacState::Idle, machine, 50), test_name, "matching started a second time");
+}
+
+// A bring-up that fails needs a new enter_bcd: the EV may be gone by the time the modem works again.
+bool test_failed_reset_drops_enter_bcd() {
+    const char* test_name = "failed_reset_drops_enter_bcd";
+    Harness h;
+    wire(h);
+    Context ctx(h.callbacks);
+    configure(ctx, defs::ModemVendor::Qualcomm);
+    slac_fsm machine(ctx);
+    machine.restart_fsm();
+    if (not wait_for_match_state(ctx, SlacState::Reset, machine, 200)) {
+        return assert_true(false, test_name, "did not enter Reset");
+    }
+    machine.enter_bcd();
+    if (not wait_for_match_state(ctx, SlacState::Failed, machine, 50)) {
+        return assert_true(false, test_name, "did not fail without CM_SET_KEY.CNF");
+    }
+    machine.leave_bcd();
+    if (not wait_for_match_state(ctx, SlacState::Reset, machine, 5)) {
+        return assert_true(false, test_name, "leave_bcd did not restart the reset");
+    }
+    machine.message(create_cm_set_key_cnf());
+    if (not wait_for_match_state(ctx, SlacState::Idle, machine, chip_reset_delay_ms + chip_reset_timeout_ms + 10)) {
+        return assert_true(false, test_name, "did not reach Idle");
+    }
+    return assert_true(stays_in_state(ctx, SlacState::Idle, machine, 50), test_name, "started matching without an EV");
+}
+
 } // namespace
 
 int main() {
-    const auto tests = std::array<std::pair<const char*, bool (*)()>, 5>{
+    const auto tests = std::array<std::pair<const char*, bool (*)()>, 9>{
         std::make_pair("qualcomm_cnf_reaches_idle_before_timeout", test_qualcomm_cnf_reaches_idle_before_timeout),
         std::make_pair("qualcomm_silent_modem_times_out_to_idle", test_qualcomm_silent_modem_times_out_to_idle),
         std::make_pair("lumissil_proceeds_without_waiting", test_lumissil_proceeds_without_waiting),
         std::make_pair("unsupported_modem_skips_reset", test_unsupported_modem_skips_reset),
         std::make_pair("reset_while_waiting_for_cnf_restarts", test_reset_while_waiting_for_cnf_restarts),
+        std::make_pair("enter_bcd_before_idle_starts_matching", test_enter_bcd_before_idle_starts_matching),
+        std::make_pair("withdrawn_enter_bcd_before_idle_stays_idle", test_withdrawn_enter_bcd_before_idle_stays_idle),
+        std::make_pair("enter_bcd_before_idle_is_used_once", test_enter_bcd_before_idle_is_used_once),
+        std::make_pair("failed_reset_drops_enter_bcd", test_failed_reset_drops_enter_bcd),
     };
 
     int failed_count = 0;
