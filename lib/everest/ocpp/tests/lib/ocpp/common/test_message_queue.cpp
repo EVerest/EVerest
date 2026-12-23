@@ -1124,18 +1124,12 @@ TEST_F(MessageQueueTest, test_transactional_order_strictness) {
             call_order.push_back(data);
         }
 
-        this->mark_call_sent();
-
         if (data == "TX1") {
+            this->mark_call_sent();
             return false; // Trigger retry logic
         }
 
-        reception_timer.timeout(
-            [this, msg]() {
-                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-            },
-            std::chrono::milliseconds(0));
-        return true;
+        return answer_and_mark(msg);
     });
 
     // 1. Push TX1 (blocks TX2)
@@ -1185,17 +1179,12 @@ TEST_F(MessageQueueTest, test_message_dropped_after_max_retries_then_next_messag
             std::lock_guard<std::mutex> lk(actions_mutex);
             observed_actions.push_back(action);
         }
-        this->mark_call_sent();
         if (action == "transactional" && current <= 2) {
+            this->mark_call_sent();
             return false; // fail the first transactional message both times
         }
         // Succeed and respond to everything else
-        reception_timer.timeout(
-            [this, msg]() {
-                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-            },
-            std::chrono::milliseconds(0));
-        return true;
+        return answer_and_mark(msg);
     });
 
     EXPECT_CALL(*db, insert_message_queue_message(testing::_, testing::_)).Times(2);
@@ -1358,13 +1347,7 @@ TEST_F(MessageQueueTest, test_boot_notification_not_dropped_on_queue_overflow) {
         if (data == boot_id) {
             boot_sent = true;
         }
-        this->mark_call_sent();
-        reception_timer.timeout(
-            [this, msg]() {
-                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-            },
-            std::chrono::milliseconds(0));
-        return true;
+        return answer_and_mark(msg);
     });
 
     // go online again
@@ -1410,13 +1393,7 @@ TEST_F(MessageQueueTest, test_boot_notification_survives_when_only_message_in_no
         if (data == boot_id) {
             boot_sent = true;
         }
-        this->mark_call_sent();
-        reception_timer.timeout(
-            [this, msg]() {
-                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-            },
-            std::chrono::milliseconds(0));
-        return true;
+        return answer_and_mark(msg);
     });
 
     // go online - this must not hang (the break guard prevents infinite loop)
