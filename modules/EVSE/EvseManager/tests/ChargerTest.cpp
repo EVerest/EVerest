@@ -6,8 +6,14 @@
 
 #include <Charger.hpp>
 #include <algorithm>
+#include <everest/helpers/helpers.hpp>
+#include <future>
 #include <memory>
 #include <optional>
+#include <thread>
+#include <utils/date.hpp>
+
+#include "StoreAdapterStub.hpp"
 
 namespace module {
 std::vector<std::string> observed_cp_state_commands;
@@ -26,7 +32,11 @@ using namespace types::evse_manager;
 
 // class that provides access to internal state from the Charger class
 struct ChargerDerived : public Charger {
+    using Charger::arm_resume_deadline;
     using Charger::Charger;
+    using Charger::check_resume_deadline;
+    using Charger::draw_random_delay;
+    using Charger::finish_unresumed_transaction;
     using Charger::get_config_context;
     using Charger::get_enable_disable_source_table;
     using Charger::get_hlc_use_5percent_current_session;
@@ -34,6 +44,10 @@ struct ChargerDerived : public Charger {
     using Charger::get_shared_context;
     using Charger::process_event;
     using Charger::run_state_machine;
+    using Charger::start_transaction;
+    using Charger::stop_transaction;
+    using Charger::take_unresumed_transaction;
+    using Charger::update_last_alive;
 
     // updated when a non-zero connector is used to enable_disable()
     constexpr const auto& connector_enabled() {
@@ -59,6 +73,7 @@ struct ChargerTest : public testing::Test {
     std::unique_ptr<IECStateMachine> charger_bsp;
     std::unique_ptr<ErrorHandling> charger_error_handling;
     std::vector<std::unique_ptr<powermeterIntf>> charger_powermeter_billing;
+    std::vector<std::unique_ptr<kvsIntf>> charger_kvs;
     std::unique_ptr<PersistentStore> charger_store;
 
     // error handling requirements
@@ -85,6 +100,9 @@ struct ChargerTest : public testing::Test {
     void SetUp() override {
         reset_last_event();
         observed_cp_state_commands.clear();
+        if (not charger_store) {
+            charger_store = std::make_unique<PersistentStore>(charger_kvs, "EVSETEST", "boot-test");
+        }
         charger = std::make_unique<ChargerDerived>(
             charger_bsp, charger_error_handling, charger_powermeter_billing, charger_store,
             types::evse_board_support::Connector_type::IEC62196Type2Socket, "EVSETEST");
@@ -1954,6 +1972,150 @@ TEST_F(ChargerMinX1Test, ReplugAfterUnplugEnablesPwmImmediately) {
     EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
 }
 
+// An EVSE pause requested before charging started (e.g. a transaction resumed after an OCPP 2.1 reset without
+// TxCtrlr.AllowEnergyTransferResumption) must not close the contactor first
+TEST_F(ChargerMinX1Test, EvsePauseBeforeChargingGoesToPausedWithoutCharging) {
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_ev_plugged_in = true;
+    ctx.max_current_cable = 32.;
+    ctx.flag_authorized = true;
+    ctx.flag_transaction_active = true;
+    ctx.flag_paused_by_evse = true;
+    ctx.iec_allow_close_contactor = true;
+    int charging_started{0};
+    charger->signal_simple_event.connect([&charging_started](types::evse_manager::SessionEventEnum event) {
+        if (event == types::evse_manager::SessionEventEnum::ChargingStarted) {
+            ++charging_started;
+        }
+    });
+
+    charger->current_state(Charger::EvseState::PrepareCharging);
+    charger->run_state_machine();
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_EQ(charging_started, 0);
+    EXPECT_FALSE(pwm_on());
+}
+
+// Before an ISO 15118 data link exists, X1 tells the EV that the EVSE is not ready
+TEST_F(ChargerMinX1Test, EvsePauseBeforeChargingWithoutDataLinkSwitchesToX1) {
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_paused_by_evse = true;
+    ctx.iec_allow_close_contactor = true;
+    charger->get_hlc_use_5percent_current_session() = true;
+    int hlc_stops{0};
+    charger->signal_hlc_stop_charging.connect([&hlc_stops]() { ++hlc_stops; });
+
+    charger->current_state(Charger::EvseState::PrepareCharging);
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_FALSE(pwm_on());
+    EXPECT_EQ(hlc_stops, 0);
+}
+
+// An ISO 15118 session in progress is told to stop before the contactors close; PWM stays on for it to end in order
+TEST_F(ChargerMinX1Test, EvsePauseBeforeChargingWithDataLinkTellsTheEv) {
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_paused_by_evse = true;
+    ctx.iec_allow_close_contactor = true;
+    ctx.hlc_allow_close_contactor = true;
+    ctx.dlink_established = true;
+    // the data link was set up with 5 % PWM
+    ctx.pwm_running = true;
+    charger->get_internal_context().update_pwm_last_duty_cycle = 0.05;
+    charger->get_hlc_use_5percent_current_session() = true;
+    int hlc_stops{0};
+    int charging_started{0};
+    charger->signal_hlc_stop_charging.connect([&hlc_stops]() { ++hlc_stops; });
+    charger->signal_simple_event.connect([&charging_started](types::evse_manager::SessionEventEnum event) {
+        if (event == types::evse_manager::SessionEventEnum::ChargingStarted) {
+            ++charging_started;
+        }
+    });
+
+    charger->current_state(Charger::EvseState::PrepareCharging);
+    charger->run_state_machine();
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_EQ(hlc_stops, 1);
+    EXPECT_EQ(charging_started, 0);
+    EXPECT_TRUE(pwm_on());
+}
+
+TEST_F(ChargerMinX1Test, EvsePauseBeforeChargingInDcTellsTheEvWithoutPowerOn) {
+    charger->get_config_context().charge_mode = Charger::ChargeMode::DC;
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_paused_by_evse = true;
+    ctx.iec_allow_close_contactor = true;
+    ctx.hlc_allow_close_contactor = true;
+    ctx.dlink_established = true;
+    int hlc_stops{0};
+    charger->signal_hlc_stop_charging.connect([&hlc_stops]() { ++hlc_stops; });
+
+    charger->current_state(Charger::EvseState::PrepareCharging);
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_EQ(hlc_stops, 1);
+}
+
+// The marker of an ISO 15118 session paused before charging belongs to that session only: a later basic charging
+// session paused by the EVSE switches PWM off
+TEST_F(ChargerMinX1Test, HlcPauseBeforeChargingDoesNotOutliveTheSession) {
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_paused_by_evse = true;
+    ctx.iec_allow_close_contactor = true;
+    ctx.hlc_allow_close_contactor = true;
+    ctx.dlink_established = true;
+    ctx.pwm_running = true;
+    charger->get_internal_context().update_pwm_last_duty_cycle = 0.05;
+    charger->get_hlc_use_5percent_current_session() = true;
+    charger->current_state(Charger::EvseState::PrepareCharging);
+    charger->run_state_machine();
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+
+    // the EV leaves
+    ctx.flag_ev_plugged_in = false;
+    charger->current_state(Charger::EvseState::Idle);
+    charger->run_state_machine();
+
+    // next session: basic charging, paused by the EVSE
+    charger->get_hlc_use_5percent_current_session() = false;
+    ctx.dlink_established = false;
+    ctx.hlc_charging_active = false;
+    ctx.flag_ev_plugged_in = true;
+    ctx.flag_authorized = true;
+    ctx.flag_transaction_active = true;
+    ctx.flag_paused_by_evse = true;
+    ctx.pwm_running = true;
+    charger->get_internal_context().update_pwm_last_duty_cycle = 0.25;
+    charger->current_state(Charger::EvseState::ChargingPausedEVSE);
+    charger->run_state_machine();
+    EXPECT_FALSE(pwm_on());
+}
+
+// Any EVSE pause before charging, also one requested through the API, ends an ISO 15118-2 session before a
+// contactor closes
+TEST_F(ChargerMinX1Test, ApiPauseBeforeChargingEndsTheIso15118Session) {
+    charger->get_config_context().charge_mode = Charger::ChargeMode::DC;
+    auto& ctx = charger->get_shared_context();
+    ctx.iec_allow_close_contactor = true;
+    ctx.hlc_allow_close_contactor = true;
+    ctx.dlink_established = true;
+    int hlc_stops{0};
+    charger->signal_hlc_stop_charging.connect([&hlc_stops]() { ++hlc_stops; });
+
+    ASSERT_TRUE(charger->pause_charging());
+    charger->current_state(Charger::EvseState::PrepareCharging);
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_EQ(hlc_stops, 1);
+}
+
 TEST_F(ChargerMinX1Test, EvPauseKeepsNominalPwm) {
     // Charging with PWM on and the relays closed
     auto& ctx = charger->get_shared_context();
@@ -2758,20 +2920,6 @@ void SessionLog::sys(const std::string& msg) {
 
 SessionLog session_log;
 
-// ----------------------------------------------------------------------------
-// PersistentStore stub
-PersistentStore::PersistentStore(const std::vector<std::unique_ptr<kvsIntf>>& r_store, const std::string module_id) :
-    r_store(r_store) {
-}
-
-void PersistentStore::store_session(const std::string& session_uuid) {
-}
-void PersistentStore::clear_session() {
-}
-std::string PersistentStore::get_session() {
-    return {};
-}
-
 } // namespace module
 
 // DC current demand: the EVSE limits are re-applied to the power supply periodically, and at once on request.
@@ -2873,3 +3021,1456 @@ TEST_F(ChargerTransactionStopTest, UnplugStopsTheTransactionDespiteTheHold) {
     EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
     EXPECT_EQ(charger->current_state(), Charger::EvseState::Idle);
 }
+
+// ----------------------------------------------------------------------------
+// Resuming a transaction left open by the previous run
+
+namespace {
+
+struct ChargerResumeTest : public ChargerTest {
+    // never dereferenced: the IECStateMachine used here is the no-op stub
+    std::unique_ptr<evse_board_supportIntf> bsp_if;
+    stub::StoreAdapterStub adapter;
+
+    std::vector<SessionEventEnum> simple_events;
+    int sessions_started{0};
+    int transactions_started{0};
+    std::vector<std::string> transactions_resumed;
+    std::optional<types::powermeter::Powermeter> resumed_start_meter_value;
+    std::optional<std::string> resumed_started_at;
+    std::vector<std::string> finished_session_ids;
+    std::vector<StopTransactionReason> transactions_finished;
+    std::vector<bool> finished_from_previous_run;
+    std::vector<std::optional<std::string>> finished_end_times;
+    std::vector<bool> resumed_paused_by_evse;
+    std::vector<InterruptedMeterTransaction> resumed_meter_transactions;
+    std::vector<std::optional<types::units_signed::SignedMeterValue>> finished_signed_meter_values;
+
+    void SetUp() override {
+        charger_bsp = std::make_unique<IECStateMachine>(bsp_if, true, false, false, 0);
+        charger_kvs.push_back(std::make_unique<kvsIntf>(&adapter, Requirement{"store", 0}, "EVSETEST", std::nullopt));
+        charger_powermeter_billing.push_back(std::make_unique<powermeterIntf>(
+            &adapter, Requirement{"powermeter_car_side", 0}, "EVSETEST", std::nullopt));
+        charger_store =
+            std::make_unique<PersistentStore>(charger_kvs, "EVSETEST", "boot-2", PersistentStore::Writes::Immediate);
+        ChargerTest::SetUp();
+        charger->signal_simple_event.connect([this](SessionEventEnum e) { simple_events.push_back(e); });
+        charger->signal_session_started_event.connect(
+            [this](StartSessionReason, std::optional<types::authorization::ProvidedIdToken>) { ++sessions_started; });
+        charger->signal_transaction_started_event.connect(
+            [this](types::authorization::ProvidedIdToken) { ++transactions_started; });
+        charger->signal_transaction_finished_event.connect(
+            [this](StopTransactionReason reason, std::optional<types::authorization::ProvidedIdToken>) {
+                transactions_finished.push_back(reason);
+                finished_session_ids.push_back(charger->get_session_id());
+                finished_from_previous_run.push_back(charger->is_finishing_unresumed_transaction());
+                finished_end_times.push_back(charger->get_unresumed_transaction_end_time());
+                finished_signed_meter_values.push_back(charger->get_stop_signed_meter_value());
+            });
+        charger->signal_transaction_resumed_event.connect([this](const StoredTransaction& transaction,
+                                                                 bool paused_by_evse,
+                                                                 const InterruptedMeterTransaction& interrupted) {
+            resumed_paused_by_evse.push_back(paused_by_evse);
+            resumed_meter_transactions.push_back(interrupted);
+            resumed_start_meter_value = transaction.start_meter_value;
+            resumed_started_at = transaction.transaction_started_at;
+            ASSERT_TRUE(transaction.id_token.has_value());
+            transactions_resumed.push_back(transaction.id_token->hash);
+            // consumers read the session ID when they receive the event
+            EXPECT_EQ(charger->get_session_id(), "stored-session");
+            // the start OCMF of a resumed transaction comes from the power meter at the stop
+            EXPECT_FALSE(charger->get_start_signed_meter_value().has_value());
+        });
+    }
+
+    static types::authorization::ProvidedIdToken token(types::authorization::AuthorizationType type) {
+        types::authorization::ProvidedIdToken provided;
+        provided.id_token.value = "STORED_TOKEN";
+        provided.id_token.type = types::authorization::IdTokenType::ISO14443;
+        provided.authorization_type = type;
+        return provided;
+    }
+
+    static StoredTransaction
+    stored(types::authorization::AuthorizationType type = types::authorization::AuthorizationType::RFID) {
+        StoredTransaction transaction;
+        transaction.session_uuid = "stored-session";
+        transaction.id_token = to_stored_id_token(token(type));
+        types::powermeter::Powermeter meter;
+        meter.timestamp = "2026-11-24T10:00:00.000Z";
+        meter.energy_Wh_import.total = 1234.0F;
+        transaction.start_meter_value = meter;
+        transaction.transaction_started_at = "2026-11-24T10:00:00.000Z";
+        transaction.boot_id = "boot-1";
+        return transaction;
+    }
+
+    void prepare(const StoredTransaction& transaction) {
+        charger_store->store_transaction(transaction);
+        charger->prepare_resume(transaction, std::chrono::milliseconds(10000));
+        adapter.stored_keys.clear();
+    }
+
+    void plug_in() {
+        auto& ctx = charger->get_shared_context();
+        ctx.flag_ev_plugged_in = true;
+        ctx.current_state = Charger::EvseState::WaitingForAuthentication;
+        charger->run_state_machine();
+    }
+
+    // as the main loop does, until the session has reached the given state
+    void run_until(Charger::EvseState state) {
+        charger->get_shared_context().max_current_cable = 32.0F;
+        for (int i = 0; i < 10 and charger->get_shared_context().current_state != state; ++i) {
+            charger->run_state_machine();
+        }
+    }
+
+    // a resumed transaction whose random delay draws the given value
+    void resume_with_random_delay(std::chrono::seconds delay) {
+        charger->draw_random_delay = [delay](std::chrono::seconds) { return delay; };
+        auto transaction = stored();
+        transaction.random_delay_range = std::chrono::seconds(60);
+        prepare(transaction);
+        plug_in();
+    }
+
+    // as the main loop does: decide under the state machine lock, finish the transaction outside it
+    void run_resume_deadline(std::chrono::time_point<std::chrono::steady_clock> now) {
+        const auto expired = charger->check_resume_deadline(now);
+        if (expired.has_value()) {
+            charger->finish_unresumed_transaction(expired.value());
+        }
+    }
+
+    void start_new_transaction() {
+        auto& ctx = charger->get_shared_context();
+        ctx.session_uuid = "new-session";
+        ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+        ASSERT_TRUE(charger->start_transaction());
+        ctx.flag_transaction_active = true;
+    }
+};
+
+TEST_F(ChargerResumeTest, PlugInContinuesTheStoredTransaction) {
+    prepare(stored());
+    plug_in();
+
+    const auto& ctx = charger->get_shared_context();
+    EXPECT_EQ(ctx.session_uuid, "stored-session");
+    EXPECT_TRUE(ctx.id_token.id_token.value.empty());
+    EXPECT_EQ(ctx.id_token.id_token.type, types::authorization::IdTokenType::ISO14443);
+    EXPECT_TRUE(ctx.session_active);
+    EXPECT_TRUE(ctx.flag_authorized);
+    EXPECT_FALSE(ctx.authorized_pnc);
+    EXPECT_TRUE(ctx.flag_transaction_active);
+    EXPECT_FALSE(ctx.start_signed_meter_value.has_value());
+
+    EXPECT_EQ(sessions_started, 0);
+    EXPECT_EQ(transactions_started, 0);
+    EXPECT_EQ(transactions_resumed, std::vector<std::string>{everest::helpers::id_token_match_hash("STORED_TOKEN")});
+    ASSERT_TRUE(resumed_start_meter_value.has_value());
+    EXPECT_FLOAT_EQ(resumed_start_meter_value->energy_Wh_import.total, 1234.0F);
+    EXPECT_EQ(resumed_started_at, "2026-11-24T10:00:00.000Z");
+    EXPECT_TRUE(transactions_finished.empty());
+    // one meter transaction per part of the transaction
+    EXPECT_EQ(adapter.meter_stopped, std::vector<std::string>{"stored-session"});
+    EXPECT_EQ(adapter.meter_started, std::vector<std::string>{"stored-session"});
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+    EXPECT_NE(std::find(simple_events.begin(), simple_events.end(), SessionEventEnum::Authorized), simple_events.end());
+    EXPECT_EQ(std::find(simple_events.begin(), simple_events.end(), SessionEventEnum::AuthRequired),
+              simple_events.end());
+    EXPECT_FALSE(charger->get_internal_context().pending_resume.has_value());
+}
+
+// The new ISO 15118 session offers external payment only, so the EV must find the EVSE authorised for EIM.
+TEST_F(ChargerResumeTest, PlugAndChargeTransactionResumesAuthorizedForEim) {
+    prepare(stored(types::authorization::AuthorizationType::PlugAndCharge));
+    plug_in();
+    EXPECT_FALSE(charger->get_shared_context().authorized_pnc);
+    EXPECT_TRUE(charger->get_shared_context().flag_authorized);
+    EXPECT_TRUE(charger->get_authorized_eim());
+}
+
+TEST_F(ChargerResumeTest, AcHlcResumeKeepsFivePercentPwm) {
+    auto& config = charger->get_config_context();
+    config.charge_mode = Charger::ChargeMode::AC;
+    config.ac_hlc_enabled = true;
+    config.ac_hlc_use_5percent = true;
+    config.ac_enforce_hlc = false;
+    config.sleep_before_enabling_pwm_hlc_mode_ms = 0;
+    prepare(stored());
+    plug_in();
+    EXPECT_TRUE(charger->get_hlc_use_5percent_current_session());
+}
+
+TEST_F(ChargerResumeTest, ResumeKeepsTheStoredRecordForTheCurrentRun) {
+    prepare(stored());
+    plug_in();
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_EQ(record->session_uuid, "stored-session");
+    EXPECT_EQ(record->boot_id, "boot-2");
+    EXPECT_FALSE(record->clean_shutdown);
+}
+
+TEST_F(ChargerResumeTest, PrepareMarksTheRecordAsCurrentRun) {
+    auto transaction = stored();
+    transaction.clean_shutdown = true;
+    charger_store->store_transaction(transaction);
+    adapter.values["EVSETEST_session"]["clean_shutdown"] = true;
+    adapter.values["EVSETEST_session"]["boot_id"] = "boot-1";
+    charger->prepare_resume(transaction, std::chrono::milliseconds(10000));
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_EQ(record->boot_id, "boot-2");
+    EXPECT_FALSE(record->clean_shutdown);
+}
+
+TEST_F(ChargerResumeTest, NoEvBeforeTheDeadlineEndsTheTransactionWithPowerLoss) {
+    prepare(stored());
+    const auto t0 = std::chrono::steady_clock::now();
+    charger->arm_resume_deadline(t0);
+
+    run_resume_deadline(t0 + std::chrono::seconds(9));
+    EXPECT_TRUE(transactions_finished.empty());
+    EXPECT_TRUE(adapter.meter_stopped.empty());
+
+    run_resume_deadline(t0 + std::chrono::seconds(11));
+    ASSERT_EQ(transactions_finished.size(), 1);
+    EXPECT_EQ(transactions_finished.front(), StopTransactionReason::PowerLoss);
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
+    EXPECT_TRUE(charger->get_session_id().empty());
+    ASSERT_FALSE(adapter.meter_stopped.empty());
+    EXPECT_EQ(adapter.meter_stopped.front(), "stored-session");
+    // the handlers leave the log and protocol of a session started meanwhile alone
+    EXPECT_EQ(finished_from_previous_run, std::vector<bool>{true});
+    EXPECT_FALSE(charger->is_finishing_unresumed_transaction());
+    EXPECT_FALSE(charger_store->get_transaction().has_value());
+    EXPECT_FALSE(charger->get_internal_context().pending_resume.has_value());
+
+    // later plug-ins start a session of their own
+    plug_in();
+    EXPECT_NE(charger->get_shared_context().session_uuid, "stored-session");
+    EXPECT_EQ(sessions_started, 1);
+    EXPECT_TRUE(transactions_resumed.empty());
+}
+
+TEST_F(ChargerResumeTest, NoEvBeforeTheDeadlineEndsTheTransactionWithTheReasonOfTheRestart) {
+    charger_store->store_transaction(stored());
+    charger->prepare_resume(stored(), std::chrono::milliseconds(10000), StopTransactionReason::Reboot);
+    const auto t0 = std::chrono::steady_clock::now();
+    charger->arm_resume_deadline(t0);
+
+    run_resume_deadline(t0 + std::chrono::seconds(11));
+    ASSERT_EQ(transactions_finished.size(), 1);
+    EXPECT_EQ(transactions_finished.front(), StopTransactionReason::Reboot);
+}
+
+TEST_F(ChargerResumeTest, CleanupEndsTheStoredTransactionWithTheGivenReason) {
+    charger_store->store_transaction(stored());
+    charger->cleanup_transactions_on_startup(StopTransactionReason::Reboot);
+    ASSERT_EQ(transactions_finished.size(), 1);
+    EXPECT_EQ(transactions_finished.front(), StopTransactionReason::Reboot);
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
+}
+
+// e.g. a reset that follows the stop before the transaction has ended
+TEST_F(ChargerResumeTest, TransactionWithARequestedStopEndsWithItsReasonAfterARestart) {
+    start_new_transaction();
+    types::evse_manager::StopTransactionRequest request;
+    request.reason = StopTransactionReason::HardReset;
+    ASSERT_TRUE(charger->cancel_transaction(request));
+    ASSERT_TRUE(transactions_finished.empty());
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    const ResumeLimits always{parse_resume_situations("Always").value()};
+    EXPECT_FALSE(decide_resume(record.value(), "boot-3", always, date::utc_clock::now()).resume);
+
+    charger->cleanup_transactions_on_startup(StopTransactionReason::Reboot);
+    EXPECT_EQ(transactions_finished, std::vector<StopTransactionReason>{StopTransactionReason::HardReset});
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"new-session"});
+}
+
+// No energy flowed after the last-alive time, so the transaction ended then
+TEST_F(ChargerResumeTest, UnresumedTransactionReportsItsLastAliveTimeAsEndTime) {
+    auto transaction = stored();
+    transaction.last_alive = "2026-11-24T11:30:00.000Z";
+    charger->finish_unresumed_transaction({transaction, StopTransactionReason::PowerLoss});
+
+    ASSERT_EQ(finished_end_times.size(), 1);
+    EXPECT_EQ(finished_end_times.front(), "2026-11-24T11:30:00.000Z");
+    // only while the signal is handled
+    EXPECT_FALSE(charger->get_unresumed_transaction_end_time().has_value());
+}
+
+TEST_F(ChargerResumeTest, UnresumedTransactionWithoutLastAliveTimeHasNoEndTime) {
+    charger->finish_unresumed_transaction({stored(), StopTransactionReason::PowerLoss});
+
+    ASSERT_EQ(finished_end_times.size(), 1);
+    EXPECT_FALSE(finished_end_times.front().has_value());
+}
+
+TEST_F(ChargerResumeTest, NoEvAfterResetWithResumptionEndsTheTransactionAsDisconnected) {
+    auto transaction = stored();
+    transaction.resume_after_reset = true;
+    prepare(transaction);
+    const auto t0 = std::chrono::steady_clock::now();
+    charger->arm_resume_deadline(t0);
+    run_resume_deadline(t0 + std::chrono::seconds(11));
+    ASSERT_EQ(transactions_finished.size(), 1);
+    EXPECT_EQ(transactions_finished.front(), StopTransactionReason::EVDisconnected);
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
+}
+
+TEST_F(ChargerResumeTest, PrepareResumeAfterResetPausesAndMarksTheRecord) {
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+    ASSERT_TRUE(charger->start_transaction());
+    ctx.flag_transaction_active = true;
+
+    EXPECT_TRUE(charger->prepare_resume_after_reset(true));
+    EXPECT_TRUE(ctx.flag_paused_by_evse);
+    EXPECT_TRUE(ctx.flag_transaction_active);
+    EXPECT_TRUE(transactions_finished.empty());
+    EXPECT_TRUE(adapter.meter_stopped.empty());
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_EQ(record->session_uuid, "new-session");
+    EXPECT_TRUE(record->resume_after_reset);
+}
+
+TEST_F(ChargerResumeTest, PrepareResumeAfterResetWithoutEnergyTransferStoresThePause) {
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+    ASSERT_TRUE(charger->start_transaction());
+    ctx.flag_transaction_active = true;
+
+    EXPECT_TRUE(charger->prepare_resume_after_reset(false));
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_TRUE(record->energy_transfer_paused);
+}
+
+// OCPP 2.1 B13.FR.25: no energy transfer at all in the resumed transaction
+TEST_F(ChargerResumeTest, ResumeAfterResetWithoutEnergyTransferStartsPaused) {
+    auto transaction = stored();
+    transaction.resume_after_reset = true;
+    transaction.energy_transfer_paused = true;
+    prepare(transaction);
+    plug_in();
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, PauseChargingIsStoredInTheRecord) {
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+    ASSERT_TRUE(charger->start_transaction());
+    ctx.flag_transaction_active = true;
+
+    ASSERT_TRUE(charger->pause_charging());
+    {
+        PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+        EXPECT_TRUE(reloaded.get_transaction()->paused_externally);
+    }
+
+    ASSERT_TRUE(charger->resume_charging());
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    EXPECT_FALSE(reloaded.get_transaction()->paused_externally);
+}
+
+// e.g. OCPP 2.1 E17.FR.11
+TEST_F(ChargerResumeTest, TransactionPausedByPauseChargingResumesPaused) {
+    auto transaction = stored();
+    transaction.paused_externally = true;
+    prepare(transaction);
+    plug_in();
+    auto& ctx = charger->get_shared_context();
+    EXPECT_TRUE(ctx.flag_transaction_active);
+    EXPECT_TRUE(ctx.flag_paused_by_evse);
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::External));
+
+    ASSERT_TRUE(charger->resume_charging());
+    EXPECT_FALSE(ctx.flag_paused_by_evse);
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    EXPECT_FALSE(reloaded.get_transaction()->paused_externally);
+}
+
+// A second restart finds the pause as well, whether the EV was detected before it or not
+TEST_F(ChargerResumeTest, PauseByPauseChargingSurvivesASecondRestart) {
+    const auto stored_pause = [this]() {
+        charger_store->flush();
+        PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+        return reloaded.get_transaction()->paused_externally;
+    };
+    auto transaction = stored();
+    transaction.paused_externally = true;
+    prepare(transaction);
+    EXPECT_TRUE(stored_pause());
+    plug_in();
+    EXPECT_TRUE(stored_pause());
+}
+
+TEST_F(ChargerResumeTest, ResumeAfterResetWithEnergyTransferIsNotPaused) {
+    auto transaction = stored();
+    transaction.resume_after_reset = true;
+    prepare(transaction);
+    plug_in();
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_FALSE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, PrepareResumeAfterResetWithoutTransactionHasNothingToKeep) {
+    adapter.stored_keys.clear();
+    EXPECT_TRUE(charger->prepare_resume_after_reset(true));
+    EXPECT_FALSE(charger->get_shared_context().flag_paused_by_evse);
+    EXPECT_TRUE(adapter.stored_keys.empty());
+}
+
+TEST_F(ChargerResumeTest, PrepareResumeAfterResetFailsWithoutStoredRecord) {
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_transaction_active = true;
+    EXPECT_FALSE(charger->prepare_resume_after_reset(true));
+    EXPECT_FALSE(ctx.flag_paused_by_evse);
+}
+
+// Consumers end the transaction on TransactionFinished, so the record must be gone by then: after a power cut it would
+// be resumed
+TEST_F(ChargerResumeTest, TransactionFinishedIsSignalledOnceTheRecordIsCleared) {
+    stub::BlockingStoreAdapterStub blocking;
+    std::vector<std::unique_ptr<kvsIntf>> blocking_kvs;
+    blocking_kvs.push_back(std::make_unique<kvsIntf>(&blocking, Requirement{"store", 0}, "EVSETEST", std::nullopt));
+    charger_store = std::make_unique<PersistentStore>(blocking_kvs, "EVSETEST", "boot-2");
+    std::optional<json> record_when_finished;
+    auto connection = charger->signal_transaction_finished_event.connect(
+        [&blocking, &record_when_finished](StopTransactionReason,
+                                           std::optional<types::authorization::ProvidedIdToken>) {
+            const auto it = blocking.values.find("EVSETEST_session");
+            record_when_finished = it == blocking.values.end() ? json(nullptr) : it->second;
+        });
+
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+    ASSERT_TRUE(charger->start_transaction());
+    ctx.flag_transaction_active = true;
+    std::thread releaser([&blocking]() {
+        blocking.wait_until_entered();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        blocking.release();
+    });
+    charger->stop_transaction();
+    releaser.join();
+
+    connection.disconnect();
+    // the charger outlives the blocking kvs
+    charger_store =
+        std::make_unique<PersistentStore>(charger_kvs, "EVSETEST", "boot-2", PersistentStore::Writes::Immediate);
+
+    ASSERT_TRUE(record_when_finished.has_value());
+    EXPECT_EQ(record_when_finished.value(), "");
+}
+
+// e.g. stopped by OCPP for the same reset, so OCPPmulti waits for it to end instead
+TEST_F(ChargerResumeTest, PrepareResumeAfterResetRefusesATransactionThatIsBeingStopped) {
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+    ASSERT_TRUE(charger->start_transaction());
+    ctx.flag_transaction_active = true;
+    types::evse_manager::StopTransactionRequest request;
+    request.reason = StopTransactionReason::HardReset;
+    ASSERT_TRUE(charger->cancel_transaction(request));
+
+    EXPECT_FALSE(charger->prepare_resume_after_reset(true));
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_FALSE(record->resume_after_reset);
+}
+
+TEST_F(ChargerResumeTest, CancelResumeAfterResetLiftsThePauseAndClearsTheRecord) {
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+    ASSERT_TRUE(charger->start_transaction());
+    ctx.flag_transaction_active = true;
+    ASSERT_TRUE(charger->prepare_resume_after_reset(false));
+
+    charger->cancel_resume_after_reset();
+    EXPECT_FALSE(ctx.flag_paused_by_evse);
+    EXPECT_TRUE(ctx.flag_transaction_active);
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_FALSE(record->resume_after_reset);
+    EXPECT_FALSE(record->energy_transfer_paused);
+}
+
+TEST_F(ChargerResumeTest, PrepareResumeAfterResetTwiceKeepsThePauseFromBefore) {
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+    ASSERT_TRUE(charger->start_transaction());
+    ctx.flag_transaction_active = true;
+    ASSERT_TRUE(charger->prepare_resume_after_reset(true));
+    ASSERT_TRUE(charger->prepare_resume_after_reset(true));
+
+    charger->cancel_resume_after_reset();
+    EXPECT_FALSE(ctx.flag_paused_by_evse);
+}
+
+// A transaction still waiting for its EV is open for the CSMS and is kept as well
+TEST_F(ChargerResumeTest, PrepareResumeAfterResetMarksAPendingResume) {
+    prepare(stored());
+    EXPECT_TRUE(charger->prepare_resume_after_reset(false));
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_TRUE(record->resume_after_reset);
+    EXPECT_TRUE(record->energy_transfer_paused);
+    EXPECT_TRUE(charger->get_internal_context().reset_prepared);
+
+    plug_in();
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, CancelResumeAfterResetRestoresAPendingResume) {
+    prepare(stored());
+    ASSERT_TRUE(charger->prepare_resume_after_reset(false));
+    charger->cancel_resume_after_reset();
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_FALSE(record->resume_after_reset);
+    ASSERT_TRUE(charger->get_internal_context().pending_resume.has_value());
+    EXPECT_FALSE(charger->get_internal_context().pending_resume->resume_after_reset);
+}
+
+// A further restart while waiting for the EV after a reset with resumption must not lose the resumption
+TEST_F(ChargerResumeTest, PrepareResumeKeepsTheResetMark) {
+    auto transaction = stored();
+    transaction.resume_after_reset = true;
+    transaction.energy_transfer_paused = true;
+    prepare(transaction);
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_TRUE(record->resume_after_reset);
+    EXPECT_TRUE(record->energy_transfer_paused);
+    EXPECT_EQ(record->boot_id, "boot-2");
+}
+
+TEST_F(ChargerResumeTest, CancelResumeAfterResetKeepsAPauseOfItsOwn) {
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_transaction_active = true;
+    ctx.flag_paused_by_evse = true;
+    charger->cancel_resume_after_reset();
+    EXPECT_TRUE(ctx.flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, ResumedTransactionReportsTheStartSignedMeterValueOfTheMeter) {
+    std::optional<types::units_signed::SignedMeterValue> start_signed_meter_value;
+    charger->signal_transaction_finished_event.connect(
+        [this, &start_signed_meter_value](StopTransactionReason, std::optional<types::authorization::ProvidedIdToken>) {
+            start_signed_meter_value = charger->get_start_signed_meter_value();
+        });
+    adapter.meter_start_signed_meter_data = "OCMF|start";
+    prepare(stored());
+    plug_in();
+
+    auto& ctx = charger->get_shared_context();
+    ctx.current_state = Charger::EvseState::Finished;
+    ctx.flag_ev_plugged_in = false;
+    charger->run_state_machine();
+
+    // the interrupted part on resume, the resumed part at the end
+    EXPECT_EQ(adapter.meter_stopped, (std::vector<std::string>{"stored-session", "stored-session"}));
+    ASSERT_TRUE(start_signed_meter_value.has_value());
+    EXPECT_EQ(start_signed_meter_value->signed_meter_data, "OCMF|start");
+}
+
+TEST_F(ChargerResumeTest, ResumeReportsTheSignedRecordOfTheInterruptedPart) {
+    adapter.meter_signed_meter_data = "closed record";
+    adapter.meter_start_signed_meter_data = "start record";
+    prepare(stored());
+    plug_in();
+
+    ASSERT_EQ(resumed_meter_transactions.size(), 1);
+    const auto& interrupted = resumed_meter_transactions.at(0);
+    ASSERT_TRUE(interrupted.signed_meter_value.has_value());
+    EXPECT_EQ(interrupted.signed_meter_value->signed_meter_data, "closed record");
+    ASSERT_TRUE(interrupted.start_signed_meter_value.has_value());
+    EXPECT_EQ(interrupted.start_signed_meter_value->signed_meter_data, "start record");
+    // the records of the resumed part come with its own stop
+    EXPECT_FALSE(charger->get_stop_signed_meter_value().has_value());
+}
+
+// OCMF: IS false, IL and IT NONE, no ID
+TEST_F(ChargerResumeTest, MeterRecordOfTheResumedPartAssignsNoUser) {
+    prepare(stored());
+    plug_in();
+
+    ASSERT_EQ(adapter.meter_start_requests.size(), 1);
+    const auto& request = adapter.meter_start_requests.at(0);
+    EXPECT_EQ(request.at("transaction_id"), "stored-session");
+    EXPECT_EQ(request.at("identification_status"), "NOT_ASSIGNED");
+    EXPECT_EQ(request.at("identification_type"), "NONE");
+    EXPECT_EQ(request.at("identification_level"), "NONE");
+    EXPECT_TRUE(request.at("identification_flags").empty());
+    EXPECT_FALSE(request.contains("identification_data"));
+    EXPECT_FALSE(request.contains("tariff_text"));
+}
+
+TEST_F(ChargerResumeTest, MeterRecordOfANewTransactionAssignsTheUser) {
+    start_new_transaction();
+
+    ASSERT_EQ(adapter.meter_start_requests.size(), 1);
+    const auto& request = adapter.meter_start_requests.at(0);
+    EXPECT_EQ(request.at("identification_status"), "ASSIGNED");
+    EXPECT_EQ(request.at("identification_type"), "ISO14443");
+    EXPECT_EQ(request.at("identification_data"), "STORED_TOKEN");
+}
+
+// e.g. the meter closed the record itself on the power loss
+TEST_F(ChargerResumeTest, MeterThatCanNotCloseTheInterruptedRecordStillStartsANewOne) {
+    adapter.meter_stop_fails = true;
+    prepare(stored());
+    plug_in();
+
+    ASSERT_EQ(resumed_meter_transactions.size(), 1);
+    EXPECT_FALSE(resumed_meter_transactions.at(0).signed_meter_value.has_value());
+    EXPECT_EQ(adapter.meter_started, std::vector<std::string>{"stored-session"});
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+}
+
+// No energy that can't be billed
+TEST_F(ChargerResumeTest, MeterThatCanNotStartANewRecordEndsTheTransaction) {
+    adapter.meter_start_fails = true;
+    adapter.meter_signed_meter_data = "closed record";
+    charger->get_config_context().fail_on_powermeter_errors = true;
+    prepare(stored());
+    plug_in();
+
+    EXPECT_TRUE(transactions_resumed.empty());
+    const auto& ctx = charger->get_shared_context();
+    EXPECT_FALSE(ctx.flag_transaction_active);
+    EXPECT_FALSE(ctx.session_active);
+    EXPECT_FALSE(charger->get_internal_context().pending_resume.has_value());
+    EXPECT_FALSE(charger_store->get_transaction().has_value());
+    EXPECT_TRUE(transactions_finished.empty());
+
+    const auto unresumed = charger->take_unresumed_transaction();
+    ASSERT_TRUE(unresumed.has_value());
+    EXPECT_EQ(unresumed->transaction.session_uuid, "stored-session");
+    EXPECT_EQ(unresumed->reason, StopTransactionReason::Other);
+    charger->finish_unresumed_transaction(unresumed.value());
+
+    ASSERT_EQ(transactions_finished.size(), 1);
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
+    // the record closed on the attempt to resume, not stopped a second time
+    ASSERT_TRUE(finished_signed_meter_values.at(0).has_value());
+    EXPECT_EQ(finished_signed_meter_values.at(0)->signed_meter_data, "closed record");
+    EXPECT_EQ(std::count(adapter.meter_stopped.begin(), adapter.meter_stopped.end(), "stored-session"), 1);
+}
+
+TEST_F(ChargerResumeTest, EvOfATransactionThatCanNotBeResumedGetsASessionOnceItIsFinished) {
+    adapter.meter_start_fails = true;
+    charger->get_config_context().fail_on_powermeter_errors = true;
+    prepare(stored());
+    plug_in();
+    EXPECT_EQ(std::find(simple_events.begin(), simple_events.end(), SessionEventEnum::AuthRequired),
+              simple_events.end());
+
+    // no authorization and no session while the transaction is not finished
+    EXPECT_FALSE(charger->authorize(true, token(types::authorization::AuthorizationType::RFID), {}));
+    charger->run_state_machine();
+    EXPECT_EQ(sessions_started, 0);
+
+    charger->finish_unresumed_transaction(charger->take_unresumed_transaction().value());
+    charger->run_state_machine();
+    EXPECT_EQ(sessions_started, 1);
+    EXPECT_NE(charger->get_shared_context().session_uuid, "stored-session");
+    EXPECT_NE(std::find(simple_events.begin(), simple_events.end(), SessionEventEnum::AuthRequired),
+              simple_events.end());
+}
+
+TEST_F(ChargerResumeTest, MeterThatCanNotStartANewRecordIsIgnoredIfConfigured) {
+    adapter.meter_start_fails = true;
+    charger->get_config_context().fail_on_powermeter_errors = false;
+    prepare(stored());
+    plug_in();
+
+    EXPECT_EQ(transactions_resumed.size(), 1);
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+}
+
+TEST_F(ChargerResumeTest, ResumeReportsThePauseByTheEvse) {
+    auto transaction = stored();
+    transaction.allow_energy_transfer_resumption = false;
+    prepare(transaction);
+    plug_in();
+
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+}
+
+// ---- identification of the EV by its EVCCID (ISO 15118)
+
+namespace {
+constexpr auto STORED_EVCC_ID = "AA:BB:CC:DD:EE:FF";
+}
+
+struct ChargerResumeIdentificationTest : public ChargerResumeTest {
+    void enable_hlc() {
+        auto& config = charger->get_config_context();
+        config.charge_mode = Charger::ChargeMode::AC;
+        config.ac_hlc_enabled = true;
+        config.ac_hlc_use_5percent = false;
+        config.sleep_before_enabling_pwm_hlc_mode_ms = 0;
+    }
+
+    static StoredTransaction stored_with_evcc_id() {
+        auto transaction = stored();
+        transaction.evcc_id_hash = evcc_id_match_hash(STORED_EVCC_ID);
+        return transaction;
+    }
+
+    bool event_seen(SessionEventEnum event) const {
+        return std::find(simple_events.begin(), simple_events.end(), event) != simple_events.end();
+    }
+
+    bool authorize_new_token() {
+        types::authorization::ValidationResult validation_result;
+        validation_result.authorization_status = types::authorization::AuthorizationStatus::Accepted;
+        return charger->authorize(true, token(types::authorization::AuthorizationType::RFID), validation_result);
+    }
+};
+
+TEST_F(ChargerResumeIdentificationTest, EvWithStoredEvccIdIsIdentifiedBeforeTheTransactionResumes) {
+    enable_hlc();
+    prepare(stored_with_evcc_id());
+    plug_in();
+
+    // no energy and no new session before the EV reported its EVCCID
+    EXPECT_TRUE(transactions_resumed.empty());
+    const auto& ctx = charger->get_shared_context();
+    EXPECT_EQ(ctx.current_state, Charger::EvseState::WaitingForAuthentication);
+    EXPECT_FALSE(ctx.session_active);
+    EXPECT_FALSE(ctx.flag_authorized);
+    EXPECT_FALSE(event_seen(SessionEventEnum::AuthRequired));
+    EXPECT_FALSE(authorize_new_token());
+    // still waiting later on
+    charger->run_state_machine();
+    EXPECT_TRUE(transactions_resumed.empty());
+    EXPECT_TRUE(charger->get_internal_context().pending_resume.has_value());
+}
+
+TEST_F(ChargerResumeIdentificationTest, MatchingEvccIdResumesTheTransaction) {
+    enable_hlc();
+    prepare(stored_with_evcc_id());
+    plug_in();
+    // same EVCCID, other notation
+    charger->set_evcc_id("aabbccddeeff");
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+    EXPECT_EQ(charger->get_session_id(), "stored-session");
+    EXPECT_TRUE(event_seen(SessionEventEnum::Authorized));
+    EXPECT_FALSE(event_seen(SessionEventEnum::AuthRequired));
+    EXPECT_TRUE(charger->get_shared_context().flag_authorized);
+}
+
+TEST_F(ChargerResumeIdentificationTest, DifferentEvEndsTheTransactionAndStartsANewSession) {
+    enable_hlc();
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->set_evcc_id("11:22:33:44:55:66");
+    charger->run_state_machine();
+
+    EXPECT_TRUE(transactions_resumed.empty());
+    const auto unresumed = charger->take_unresumed_transaction();
+    ASSERT_TRUE(unresumed.has_value());
+    EXPECT_EQ(unresumed->reason, StopTransactionReason::Other);
+    EXPECT_EQ(unresumed->transaction.session_uuid, "stored-session");
+    // cleared before the new session can start a transaction
+    EXPECT_FALSE(charger_store->get_transaction().has_value());
+
+    // the new session starts only after the transaction is reported finished
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_shared_context().session_active);
+    EXPECT_FALSE(event_seen(SessionEventEnum::AuthRequired));
+    EXPECT_FALSE(authorize_new_token());
+
+    charger->finish_unresumed_transaction(unresumed.value());
+    EXPECT_EQ(transactions_finished, std::vector<StopTransactionReason>{StopTransactionReason::Other});
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
+
+    charger->run_state_machine();
+    const auto& ctx = charger->get_shared_context();
+    EXPECT_TRUE(ctx.session_active);
+    EXPECT_NE(charger->get_session_id(), "stored-session");
+    EXPECT_TRUE(event_seen(SessionEventEnum::AuthRequired));
+    // the new EV needs its own authorization
+    EXPECT_FALSE(ctx.flag_authorized);
+    EXPECT_EQ(ctx.current_state, Charger::EvseState::WaitingForAuthentication);
+    EXPECT_TRUE(authorize_new_token());
+}
+
+TEST_F(ChargerResumeIdentificationTest, EvccIdNotReportedInTimeResumesAsUnidentifiedEv) {
+    enable_hlc();
+    auto& config = charger->get_config_context();
+    config.resume_ev_identification_timeout = std::chrono::milliseconds(0);
+    config.resume_unidentified_ev = false;
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+// DC delivers no energy before the ISO 15118 session, which starts with the EVCCID
+TEST_F(ChargerResumeIdentificationTest, DcWaitsForTheEvccIdWithoutTimeout) {
+    auto& config = charger->get_config_context();
+    config.charge_mode = Charger::ChargeMode::DC;
+    config.sleep_before_enabling_pwm_hlc_mode_ms = 0;
+    config.resume_ev_identification_timeout = std::chrono::milliseconds(0);
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    EXPECT_TRUE(transactions_resumed.empty());
+    EXPECT_TRUE(charger->get_internal_context().pending_resume.has_value());
+    EXPECT_FALSE(charger->get_shared_context().flag_authorized);
+
+    charger->set_evcc_id(STORED_EVCC_ID);
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+}
+
+TEST_F(ChargerResumeIdentificationTest, DcEndsTheTransactionForADifferentEvAfterTheTimeout) {
+    auto& config = charger->get_config_context();
+    config.charge_mode = Charger::ChargeMode::DC;
+    config.sleep_before_enabling_pwm_hlc_mode_ms = 0;
+    config.resume_ev_identification_timeout = std::chrono::milliseconds(0);
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    charger->set_evcc_id("11:22:33:44:55:66");
+    charger->run_state_machine();
+
+    EXPECT_TRUE(transactions_resumed.empty());
+    EXPECT_FALSE(charger->get_internal_context().pending_resume.has_value());
+    EXPECT_FALSE(charger->get_shared_context().flag_authorized);
+}
+
+TEST_F(ChargerResumeIdentificationTest, AcResumesWithoutWaitingIfIdentificationIsDisabled) {
+    enable_hlc();
+    charger->get_config_context().resume_identify_ev = false;
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+
+    charger->set_evcc_id("11:22:33:44:55:66");
+    charger->run_state_machine();
+
+    EXPECT_EQ(transactions_resumed.size(), 1);
+    EXPECT_TRUE(transactions_finished.empty());
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+}
+
+TEST_F(ChargerResumeIdentificationTest, DcResumesForADifferentEvIfIdentificationIsDisabled) {
+    auto& config = charger->get_config_context();
+    config.charge_mode = Charger::ChargeMode::DC;
+    config.sleep_before_enabling_pwm_hlc_mode_ms = 0;
+    config.resume_identify_ev = false;
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+
+    charger->set_evcc_id("11:22:33:44:55:66");
+    charger->run_state_machine();
+
+    EXPECT_EQ(transactions_resumed.size(), 1);
+    EXPECT_TRUE(transactions_finished.empty());
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+}
+
+TEST_F(ChargerResumeIdentificationTest, DisabledIdentificationResumesPausedUnlessUnidentifiedEvsMayContinue) {
+    enable_hlc();
+    auto& config = charger->get_config_context();
+    config.resume_identify_ev = false;
+    config.resume_unidentified_ev = false;
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+}
+
+// The stored EVCCID identifies the EV that started the transaction, also at the next restart
+TEST_F(ChargerResumeIdentificationTest, EvccIdReportedAfterTheTimeoutDoesNotReplaceTheStoredOne) {
+    enable_hlc();
+    charger->get_config_context().resume_ev_identification_timeout = std::chrono::milliseconds(0);
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+    ASSERT_EQ(transactions_resumed.size(), 1);
+
+    charger->set_evcc_id("11:22:33:44:55:66");
+
+    EXPECT_EQ(charger_store->get_transaction()->evcc_id_hash, evcc_id_match_hash(STORED_EVCC_ID));
+}
+
+TEST_F(ChargerResumeIdentificationTest, UnidentifiedEvContinuesByDefault) {
+    enable_hlc();
+    charger->get_config_context().resume_ev_identification_timeout = std::chrono::milliseconds(0);
+    prepare(stored_with_evcc_id());
+    plug_in();
+    charger->run_state_machine();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+}
+
+TEST_F(ChargerResumeIdentificationTest, BasicChargingResumesPausedIfConfiguredForUnidentifiedEvs) {
+    charger->get_config_context().resume_unidentified_ev = false;
+    prepare(stored());
+    plug_in();
+
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+}
+
+TEST_F(ChargerResumeIdentificationTest, StoredEvccIdWithoutHlcCanNotIdentifyTheEv) {
+    charger->get_config_context().resume_unidentified_ev = false;
+    prepare(stored_with_evcc_id());
+    plug_in();
+
+    // no wait for an EVCCID that can't come
+    ASSERT_EQ(transactions_resumed.size(), 1);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+}
+
+TEST_F(ChargerResumeIdentificationTest, UnidentifiedEvGetsNoRandomDelayWhenPaused) {
+    bool drawn{false};
+    charger->draw_random_delay = [&drawn](std::chrono::seconds range) {
+        drawn = true;
+        return range;
+    };
+    charger->get_config_context().resume_unidentified_ev = false;
+    auto transaction = stored_with_evcc_id();
+    transaction.random_delay_range = std::chrono::seconds(60);
+    prepare(transaction);
+    plug_in();
+
+    EXPECT_FALSE(drawn);
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::EvNotIdentified));
+}
+
+TEST_F(ChargerResumeIdentificationTest, EvccIdIsStoredWithTheTransaction) {
+    charger->set_evcc_id(STORED_EVCC_ID);
+    start_new_transaction();
+
+    const auto record = charger_store->get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_EQ(record->evcc_id_hash, evcc_id_match_hash(STORED_EVCC_ID));
+    EXPECT_EQ(adapter.values.at("EVSETEST_session").dump().find("AA:BB"), std::string::npos);
+}
+
+TEST_F(ChargerResumeIdentificationTest, EvccIdReportedAfterTheTransactionStartIsStored) {
+    start_new_transaction();
+    EXPECT_FALSE(charger_store->get_transaction()->evcc_id_hash.has_value());
+
+    charger->set_evcc_id(STORED_EVCC_ID);
+    EXPECT_EQ(charger_store->get_transaction()->evcc_id_hash, evcc_id_match_hash(STORED_EVCC_ID));
+}
+
+TEST_F(ChargerResumeIdentificationTest, EvccIdOfAnEarlierPlugInDoesNotIdentifyTheEv) {
+    enable_hlc();
+    charger->set_evcc_id(STORED_EVCC_ID);
+    prepare(stored_with_evcc_id());
+    // the Idle state before the next plug-in forgets the EVCCID
+    auto& ctx = charger->get_shared_context();
+    ctx.current_state = Charger::EvseState::Finished;
+    charger->run_state_machine();
+    ctx.current_state = Charger::EvseState::Idle;
+    charger->run_state_machine();
+    plug_in();
+
+    EXPECT_TRUE(transactions_resumed.empty());
+    EXPECT_TRUE(charger->get_internal_context().pending_resume.has_value());
+}
+
+TEST_F(ChargerResumeTest, NoEvBeforeTheDeadlineReportsTheStartSignedMeterValueOfTheMeter) {
+    std::optional<types::units_signed::SignedMeterValue> start_signed_meter_value;
+    charger->signal_transaction_finished_event.connect(
+        [this, &start_signed_meter_value](StopTransactionReason, std::optional<types::authorization::ProvidedIdToken>) {
+            start_signed_meter_value = charger->get_start_signed_meter_value();
+        });
+    adapter.meter_start_signed_meter_data = "OCMF|start";
+    prepare(stored());
+    const auto t0 = std::chrono::steady_clock::now();
+    charger->arm_resume_deadline(t0);
+    run_resume_deadline(t0 + std::chrono::seconds(11));
+    ASSERT_TRUE(start_signed_meter_value.has_value());
+    EXPECT_EQ(start_signed_meter_value->signed_meter_data, "OCMF|start");
+}
+
+TEST_F(ChargerResumeTest, DeadlineWithoutPendingResumeDoesNothing) {
+    const auto t0 = std::chrono::steady_clock::now();
+    charger->arm_resume_deadline(t0);
+    run_resume_deadline(t0 + std::chrono::hours(1));
+    EXPECT_TRUE(transactions_finished.empty());
+    EXPECT_TRUE(adapter.meter_stopped.empty());
+}
+
+TEST_F(ChargerResumeTest, DeadlineStartsOnlyWhenArmed) {
+    prepare(stored());
+    run_resume_deadline(std::chrono::steady_clock::now() + std::chrono::hours(1));
+    EXPECT_TRUE(transactions_finished.empty());
+}
+
+TEST_F(ChargerResumeTest, AuthorizationWhileResumePendingIsIgnored) {
+    prepare(stored());
+    types::authorization::ValidationResult validation_result;
+    validation_result.authorization_status = types::authorization::AuthorizationStatus::Accepted;
+    EXPECT_FALSE(charger->authorize(true, token(types::authorization::AuthorizationType::RFID), validation_result));
+    EXPECT_FALSE(charger->get_shared_context().session_active);
+    EXPECT_EQ(sessions_started, 0);
+}
+
+TEST_F(ChargerResumeTest, StartTransactionStoresAResumableRecord) {
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::PlugAndCharge);
+    ctx.authorized_pnc = true;
+
+    ASSERT_TRUE(charger->start_transaction());
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_EQ(record->session_uuid, "new-session");
+    ASSERT_TRUE(record->id_token.has_value());
+    EXPECT_EQ(record->id_token->hash, everest::helpers::id_token_match_hash("STORED_TOKEN"));
+    EXPECT_EQ(record->id_token->authorization_type, types::authorization::AuthorizationType::PlugAndCharge);
+    EXPECT_EQ(record->boot_id, "boot-2");
+    EXPECT_FALSE(record->clean_shutdown);
+    EXPECT_TRUE(record->last_alive.has_value());
+    EXPECT_TRUE(record->transaction_started_at.has_value());
+}
+
+TEST_F(ChargerResumeTest, LastAliveIsRefreshedEveryInterval) {
+    charger->get_config_context().resume_transaction_alive_interval = std::chrono::seconds(30);
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+    ASSERT_TRUE(charger->start_transaction());
+
+    const auto t0 = std::chrono::steady_clock::now();
+    adapter.stored_keys.clear();
+    EXPECT_FALSE(charger->update_last_alive(t0));
+    EXPECT_FALSE(charger->update_last_alive(t0 + std::chrono::seconds(29)));
+    EXPECT_TRUE(charger->update_last_alive(t0 + std::chrono::seconds(30)));
+    EXPECT_FALSE(charger->update_last_alive(t0 + std::chrono::seconds(31)));
+    EXPECT_TRUE(charger->update_last_alive(t0 + std::chrono::seconds(60)));
+    // the main loop writes after releasing the state machine lock
+    EXPECT_TRUE(adapter.stored_keys.empty());
+}
+
+TEST_F(ChargerResumeTest, LastAliveIsNotWrittenWithoutTransaction) {
+    charger->get_config_context().resume_transaction_alive_interval = std::chrono::seconds(30);
+    const auto t0 = std::chrono::steady_clock::now();
+    EXPECT_FALSE(charger->update_last_alive(t0));
+    EXPECT_FALSE(charger->update_last_alive(t0 + std::chrono::minutes(5)));
+}
+
+TEST_F(ChargerResumeTest, LastAliveDisabledWithZeroInterval) {
+    charger->get_config_context().resume_transaction_alive_interval = std::chrono::seconds(0);
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.id_token = token(types::authorization::AuthorizationType::RFID);
+    ASSERT_TRUE(charger->start_transaction());
+    adapter.stored_keys.clear();
+
+    const auto t0 = std::chrono::steady_clock::now();
+    EXPECT_FALSE(charger->update_last_alive(t0));
+    EXPECT_FALSE(charger->update_last_alive(t0 + std::chrono::minutes(5)));
+}
+
+// The kvs and power meter commands that end the transaction must not run under the state machine lock
+TEST_F(ChargerResumeTest, ExpiredDeadlineLeavesTheMeterToTheCallerOutsideTheLock) {
+    prepare(stored());
+    const auto t0 = std::chrono::steady_clock::now();
+    charger->arm_resume_deadline(t0);
+    const auto expired = charger->check_resume_deadline(t0 + std::chrono::seconds(11));
+    ASSERT_TRUE(expired.has_value());
+    EXPECT_EQ(expired->transaction.session_uuid, "stored-session");
+    EXPECT_EQ(expired->reason, StopTransactionReason::PowerLoss);
+    EXPECT_TRUE(adapter.meter_stopped.empty());
+    EXPECT_TRUE(transactions_finished.empty());
+    EXPECT_FALSE(charger->get_internal_context().pending_resume.has_value());
+    // the record is gone before a new session of a plug-in in between can store its own
+    EXPECT_FALSE(charger_store->get_transaction().has_value());
+    EXPECT_FALSE(charger->check_resume_deadline(t0 + std::chrono::seconds(12)).has_value());
+}
+
+TEST_F(ChargerResumeTest, FinishingAnUnresumedTransactionDoesNotHoldTheLockDuringMeterCommands) {
+    stub::BlockingStoreAdapterStub blocking;
+    std::vector<std::unique_ptr<powermeterIntf>> blocking_meter;
+    blocking_meter.push_back(
+        std::make_unique<powermeterIntf>(&blocking, Requirement{"powermeter_car_side", 0}, "EVSETEST", std::nullopt));
+    charger_powermeter_billing.swap(blocking_meter);
+    blocking.block_meter = true;
+
+    prepare(stored());
+    const auto t0 = std::chrono::steady_clock::now();
+    charger->arm_resume_deadline(t0);
+    const auto expired = charger->check_resume_deadline(t0 + std::chrono::seconds(11));
+    ASSERT_TRUE(expired.has_value());
+
+    std::thread finisher([this, &expired]() { charger->finish_unresumed_transaction(expired.value()); });
+    blocking.wait_until_entered();
+    auto locked_call = std::async(std::launch::async, [this]() { return charger->get_authorized_eim(); });
+    EXPECT_EQ(locked_call.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    blocking.release();
+    finisher.join();
+    charger_powermeter_billing.swap(blocking_meter);
+
+    ASSERT_EQ(transactions_finished.size(), 1);
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
+}
+
+// A session started by a plug-in after the deadline keeps its own ID and meter data
+TEST_F(ChargerResumeTest, FinishingAnUnresumedTransactionLeavesANewSessionAlone) {
+    prepare(stored());
+    const auto t0 = std::chrono::steady_clock::now();
+    charger->arm_resume_deadline(t0);
+    const auto expired = charger->check_resume_deadline(t0 + std::chrono::seconds(11));
+    ASSERT_TRUE(expired.has_value());
+    auto& ctx = charger->get_shared_context();
+    ctx.session_uuid = "new-session";
+    ctx.start_signed_meter_value.reset();
+
+    charger->finish_unresumed_transaction(expired.value());
+    EXPECT_EQ(finished_session_ids, std::vector<std::string>{"stored-session"});
+    EXPECT_EQ(ctx.session_uuid, "new-session");
+    EXPECT_FALSE(ctx.start_signed_meter_value.has_value());
+}
+
+TEST_F(ChargerResumeTest, CancelResumeAfterResetKeepsAPauseRequestedMeanwhile) {
+    start_new_transaction();
+    ASSERT_TRUE(charger->prepare_resume_after_reset(true));
+    EXPECT_TRUE(charger->pause_charging());
+    charger->cancel_resume_after_reset();
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, ResumeRequestedDuringResetPreparationTakesEffectOnCancel) {
+    start_new_transaction();
+    auto& ctx = charger->get_shared_context();
+    ASSERT_TRUE(charger->pause_charging());
+    ASSERT_TRUE(charger->prepare_resume_after_reset(true));
+    EXPECT_TRUE(charger->resume_charging());
+    // no energy until the reset is called off
+    EXPECT_TRUE(ctx.flag_paused_by_evse);
+    charger->cancel_resume_after_reset();
+    EXPECT_FALSE(ctx.flag_paused_by_evse);
+}
+
+// OCPP 2.1 E17.FR.12: a power loss is not a reset, the policy stored with the transaction decides
+TEST_F(ChargerResumeTest, ResumeWithoutEnergyTransferResumptionStartsPaused) {
+    auto transaction = stored();
+    transaction.allow_energy_transfer_resumption = false;
+    prepare(transaction);
+    plug_in();
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, ResumptionPolicySetWhileWaitingForTheEvApplies) {
+    prepare(stored());
+    charger->set_transaction_resumption_policy(ResumptionPolicy{false, std::chrono::seconds(0)});
+    plug_in();
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_FALSE(record->allow_energy_transfer_resumption);
+}
+
+// OCPPmulti may set the policy before EvseManager has decided to resume
+TEST_F(ChargerResumeTest, ResumptionPolicySetBeforeTheResumeIsPreparedApplies) {
+    charger->set_transaction_resumption_policy(ResumptionPolicy{false, std::chrono::seconds(0)});
+    prepare(stored());
+    plug_in();
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, StartTransactionStoresTheResumptionPolicy) {
+    charger->set_transaction_resumption_policy(ResumptionPolicy{false, std::chrono::seconds(60)});
+    start_new_transaction();
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_FALSE(record->allow_energy_transfer_resumption);
+    EXPECT_EQ(record->max_outage, std::chrono::seconds(60));
+}
+
+// The reset mark applies to one restart only: a later power loss is judged by the usual rules
+// ---- pause reasons and random delay of a resumed transaction (e.g. OCPP 2.1 E17.FR.18)
+
+TEST_F(ChargerResumeTest, RandomDelayPausesByEvseUntilItEnds) {
+    std::optional<std::chrono::seconds> drawn_from;
+    charger->draw_random_delay = [&drawn_from](std::chrono::seconds range) {
+        drawn_from = range;
+        return std::chrono::seconds(30);
+    };
+    auto transaction = stored();
+    transaction.random_delay_range = std::chrono::seconds(60);
+    prepare(transaction);
+    plug_in();
+
+    EXPECT_EQ(drawn_from, std::chrono::seconds(60));
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{true});
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::RandomDelay));
+    run_until(Charger::EvseState::ChargingPausedEVSE);
+    // no energy at all before the delay ends
+    EXPECT_EQ(charger->get_shared_context().current_state, Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, EndOfTheRandomDelayLiftsThePause) {
+    resume_with_random_delay(std::chrono::seconds(30));
+    run_until(Charger::EvseState::ChargingPausedEVSE);
+    ASSERT_EQ(charger->get_shared_context().current_state, Charger::EvseState::ChargingPausedEVSE);
+
+    charger->get_internal_context().resumed_session_pause_ends =
+        std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    charger->run_state_machine();
+
+    EXPECT_FALSE(charger->get_shared_context().flag_paused_by_evse);
+    EXPECT_FALSE(charger->get_internal_context().resumed_session_pause_ends.has_value());
+}
+
+TEST_F(ChargerResumeTest, RandomDelayThatIsNotOverKeepsThePause) {
+    resume_with_random_delay(std::chrono::seconds(30));
+    run_until(Charger::EvseState::ChargingPausedEVSE);
+    charger->run_state_machine();
+
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::RandomDelay));
+}
+
+TEST_F(ChargerResumeTest, RandomDelayOfZeroDoesNotPause) {
+    resume_with_random_delay(std::chrono::seconds(0));
+
+    EXPECT_EQ(resumed_paused_by_evse, std::vector<bool>{false});
+    EXPECT_FALSE(charger->get_shared_context().flag_paused_by_evse);
+    EXPECT_FALSE(charger->get_internal_context().resumed_session_pause_ends.has_value());
+}
+
+TEST_F(ChargerResumeTest, NoRandomDelayWithoutEnergyTransfer) {
+    bool drawn{false};
+    charger->draw_random_delay = [&drawn](std::chrono::seconds range) {
+        drawn = true;
+        return range;
+    };
+    auto transaction = stored();
+    transaction.random_delay_range = std::chrono::seconds(60);
+    transaction.allow_energy_transfer_resumption = false;
+    prepare(transaction);
+    plug_in();
+
+    EXPECT_FALSE(drawn);
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::EnergyTransferNotAllowed));
+    EXPECT_FALSE(charger->has_evse_pause_reason(Charger::EvsePauseReason::RandomDelay));
+}
+
+// e.g. a pause policy pauses the transaction while the random delay runs
+TEST_F(ChargerResumeTest, PauseRequestedDuringTheRandomDelayStaysWhenItEnds) {
+    resume_with_random_delay(std::chrono::seconds(30));
+    ASSERT_TRUE(charger->pause_charging());
+    run_until(Charger::EvseState::ChargingPausedEVSE);
+
+    charger->get_internal_context().resumed_session_pause_ends =
+        std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    charger->run_state_machine();
+
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::External));
+    EXPECT_FALSE(charger->has_evse_pause_reason(Charger::EvsePauseReason::RandomDelay));
+}
+
+// The random delay spreads the restart of many stations (E17.FR.18); a resume request does not skip it
+TEST_F(ChargerResumeTest, ResumeRequestedDuringTheRandomDelayDoesNotEndIt) {
+    resume_with_random_delay(std::chrono::seconds(30));
+
+    EXPECT_TRUE(charger->resume_charging());
+
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+    EXPECT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::RandomDelay));
+}
+
+// The random delay is for an unexpected restart, not for a reset
+TEST_F(ChargerResumeTest, ResumeAfterResetHasNoRandomDelay) {
+    bool drawn{false};
+    charger->draw_random_delay = [&drawn](std::chrono::seconds range) {
+        drawn = true;
+        return range;
+    };
+    auto transaction = stored();
+    transaction.random_delay_range = std::chrono::seconds(60);
+    transaction.resume_after_reset = true;
+    prepare(transaction);
+    plug_in();
+
+    EXPECT_FALSE(drawn);
+    EXPECT_FALSE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, ResumeRequestLiftsThePauseWithoutEnergyTransfer) {
+    auto transaction = stored();
+    transaction.allow_energy_transfer_resumption = false;
+    prepare(transaction);
+    plug_in();
+    ASSERT_TRUE(charger->has_evse_pause_reason(Charger::EvsePauseReason::EnergyTransferNotAllowed));
+
+    EXPECT_TRUE(charger->resume_charging());
+
+    EXPECT_FALSE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+TEST_F(ChargerResumeTest, StopOfTheSessionClearsAllPauseReasons) {
+    resume_with_random_delay(std::chrono::seconds(30));
+    ASSERT_TRUE(charger->pause_charging());
+    ASSERT_TRUE(charger->prepare_resume_after_reset(true));
+
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_ev_plugged_in = false;
+    ctx.current_state = Charger::EvseState::Finished;
+    charger->run_state_machine();
+
+    EXPECT_FALSE(ctx.flag_paused_by_evse);
+    EXPECT_TRUE(ctx.evse_pause_reasons.none());
+    EXPECT_FALSE(charger->get_internal_context().reset_prepared);
+    EXPECT_FALSE(charger->get_internal_context().resumed_session_pause_ends.has_value());
+}
+
+TEST_F(ChargerResumeTest, ResumptionPolicyCanForbidTheResumptionOfTheStoredTransaction) {
+    start_new_transaction();
+    ResumptionPolicy policy;
+    policy.allow_resumption = false;
+    policy.random_delay_range = std::chrono::seconds(30);
+    charger->set_transaction_resumption_policy(policy);
+
+    const auto record = charger_store->get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_FALSE(record->allow_resumption);
+    EXPECT_EQ(record->random_delay_range, std::chrono::seconds(30));
+}
+
+TEST_F(ChargerResumeTest, ResumeAfterResetClearsTheResetMark) {
+    auto transaction = stored();
+    transaction.resume_after_reset = true;
+    transaction.energy_transfer_paused = true;
+    prepare(transaction);
+    plug_in();
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_FALSE(record->resume_after_reset);
+    EXPECT_FALSE(record->energy_transfer_paused);
+}
+
+// A reset prepared while the transaction waited for its EV is still coming
+TEST_F(ChargerResumeTest, ResumeWhileAResetIsPreparedKeepsTheResetMark) {
+    prepare(stored());
+    ASSERT_TRUE(charger->prepare_resume_after_reset(false));
+    plug_in();
+
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_TRUE(record->resume_after_reset);
+    EXPECT_TRUE(record->energy_transfer_paused);
+}
+
+TEST_F(ChargerResumeTest, CancelledResetKeepsThePauseOfATransactionResumedMeanwhile) {
+    auto transaction = stored();
+    transaction.allow_energy_transfer_resumption = false;
+    prepare(transaction);
+    ASSERT_TRUE(charger->prepare_resume_after_reset(true));
+    plug_in();
+    ASSERT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+
+    charger->cancel_resume_after_reset();
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_FALSE(record->resume_after_reset);
+}
+
+TEST_F(ChargerResumeTest, CancelledResetKeepsAPolicyChangeOfTheWaitingTransaction) {
+    prepare(stored());
+    ASSERT_TRUE(charger->prepare_resume_after_reset(true));
+    charger->set_transaction_resumption_policy(ResumptionPolicy{false, std::chrono::seconds(0)});
+    charger->cancel_resume_after_reset();
+
+    plug_in();
+    EXPECT_TRUE(charger->get_shared_context().flag_paused_by_evse);
+}
+
+// The mark of an earlier reset survives a reset that did not take place
+TEST_F(ChargerResumeTest, CancelledResetRestoresTheMarkOfAnEarlierReset) {
+    auto transaction = stored();
+    transaction.resume_after_reset = true;
+    transaction.energy_transfer_paused = true;
+    prepare(transaction);
+    ASSERT_TRUE(charger->prepare_resume_after_reset(true));
+    charger->cancel_resume_after_reset();
+
+    PersistentStore reloaded(charger_kvs, "EVSETEST", "boot-3");
+    const auto record = reloaded.get_transaction();
+    ASSERT_TRUE(record.has_value());
+    EXPECT_TRUE(record->resume_after_reset);
+    EXPECT_TRUE(record->energy_transfer_paused);
+}
+
+} // namespace

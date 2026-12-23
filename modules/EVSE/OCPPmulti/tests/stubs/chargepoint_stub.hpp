@@ -61,7 +61,10 @@ struct ChargePointStub : public ocpp_multi::GenericChargePointInterface {
                 (ocpp::v2::BootReasonEnum bootreason, const std::set<std::string>& resuming_session_ids,
                  bool start_connecting),
                 (override));
+    MOCK_METHOD(void, on_startup_session_events_processed, (), (override));
     MOCK_METHOD(void, stop, (), (override));
+    MOCK_METHOD(void, stop_keeping_transactions, (), (override));
+    MOCK_METHOD(bool, has_pending_transaction_messages, (), (override));
 
     MOCK_METHOD(std::optional<ocpp::v2::DataTransferResponse>, data_transfer_req,
                 (const ocpp::v2::DataTransferRequest& request), (override));
@@ -146,6 +149,10 @@ struct ChargePointStub : public ocpp_multi::GenericChargePointInterface {
                  const types::evse_manager::SessionEvent& session_event),
                 (override));
     MOCK_METHOD(void, on_event_session_resumed,
+                (std::int32_t evse_id, std::int32_t connector_id,
+                 const types::evse_manager::SessionEvent& session_event),
+                (override));
+    MOCK_METHOD(void, on_event_transaction_resumed,
                 (std::int32_t evse_id, std::int32_t connector_id,
                  const types::evse_manager::SessionEvent& session_event),
                 (override));

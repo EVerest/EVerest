@@ -263,6 +263,8 @@ SessionEventEnum_Internal to_internal_api(SessionEventEnum_External const& val) 
         return TarT::SwitchingPhases;
     case SrcT::SessionResumed:
         return TarT::SessionResumed;
+    case SrcT::TransactionResumed:
+        return TarT::TransactionResumed;
     }
 
     throw std::out_of_range(
@@ -314,6 +316,8 @@ SessionEventEnum_External to_external_api(SessionEventEnum_Internal const& val) 
         return TarT::SwitchingPhases;
     case SrcT::SessionResumed:
         return TarT::SessionResumed;
+    case SrcT::TransactionResumed:
+        return TarT::TransactionResumed;
     }
 
     throw std::out_of_range(
@@ -427,6 +431,7 @@ SessionEvent_Internal to_internal_api(SessionEvent_External const& val) {
     result.session_started = optToInternal(val.session_started);
     result.session_finished = optToInternal(val.session_finished);
     result.transaction_started = optToInternal(val.transaction_started);
+    result.transaction_resumed = optToInternal(val.transaction_resumed);
     result.transaction_finished = optToInternal(val.transaction_finished);
     result.charging_paused_evse = optToInternal(val.charging_paused_evse);
     result.charging_state_changed_event = optToInternal(val.charging_state_changed_event);
@@ -445,6 +450,7 @@ SessionEvent_External to_external_api(SessionEvent_Internal const& val) {
     result.session_started = optToExternal(val.session_started);
     result.session_finished = optToExternal(val.session_finished);
     result.transaction_started = optToExternal(val.transaction_started);
+    result.transaction_resumed = optToExternal(val.transaction_resumed);
     result.transaction_finished = optToExternal(val.transaction_finished);
     result.charging_paused_evse = optToExternal(val.charging_paused_evse);
     result.charging_state_changed_event = optToExternal(val.charging_state_changed_event);
@@ -613,6 +619,32 @@ TransactionStarted_External to_external_api(TransactionStarted_Internal const& v
     result.meter_value = powermeter::to_external_api(val.meter_value);
     result.signed_meter_value = optToExternal(val.signed_meter_value);
     result.reservation_id = val.reservation_id;
+    return result;
+}
+
+TransactionResumed_Internal to_internal_api(TransactionResumed_External const& val) {
+    TransactionResumed_Internal result;
+    result.id_token_type = auth::to_internal_api(val.id_token_type);
+    result.authorization_type = auth::to_internal_api(val.authorization_type);
+    result.id_token_hash = val.id_token_hash;
+    result.parent_id_token_hash = val.parent_id_token_hash;
+    result.start_meter_value = to_internal_api(val.start_meter_value);
+    result.paused_by_evse = val.paused_by_evse;
+    result.interrupted_signed_meter_value = optToInternal(val.interrupted_signed_meter_value);
+    result.interrupted_start_signed_meter_value = optToInternal(val.interrupted_start_signed_meter_value);
+    return result;
+}
+
+TransactionResumed_External to_external_api(TransactionResumed_Internal const& val) {
+    TransactionResumed_External result;
+    result.id_token_type = auth::to_external_api(val.id_token_type);
+    result.authorization_type = auth::to_external_api(val.authorization_type);
+    result.id_token_hash = val.id_token_hash;
+    result.parent_id_token_hash = val.parent_id_token_hash;
+    result.start_meter_value = powermeter::to_external_api(val.start_meter_value);
+    result.paused_by_evse = val.paused_by_evse;
+    result.interrupted_signed_meter_value = optToExternal(val.interrupted_signed_meter_value);
+    result.interrupted_start_signed_meter_value = optToExternal(val.interrupted_start_signed_meter_value);
     return result;
 }
 

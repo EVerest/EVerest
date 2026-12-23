@@ -107,6 +107,12 @@ using TransactionStarted_External = TransactionStarted;
 TransactionStarted_Internal to_internal_api(TransactionStarted_External const& val);
 TransactionStarted_External to_external_api(TransactionStarted_Internal const& val);
 
+using TransactionResumed_Internal = ::types::evse_manager::TransactionResumed;
+using TransactionResumed_External = TransactionResumed;
+
+TransactionResumed_Internal to_internal_api(TransactionResumed_External const& val);
+TransactionResumed_External to_external_api(TransactionResumed_Internal const& val);
+
 using TransactionFinished_Internal = ::types::evse_manager::TransactionFinished;
 using TransactionFinished_External = TransactionFinished;
 

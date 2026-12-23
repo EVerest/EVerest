@@ -118,6 +118,55 @@
       "description": "Allow charging before having received a BootNotificationResponse with RegistrationStatus: Accepted.",
       "type": "boolean"
     },
+    "ResumptionTimeout": {
+      "variable_name": "ResumptionTimeout",
+      "characteristics": {
+        "unit": "s",
+        "minLimit": 0,
+        "supportsMonitoring": true,
+        "dataType": "integer"
+      },
+      "attributes": [
+        {
+          "type": "Actual",
+          "mutability": "ReadWrite"
+        }
+      ],
+      "description": "Maximum number of seconds that a transaction may be interrupted by a power outage and still be resumed afterwards. 0 or absent: transactions are not resumed but ended after an unexpected restart. With OCPP 2.1, a value greater than zero also enables Reset of type ImmediateAndResume. Defined by OCPP 2.1, applied as an extension with OCPP 2.0.1 as well.",
+      "type": "integer"
+    },
+    "AllowEnergyTransferResumption": {
+      "variable_name": "AllowEnergyTransferResumption",
+      "characteristics": {
+        "supportsMonitoring": true,
+        "dataType": "boolean"
+      },
+      "attributes": [
+        {
+          "type": "Actual",
+          "mutability": "ReadWrite"
+        }
+      ],
+      "description": "Whether energy transfer is allowed to be resumed when the transaction is resumed after a reset or power outage. Absent means false. Defined by OCPP 2.1, applied as an extension with OCPP 2.0.1 as well.",
+      "type": "boolean"
+    },
+    "EnergyTransferResumptionRandomRange": {
+      "variable_name": "EnergyTransferResumptionRandomRange",
+      "characteristics": {
+        "unit": "s",
+        "minLimit": 0,
+        "supportsMonitoring": true,
+        "dataType": "integer"
+      },
+      "attributes": [
+        {
+          "type": "Actual",
+          "mutability": "ReadWrite"
+        }
+      ],
+      "description": "Upper limit in seconds of a random delay before the energy transfer of a transaction resumed after a power outage continues (E17.FR.18). Absent means 0. Defined by OCPP 2.1, applied as an extension with OCPP 2.0.1 as well.",
+      "type": "integer"
+    },
     "TxStartPoint": {
       "variable_name": "TxStartPoint",
       "characteristics": {

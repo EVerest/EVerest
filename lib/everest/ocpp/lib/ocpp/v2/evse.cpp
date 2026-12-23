@@ -10,6 +10,7 @@
 #include <everest/logging.hpp>
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <ocpp/v2/evse.hpp>
+#include <ocpp/v2/utils.hpp>
 
 using namespace std::chrono_literals;
 using QueryExecutionException = everest::db::QueryExecutionException;
@@ -69,12 +70,7 @@ Evse::Evse(const std::int32_t evse_id, const std::int32_t number_of_connectors, 
             std::make_pair(connector_id, std::make_unique<Connector>(evse_id, connector_id, component_state_manager)));
     }
 
-    if (this->device_model.get_optional_value<bool>(ControllerComponentVariables::ResumeTransactionsOnBoot)
-            .value_or(false)) {
-        this->try_resume_transaction();
-    } else {
-        this->delete_database_transaction();
-    }
+    this->restore_transaction();
 }
 
 Evse::~Evse() {
@@ -182,8 +178,7 @@ std::optional<ConnectorStatusEnum> Evse::get_connector_status(std::optional<CiSt
     return found_status;
 }
 
-void Evse::try_resume_transaction() {
-    // Get an open transactions from the database and resume it if there is one
+void Evse::restore_transaction() {
     try {
         auto transaction = this->database_handler->transaction_get(evse_id);
         if (transaction == nullptr) {
@@ -191,10 +186,13 @@ void Evse::try_resume_transaction() {
         }
 
         if (this->id_connector_map.count(transaction->connector_id) != 0) {
+            // No metering before the transaction is resumed: it may still be ended instead
+            transaction->restored = true;
+            EVLOG_info << "Restored transaction " << transaction->transactionId.get() << " on evse_id " << evse_id
+                       << " from the database";
             this->transaction = std::move(transaction);
-            this->start_metering_timers(this->transaction->start_time);
         } else {
-            EVLOG_error << "Can't resume transaction on evse_id " << evse_id << " for non existent connector "
+            EVLOG_error << "Can't restore transaction on evse_id " << evse_id << " for non existent connector "
                         << transaction->connector_id;
 
             try {
@@ -253,11 +251,13 @@ void Evse::open_transaction(const std::string& transaction_id, const std::int32_
         EVLOG_AND_THROW(std::runtime_error("Attempt to start transaction at invalid connector_id"));
     }
 
-    const bool tx_database_enabled =
-        this->device_model.get_optional_value<bool>(ControllerComponentVariables::ResumeTransactionsOnBoot)
-            .value_or(false);
+    if (this->transaction != nullptr and this->transaction->restored) {
+        EVLOG_warning << "Transaction " << this->transaction->transactionId.get()
+                      << " that was restored after a restart is replaced by transaction " << transaction_id
+                      << " on evse_id " << this->evse_id << " without being ended";
+    }
 
-    this->transaction = std::make_unique<EnhancedTransaction>(*this->database_handler.get(), tx_database_enabled);
+    this->transaction = std::make_unique<EnhancedTransaction>(*this->database_handler.get(), true);
     this->transaction->transactionId = transaction_id;
     this->transaction->connector_id = connector_id;
     this->transaction->id_token_sent = id_token.has_value();
@@ -277,15 +277,22 @@ void Evse::open_transaction(const std::string& transaction_id, const std::int32_
 
     this->start_metering_timers(timestamp);
 
-    if (tx_database_enabled) {
+    this->store_transaction();
+}
+
+void Evse::store_transaction() {
+    try {
         try {
             this->database_handler->transaction_insert(*this->transaction, this->evse_id);
         } catch (const QueryExecutionException& e) {
-            // Delete previous transactions that should not exist anyway and try again. Otherwise throw to higher
-            // level
+            // Delete previous transactions that should not exist anyway and try again
             this->delete_database_transaction();
             this->database_handler->transaction_insert(*this->transaction, this->evse_id);
         }
+    } catch (const everest::db::Exception& e) {
+        EVLOG_error << "Could not store transaction " << this->transaction->transactionId.get() << " on evse_id "
+                    << this->evse_id << ", it can not be resumed or ended after a restart: " << e.what();
+        this->transaction->set_not_stored();
     }
 }
 
@@ -316,6 +323,22 @@ void Evse::close_transaction(const DateTime& /*timestamp*/, const MeterValue& me
     this->aligned_data_updated.clear_values();
 }
 
+bool Evse::resume_transaction(const ChargingStateEnum charging_state) {
+    if (this->transaction == nullptr or not this->transaction->restored) {
+        EVLOG_warning << "Can not resume a transaction on evse_id " << this->evse_id
+                      << ": no transaction was restored after the restart";
+        return false;
+    }
+
+    this->transaction->restored = false;
+    // Persists the charging state, so a second restart restores the transaction in this state
+    this->transaction->update_charging_state(charging_state);
+    // The outage is not sampled: sampled and aligned meter values start again at the resumption
+    this->start_metering_timers(DateTime());
+    EVLOG_info << "Resumed transaction " << this->transaction->transactionId.get() << " on evse_id " << this->evse_id;
+    return true;
+}
+
 void Evse::start_checking_max_energy_on_invalid_id() {
     if (this->transaction != nullptr) {
         this->transaction->check_max_active_import_energy = true;
@@ -343,9 +366,14 @@ bool Evse::has_active_transaction(std::int32_t connector_id) const {
 }
 
 void Evse::release_transaction() {
+    // First of all: a transaction that is still stored would be restored and ended again after a restart
+    try {
+        this->database_handler->transaction_delete(this->transaction->transactionId);
+    } catch (const everest::db::Exception& e) {
+        EVLOG_error << "Could not delete transaction: " << e.what();
+    }
     try {
         this->database_handler->transaction_metervalues_clear(this->transaction->transactionId);
-        this->database_handler->transaction_delete(this->transaction->transactionId);
     } catch (const everest::db::Exception& e) {
         EVLOG_error << "Could not clear transaction meter values: " << e.what();
     }

@@ -241,6 +241,54 @@ void TransactionBlock::on_transaction_finished(const std::int32_t evse_id, const
     this->availability.handle_scheduled_change_availability_requests(0);
 }
 
+bool TransactionBlock::on_transaction_resumed(const std::int32_t evse_id, const ChargingStateEnum charging_state,
+                                              const TriggerReasonEnum trigger_reason,
+                                              const std::optional<MeterValue>& signed_interruption_values) {
+    auto& evse_handle = this->context.evse_manager.get_evse(evse_id);
+    if (not evse_handle.resume_transaction(charging_state)) {
+        return false;
+    }
+
+    const auto& enhanced_transaction = evse_handle.get_transaction();
+    Transaction transaction = enhanced_transaction->get_transaction();
+    transaction.chargingState = charging_state;
+
+    EVSE evse{evse_id};
+    evse.connectorId.emplace(enhanced_transaction->connector_id);
+
+    const auto sign_readings =
+        this->context.device_model.get_optional_value<bool>(ControllerComponentVariables::SampledDataSignReadings)
+            .value_or(false);
+
+    std::vector<MeterValue> meter_values;
+    auto resumed_meter_value = utils::get_meter_value_with_measurands_applied(
+        evse_handle.get_meter_value(),
+        utils::get_measurands_vec(this->context.device_model.get_value<std::string>(
+            ControllerComponentVariables::SampledDataTxUpdatedMeasurands)),
+        sign_readings);
+    for (auto& sampled_value : resumed_meter_value.sampledValue) {
+        sampled_value.context = ReadingContextEnum::Interruption_End;
+    }
+    if (not resumed_meter_value.sampledValue.empty()) {
+        meter_values.push_back(std::move(resumed_meter_value));
+    }
+    if (signed_interruption_values.has_value() and sign_readings and
+        not signed_interruption_values->sampledValue.empty()) {
+        meter_values.push_back(signed_interruption_values.value());
+    }
+    std::optional<std::vector<MeterValue>> opt_meter_values;
+    if (not meter_values.empty()) {
+        opt_meter_values.emplace(std::move(meter_values));
+    }
+
+    // Queued until the BootNotification is accepted, like all transaction messages
+    this->transaction_event_req(TransactionEventEnum::Updated, DateTime(), transaction, trigger_reason,
+                                enhanced_transaction->get_seq_no(), std::nullopt, evse, std::nullopt, opt_meter_values,
+                                std::nullopt, not this->context.connectivity_manager.is_websocket_connected(),
+                                std::nullopt);
+    return true;
+}
+
 void TransactionBlock::transaction_event_req(const TransactionEventEnum& event_type, const DateTime& timestamp,
                                              const Transaction& transaction, const TriggerReasonEnum& trigger_reason,
                                              const std::int32_t seq_no,

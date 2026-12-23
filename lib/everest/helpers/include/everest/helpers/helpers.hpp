@@ -41,6 +41,10 @@ bool is_equal_case_insensitive(const types::authorization::IdToken& token1,
 bool is_equal_case_insensitive(const types::authorization::ProvidedIdToken& token1,
                                const types::authorization::ProvidedIdToken& token2);
 
+/// \brief Hash of an id token value that matches when is_equal_case_insensitive() does
+/// \returns SHA-256 of the lower-case value as lower-case hex, empty if it cannot be calculated
+std::string id_token_match_hash(const std::string& value);
+
 /// \brief Provide a UUID
 /// \returns a UUID string. This UUID is 36 characters long
 std::string get_uuid();

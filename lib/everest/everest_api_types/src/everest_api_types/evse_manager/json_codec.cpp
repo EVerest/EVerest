@@ -326,6 +326,9 @@ void to_json(json& j, SessionEventEnum const& k) noexcept {
     case SessionEventEnum::SessionResumed:
         j = "SessionResumed";
         return;
+    case SessionEventEnum::TransactionResumed:
+        j = "TransactionResumed";
+        return;
     }
 
     j = "INVALID_VALUE__everest::lib::API::V1_0::types::evse_manger::SessionEventEnum";
@@ -411,6 +414,10 @@ void from_json(json const& j, SessionEventEnum& k) {
     }
     if (s == "SessionResumed") {
         k = SessionEventEnum::SessionResumed;
+        return;
+    }
+    if (s == "TransactionResumed") {
+        k = SessionEventEnum::TransactionResumed;
         return;
     }
 
@@ -534,6 +541,9 @@ void to_json(json& j, SessionEvent const& k) noexcept {
     if (k.transaction_started) {
         j["transaction_started"] = k.transaction_started.value();
     }
+    if (k.transaction_resumed) {
+        j["transaction_resumed"] = k.transaction_resumed.value();
+    }
     if (k.transaction_finished) {
         j["transaction_finished"] = k.transaction_finished.value();
     }
@@ -569,6 +579,9 @@ void from_json(json const& j, SessionEvent& k) {
     }
     if (j.contains("transaction_started")) {
         k.transaction_started.emplace(j.at("transaction_started"));
+    }
+    if (j.contains("transaction_resumed")) {
+        k.transaction_resumed.emplace(j.at("transaction_resumed"));
     }
     if (j.contains("transaction_finished")) {
         k.transaction_finished.emplace(j.at("transaction_finished"));
@@ -840,6 +853,40 @@ void from_json(json const& j, TransactionStarted& k) {
     }
     if (j.contains("reservation_id")) {
         k.reservation_id.emplace(j.at("reservation_id"));
+    }
+}
+
+void to_json(json& j, TransactionResumed const& k) noexcept {
+    j = json{
+        {"id_token_type", k.id_token_type},   {"authorization_type", k.authorization_type},
+        {"id_token_hash", k.id_token_hash},   {"start_meter_value", k.start_meter_value},
+        {"paused_by_evse", k.paused_by_evse},
+    };
+    if (k.parent_id_token_hash) {
+        j["parent_id_token_hash"] = k.parent_id_token_hash.value();
+    }
+    if (k.interrupted_signed_meter_value) {
+        j["interrupted_signed_meter_value"] = k.interrupted_signed_meter_value.value();
+    }
+    if (k.interrupted_start_signed_meter_value) {
+        j["interrupted_start_signed_meter_value"] = k.interrupted_start_signed_meter_value.value();
+    }
+}
+
+void from_json(json const& j, TransactionResumed& k) {
+    k.id_token_type = j.at("id_token_type");
+    k.authorization_type = j.at("authorization_type");
+    k.id_token_hash = j.at("id_token_hash");
+    k.start_meter_value = j.at("start_meter_value");
+    k.paused_by_evse = j.at("paused_by_evse");
+    if (j.contains("parent_id_token_hash")) {
+        k.parent_id_token_hash.emplace(j.at("parent_id_token_hash"));
+    }
+    if (j.contains("interrupted_signed_meter_value")) {
+        k.interrupted_signed_meter_value.emplace(j.at("interrupted_signed_meter_value"));
+    }
+    if (j.contains("interrupted_start_signed_meter_value")) {
+        k.interrupted_start_signed_meter_value.emplace(j.at("interrupted_start_signed_meter_value"));
     }
 }
 

@@ -85,9 +85,24 @@ void GenericChargePoint::start(ocpp::v2::BootReasonEnum bootreason, const std::s
     m_active_ptr->start(bootreason, resuming_session_ids, start_connecting);
 }
 
+void GenericChargePoint::on_startup_session_events_processed() {
+    check_configured("on_startup_session_events_processed");
+    m_active_ptr->on_startup_session_events_processed();
+}
+
 void GenericChargePoint::stop() {
     check_configured("stop");
     m_active_ptr->stop();
+}
+
+void GenericChargePoint::stop_keeping_transactions() {
+    check_configured("stop_keeping_transactions");
+    m_active_ptr->stop_keeping_transactions();
+}
+
+bool GenericChargePoint::has_pending_transaction_messages() {
+    check_configured("has_pending_transaction_messages");
+    return m_active_ptr->has_pending_transaction_messages();
 }
 
 std::optional<ocpp::v2::DataTransferResponse>
@@ -239,6 +254,11 @@ void GenericChargePoint::on_event_session_resumed(std::int32_t evse_id, std::int
                                                   const types::evse_manager::SessionEvent& session_event) {
     check_configured("on_event_session_resumed");
     m_active_ptr->on_event_session_resumed(evse_id, connector_id, session_event);
+}
+void GenericChargePoint::on_event_transaction_resumed(std::int32_t evse_id, std::int32_t connector_id,
+                                                      const types::evse_manager::SessionEvent& session_event) {
+    check_configured("on_event_transaction_resumed");
+    m_active_ptr->on_event_transaction_resumed(evse_id, connector_id, session_event);
 }
 GenericChargePointInterface::SessionResult
 GenericChargePoint::on_event_session_started(std::int32_t evse_id, std::int32_t connector_id,

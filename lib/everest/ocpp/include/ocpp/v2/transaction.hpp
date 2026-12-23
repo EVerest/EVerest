@@ -17,6 +17,7 @@ struct EnhancedTransaction : public Transaction {
     explicit EnhancedTransaction(DatabaseHandler& database_handler, bool database_enabled) :
         database_handler{database_handler}, database_enabled{database_enabled} {
     }
+    virtual ~EnhancedTransaction() = default;
 
     bool id_token_sent = false;
     std::int32_t connector_id = 0;
@@ -24,6 +25,10 @@ struct EnhancedTransaction : public Transaction {
     std::optional<float> active_energy_import_start_value;
     DateTime start_time;
     bool check_max_active_import_energy = false;
+
+    /// \brief True if the transaction was restored from the database after a restart and was neither ended nor
+    /// resumed since then
+    bool restored = false;
 
     ClockAlignedTimer sampled_tx_updated_meter_values_timer;
     ClockAlignedTimer sampled_tx_ended_meter_values_timer;
@@ -43,9 +48,27 @@ struct EnhancedTransaction : public Transaction {
 
     void set_id_token_sent();
 
+    /// @brief Whether the transaction is kept in the database, so that it can be resumed or ended after a restart
+    virtual bool is_stored() const {
+        return database_enabled;
+    }
+
+    /// @brief Marks a transaction that could not be written to the database
+    void set_not_stored() {
+        database_enabled = false;
+    }
+
 private:
     DatabaseHandler& database_handler;
     bool database_enabled;
+};
+
+/// \brief A transaction that was restored from the database after a restart and was neither ended nor resumed yet
+struct RestoredTransaction {
+    std::int32_t evse_id = 0;
+    std::int32_t connector_id = 0;
+    std::string transaction_id;
+    std::optional<ChargingStateEnum> charging_state;
 };
 } // namespace v2
 

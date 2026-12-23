@@ -17,6 +17,11 @@ namespace module {
 
 namespace evse {
 
+namespace {
+constexpr std::chrono::milliseconds RESET_MARK_FLUSH_TIMEOUT{5000};
+constexpr std::chrono::milliseconds STOP_REQUEST_FLUSH_TIMEOUT{2000};
+} // namespace
+
 bool str_to_bool(const std::string& data) {
     if (data == "true") {
         return true;
@@ -208,6 +213,7 @@ void evse_managerImpl::ready() {
         }
 
         transaction_started.id_tag = id_token;
+        mod->store->set_start_meter_value(transaction_started.meter_value);
 
         double energy_import = transaction_started.meter_value.energy_Wh_import.total;
 
@@ -244,10 +250,17 @@ void evse_managerImpl::ready() {
             types::evse_manager::SessionEvent se;
 
             se.event = types::evse_manager::SessionEventEnum::TransactionFinished;
-            this->mod->selected_protocol = "Unknown";
+            // a session started meanwhile keeps its protocol and session log
+            const bool previous_run = mod->charger->is_finishing_unresumed_transaction();
+            if (not previous_run) {
+                this->mod->selected_protocol = "Unknown";
+            }
             types::evse_manager::TransactionFinished transaction_finished;
 
             se.timestamp = Everest::Date::to_rfc3339(date::utc_clock::now());
+            if (previous_run) {
+                se.timestamp = mod->charger->get_unresumed_transaction_end_time().value_or(se.timestamp);
+            }
 
             transaction_finished.meter_value = mod->get_latest_powermeter_data_billing();
 
@@ -256,9 +269,12 @@ void evse_managerImpl::ready() {
 
             double energy_import = transaction_finished.meter_value.energy_Wh_import.total;
 
-            session_log.evse(false, fmt::format("Transaction Finished: {} ({} kWh)",
-                                                types::evse_manager::stop_transaction_reason_to_string(finished_reason),
-                                                energy_import / 1000.));
+            if (not previous_run) {
+                session_log.evse(false,
+                                 fmt::format("Transaction Finished: {} ({} kWh)",
+                                             types::evse_manager::stop_transaction_reason_to_string(finished_reason),
+                                             energy_import / 1000.));
+            }
             const auto session_uuid = this->mod->charger->get_session_id();
             Everest::TelemetryMap telemetry_data = {
                 {"timestamp", Everest::Date::to_rfc3339(date::utc_clock::now())},
@@ -387,6 +403,45 @@ void evse_managerImpl::ready() {
         publish_session_event(session_event);
     });
 
+    mod->charger->signal_transaction_resumed_event.connect([this](const StoredTransaction& transaction,
+                                                                  bool paused_by_evse,
+                                                                  const InterruptedMeterTransaction& interrupted) {
+        const auto session_uuid = mod->charger->get_session_id();
+        types::evse_manager::SessionEvent session_event;
+        session_event.uuid = session_uuid;
+        // The start of the original transaction, so consumers report its real start time
+        session_event.timestamp =
+            transaction.transaction_started_at.value_or(Everest::Date::to_rfc3339(date::utc_clock::now()));
+        session_event.event = types::evse_manager::SessionEventEnum::TransactionResumed;
+
+        const auto transaction_resumed =
+            to_transaction_resumed(transaction, mod->get_latest_powermeter_data_billing(), paused_by_evse, interrupted);
+        session_event.transaction_resumed = transaction_resumed;
+
+        // the resumed transaction replaces SessionStarted, which starts the session log and sets the protocol
+        this->mod->selected_protocol = "IEC61851-1";
+        publish_selected_protocol(this->mod->selected_protocol);
+        session_log.startSession(mod->config.logfile_suffix == "session_uuid" ? session_uuid
+                                                                              : mod->config.logfile_suffix);
+        session_log.evse(false, "Transaction Resumed");
+
+        Everest::TelemetryMap telemetry_data = {
+            {"timestamp", Everest::Date::to_rfc3339(date::utc_clock::now())},
+            {"type", "transaction_resumed"},
+            {"session_id", session_uuid},
+            {"energy_counter_import_wh", transaction_resumed.start_meter_value.energy_Wh_import.total}};
+        mod->telemetry.publish("session", "events", telemetry_data);
+
+        publish_session_event(session_event);
+
+        update_control_telemetry([](ControlStatus& status) {
+            status.authorisation_finished = true;
+            status.normal_stop = false;
+            status.error_stop = false;
+            status.emergency_stop = false;
+        });
+    });
+
     // Note: Deprecated. Only kept for Node red compatibility, will be removed in the future
     // Legacy external mqtt pubs
     mod->charger->signal_max_current.connect([this](float c) {
@@ -498,7 +553,44 @@ bool evse_managerImpl::handle_resume_charging() {
 };
 
 bool evse_managerImpl::handle_stop_transaction(types::evse_manager::StopTransactionRequest& request) {
-    return mod->charger->cancel_transaction(request);
+    const bool stopping = mod->charger->cancel_transaction(request);
+    // a reset may follow straight after, before the transaction has ended
+    if (stopping and mod->store != nullptr and not mod->store->flush(STOP_REQUEST_FLUSH_TIMEOUT)) {
+        EVLOG_warning << "The stop request is not in storage yet; after a restart the transaction may be resumed";
+    }
+    return stopping;
+};
+
+bool evse_managerImpl::handle_prepare_resume_after_reset(bool& allow_energy_transfer) {
+    if (not mod->charger->prepare_resume_after_reset(allow_energy_transfer)) {
+        return false;
+    }
+    // the reset follows straight after, so the mark has to be in storage
+    if (mod->store != nullptr and not mod->store->flush(RESET_MARK_FLUSH_TIMEOUT)) {
+        EVLOG_warning << "The transaction could not be stored in time to be kept for resumption after the reset";
+        mod->charger->cancel_resume_after_reset();
+        return false;
+    }
+    // OCPP 2.1 B13.FR.20: the lock opens once the relays are off; the connector is locked again when the transaction
+    // resumes
+    if (not mod->r_connector_lock.empty()) {
+        mod->bsp->connector_force_unlock();
+    }
+    return true;
+};
+
+void evse_managerImpl::handle_cancel_resume_after_reset() {
+    mod->charger->cancel_resume_after_reset();
+};
+
+void evse_managerImpl::handle_set_transaction_resumption_policy(bool& allow_resumption, bool& allow_energy_transfer,
+                                                                int& max_outage_s, int& random_delay_range_s) {
+    ResumptionPolicy policy;
+    policy.allow_resumption = allow_resumption;
+    policy.allow_energy_transfer = allow_energy_transfer;
+    policy.max_outage = std::chrono::seconds(std::max(max_outage_s, 0));
+    policy.random_delay_range = std::chrono::seconds(std::max(random_delay_range_s, 0));
+    mod->charger->set_transaction_resumption_policy(policy);
 };
 
 bool evse_managerImpl::handle_external_ready_to_start_charging() {

@@ -109,7 +109,6 @@ private:
     ocpp::v16::ReservationStatus cb_reserve_now(std::int32_t reservation_id, std::int32_t ocpp_connector_id,
                                                 ocpp::DateTime expiryDate, ocpp::CiString<20> idTag,
                                                 std::optional<ocpp::CiString<20>> parent_id);
-    void cb_reset(const ocpp::v16::ResetType& reset_type);
     ocpp::v16::DataTransferResponse cb_session_cost(const ocpp::RunningCost& running_cost,
                                                     std::uint32_t number_of_decimals);
     ocpp::v16::DataTransferResponse cb_set_display_message(const std::vector<ocpp::DisplayMessage>& messages);
@@ -165,7 +164,10 @@ public:
     bool restart() override;
     void start(ocpp::v2::BootReasonEnum bootreason, const std::set<std::string>& resuming_session_ids,
                bool start_connecting) override;
+    void on_startup_session_events_processed() override;
     void stop() override;
+    void stop_keeping_transactions() override;
+    bool has_pending_transaction_messages() override;
 
     std::optional<ocpp::v2::DataTransferResponse>
     data_transfer_req(const ocpp::v2::DataTransferRequest& request) override;
@@ -207,6 +209,8 @@ public:
                                    const types::evse_manager::SessionEvent& session_event) override;
     void on_event_session_resumed(std::int32_t evse_id, std::int32_t connector_id,
                                   const types::evse_manager::SessionEvent& session_event) override;
+    void on_event_transaction_resumed(std::int32_t evse_id, std::int32_t connector_id,
+                                      const types::evse_manager::SessionEvent& session_event) override;
     SessionResult on_event_session_started(std::int32_t evse_id, std::int32_t connector_id,
                                            const types::evse_manager::SessionEvent& session_event) override;
     void on_event_switching_phases(std::int32_t evse_id, std::int32_t connector_id,
@@ -250,6 +254,7 @@ public:
 
 protected:
     // Access for unit tests
+    void cb_reset(const ocpp::v16::ResetType& reset_type);
     ocpp::v16::ErrorInfo convert_error(const Everest::error::Error& error);
     /// \returns the fields \p error is reported with as the fault of its EVSE: info names it as the cause unless its
     ///          custom error mapping entry sets info

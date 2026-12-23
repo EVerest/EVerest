@@ -72,6 +72,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::cb_time_sync;
     using ocpp_multi::GenericOcpp::cb_transaction_event;
     using ocpp_multi::GenericOcpp::cb_transaction_event_response;
+    using ocpp_multi::GenericOcpp::cb_transaction_resumption_policy;
     using ocpp_multi::GenericOcpp::cb_unlock_connector;
     using ocpp_multi::GenericOcpp::cb_update_allowed_energy_transfer_modes;
     using ocpp_multi::GenericOcpp::cb_update_firmware_request;
@@ -90,6 +91,8 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::init_evse_maps;
     using ocpp_multi::GenericOcpp::init_evse_subscribe;
     using ocpp_multi::GenericOcpp::init_subscribe;
+    using ocpp_multi::GenericOcpp::m_reset_message_poll_interval;
+    using ocpp_multi::GenericOcpp::m_reset_stop_timeout;
     using ocpp_multi::GenericOcpp::process_authorised;
     using ocpp_multi::GenericOcpp::process_charging_paused_ev;
     using ocpp_multi::GenericOcpp::process_charging_paused_evse;
@@ -111,6 +114,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::ready_module_configuration;
     using ocpp_multi::GenericOcpp::ready_transaction_handler;
     using ocpp_multi::GenericOcpp::set_external_limits;
+    using ocpp_multi::GenericOcpp::transaction_add;
     using ocpp_multi::GenericOcpp::wait_all_ready;
 
     // access to variables

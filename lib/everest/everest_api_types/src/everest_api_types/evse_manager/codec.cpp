@@ -61,6 +61,10 @@ std::string serialize(TransactionStarted const& val) noexcept {
     return utilities::dump_json(val);
 }
 
+std::string serialize(TransactionResumed const& val) noexcept {
+    return utilities::dump_json(val);
+}
+
 std::string serialize(TransactionFinished const& val) noexcept {
     return utilities::dump_json(val);
 }
@@ -208,6 +212,11 @@ std::ostream& operator<<(std::ostream& os, SessionFinished const& val) {
 }
 
 std::ostream& operator<<(std::ostream& os, TransactionStarted const& val) {
+    os << serialize(val);
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, TransactionResumed const& val) {
     os << serialize(val);
     return os;
 }
@@ -372,6 +381,10 @@ template <> SessionFinished deserialize(std::string_view val) {
 
 template <> TransactionStarted deserialize(std::string_view val) {
     return utilities::parse_json<TransactionStarted>(val);
+}
+
+template <> TransactionResumed deserialize(std::string_view val) {
+    return utilities::parse_json<TransactionResumed>(val);
 }
 
 template <> TransactionFinished deserialize(std::string_view val) {

@@ -95,6 +95,18 @@ std::vector<OcppProtocolVersion> get_ocpp_protocol_versions(const std::string& c
 bool filter_criteria_monitor(const std::vector<MonitoringCriterionEnum>& criteria,
                              const VariableMonitoringMeta& monitor);
 
+/// \brief Whether transactions may be resumed after a restart or a reset: TxCtrlr.ResumptionTimeout is greater than
+/// zero (OCPP 2.1 B13.FR.01, E17.FR.01). Transactions are stored and restored in any case, so that a transaction that
+/// is not resumed can be ended (E17.FR.20, E17.FR.21).
+bool transaction_resumption_enabled(DeviceModelAbstract& device_model);
+
+/// \brief Adapts the CALL \p message to \p ocpp_version, the version of the connection it is sent on. A message may
+/// have been queued before that version was known.
+/// \details The adaptations are listed per version and message type in the implementation:
+/// - OCPP 2.0.1, TransactionEvent.req: trigger reason TxResumed (OCPP 2.1) becomes ChargingStateChanged
+/// \return \p message, unchanged if no adaptation applies or if it is not a CALL
+json adapt_call_to_ocpp_version(json message, OcppProtocolVersion ocpp_version);
+
 } // namespace utils
 } // namespace v2
 } // namespace ocpp

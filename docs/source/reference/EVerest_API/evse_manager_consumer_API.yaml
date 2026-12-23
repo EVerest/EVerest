@@ -2639,6 +2639,10 @@ components:
           description: data for TransactionStarted event
           type: object
           $ref: '#/components/schemas/TransactionStarted'
+        transaction_resumed:
+          description: data for TransactionResumed event
+          type: object
+          $ref: '#/components/schemas/TransactionResumed'
         transaction_finished:
           description: >-
             data for TransactionFinished event that happens when car is plugged
@@ -2690,7 +2694,8 @@ components:
         - ReservationEnd: Signaled when a reservation ends
         - PluginTimeout: Signaled when an EV has been Plugged in but no authorization is present within specified ConnectionTimeout
         - SwitchingPhases: Signals that 1ph/3ph switching was started on AC charging
-        - SessionResumed: Signaled when a session is resumed at startup (e.g. because of previous powerloss)
+        - SessionResumed: Signaled at startup when a transaction of the previous run (e.g. interrupted by a power loss) was found. It is followed either by TransactionFinished or, if the transaction is continued, by TransactionResumed. The reason of TransactionFinished is PowerLoss after a power loss or an unknown restart cause, Reboot if the EVSE restarted while it had power, Other if the power meter could not start a meter transaction for the resumed part, and EVDisconnected if the EV is gone after a reset with resumption
+        - TransactionResumed: Signaled instead of SessionStarted and TransactionStarted when the EV of a transaction of the previous run is plugged in and the transaction continues with the same session ID. transaction_resumed carries the type and the hashes of the id token and the meter value at the start of the transaction, and the timestamp of the event is the start time of the transaction. The signed records of the interrupted part are in interrupted_signed_meter_value and interrupted_start_signed_meter_value. The signed start meter value of the resumed part is reported with TransactionFinished, as the power meter returns it with the stop
       type: string
       enum:
         - Authorized
@@ -2713,6 +2718,7 @@ components:
         - PluginTimeout
         - SwitchingPhases
         - SessionResumed
+        - TransactionResumed
     SessionFinished:
       description: Data for the SessionFinished event
       type: object
@@ -2867,6 +2873,61 @@ components:
         reservation_id:
           description: Id of the reservation
           type: integer
+    TransactionResumed:
+      description: Data for the TransactionResumed event
+      type: object
+      additionalProperties: true
+      required:
+        - id_token_type
+        - authorization_type
+        - id_token_hash
+        - start_meter_value
+        - paused_by_evse
+      properties:
+        id_token_type:
+          description: Type of the id token of the transaction
+          type: string
+          $ref: 'auth_consumer_API.yaml#/components/schemas/IdTokenType'
+        authorization_type:
+          description: How the id token of the transaction was provided
+          type: string
+          $ref: 'auth_consumer_API.yaml#/components/schemas/AuthorizationType'
+        id_token_hash:
+          description: >-
+            SHA-256 of the lower-case value of the id token of the transaction, in lower-case hex. The
+            value itself is not available, as id token values are not stored persistently.
+          type: string
+        parent_id_token_hash:
+          description: >-
+            Set if the id token had a parent id token. Hash of the parent id token value, calculated like
+            id_token_hash.
+          type: string
+        start_meter_value:
+          description: >-
+            Meter value at the start of the transaction, before the restart. The meter value at the time
+            of the resumption if none was stored.
+          type: object
+          $ref: 'powermeter_API.yaml#/components/schemas/Powermeter'
+        paused_by_evse:
+          description: >-
+            True if the resumed transaction starts paused by the EVSE, e.g. because energy transfer is
+            not allowed to resume (OCPP 2.1 TxCtrlr.AllowEnergyTransferResumption) or a reset is coming.
+            The pause ends with ChargingPausedEVSE being left as usual.
+          type: boolean
+        interrupted_signed_meter_value:
+          description: >-
+            The signed record of the meter transaction of the interrupted part, which is closed when the
+            transaction resumes. A new meter transaction starts for the resumed part, so that each part has
+            its own signed record (e.g. German calibration law). Not set if the power meter returned none,
+            e.g. because it closed the record itself on the power loss.
+          type: object
+          $ref: 'powermeter_API.yaml#/components/schemas/units_signed/types/SignedMeterValue'
+        interrupted_start_signed_meter_value:
+          description: >-
+            Set if the power meter returns the signed start record of the interrupted part separately
+            when its meter transaction is closed.
+          type: object
+          $ref: 'powermeter_API.yaml#/components/schemas/units_signed/types/SignedMeterValue'
     TransactionFinished:
       description: Data for TransactionFinished event
       type: object

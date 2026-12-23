@@ -9,7 +9,8 @@ target_sources(libocpp_unit_tests PRIVATE
         test_firmware_update.cpp
         test_provisioning.cpp
         test_reservation.cpp
-        test_smart_charging.cpp)
+        test_smart_charging.cpp
+        test_transaction.cpp)
 
 
 set(TEST_FUNCTIONAL_BLOCK_CONTEXT_SOURCES ${LIBOCPP_LIB_PATH}/ocpp/v2/average_meter_values.cpp

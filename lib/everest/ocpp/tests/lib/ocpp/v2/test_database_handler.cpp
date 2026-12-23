@@ -167,6 +167,17 @@ TEST_F(DatabaseHandlerTest, TransactionDeleteNotFound) {
     EXPECT_NO_THROW(this->database_handler.transaction_delete("txIdNotFound"));
 }
 
+TEST_F(DatabaseHandlerTest, TransactionGetIsNotMarkedRestored) {
+    constexpr std::int32_t evse_id = 1;
+    this->database_handler.transaction_insert(*default_transaction(), evse_id);
+
+    const auto transaction_get = this->database_handler.transaction_get(evse_id);
+
+    // Evse marks a transaction as restored when it takes it over after a restart
+    ASSERT_NE(transaction_get, nullptr);
+    EXPECT_FALSE(transaction_get->restored);
+}
+
 TEST_F(DatabaseHandlerTest, KO1_FR27_DatabaseWithNoData_InsertProfile) {
     ChargingProfile profile;
     profile.id = 1;

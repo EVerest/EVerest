@@ -1255,6 +1255,8 @@ public:
                  const std::optional<IdToken>&, const std::optional<std::vector<MeterValue>>&,
                  const std::optional<std::int32_t>&, bool, const std::optional<std::int32_t>&, bool),
                 (override));
+    MOCK_METHOD(bool, on_transaction_resumed,
+                (std::int32_t, ChargingStateEnum, TriggerReasonEnum, const std::optional<MeterValue>&), (override));
     MOCK_METHOD(void, set_remote_start_id_for_evse, (std::int32_t, IdToken, std::int32_t), (override));
     MOCK_METHOD(void, schedule_reset, (std::optional<std::int32_t>), (override));
 };

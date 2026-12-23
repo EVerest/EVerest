@@ -728,6 +728,7 @@ void GenericOcpp::ready(const ConfigServiceClient& client) {
     // drain queued events, then open the live path: mv_started flips only once the queue is
     // observed empty, so queued events always stay ahead of live-path events
     ready_event_queue();
+    mv_charge_point.on_startup_session_events_processed();
     EVLOG_info << "OCPP started";
     mv_provides.ocpp_generic.publish_ready(true);
 
@@ -1516,12 +1517,8 @@ bool GenericOcpp::cb_is_reset_allowed(const std::optional<std::int32_t>& evse_id
             r_type = types::system::ResetType::Soft;
             break;
         case ResetType::Immediate:
-        case ResetType::OnIdle:
-            break;
         case ResetType::ImmediateAndResume:
-            // B13.FR.01: TxCtrlr.ResumptionTimeout is not reported
-            EVLOG_info << "Rejecting ImmediateAndResume reset: transaction resumption is not supported";
-            do_reset = false;
+        case ResetType::OnIdle:
             break;
         default:
             EVLOG_warning << "Could not convert OCPP ResetEnum to EVerest ResetType while executing "
@@ -1792,7 +1789,8 @@ ocpp::v2::ReserveNowStatusEnum GenericOcpp::cb_reserve_now(const ocpp::v2::Reser
     return result;
 }
 
-void GenericOcpp::cb_reset(const std::optional<const std::int32_t>& evse_id, ResetType type) {
+void GenericOcpp::cb_reset(const std::optional<const std::int32_t>& evse_id, ResetType type,
+                           const std::optional<TransactionResumption>& resumption) {
     if (evse_id.has_value()) {
         EVLOG_warning << "Reset of EVSE is currently not supported";
     } else {
@@ -1834,23 +1832,150 @@ void GenericOcpp::cb_reset(const std::optional<const std::int32_t>& evse_id, Res
                 reset->thread.join();
             }
             reset->running = true;
-            reset->thread = std::thread([this, r_type, scheduled]() {
+            reset->thread = std::thread([this, r_type, scheduled, resumption]() {
+                bool ocpp_stopped{false};
+                // Once OCPP is stopped the CSMS would not learn about the energy transfer, so the transactions
+                // stay paused and kept for the next start.
+                const auto reset_failed = [this, &resumption, &ocpp_stopped]() {
+                    if (not resumption.has_value()) {
+                        return;
+                    }
+                    if (ocpp_stopped) {
+                        EVLOG_error << "OCPP is stopped: the transactions kept for the reset stay paused until "
+                                       "the next start";
+                    } else {
+                        cancel_resume_after_reset();
+                    }
+                };
                 try {
-                    // small delay before stopping the charge point to make sure all responses are received
-                    std::this_thread::sleep_for(std::chrono::seconds(mv_config.getResetStopDelay()));
-                    mv_charge_point.stop();
+                    const auto reset_started = std::chrono::steady_clock::now();
+                    const auto reset_stop_delay = std::chrono::seconds(mv_config.getResetStopDelay());
+                    if (resumption.has_value()) {
+                        // B13: energy transfer stops and the CSMS learns about it before the reset, as long as that
+                        // takes no longer than the report timeout. ResetStopDelay is the least time the reset waits.
+                        const auto deadline = reset_started + std::max(reset_stop_delay, resumption->report_timeout);
+                        prepare_resume_after_reset(resumption.value(), r_type);
+                        wait_for_reset_reports(deadline);
+                        std::this_thread::sleep_until(reset_started + reset_stop_delay);
+                        mv_charge_point.stop_keeping_transactions();
+                        ocpp_stopped = true;
+                    } else {
+                        // small delay before stopping the charge point to make sure all responses are received
+                        std::this_thread::sleep_for(reset_stop_delay);
+                        mv_charge_point.stop();
+                    }
                     try {
                         mv_requires.system.call_reset(r_type, scheduled);
                     } catch (const Everest::Shutdown& e) {
                         EVLOG_warning << "System reset request interrupted by module shutdown: " << e.what();
                     } catch (const std::exception& e) {
                         EVLOG_error << "System reset request failed: " << e.what();
+                        reset_failed();
                     }
+                } catch (const Everest::Shutdown& e) {
+                    EVLOG_warning << "Reset interrupted by module shutdown: " << e.what();
                 } catch (const std::exception& e) {
                     EVLOG_error << "Reset failed, no system reset requested: " << e.what();
+                    reset_failed();
                 }
                 m_reset.handle()->running = false;
             });
+        }
+    }
+}
+
+void GenericOcpp::prepare_resume_after_reset(const TransactionResumption& resumption,
+                                             types::system::ResetType reset_type) {
+    {
+        // registered before the pauses, whose session events may be processed before the calls return; locked while
+        // the charging EVSEs are read, so that a pause reported meanwhile is not waited for
+        auto pending = m_reset_pending_pauses.handle();
+        *pending = *m_charging_evses.handle();
+    }
+    for (std::size_t index = 0; index < mv_requires.evse_manager.size(); ++index) {
+        const auto& evse_manager = mv_requires.evse_manager.at(index);
+        const auto evse_id = static_cast<std::int32_t>(index + 1);
+        try {
+            if (evse_manager->call_prepare_resume_after_reset(resumption.allow_energy_transfer)) {
+                continue;
+            }
+        } catch (const Everest::Shutdown&) {
+            throw;
+        } catch (const std::exception& e) {
+            EVLOG_warning << "EVSE " << evse_id << " could not prepare the resumption after the reset: " << e.what();
+        }
+        EVLOG_warning << "EVSE " << evse_id
+                      << " cannot keep its transaction for resumption after the reset, stopping it instead";
+        // registered before the stop, whose TransactionFinished may be processed before the call returns
+        m_reset_pending_stops.handle()->insert(evse_id);
+        types::evse_manager::StopTransactionRequest request;
+        request.reason = reset_type == types::system::ResetType::Soft
+                             ? types::evse_manager::StopTransactionReason::SoftReset
+                             : types::evse_manager::StopTransactionReason::HardReset;
+        bool stopping{false};
+        try {
+            stopping = evse_manager->call_stop_transaction(request);
+        } catch (const Everest::Shutdown&) {
+            throw;
+        } catch (const std::exception& e) {
+            EVLOG_warning << "EVSE " << evse_id << " could not stop its transaction before the reset: " << e.what();
+        }
+        if (not stopping) {
+            m_reset_pending_stops.handle()->erase(evse_id);
+        }
+    }
+
+    // the charge point is stopped next, so the stops have to be reported first
+    auto pending = m_reset_pending_stops.handle();
+    // shutdown() joins this thread, so it does not wait out the timeout
+    pending.wait_for([this, &pending]() { return pending->empty() or mv_shutting_down.load(); }, m_reset_stop_timeout);
+    if (not pending->empty()) {
+        EVLOG_warning << "Resetting before all stopped transactions were reported";
+        pending->clear();
+    }
+}
+
+void GenericOcpp::wait_for_reset_reports(std::chrono::steady_clock::time_point deadline) {
+    {
+        auto pending = m_reset_pending_pauses.handle();
+        // shutdown() joins this thread, so it does not wait out the deadline
+        if (not pending.wait_until(deadline,
+                                   [this, &pending]() { return pending->empty() or mv_shutting_down.load(); })) {
+            EVLOG_warning << "Resetting before the pause of all kept transactions was reported";
+        }
+        pending->clear();
+    }
+    // the transaction messages the CSMS did not acknowledge in time are sent after the restart
+    while (mv_charge_point.has_pending_transaction_messages() and std::chrono::steady_clock::now() < deadline and
+           not mv_shutting_down.load()) {
+        std::this_thread::sleep_for(m_reset_message_poll_interval);
+    }
+    if (mv_charge_point.has_pending_transaction_messages()) {
+        EVLOG_warning << "Resetting before the CSMS acknowledged all transaction messages, they are sent after the "
+                         "restart";
+    }
+}
+
+void GenericOcpp::cancel_resume_after_reset() {
+    for (std::size_t index = 0; index < mv_requires.evse_manager.size(); ++index) {
+        try {
+            mv_requires.evse_manager.at(index)->call_cancel_resume_after_reset();
+        } catch (const std::exception& e) {
+            EVLOG_error << "EVSE " << index + 1 << " could not cancel the resumption after the reset: " << e.what();
+        }
+    }
+}
+
+void GenericOcpp::cb_transaction_resumption_policy(const resume_policy::TransactionResumptionPolicy& policy) {
+    for (std::size_t index = 0; index < mv_requires.evse_manager.size(); ++index) {
+        try {
+            mv_requires.evse_manager.at(index)->call_set_transaction_resumption_policy(
+                policy.allow_resumption, policy.allow_energy_transfer, policy.max_outage_s,
+                policy.random_delay_range_s);
+        } catch (const Everest::Shutdown&) {
+            throw;
+        } catch (const std::exception& e) {
+            EVLOG_error << "EVSE " << index + 1 << " could not take the transaction resumption policy: " << e.what();
         }
     }
 }
@@ -2306,6 +2431,12 @@ void GenericOcpp::shutdown() {
     // Unblock any ConnectivityManager thread waiting on a pending configure_network future.
     drain_pending_network_config_requests();
 
+    // wakes a reset waiting for stopped transactions or pauses; taking the lock first means the wait sees
+    // mv_shutting_down
+    { auto pending = m_reset_pending_stops.handle(); }
+    m_reset_pending_stops.notify_all();
+    { auto pending = m_reset_pending_pauses.handle(); }
+    m_reset_pending_pauses.notify_all();
     // the reset work uses the charge point, which the owner tears down after this
     join_reset_thread();
 }
@@ -2642,9 +2773,26 @@ GenericOcpp::get_connector_structure() {
     return {evse_connector_structure, connector_mapping};
 }
 
+void GenericOcpp::track_charging_evse(std::int32_t evse_id, types::evse_manager::SessionEventEnum event) {
+    switch (event) {
+    case types::evse_manager::SessionEventEnum::ChargingStarted:
+        m_charging_evses.handle()->insert(evse_id);
+        break;
+    case types::evse_manager::SessionEventEnum::ChargingPausedEV:
+    case types::evse_manager::SessionEventEnum::ChargingPausedEVSE:
+    case types::evse_manager::SessionEventEnum::TransactionFinished:
+    case types::evse_manager::SessionEventEnum::SessionFinished:
+        m_charging_evses.handle()->erase(evse_id);
+        break;
+    default:
+        break;
+    }
+}
+
 void GenericOcpp::process_session_event(std::int32_t evse_id, const types::evse_manager::SessionEvent& session_event) {
     const auto connector_id = session_event.connector_id.value_or(1);
     std::lock_guard lock(m_session_event_mutex);
+    track_charging_evse(evse_id, session_event.event);
     try {
         switch (session_event.event) {
         case types::evse_manager::SessionEventEnum::Authorized:
@@ -2655,6 +2803,9 @@ void GenericOcpp::process_session_event(std::int32_t evse_id, const types::evse_
             break;
         case types::evse_manager::SessionEventEnum::ChargingPausedEVSE:
             mv_charge_point.on_event_charging_paused_evse(evse_id, connector_id, session_event);
+            if (m_reset_pending_pauses.handle()->erase(evse_id) > 0) {
+                m_reset_pending_pauses.notify_all();
+            }
             break;
         case types::evse_manager::SessionEventEnum::ChargingStarted:
             mv_charge_point.on_event_charging_started(evse_id, connector_id, session_event);
@@ -2686,6 +2837,10 @@ void GenericOcpp::process_session_event(std::int32_t evse_id, const types::evse_
         case types::evse_manager::SessionEventEnum::SessionResumed:
             mv_charge_point.on_event_session_resumed(evse_id, connector_id, session_event);
             break;
+        case types::evse_manager::SessionEventEnum::TransactionResumed:
+            mv_charge_point.on_event_transaction_resumed(evse_id, connector_id, session_event);
+            mv_device_model_sources.everest_device_model->update_connected_ev_available(evse_id, true);
+            break;
         case types::evse_manager::SessionEventEnum::SessionStarted:
             if (mv_charge_point.on_event_session_started(evse_id, connector_id, session_event)) {
                 mv_device_model_sources.everest_device_model->update_connected_ev_available(evse_id, true);
@@ -2696,6 +2851,12 @@ void GenericOcpp::process_session_event(std::int32_t evse_id, const types::evse_
             break;
         case types::evse_manager::SessionEventEnum::TransactionFinished:
             mv_charge_point.on_event_transaction_finished(evse_id, connector_id, session_event);
+            if (m_reset_pending_stops.handle()->erase(evse_id) > 0) {
+                m_reset_pending_stops.notify_all();
+            }
+            if (m_reset_pending_pauses.handle()->erase(evse_id) > 0) {
+                m_reset_pending_pauses.notify_all();
+            }
             break;
         case types::evse_manager::SessionEventEnum::TransactionStarted:
             if (mv_charge_point.on_event_transaction_started(evse_id, connector_id, session_event)) {

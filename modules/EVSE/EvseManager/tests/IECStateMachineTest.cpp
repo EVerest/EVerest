@@ -590,6 +590,25 @@ TEST_F(ConnectorLockTest, force_unlock_overrides_authorized) {
     EXPECT_GT(unlock_count, 0) << "connector_force_unlock should unlock even when authorized";
 }
 
+// e.g. OCPP 2.1 B13.FR.20: a reset with resumption unlocks while the transaction is kept
+TEST_F(ConnectorLockTest, force_unlock_while_relais_on_unlocks_once_they_are_off) {
+    auto sm = create_state_machine(true);
+
+    plug_in();
+    sm->set_authorized(true);
+    bsp.raise_event(Event::C);
+    bsp.raise_event(Event::PowerOn);
+    ASSERT_GT(lock_count, 0) << "precondition: connector locked while charging";
+    reset_counts();
+
+    sm->connector_force_unlock();
+    EXPECT_EQ(unlock_count, 0) << "force unlock must not release the connector while relais are on";
+
+    bsp.raise_event(Event::PowerOff);
+    EXPECT_GT(unlock_count, 0) << "pending force unlock should release once the relais are off";
+    EXPECT_EQ(lock_count, 0) << "the authorization must not lock the connector again";
+}
+
 // ---------------------------------------------------------------------------
 // Tests for captive cable mode (keep_cable_locked)
 //

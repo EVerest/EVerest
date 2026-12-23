@@ -758,9 +758,6 @@ TEST_F(ChargePointConstructorTestFixtureV2, CreateChargePoint_InitializeInCorrec
     configure_callbacks_with_mocks();
     auto message_queue = create_message_queue(database_handler);
 
-    const auto cv = ControllerComponentVariables::ResumeTransactionsOnBoot;
-    this->device_model->set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "false", "TEST", true);
-
     auto profile = create_charging_profile(DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::TxProfile,
                                            create_charge_schedule(ChargingRateUnitEnum::A,
                                                                   create_charging_schedule_periods({0, 1, 2}),
@@ -964,6 +961,18 @@ public:
                                                  std::make_shared<EvseSecurityMock>(), callbacks);
     }
 
+    /// \brief Stopped when it goes out of scope, also after a failed assertion, so its connection attempts end
+    using StartedChargePoint = std::unique_ptr<TestChargePoint, void (*)(TestChargePoint*)>;
+
+    StartedChargePoint start_charge_point_without_smart_charging(std::shared_ptr<DatabaseHandler> database_handler) {
+        auto charge_point = create_charge_point_without_smart_charging(database_handler);
+        charge_point->start();
+        return StartedChargePoint(charge_point.release(), [](TestChargePoint* started) {
+            started->stop();
+            delete started;
+        });
+    }
+
     boost::uuids::random_generator uuid_generator;
     std::unique_ptr<TestChargePoint> charge_point;
     std::unique_ptr<SmartChargingMock> smart_charging;
@@ -1031,8 +1040,6 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, K02FR05_TransactionEnds_WillDelete
                 "functional block.");
     auto database_handler = create_database_handler();
     database_handler->open_connection();
-    const auto cv = ControllerComponentVariables::ResumeTransactionsOnBoot;
-    this->device_model->set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "true", "TEST", true);
     std::int32_t connector_id = 1;
     std::string session_id = "some-session-id";
     ocpp::DateTime timestamp("2024-01-17T17:00:00");
@@ -1049,10 +1056,6 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, K02FR05_TransactionEnds_WillDelete
 }
 
 TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_WhenSmartChargingAbsent_ReleasesTransaction) {
-    const auto& resume_cv = ControllerComponentVariables::ResumeTransactionsOnBoot;
-    device_model->set_value(resume_cv.component, resume_cv.variable.value(), AttributeEnum::Actual, "true", "TEST",
-                            true);
-
     auto database_handler = create_database_handler();
     auto charge_point_without_smart_charging = create_charge_point_without_smart_charging(database_handler);
     charge_point_without_smart_charging->start();
@@ -1071,6 +1074,73 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_WhenSmartCharg
 
     EXPECT_THAT(database_handler->transaction_get(DEFAULT_EVSE_ID), testing::IsNull());
     charge_point_without_smart_charging->stop();
+}
+
+// OCPP 2.1 E17: a second charge point on the same database restores the transaction of the first, as after a restart
+TEST_F(ChargePointFunctionalityTestFixtureV2, RestoredTransaction_IsReportedUntilItsChargingStateIsReported) {
+    auto database_handler = create_database_handler();
+    {
+        auto before_restart = start_charge_point_without_smart_charging(database_handler);
+        before_restart->on_transaction_started(DEFAULT_EVSE_ID, 1, "restored-session", ocpp::DateTime(),
+                                               TriggerReasonEnum::Authorized, MeterValue(), {}, {}, {}, {},
+                                               ChargingStateEnum::EVConnected);
+    }
+
+    auto after_restart = start_charge_point_without_smart_charging(database_handler);
+
+    const auto restored = after_restart->get_restored_transactions();
+    ASSERT_EQ(restored.size(), 1);
+    EXPECT_EQ(restored.at(0).evse_id, DEFAULT_EVSE_ID);
+    EXPECT_EQ(restored.at(0).connector_id, 1);
+    EXPECT_EQ(restored.at(0).transaction_id, "restored-session");
+    EXPECT_EQ(restored.at(0).charging_state, ChargingStateEnum::EVConnected);
+
+    // e.g. OCPP 2.0.1, where a resumed transaction only reports its charging state
+    EXPECT_TRUE(after_restart->on_charging_state_changed(DEFAULT_EVSE_ID, ChargingStateEnum::Charging));
+
+    EXPECT_TRUE(after_restart->get_restored_transactions().empty());
+    const auto persisted = database_handler->transaction_get(DEFAULT_EVSE_ID);
+    ASSERT_THAT(persisted, testing::NotNull());
+    EXPECT_EQ(persisted->chargingState, ChargingStateEnum::Charging);
+    EXPECT_FALSE(after_restart->on_transaction_resumed(DEFAULT_EVSE_ID, ChargingStateEnum::Charging,
+                                                       TriggerReasonEnum::TxResumed));
+}
+
+TEST_F(ChargePointFunctionalityTestFixtureV2, RestoredTransaction_IsResumedOnce) {
+    auto database_handler = create_database_handler();
+    {
+        auto before_restart = start_charge_point_without_smart_charging(database_handler);
+        before_restart->on_transaction_started(DEFAULT_EVSE_ID, 1, "restored-session", ocpp::DateTime(),
+                                               TriggerReasonEnum::Authorized, MeterValue(), {}, {}, {}, {},
+                                               ChargingStateEnum::Charging);
+    }
+
+    auto after_restart = start_charge_point_without_smart_charging(database_handler);
+
+    EXPECT_TRUE(after_restart->on_transaction_resumed(DEFAULT_EVSE_ID, ChargingStateEnum::SuspendedEVSE,
+                                                      TriggerReasonEnum::TxResumed));
+    EXPECT_TRUE(after_restart->get_restored_transactions().empty());
+    const auto persisted = database_handler->transaction_get(DEFAULT_EVSE_ID);
+    ASSERT_THAT(persisted, testing::NotNull());
+    EXPECT_EQ(persisted->chargingState, ChargingStateEnum::SuspendedEVSE);
+    EXPECT_FALSE(after_restart->on_transaction_resumed(DEFAULT_EVSE_ID, ChargingStateEnum::SuspendedEVSE,
+                                                       TriggerReasonEnum::TxResumed));
+}
+
+TEST_F(ChargePointFunctionalityTestFixtureV2, ChargingStateChange_IsPersisted) {
+    auto database_handler = create_database_handler();
+    auto charge_point_with_database = start_charge_point_without_smart_charging(database_handler);
+    charge_point_with_database->on_transaction_started(DEFAULT_EVSE_ID, 1, "some-session-id", ocpp::DateTime(),
+                                                       TriggerReasonEnum::Authorized, MeterValue(), {}, {}, {}, {},
+                                                       ChargingStateEnum::EVConnected);
+
+    EXPECT_TRUE(charge_point_with_database->on_charging_state_changed(DEFAULT_EVSE_ID, ChargingStateEnum::Charging));
+
+    const auto persisted = database_handler->transaction_get(DEFAULT_EVSE_ID);
+    ASSERT_THAT(persisted, testing::NotNull());
+    EXPECT_EQ(persisted->chargingState, ChargingStateEnum::Charging);
+    // a transaction started in this run is not a restored one
+    EXPECT_TRUE(charge_point_with_database->get_restored_transactions().empty());
 }
 
 // on_der_alarm must no-op (not dereference null) when no DER component exists and der_control is unbuilt.

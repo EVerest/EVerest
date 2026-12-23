@@ -22,6 +22,7 @@ namespace module {
 
 namespace {
 const std::vector<std::unique_ptr<powermeterIntf>> EMPTY_POWERMETER_VECTOR;
+constexpr std::chrono::milliseconds SHUTDOWN_FLUSH_TIMEOUT{2000};
 
 types::power_supply_DC::Capabilities get_sane_default_power_supply_capabilities() {
     // Init power supply capabilities with safe defaults
@@ -144,7 +145,12 @@ void EvseManager::init() {
 
     latest_target_current_low_pass_last_update = std::chrono::steady_clock::now();
 
-    store = std::unique_ptr<PersistentStore>(new PersistentStore(r_store, info.id));
+    if (config.resume_transaction_storage_path.empty()) {
+        store = std::make_unique<PersistentStore>(r_store, info.id);
+    } else {
+        store = std::make_unique<PersistentStore>(r_store, info.id,
+                                                  PersistentStore::FileStorage{config.resume_transaction_storage_path});
+    }
 
     random_delay_enabled = config.uk_smartcharging_random_delay_enable;
     random_delay_max_duration = std::chrono::seconds(config.uk_smartcharging_random_delay_max_duration);
@@ -329,6 +335,17 @@ void EvseManager::init() {
 }
 
 void EvseManager::shutdown() {
+    try {
+        if (store) {
+            store->mark_clean_shutdown();
+            // the manager stops waiting for the shutdown after a few seconds, and the kvs may already be gone
+            if (not store->flush(SHUTDOWN_FLUSH_TIMEOUT)) {
+                EVLOG_warning << "The clean shutdown mark of the stored transaction was not stored in time";
+            }
+        }
+    } catch (const std::exception& e) {
+        EVLOG_warning << "Could not mark the stored transaction as cleanly shut down: " << e.what();
+    }
     invoke_shutdown(*p_evse);
     invoke_shutdown(*p_energy_grid);
     invoke_shutdown(*p_token_provider);
@@ -1166,19 +1183,22 @@ void EvseManager::ready() {
             }
         });
 
-        if (not config.autocharge_use_slac_instead_of_hlc) {
-            r_hlc[0]->subscribe_evcc_id([this](const std::string& token) {
-                autocharge_token = create_autocharge_token(token, config.connector_id);
-                car_manufacturer = get_manufacturer_from_mac(token);
-                p_evse->publish_car_manufacturer(car_manufacturer);
+        r_hlc[0]->subscribe_evcc_id([this](const std::string& token) {
+            // identifies the EV of a transaction to resume after a restart
+            charger->set_evcc_id(token);
+            if (config.autocharge_use_slac_instead_of_hlc) {
+                return;
+            }
+            autocharge_token = create_autocharge_token(token, config.connector_id);
+            car_manufacturer = get_manufacturer_from_mac(token);
+            p_evse->publish_car_manufacturer(car_manufacturer);
 
-                {
-                    Everest::scoped_lock_timeout lock(ev_info_mutex, Everest::MutexDescription::EVSE_subscribe_evcc_id);
-                    ev_info.evcc_id = token;
-                    p_evse->publish_ev_info(ev_info);
-                }
-            });
-        }
+            {
+                Everest::scoped_lock_timeout lock(ev_info_mutex, Everest::MutexDescription::EVSE_subscribe_evcc_id);
+                ev_info.evcc_id = token;
+                p_evse->publish_ev_info(ev_info);
+            }
+        });
 
         r_hlc[0]->subscribe_require_auth_pnc([this](types::authorization::ProvidedIdToken const& _token) {
             // Do we have auth already (i.e. delayed HLC after charging already running)?
@@ -1540,9 +1560,33 @@ void EvseManager::ready() {
         update_hlc_session_setup(session_setup);
     });
 
+    // The session is already authorised, so only ExternalPayment is offered in PaymentOptions
+    const auto offer_external_payment_only = [this]() {
+        HlcSessionSetupConfig session_setup;
+        session_setup.include_contract_payment = false;
+        session_setup.supported_certificate_service = false;
+        session_setup.central_contract_validation = false;
+        session_setup.force_external_payment = true;
+        update_hlc_session_setup(session_setup);
+    };
+
+    charger->signal_transaction_resumed_event.connect(
+        [this, offer_external_payment_only](const StoredTransaction&, bool, const InterruptedMeterTransaction&) {
+            // Reset EV information as on session start, except the EVCCID: an EV identified by it reported it before
+            // the transaction resumed
+            const auto evcc_id = ev_info.evcc_id;
+            ev_info = types::evse_manager::EVInfo();
+            ev_info.evcc_id = evcc_id;
+            p_evse->publish_ev_info(ev_info);
+            if (hlc_enabled) {
+                offer_external_payment_only();
+            }
+        });
+
     charger->signal_session_started_event.connect(
-        [this](types::evse_manager::StartSessionReason start_reason,
-               const std::optional<types::authorization::ProvidedIdToken>& provided_id_token) {
+        [this,
+         offer_external_payment_only](types::evse_manager::StartSessionReason start_reason,
+                                      const std::optional<types::authorization::ProvidedIdToken>& provided_id_token) {
             // Reset EV information on Session start and end
             ev_info = types::evse_manager::EVInfo();
             p_evse->publish_ev_info(ev_info);
@@ -1552,13 +1596,7 @@ void EvseManager::ready() {
             }
 
             if (start_reason == types::evse_manager::StartSessionReason::Authorized) {
-                // Session is already authorized, only use ExternalPayment in PaymentOptions
-                HlcSessionSetupConfig session_setup;
-                session_setup.include_contract_payment = false;
-                session_setup.supported_certificate_service = false;
-                session_setup.central_contract_validation = false;
-                session_setup.force_external_payment = true;
-                update_hlc_session_setup(session_setup);
+                offer_external_payment_only();
             } else {
                 // Set payment options according to configuration
                 HlcSessionSetupConfig session_setup;
@@ -1692,16 +1730,31 @@ void EvseManager::ready() {
                                      [this] { return initial_powermeter_value_received; });
     }
 
-    // Resuming left-over transaction from e.g. powerloss. This information allows other modules like to OCPP to be
-    // informed that the EvseManager is aware of previous sessions so that no individual cleanup is required
-    const auto session_id = store->get_session();
-    if (!session_id.empty()) {
-        charger->signal_session_resumed_event(session_id);
+    // Left-over transaction from e.g. power loss. This information allows other modules like OCPP to be informed
+    // that the EvseManager is aware of previous sessions so that no individual cleanup is required
+    const auto stored_transaction = store->get_transaction();
+    if (stored_transaction.has_value()) {
+        charger->signal_session_resumed_event(stored_transaction->session_uuid);
     }
 
-    // By default cleanup left-over transaction from e.g. power loss
-    // TOOD: Add resume handling
-    charger->cleanup_transactions_on_startup();
+    const auto resume_limits = get_resume_limits();
+    const auto resume_decision =
+        stored_transaction.has_value()
+            ? decide_resume(stored_transaction.value(), store->get_boot_id(), resume_limits, date::utc_clock::now())
+            : ResumeDecision{};
+    if (resume_decision.resume) {
+        EVLOG_info << "Resuming transaction with UUID " << stored_transaction->session_uuid << " ("
+                   << resume_decision.reason << ") if an EV is plugged in";
+        charger->prepare_resume(stored_transaction.value(),
+                                std::chrono::milliseconds(config.resume_transaction_ev_detect_timeout_ms),
+                                stop_reason_after_restart(resume_decision.situation));
+    } else {
+        if (stored_transaction.has_value()) {
+            EVLOG_info << "Not resuming transaction with UUID " << stored_transaction->session_uuid << ": "
+                       << resume_decision.reason;
+        }
+        charger->cleanup_transactions_on_startup(stop_reason_after_restart(resume_decision.situation));
+    }
 
     //  start with a limit of 0 amps. We will get a budget from EnergyManager that is locally limited by hw
     //  caps.
@@ -1819,7 +1872,27 @@ Charger::SetupConfig EvseManager::get_charger_setup_config(Charger::ChargeMode c
     charger_setup.hlc_charge_loop_without_energy_timeout_s = config.hlc_charge_loop_without_energy_timeout_s;
     charger_setup.connector_lock_confirmation_timeout_ms =
         r_connector_lock.empty() ? 0 : config.connector_lock_confirmation_timeout_ms;
+    charger_setup.resume_transaction_alive_interval_s = config.resume_transaction_alive_interval_s;
+    charger_setup.resume_transaction_identify_ev = config.resume_transaction_identify_ev;
+    charger_setup.resume_transaction_ev_identification_timeout_ms =
+        config.resume_transaction_ev_identification_timeout_ms;
+    charger_setup.resume_transaction_unidentified_ev = config.resume_transaction_unidentified_ev;
     return charger_setup;
+}
+
+ResumeLimits EvseManager::get_resume_limits() const {
+    ResumeLimits limits;
+    limits.max_outage = std::chrono::seconds(config.resume_transaction_max_outage_s);
+    const auto situations = parse_resume_situations(config.resume_transaction_on_startup);
+    if (situations.has_value()) {
+        limits.situations = situations.value();
+    } else {
+        limits.valid_configuration = false;
+        EVLOG_error << "Invalid resume_transaction_on_startup '" << config.resume_transaction_on_startup
+                    << "', transactions are not resumed. Use Never, Always or a comma-separated list of PowerLoss, "
+                       "Crash, Restart and Reboot.";
+    }
+    return limits;
 }
 
 // This sets up a fake DC mode that is just supposed to work until we get the SoC.

@@ -780,7 +780,24 @@
                   "mutability": "ReadOnly"
               }
           ],
-          "description": "If enabled the transactions that were active before shutdown will be resumed, if possible",
+          "description": "Deprecated, has no effect. Transactions are always stored persistently and either resumed or ended after a restart. TxCtrlr.ResumptionTimeout decides whether they may be resumed",
+          "default": false,
+          "type": "boolean"
+      },
+      "ResumeTransactionsOnReset": {
+          "variable_name": "ResumeTransactionsOnReset",
+          "characteristics": {
+              "supportsMonitoring": false,
+              "dataType": "boolean"
+          },
+          "attributes": [
+              {
+                  "type": "Actual",
+                  "mutability": "ReadOnly",
+                  "value": false
+              }
+          ],
+          "description": "Deviation from the specification: if enabled a Reset of type Immediate keeps ongoing transactions and resumes them after the reset, as a Reset of type ImmediateAndResume does. If TxCtrlr.ResumptionTimeout is not greater than zero they are stopped as usual",
           "default": false,
           "type": "boolean"
       },

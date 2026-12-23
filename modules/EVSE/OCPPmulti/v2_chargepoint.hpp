@@ -7,6 +7,8 @@
 #include "ocpp_module_common_aliases.hpp"
 #include "offered_limits.hpp"
 
+#include <atomic>
+#include <map>
 #include <optional>
 
 #include <everest/conversions/ocpp/evse_security_ocpp.hpp>
@@ -32,6 +34,11 @@ private:
     // written from command threads (register_variable_listener), read from libocpp callback thread
     everest::lib::util::monitor<listener_t> m_variable_listener;
     OfferedLimitsCache m_offered_limits;
+    // version of the current CSMS connection, Unknown while not connected
+    std::atomic<ocpp::OcppProtocolVersion> m_connected_ocpp_version{ocpp::OcppProtocolVersion::Unknown};
+    std::atomic<ocpp::v2::BootReasonEnum> m_boot_reason{ocpp::v2::BootReasonEnum::Unknown};
+    // latest imported energy per EVSE, the value of the signed records of an interrupted transaction
+    everest::lib::util::monitor<std::map<std::int32_t, float>> m_latest_energy_import_Wh;
 
     void check_configured(const std::string_view& fn);
     /// \brief Ends the registrations with the device model and destroys the charge point, before the device model is
@@ -68,9 +75,21 @@ private:
     std::optional<std::string> get_string(const ocpp::v2::Component& component_id,
                                           const ocpp::v2::Variable& variable_id,
                                           ocpp::v2::AttributeEnum attribute_enum);
+    // Actual value of a boolean variable, false if absent
+    bool get_bool_variable(const ocpp::v2::ComponentVariable& component_variable);
+    static bool is_resumption_policy_variable(const ocpp::v2::Component& component, const ocpp::v2::Variable& variable);
+    // E17: EvseManager decides at the next startup, before the CSMS is connected, whether a transaction is resumed
+    void send_transaction_resumption_policy();
 
     void process_tx_event_effect(std::int32_t evse_id, module::TxEventEffect tx_event_effect,
                                  const types::evse_manager::SessionEvent& session_event);
+
+    // OCPP 2.1 E17: the transaction libocpp restored at startup on the EVSE, until it is resumed or ended
+    std::optional<ocpp::v2::RestoredTransaction> get_restored_transaction(std::int32_t evse_id);
+    void end_unreported_transaction(const ocpp::v2::RestoredTransaction& restored);
+    std::optional<ocpp::v2::MeterValue>
+    signed_interruption_values(std::int32_t evse_id,
+                               const types::evse_manager::TransactionResumed& transaction_resumed);
 
 public:
     explicit ChargePointV2(ocpp_multi::GenericChargePointCallbacks& callbacks, evse_securityIntf& security) :
@@ -105,7 +124,10 @@ public:
     bool restart() override;
     void start(ocpp::v2::BootReasonEnum bootreason, const std::set<std::string>& resuming_session_ids,
                bool start_connecting) override;
+    void on_startup_session_events_processed() override;
     void stop() override;
+    void stop_keeping_transactions() override;
+    bool has_pending_transaction_messages() override;
 
     std::optional<ocpp::v2::DataTransferResponse>
     data_transfer_req(const ocpp::v2::DataTransferRequest& request) override;
@@ -147,6 +169,8 @@ public:
                                    const types::evse_manager::SessionEvent& session_event) override;
     void on_event_session_resumed(std::int32_t evse_id, std::int32_t connector_id,
                                   const types::evse_manager::SessionEvent& session_event) override;
+    void on_event_transaction_resumed(std::int32_t evse_id, std::int32_t connector_id,
+                                      const types::evse_manager::SessionEvent& session_event) override;
     SessionResult on_event_session_started(std::int32_t evse_id, std::int32_t connector_id,
                                            const types::evse_manager::SessionEvent& session_event) override;
     void on_event_switching_phases(std::int32_t evse_id, std::int32_t connector_id,

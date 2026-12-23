@@ -79,6 +79,12 @@ public:
     virtual void close_transaction(const DateTime& timestamp, const MeterValue& meter_stop,
                                    const ReasonEnum& reason) = 0;
 
+    /// \brief Resumes the transaction that was restored from the database after a restart (OCPP 2.1 E17): it is no
+    /// longer marked as restored, gets the given \p charging_state and its metering timers start.
+    /// \param charging_state the charging state the transaction is resumed in
+    /// \return true if a restored transaction was resumed, false if this evse has no restored transaction
+    virtual bool resume_transaction(const ChargingStateEnum charging_state) = 0;
+
     /// \brief Start checking if the max energy on invalid id has exceeded.
     ///        Will call pause_charging_callback when that happens.
     virtual void start_checking_max_energy_on_invalid_id() = 0;
@@ -214,8 +220,13 @@ private:
     AverageMeterValues aligned_data_updated;
     AverageMeterValues aligned_data_tx_end;
 
-    /// \brief Perform a check to see if there is an open transaction and resume it if there is.
-    void try_resume_transaction();
+    /// \brief Restores the open transaction of this EVSE from the database, if there is one. It is neither resumed nor
+    /// ended yet.
+    void restore_transaction();
+
+    /// \brief Writes the current transaction to the database. If that fails the transaction continues, but is not
+    /// restored after a restart.
+    void store_transaction();
 
     /// \brief Delete the transaction related to this EVSE from the database, if there is one.
     void delete_database_transaction();
@@ -261,6 +272,7 @@ public:
                           const std::optional<std::int32_t> reservation_id,
                           const ChargingStateEnum charging_state) override;
     void close_transaction(const DateTime& timestamp, const MeterValue& meter_stop, const ReasonEnum& reason) override;
+    bool resume_transaction(const ChargingStateEnum charging_state) override;
 
     /// \brief Start checking if the max energy on invalid id has exceeded.
     ///        Will call pause_charging_callback when that happens.

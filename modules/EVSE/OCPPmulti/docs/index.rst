@@ -481,6 +481,111 @@ voltage: the ``SupplyVoltage`` configuration key in OCPP 1.6, the ``SupplyVoltag
 unset). The supply voltage is read when the limits change, so a changed supply voltage applies with the next changed
 limit. OCPP 1.6 reports whole amperes and watts, rounded down.
 
+**Transactions after a restart.** EvseManager publishes ``SessionResumed`` at startup for a transaction of the previous
+run (see the EvseManager documentation on resuming transactions). It is followed either by ``TransactionFinished``, or
+by ``TransactionResumed`` if the EV is still plugged in and EvseManager continues the transaction:
+
+* OCPP 1.6 keeps transactions whose session ID arrived in ``SessionResumed`` before the module started, instead of
+  queueing a **StopTransaction.req**. On ``TransactionResumed`` the connector reports ``Preparing`` again, sampled
+  meter values are sent again, and the transaction ends with a **StopTransaction.req** carrying the original
+  transaction ID. If libocpp did not keep the transaction, for example because its **StopTransaction.req** was already
+  queued before the restart, the module logs an error and stops it with reason ``PowerLoss``.
+* OCPP 2.x stores every transaction and restores it from its database, whatever the configuration, so that a
+  transaction that is not resumed is ended with a **TransactionEvent.req** (``Ended``). On ``TransactionResumed`` the
+  connector becomes ``Occupied``. Further updates and the final ``Ended`` carry the original transaction ID. If libocpp
+  did not keep the transaction, because it could not be stored or the database was deleted, the module logs an error
+  and stops the transaction with reason ``PowerLoss``, so that no energy is delivered that the CSMS does not learn
+  about.
+
+  * Connected with OCPP 2.1, or not connected yet: a
+    **TransactionEvent.req** (``Updated``, trigger reason ``TxResumed``) is always sent (B13.FR.30, E17.FR.14). The
+    transaction keeps the charging state stored before the restart, with two exceptions: it is ``SuspendedEVSE`` if
+    EvseManager resumes it paused, for example without energy transfer or during the random delay, and ``Charging`` if
+    it was paused by the EVSE before the restart and continues with energy transfer. Without a stored state, or with
+    ``Idle``, it is ``EVConnected``. The event carries the latest meter value of the EVSE with context
+    ``Interruption.End``. If EvseManager closed a signed meter record for the part before the restart, that record is
+    added with context ``Interruption.Begin``, and the start record of that part, if there is one, with context
+    ``Transaction.Begin``. Their value is the latest energy reading, as no energy flows during an outage; without a
+    reading since the startup the records are left out. Unless ``TxCtrlr.AllowEnergyTransferResumption`` is ``true`` (it
+    defaults to ``false``), EvseManager resumes the transaction paused, after an unexpected restart (E17.FR.12) as after
+    a reset with resumption (B13.FR.25). ``TxResumed`` does not exist in OCPP 2.0.1: if the event was queued before
+    the connection and the CSMS then selects OCPP 2.0.1, libocpp sends it with trigger reason
+    ``ChargingStateChanged``, otherwise unchanged.
+  * Connected with OCPP 2.0.1: the transaction continues as ``EVConnected``, reported with a
+    **TransactionEvent.req** (``Updated``, trigger reason ``CablePluggedIn``) unless it was stored in that state. The
+    CSMS learns about the resumption from this event and the charging state changes that follow.
+
+  A restored transaction ends with trigger reason ``AbnormalCondition`` and the timestamp of ``TransactionFinished``,
+  which is the time EvseManager was last alive. Its meter value is the reading after the restart, or none if the meter
+  did not report one yet. The stop reason of EvseManager is kept unless it is ``PowerLoss``. If a stop was requested
+  before the restart, for example by a **RequestStopTransactionRequest** or a reset of type ``Immediate``, that is the
+  reason of the request (``Remote``, ``ImmediateReset``), and the trigger reason is that of the request as well
+  (``RemoteStop``, ``ResetCommand``). For ``PowerLoss`` the stop reason is ``Reboot`` if the boot reason names a restart the station caused (a reset, a firmware update, a
+  watchdog or a trigger), and ``PowerLoss`` if not (E17.FR.22). Once the events EvseManager published before the module
+  started are processed, the module ends every restored transaction that no EvseManager reported, in the same way but
+  with the current time and without a meter value.
+
+  EvseManager decides whether a transaction is resumed after an unexpected restart (``resume_transaction_on_startup``,
+  ``resume_transaction_max_outage_s``), before the CSMS is connected. The module therefore calls
+  ``set_transaction_resumption_policy`` on every EvseManager when it starts, on every connection to the CSMS, and
+  whenever ``TxCtrlr.ResumptionTimeout``, ``TxCtrlr.AllowEnergyTransferResumption`` or
+  ``TxCtrlr.EnergyTransferResumptionRandomRange`` changes. Transactions are resumed only if ``ResumptionTimeout`` is
+  greater than zero, after an outage of at most ``ResumptionTimeout`` (the lower of it and
+  ``resume_transaction_max_outage_s`` applies), with energy transfer only if ``AllowEnergyTransferResumption`` is
+  ``true``, and after a random delay of up to ``EnergyTransferResumptionRandomRange`` seconds (E17.FR.10 to E17.FR.13,
+  E17.FR.18, E17.FR.20). EvseManager stores the policy with the transaction, so it applies at the next startup.
+
+  OCPP 2.1 defines these variables. With OCPP 2.0.1 they apply in the same way, as an extension: OCPP 2.0.1 allows
+  variables that it does not list, by agreement between the manufacturer and the CSMS operator (part 1, section 4.5).
+  A station that shall continue charging after a restart needs ``AllowEnergyTransferResumption`` set to ``true``.
+  ``InternalCtrlr.ResumeTransactionsOnBoot`` is deprecated and has no effect.
+
+**Resets that keep transactions.** By default a reset ends all transactions before the system restarts, as OCPP 1.6
+and 2.0.1 require. The transactions are kept and resumed after the restart with:
+
+* OCPP 2.1: a **ResetRequest** of type ``ImmediateAndResume`` (B13). It is rejected unless ``TxCtrlr.ResumptionTimeout``
+  is greater than zero (B13.FR.01). Each ongoing transaction is reported with a **TransactionEvent.req** (``Updated``,
+  trigger reason ``ResetCommand``, B13.FR.04). A transaction that libocpp could not store cannot be resumed; it is
+  stopped with reason ``ImmediateReset`` as for a reset of type ``Immediate``.
+* OCPP 2.0.1, as a deviation from the specification: ``InternalCtrlr.ResumeTransactionsOnReset`` set to ``true``
+  makes a reset of type ``Immediate`` behave like ``ImmediateAndResume``. It needs
+  ``TxCtrlr.ResumptionTimeout`` greater than zero; otherwise the reset stops the transactions as usual.
+* OCPP 1.6, as a deviation from the specification: the internal configuration key ``ResumeTransactionsOnReset`` set
+  to ``true`` makes a **Reset.req** (``Hard`` or ``Soft``) keep the transactions; no **StopTransaction.req** is sent.
+  The transactions are kept only when the module carries out the reset; if it does not, for example because it is
+  shutting down, they are stopped as on any other stop.
+  With OCPP 1.6 a **Reset.req** that arrives while an accepted one is still in progress is rejected.
+
+Right after accepting the reset, the module calls ``prepare_resume_after_reset`` on every EvseManager, with
+``allow_energy_transfer`` from ``TxCtrlr.AllowEnergyTransferResumption`` for OCPP 2.x and ``true`` for the 1.6
+deviation. EvseManager pauses the energy transfer and keeps the transaction (B13.FR.03). An EvseManager that cannot keep
+its transaction (no ``store`` connection), or that does not answer, gets ``stop_transaction`` with reason ``SoftReset``
+for an OCPP 1.6 ``Soft`` reset and ``HardReset`` otherwise; the module waits up to 30 s for those transactions to end,
+so that the stop is reported. It then waits until every EVSE that was charging reported its pause, which EvseManager
+does once the relays are open. With OCPP 2.x it also waits until the CSMS acknowledged all transaction messages, the
+``SuspendedEVSE`` updates among them; messages the CSMS has not acknowledged in time stay queued and are sent after the
+restart. With OCPP 1.6 it does not wait for the **StatusNotification.req** with ``SuspendedEVSE`` to be acknowledged.
+Both waits together take at most ``OCPPCommCtrlr.MessageTimeout`` (OCPP 2.x) or
+``WaitForStopTransactionsOnResetTimeout`` (OCPP 1.6), or ``ResetStopDelay`` if that is longer. An EV that takes longer
+to pause, which an ISO 15118-20 pause can, is cut off by the reset. The module waits at least ``ResetStopDelay`` before
+it stops the OCPP connection and resets the system. If the reset fails before the OCPP connection is stopped, for
+example because stopping it fails, the module calls ``cancel_resume_after_reset`` on every EvseManager, which returns
+the pause to the state requested last. If only the system reset request fails, the OCPP connection is already stopped,
+so the transactions stay paused and kept for the next start rather than delivering energy the CSMS does not learn about.
+After the restart the transactions continue as described above if the EV is still plugged in. EvseManager unlocks the
+cable once the reset is prepared (B13.FR.20). Not supported: resetting a single EVSE (``evseId`` in the request is
+rejected), and the random delay of ``TxCtrlr.EnergyTransferResumptionRandomRange`` (E17.FR.18) after a reset.
+
+**Known limitation: Inoperative scheduled before a restart.** A **ChangeAvailability.req** to ``Inoperative`` during a
+transaction is answered with ``Scheduled`` and applies once the transaction has ended. If the station restarts before
+that and the transaction is resumed, the request is not carried out as announced:
+
+* OCPP 1.6 stores the requested availability when it accepts the request and applies it at startup. The EVSE is
+  disabled right after the restart, which ends the resumed transaction with reason ``Other``.
+* OCPP 2.x stores the requested availability only once it applies. The transaction is resumed, but the request is lost
+  and the connector becomes ``Available`` after the transaction. The CSMS has to send the request again after the
+  restart.
+
 Requires: extensions_15118 (0-128)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

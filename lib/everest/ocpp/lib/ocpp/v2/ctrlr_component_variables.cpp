@@ -344,10 +344,10 @@ const ComponentVariable MaxIncomingMessageSize = {
         "MaxIncomingMessageSize",
     }),
 };
-const ComponentVariable ResumeTransactionsOnBoot = {
+const ComponentVariable ResumeTransactionsOnReset = {
     ControllerComponents::InternalCtrlr,
     std::optional<Variable>({
-        "ResumeTransactionsOnBoot",
+        "ResumeTransactionsOnReset",
     }),
 };
 const ComponentVariable AllowCSMSRootCertInstallWithUnsecureConnection = {
@@ -1236,6 +1236,24 @@ const ComponentVariable TxBeforeAcceptedEnabled = {
     ControllerComponents::TxCtrlr,
     std::optional<Variable>({
         "TxBeforeAcceptedEnabled",
+    }),
+};
+const ComponentVariable TxResumptionTimeout = {
+    ControllerComponents::TxCtrlr,
+    std::optional<Variable>({
+        "ResumptionTimeout",
+    }),
+};
+const ComponentVariable TxAllowEnergyTransferResumption = {
+    ControllerComponents::TxCtrlr,
+    std::optional<Variable>({
+        "AllowEnergyTransferResumption",
+    }),
+};
+const ComponentVariable TxEnergyTransferResumptionRandomRange = {
+    ControllerComponents::TxCtrlr,
+    std::optional<Variable>({
+        "EnergyTransferResumptionRandomRange",
     }),
 };
 const RequiredComponentVariable TxStartPoint = {
