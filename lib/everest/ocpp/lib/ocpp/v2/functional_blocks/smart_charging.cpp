@@ -886,9 +886,9 @@ SmartCharging::calculate_composite_schedule(const ocpp::DateTime& start_t, const
         std::vector<IntermediateProfile> evse_schedules{};
         for (int evse = 1; evse <= nr_of_evses; evse++) {
             session_start.reset();
-            auto& transaction = this->context.evse_manager.get_evse(evse).get_transaction();
-            if (this->context.evse_manager.get_evse(evse).get_transaction() != nullptr) {
-                session_start = this->context.evse_manager.get_evse(evse).get_transaction()->start_time;
+            const auto& transaction = this->context.evse_manager.get_evse(evse).get_transaction();
+            if (transaction != nullptr) {
+                session_start = transaction->start_time;
             }
 
             auto intermediates = generate_evse_intermediates(

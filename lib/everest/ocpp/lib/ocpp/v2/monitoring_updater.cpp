@@ -650,7 +650,6 @@ void MonitoringUpdater::process_monitors_internal(bool allow_periodics, bool all
         // Iterate all internal monitors and process them
         for (auto it = std::begin(updater_monitors_meta); it != std::end(updater_monitors_meta);) {
             auto& updater_monitor_meta = it->second;
-            const auto& meta_monitor_id = it->first;
             const auto& monitor_meta = updater_monitor_meta.monitor_meta;
 
             if (((allow_periodics == false) && (updater_monitor_meta.type == UpdateMonitorMetaType::PERIODIC)) ||

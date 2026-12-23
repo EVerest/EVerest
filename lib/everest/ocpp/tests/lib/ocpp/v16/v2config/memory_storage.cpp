@@ -558,9 +558,7 @@ MemoryStorage::GetVariableStatusEnum MemoryStorage::get_variable(const Component
         retrieved = get_v16(variable_id.name);
     } else {
         retrieved = get_v16(name);
-        if (retrieved) {
-            const auto key_opt = v16::keys::convert(name);
-        } else {
+        if (!retrieved) {
             std::cout << component_id.name << '[' << variable_id.name << "] has no value (" << name << ")\n";
         }
     }
@@ -589,7 +587,6 @@ MemoryStorage::SetVariableStatusEnum MemoryStorage::set_value(const Component& c
         if (!allow_read_only_update && get_configured_mutability(key_str) == MutabilityEnum::ReadOnly) {
             return MemoryStorage::SetVariableStatusEnum::Rejected;
         }
-        const auto key_opt = v16::keys::convert(key_str);
         std::string store_value = value;
         result = MemoryStorage::SetVariableStatusEnum::Accepted;
         if (result == MemoryStorage::SetVariableStatusEnum::Accepted) {

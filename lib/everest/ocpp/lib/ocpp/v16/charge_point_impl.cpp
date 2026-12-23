@@ -3088,7 +3088,6 @@ void ChargePointImpl::sign_certificate(const ocpp::CertificateSigningUseEnum& ce
     EVLOG_info << "Create CSR (TPM=" << use_tpm << ")";
     SignCertificateRequest req;
 
-    auto result = GetCertificateSignRequestStatus::GenerationError;
     const auto& cpo_name = this->configuration.getCpoName();
     if (not cpo_name.has_value()) {
         std::string gen_error = "Sign certificate failed due to CPO name not being set";

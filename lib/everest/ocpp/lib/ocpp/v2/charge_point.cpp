@@ -815,7 +815,6 @@ GetCertificateStatusResponse ChargePoint::get_certificate_status_from_csms(const
 }
 
 void ChargePoint::handle_message(const EnhancedMessage<v2::MessageType>& message) {
-    const auto& json_message = message.message;
     try {
         switch (message.messageType) {
         case MessageType::BootNotificationResponse:

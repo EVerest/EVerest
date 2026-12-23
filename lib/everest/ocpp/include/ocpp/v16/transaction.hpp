@@ -145,9 +145,7 @@ public:
 class TransactionHandler {
 private:
     std::mutex active_transactions_mutex;
-    // size is equal to the number of connectors
-    std::int32_t number_of_connectors;
-
+    // indexed by connector id, so the size is the number of connectors plus one for connector 0
     std::vector<std::shared_ptr<Transaction>> active_transactions;
     // size does not depend on the number of connectors
     std::vector<std::shared_ptr<Transaction>> stopped_transactions;
