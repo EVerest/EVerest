@@ -415,20 +415,31 @@ TEST(ConfigServiceBindingTest, ModuleIdsThatDifferOnlyInCaseAreRejected) {
     EXPECT_THROW(dm::ConfigServiceBinding::create(config_service, registry), std::runtime_error);
 }
 
-TEST(ConfigServiceBindingTest, NegativeIntegerLimitsAreNotRepresented) {
+TEST(ConfigServiceBindingTest, NegativeIntegerLimitsAreRepresented) {
     everest::config::ConfigurationParameterCharacteristics characteristics;
     characteristics.datatype = everest::config::Datatype::Integer;
     characteristics.mutability = everest::config::Mutability::ReadWrite;
     characteristics.min_value = -10;
     characteristics.max_value = 10;
     const auto integer = dm::to_variable_characteristics(characteristics);
-    EXPECT_FALSE(integer.minLimit.has_value());
-    EXPECT_FALSE(integer.maxLimit.has_value());
+    EXPECT_EQ(integer.minLimit, -10);
+    EXPECT_EQ(integer.maxLimit, 10);
 
     characteristics.datatype = everest::config::Datatype::Decimal;
     const auto decimal = dm::to_variable_characteristics(characteristics);
     EXPECT_EQ(decimal.minLimit, -10);
     EXPECT_EQ(decimal.maxLimit, 10);
+}
+
+TEST(ConfigServiceBindingTest, RangeBelowZeroIsRepresented) {
+    everest::config::ConfigurationParameterCharacteristics characteristics;
+    characteristics.datatype = everest::config::Datatype::Integer;
+    characteristics.mutability = everest::config::Mutability::ReadWrite;
+    characteristics.min_value = -20;
+    characteristics.max_value = -10;
+    const auto integer = dm::to_variable_characteristics(characteristics);
+    EXPECT_EQ(integer.minLimit, -20);
+    EXPECT_EQ(integer.maxLimit, -10);
 }
 
 // The views in a real device model: values are read from memory, written through the configuration service, and
