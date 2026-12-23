@@ -259,7 +259,7 @@ std::optional<std::string> MemoryStorage::get_connector_id(std::int32_t id, cons
         if (index < vec.size()) {
             result = vec[index];
         } else {
-            result = std::move(std::string{});
+            result = std::string{};
         }
     }
     return result;

@@ -31,98 +31,99 @@ struct DatabaseHandlerTest : public DatabaseHandler {
 };
 
 struct SQLiteStatementTest : public StatementInterface {
-    virtual int changes() {
+    virtual int changes() override {
         return 0;
     }
-    virtual int step() {
+    virtual int step() override {
         return SQLITE_DONE;
     }
-    virtual int reset() {
+    virtual int reset() override {
         return 0;
     }
-    virtual int bind_text(const int idx, const std::string& val, SQLiteString lifetime = SQLiteString::Static) {
+    virtual int bind_text(const int idx, const std::string& val,
+                          SQLiteString lifetime = SQLiteString::Static) override {
         return 0;
     }
     virtual int bind_text(const std::string& param, const std::string& val,
-                          SQLiteString lifetime = SQLiteString::Static) {
+                          SQLiteString lifetime = SQLiteString::Static) override {
         return 0;
     }
-    virtual int bind_int(const int idx, const int val) {
+    virtual int bind_int(const int idx, const int val) override {
         return 0;
     }
-    virtual int bind_int(const std::string& param, const int val) {
+    virtual int bind_int(const std::string& param, const int val) override {
         return 0;
     }
-    virtual int bind_int64(const int idx, const std::int64_t val) {
+    virtual int bind_int64(const int idx, const std::int64_t val) override {
         return 0;
     }
-    virtual int bind_int64(const std::string& param, const std::int64_t val) {
+    virtual int bind_int64(const std::string& param, const std::int64_t val) override {
         return 0;
     }
-    virtual int bind_double(const int idx, const double val) {
+    virtual int bind_double(const int idx, const double val) override {
         return 0;
     }
-    virtual int bind_double(const std::string& param, const double val) {
+    virtual int bind_double(const std::string& param, const double val) override {
         return 0;
     }
-    virtual int bind_null(const int idx) {
+    virtual int bind_null(const int idx) override {
         return 0;
     }
-    virtual int bind_null(const std::string& param) {
+    virtual int bind_null(const std::string& param) override {
         return 0;
     }
-    virtual int bind_datetime(const int idx, const std::chrono::system_clock::time_point& val) {
+    virtual int bind_datetime(const int idx, const std::chrono::system_clock::time_point& val) override {
         return 0;
     }
-    virtual int bind_datetime(const std::string& param, const std::chrono::system_clock::time_point& val) {
+    virtual int bind_datetime(const std::string& param, const std::chrono::system_clock::time_point& val) override {
         return 0;
     }
     virtual int get_number_of_rows() override {
         return 0;
     }
-    virtual int column_type(const int idx) {
+    virtual int column_type(const int idx) override {
         return SQLITE_INTEGER;
     }
-    virtual std::string column_text(const int idx) {
+    virtual std::string column_text(const int idx) override {
         return std::string();
     }
-    virtual std::optional<std::string> column_text_nullable(const int idx) {
+    virtual std::optional<std::string> column_text_nullable(const int idx) override {
         return std::nullopt;
     }
-    virtual int column_int(const int idx) {
+    virtual int column_int(const int idx) override {
         return 0;
     }
-    virtual std::int64_t column_int64(const int idx) {
+    virtual std::int64_t column_int64(const int idx) override {
         return 0;
     }
-    virtual double column_double(const int idx) {
+    virtual double column_double(const int idx) override {
         return 0.0;
     }
-    virtual std::chrono::system_clock::time_point column_datetime(const int idx) {
+    virtual std::chrono::system_clock::time_point column_datetime(const int idx) override {
         return std::chrono::system_clock::time_point{};
     }
-    virtual SqliteVariant column_variant(const std::string& name) {
+    virtual SqliteVariant column_variant(const std::string& name) override {
         return 0;
     }
 };
 
 struct DatabaseConnectionTest : public ConnectionInterface {
-    virtual bool open_connection() {
+    virtual bool open_connection() override {
         return true;
     }
-    virtual bool close_connection() {
+    virtual bool close_connection() override {
         return true;
     }
-    virtual std::unique_ptr<TransactionInterface> begin_transaction() {
+    virtual std::unique_ptr<TransactionInterface> begin_transaction() override {
         return std::unique_ptr<TransactionInterface>{};
     }
-    virtual std::unique_ptr<TransactionInterface> begin_transaction_with_enforced_fkeys() {
+    virtual std::unique_ptr<TransactionInterface> begin_transaction_with_enforced_fkeys() override {
         return std::unique_ptr<TransactionInterface>{};
     }
-    virtual std::unique_ptr<TransactionInterface> begin_transaction_with_deferred_fkeys() {
+    virtual std::unique_ptr<TransactionInterface> begin_transaction_with_deferred_fkeys() override {
         return std::unique_ptr<TransactionInterface>{};
     }
-    virtual std::unique_ptr<TransactionInterface> begin_transaction_with_disabled_fkeys() {
+    virtual std::unique_ptr<TransactionInterface> begin_transaction_with_disabled_fkeys() override {
         return std::unique_ptr<TransactionInterface>{};
     }
     virtual bool commit_transaction() {
@@ -131,19 +132,19 @@ struct DatabaseConnectionTest : public ConnectionInterface {
     virtual bool rollback_transaction() {
         return true;
     }
-    virtual bool execute_statement(const std::string& statement) {
+    virtual bool execute_statement(const std::string& statement) override {
         return true;
     }
-    virtual std::unique_ptr<StatementInterface> new_statement(const std::string& sql) {
+    virtual std::unique_ptr<StatementInterface> new_statement(const std::string& sql) override {
         return std::make_unique<SQLiteStatementTest>();
     }
-    virtual const char* get_error_message() {
+    virtual const char* get_error_message() override {
         return "";
     }
-    virtual bool clear_table(const std::string& table) {
+    virtual bool clear_table(const std::string& table) override {
         return true;
     }
-    virtual std::int64_t get_last_inserted_rowid() {
+    virtual std::int64_t get_last_inserted_rowid() override {
         return 1;
     }
     virtual void set_user_version(std::uint32_t version) override {

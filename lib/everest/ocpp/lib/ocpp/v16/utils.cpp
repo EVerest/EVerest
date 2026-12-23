@@ -68,10 +68,10 @@ std::vector<std::string> from_csl(const std::string& csl) {
     while (start != std::string::npos) {
         auto end = csl.find_first_of(',', start);
         if (end == std::string::npos) {
-            vec.push_back(std::move(csl.substr(start)));
+            vec.push_back(csl.substr(start));
             start = std::string::npos;
         } else {
-            vec.push_back(std::move(csl.substr(start, end - start)));
+            vec.push_back(csl.substr(start, end - start));
             start = csl.find_first_not_of(',', end);
         }
     }
@@ -85,13 +85,13 @@ std::vector<std::string> split_string(char separator, const std::string& csl) {
         while (start != std::string::npos) {
             auto end = csl.find_first_of(separator, start);
             if (end == std::string::npos) {
-                vec.push_back(std::move(csl.substr(start)));
+                vec.push_back(csl.substr(start));
                 start = std::string::npos;
             } else if (start == end) {
                 vec.emplace_back();
                 start++;
             } else {
-                vec.push_back(std::move(csl.substr(start, end - start)));
+                vec.push_back(csl.substr(start, end - start));
                 start = end + 1;
             }
         }

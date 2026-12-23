@@ -549,9 +549,8 @@ void MonitoringUpdater::process_monitor_meta_internal(State& state, UpdaterMonit
 
             const auto current_value = get_value<std::string>(this->device_model, comp_var);
 
-            EventData notify_event =
-                std::move(create_notify_event(state.unique_id++, current_value, updater_meta_data.component,
-                                              updater_meta_data.variable, monitor_meta));
+            EventData notify_event = create_notify_event(state.unique_id++, current_value, updater_meta_data.component,
+                                                         updater_meta_data.variable, monitor_meta);
 
             // Generate one event that will either be sent now, or later based on the offline state
             updater_meta_data.generated_monitor_events.push_back(std::move(notify_event));
@@ -569,9 +568,8 @@ void MonitoringUpdater::process_monitor_meta_internal(State& state, UpdaterMonit
                 reported_value = updater_meta_data.value_current;
             }
 
-            EventData notify_event =
-                std::move(create_notify_event(state.unique_id++, reported_value, updater_meta_data.component,
-                                              updater_meta_data.variable, updater_meta_data.monitor_meta));
+            EventData notify_event = create_notify_event(state.unique_id++, reported_value, updater_meta_data.component,
+                                                         updater_meta_data.variable, updater_meta_data.monitor_meta);
 
             // N07.FR.18, N07.FR.19 - the cleared attribute does not apply to deltas. The reference is the value at the
             // time of the event when it can be evaluated, otherwise none. A WriteOnly variable reports '' but keeps
