@@ -12,15 +12,6 @@ active_modules:
     mapping:
       module:
         evse: 1
-  iso15118_car:
-    module: Ev15118
-    config_module:
-      device: auto
-      supported_protocols: ISO15118_2
-      tls: prefer
-      tls_version: "1.2"
-      enable_pnc: true
-      pnc_force_cert_install: true
   evse_manager:
     module: EvseManager
     config_module:
@@ -70,24 +61,44 @@ active_modules:
         simulate_error: false
         simulate_error_delay: 5
   ev_manager:
-    module: EvManager
+    module: EvController
     config_module:
-      connector_id: 1
-      auto_enable: true
-      auto_exec: false
-      auto_exec_commands: sleep 1;iec_wait_pwr_ready;sleep 1;draw_power_regulated 16,3;sleep 30;unplug
-      dc_target_current: 20
-      dc_target_voltage: 400
+      hlc_device: auto
+      car: >-
+        {"mode":"conformant",
+         "protocols":["ISO15118_2"],
+         "services":["DC"],
+         "payment":["Contract","EIM"],
+         "inlet":"Combo",
+         "battery":{"capacity_wh":60000,"initial_soc_pct":30,"target_soc_pct":100,"soc_curve":[{"soc_pct":80,"current_fraction":1},{"soc_pct":100,"current_fraction":0.2}]},
+         "ac":{"nominal_voltage":230,"voltage_min":207,"voltage_max":253,"max_current_a":16,"phases":3},
+         "dc":{"max_current_a":300,"max_power_w":150000,"voltage_min":150,"voltage_max":900,"target_current_a":20,"target_voltage_v":400},
+         "behaviors":{"slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback","on_pwm_off_during_iso":"hold_c","at_target":"stop","inlet_lock":"lock_on_plug"},
+         "session":{"departure_time_s":86400,"e_amount_wh":0,"pnc_force_cert_install":true}}
+      tls: prefer
+      tls_version: "1.2"
     connections:
+      inlet_lock:
+        - module_id: ev_manager_driver
+          implementation_id: inlet_lock
       ev_board_support:
-        - module_id: yeti_driver
-          implementation_id: ev_board_support
-      ev:
-        - module_id: iso15118_car
-          implementation_id: ev
+        - module_id: ev_manager_driver
+          implementation_id: board_support
       slac:
         - module_id: slac
           implementation_id: ev
+  ev_manager_driver:
+    module: EvDriverSim
+    connections:
+      ev_controller:
+        - module_id: ev_manager
+          implementation_id: main
+      dc_supply:
+        - module_id: powersupply_dc
+          implementation_id: main
+      ev_board_support:
+        - module_id: yeti_driver
+          implementation_id: ev_board_support
   connector_2:
     module: EvseManager
     config_module:

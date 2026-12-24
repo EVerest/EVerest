@@ -15,14 +15,42 @@ namespace iso15118::ev::din::state {
 
 namespace {
 
-// Everything but the two pure-AC values carries DC: DIN's SupportedEnergyTransferMode also holds
-// DC_combo_core, DC_dual and four AC+DC combinations, which is how a combo charger advertises both.
-bool offers_dc(dt::SupportedEnergyTransferMode mode) {
-    return mode != dt::SupportedEnergyTransferMode::AC_single_phase_core and
-           mode != dt::SupportedEnergyTransferMode::AC_three_phase_core;
+std::optional<config::TransferMode> dc_component(dt::SupportedEnergyTransferMode offer) {
+    using Offered = dt::SupportedEnergyTransferMode;
+    switch (offer) {
+    case Offered::DC_core:
+    case Offered::AC_single_DC_core:
+        return config::TransferMode::DC_core;
+    case Offered::DC_extended:
+    case Offered::AC_core1p_DC_extended:
+    case Offered::AC_single_phase_three_phase_core_DC_extended:
+    case Offered::AC_core3p_DC_extended:
+        return config::TransferMode::DC_extended;
+    default:
+        return std::nullopt;
+    }
 }
 
 } // namespace
+
+std::optional<d2::state::ChargeService> select_service(const std::vector<config::TransferMode>& preferred,
+                                                       const message_din::ServiceDiscoveryResponse& response) {
+    const auto mode = dc_component(response.charge_service.energy_transfer_type);
+    if (mode && std::find(preferred.begin(), preferred.end(), *mode) != preferred.end()) {
+        return d2::state::ChargeService{*mode, response.charge_service.service_tag.service_id};
+    }
+    return std::nullopt;
+}
+
+std::optional<config::Payment> select_payment(const std::vector<config::Payment>& preferred,
+                                              const message_din::ServiceDiscoveryResponse& response) {
+    const auto& offered = response.payment_options;
+    if (std::find(preferred.begin(), preferred.end(), config::Payment::ExternalPayment) != preferred.end() &&
+        std::find(offered.begin(), offered.end(), dt::PaymentOption::ExternalPayment) != offered.end()) {
+        return config::Payment::ExternalPayment;
+    }
+    return std::nullopt;
+}
 
 namespace service_discovery {
 
@@ -31,26 +59,10 @@ message_din::ServiceDiscoveryRequest create_request() {
     return {};
 }
 
-Result handle_response(const message_din::ServiceDiscoveryResponse& res, dt::EnergyTransferMode requested) {
-    Result result;
-    const auto& charge_service = res.charge_service;
-    result.charge_service_id = charge_service.service_tag.service_id;
-
-    // DIN SPEC numbers DC_core/DC_extended identically in both enums, so the offered ChargeService
-    // supports the request when the underlying values match.
-    result.charge_service_supported = (message_din::to_underlying_value(charge_service.energy_transfer_type) ==
-                                       message_din::to_underlying_value(requested));
-    result.charge_service_offers_dc = offers_dc(charge_service.energy_transfer_type);
-
-    result.eim_offered =
-        std::any_of(res.payment_options.begin(), res.payment_options.end(),
-                    [](dt::PaymentOption option) { return option == dt::PaymentOption::ExternalPayment; });
-    return result;
-}
-
 } // namespace service_discovery
 
 void ServiceDiscovery::enter() {
+    m_ctx.feedback.selection_phase(config::Phase::Discovery2);
     logf_debug("Enter state: ServiceDiscovery (DIN 70121)");
 }
 
@@ -66,28 +78,22 @@ Result ServiceDiscovery::feed(Event ev) {
         return Result::stopping();
     }
 
-    const auto result =
-        service_discovery::handle_response(*res, din_energy_transfer_mode(m_ctx.params().energy_transfer_mode));
-
-    if (not result.eim_offered) {
-        logf_error("SECC does not offer ExternalPayment, stopping the session");
-        return to_session_stop(m_ctx, session::StopReason::EvStop);
-    }
-    if (not result.charge_service_offers_dc) {
-        logf_error("SECC ChargeService offers no DC energy transfer mode, stopping the session");
-        return to_session_stop(m_ctx, session::StopReason::EvStop);
-    }
-    if (not result.charge_service_supported) {
-        // Continue anyway, like the ISO 15118-2 sibling: ChargeParameterDiscovery carries the
-        // requested mode and the SECC rejects a real mismatch with FAILED_WrongEnergyTransferType.
-        logf_warning("SECC offers a different DC energy transfer mode than requested; expecting a "
-                     "ChargeParameterDiscovery rejection if it cannot serve it");
-    }
-
     if (auto stop = stop_before_start(m_ctx)) {
         return std::move(*stop);
     }
-    m_ctx.send_request(service_payment_selection::create_request(result.charge_service_id));
+    const auto& params = m_ctx.params();
+    const auto service = select_service(params.preferences.transfer_modes, *res);
+    if (!service) {
+        m_ctx.feedback.no_match({config::Mismatch::NoCommonService, ProtocolId::DIN70121});
+        return to_session_stop(m_ctx, session::StopReason::EvStop);
+    }
+    m_ctx.feedback.selection_phase(config::Phase::Payment2);
+    if (!select_payment(params.preferences.payment, *res)) {
+        m_ctx.feedback.no_match({config::Mismatch::NoCommonPayment, ProtocolId::DIN70121});
+        return to_session_stop(m_ctx, session::StopReason::EvStop);
+    }
+    m_ctx.select_transfer_mode(service->mode);
+    m_ctx.send_request(service_payment_selection::create_request(service->service_id));
     return m_ctx.create_state<ServicePaymentSelection>();
 }
 

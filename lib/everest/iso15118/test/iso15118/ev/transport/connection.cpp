@@ -180,7 +180,10 @@ SCENARIO("ISO15118-20 EV Connection connects and exchanges raw V2GTP frames over
                 REQUIRE(connected);
                 REQUIRE(failed_count == 0);
                 const std::vector<uint8_t> frame{0x01, 0x90, 0x00, 0x02, 0x00, 0x00, 0x00, 0x10, 0xde, 0xad};
+                int sends_completed = 0;
+                client.on_tx_drained([&] { ++sends_completed; });
                 REQUIRE(client.send(frame));
+                REQUIRE(sends_completed == 0);
 
                 std::vector<uint8_t> got;
                 const auto rx_done = [&]() {
@@ -199,6 +202,7 @@ SCENARIO("ISO15118-20 EV Connection connects and exchanges raw V2GTP frames over
                     handler.run_actions();
                 }
                 REQUIRE(got == frame);
+                REQUIRE(sends_completed == 1);
             }
 
             THEN("bytes written to the peer arrive on the Connection rx callback") {

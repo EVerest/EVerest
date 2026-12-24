@@ -1,0 +1,22 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    Paused --> Transfer : ResumeSession [basic AC, nominal PWM, lock permits power]
+    Paused --> ChargingPwmPaused : ResumeSession [basic AC, PWM nonnominal]
+    Paused --> Paused : PowerDelivery stopped or session end [ISO] / CP B
+    Paused --> AwaitSessionEnd : resume or BCB [ISO session live] / defer edges, arm 15 s
+    Paused --> AwaitX1 : resume or BCB [session ended, retain PWM running]
+    Paused --> BcbToggling : resume or BCB [session ended, X1 seen or bound passed]
+    AwaitSessionEnd --> AwaitX1 : session end [retain PWM running] / start X1 bound
+    AwaitSessionEnd --> BcbToggling : session end [X1 seen]
+    AwaitSessionEnd --> BcbToggling : 15 s deadline [no session end] / best effort
+    AwaitX1 --> BcbToggling : PWM off or 15 s bound [resume pending]
+    Paused --> Stopping : 1 h ISO pause watchdog
+    Paused --> Done : StopSession without live ISO
+    Paused --> Stopping : StopSession with live ISO
+    note right of Paused
+        EV pause removes power. Hold C until accepted PowerDelivery(Stop)
+        or session end. ISO 15118-20 AC sets B on entry.
+        AwaitSessionEnd and AwaitX1 still publish Charging/Paused.
+        Reject duplicate resume or BCB while a request is pending.
+    end note

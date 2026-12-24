@@ -1,0 +1,25 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    [*] --> Stopping : ISO teardown requested / arm 10 s
+    Stopping --> Stopping : PowerDelivery stopped [non-MCS] / CP B, power off
+    Stopping --> Stopping : PowerDelivery stopped [MCS] / hold C
+    Stopping --> Done : session end or 10 s deadline [EV stop] / CP B, power off
+    Stopping --> Settle : session end or 10 s deadline [charger stop] / reset SLAC, CP B, arm 2 s
+    Charging --> Settle : session end [powered ISO, no stop or pause] / reset SLAC, CP B, arm 2 s
+    Settle --> Select : settle deadline with running PWM
+    Settle --> AwaitPwm : settle deadline with PWM off
+    AwaitPwm --> Select : running PWM
+    state "Apply initial pilot and protocol selection" as Select
+    Select --> AcBasic : preferred eligible basic AC on nominal PWM
+    Select --> SlacMatching : eligible HLC, positive matching timeout
+    Select --> Plugged : wait for an eligible pilot
+    Select --> AcBasic : zero matching timeout and basic AC fallback available
+    Select --> NoCommonMode : zero matching timeout without fallback
+    AwaitPwm --> Done : StopSession [restart waiting] / CP B, power off
+    note right of Settle
+        Settle and AwaitPwm publish Plugged/null.
+        Charger restart preserves the physical plug's car and behaviors.
+        A clean MCS stop keeps CP unchanged on PowerDelivery stopped.
+        Abort or entry without a live ISO session withdraws power and sets B immediately.
+    end note

@@ -20,8 +20,6 @@ struct ContractMaterial {
 
 // ISO 15118-2 Plug & Charge (Contract) material. Certificates DER, keys PEM.
 struct PnCConfig {
-    // Select Contract when the SECC offers it.
-    bool prefer_contract{false};
     // Select Contract even when not offered ([V2G2-465] robustness test: the SECC must reject).
     // A conformance-test override, subordinate to allow_insecure_pnc: it forces Contract against a
     // charger that did not offer it, not onto a plaintext link.

@@ -109,6 +109,10 @@ public:
         return outcome;
     }
 
+    void notify_request_sent() {
+        message_exchange.notify_request_sent();
+    }
+
     bool has_request() const {
         return message_exchange.has_request();
     }

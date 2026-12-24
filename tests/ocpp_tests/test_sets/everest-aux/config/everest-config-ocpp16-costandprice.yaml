@@ -18,13 +18,20 @@ active_modules:
     config_module:
       connector_id: 1
   ev_manager:
-    module: EvManager
-    config_module:
-      connector_id: 1
-      auto_enable: true
-      auto_exec: false
-      auto_exec_commands: sleep 1;iec_wait_pwr_ready;sleep 1;draw_power_regulated 16,3;sleep 30;unplug
+    module: EvController
     connections:
+      inlet_lock:
+        - module_id: ev_manager_driver
+          implementation_id: inlet_lock
+      ev_board_support:
+        - module_id: ev_manager_driver
+          implementation_id: board_support
+  ev_manager_driver:
+    module: EvDriverSim
+    connections:
+      ev_controller:
+        - module_id: ev_manager
+          implementation_id: main
       ev_board_support:
         - module_id: yeti_driver
           implementation_id: ev_board_support

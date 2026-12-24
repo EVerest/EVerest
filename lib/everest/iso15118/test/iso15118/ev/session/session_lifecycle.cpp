@@ -115,6 +115,20 @@ SCENARIO("ISO15118-20 EV Session terminate() tears the session down without Sess
     }
 }
 
+TEST_CASE("An established session that loses communication has no explicit end", "[explicit-end]") {
+    SessionFixture fx;
+    walk_to_authorization_setup(fx);
+    SECTION("transport loss") {
+        fx.session.on_peer_closed();
+    }
+    SECTION("response watchdog") {
+        REQUIRE(run_reactor_until(
+            fx.reactor, [&] { return fx.timed_out; }, 1s));
+    }
+    CHECK(fx.session.is_finished());
+    CHECK_FALSE(fx.explicit_end);
+}
+
 SCENARIO("ISO15118-20 EV Session on_peer_closed ends the session") {
     GIVEN("a Session that has sent its SessionSetupRequest") {
         SessionFixture fx;

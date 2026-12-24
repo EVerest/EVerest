@@ -69,4 +69,20 @@ BspMeasurement_External to_external_api(BspMeasurement_Internal const& val) {
     return result;
 }
 
+InletCircuit_Internal to_internal_api(InletCircuit_External const& val) {
+    switch (val) {
+    case InletCircuit_External::DC:
+        return InletCircuit_Internal::DC;
+    case InletCircuit_External::AC:
+        return InletCircuit_Internal::AC;
+    }
+
+    throw std::out_of_range(
+        "Unexpected value for everest::lib::API::V1_0::types::ev_board_support::InletCircuit_External");
+}
+
+::types::ev_board_support::InletVoltage to_internal_api(InletVoltage const& sample) {
+    return {sample.voltage_V, sample.timestamp, to_internal_api(sample.circuit)};
+}
+
 } // namespace everest::lib::API::V1_0::types::ev_board_support

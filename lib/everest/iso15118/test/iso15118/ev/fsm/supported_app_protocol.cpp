@@ -229,3 +229,22 @@ SCENARIO("ISO15118-20 EV SupportedAppProtocol advertises a multi-entry app proto
         }
     }
 }
+
+TEST_CASE("sap_rejects_unsent_schema_id") {
+    for (const auto id : {std::optional<uint8_t>{}, std::optional<uint8_t>{99}}) {
+        int faults = 0;
+        ev::feedback::Callbacks callbacks{};
+        callbacks.invalid_sap = [&] { ++faults; };
+        FsmStateHelper helper{callbacks};
+        auto& ctx = helper.get_context();
+        ev::d20::state::SupportedAppProtocol state{ctx};
+        const message_20::SupportedAppProtocolResponse response{
+            message_20::SupportedAppProtocolResponse::ResponseCode::OK_SuccessfulNegotiation, id};
+        helper.get_message_exchange().set_response(make_sap_response_variant(response));
+        state.feed(ev::d20::Event::V2GTP_MESSAGE);
+        REQUIRE(faults == 1);
+        REQUIRE(ctx.is_session_stopped());
+        REQUIRE_FALSE(ctx.negotiated_protocol().has_value());
+        REQUIRE_FALSE(helper.get_message_exchange().has_request());
+    }
+}

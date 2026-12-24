@@ -14,7 +14,9 @@ using namespace iso15118;
 
 SCENARIO("ISO15118-20 EV authorization setup state transitions") {
 
-    const ev::feedback::Callbacks callbacks{};
+    std::optional<ev::config::SelectionMismatch> mismatch;
+    ev::feedback::Callbacks callbacks{};
+    callbacks.no_match = [&](const auto& reason) { mismatch = reason; };
 
     auto state_helper = FsmStateHelper(callbacks);
 
@@ -69,14 +71,9 @@ SCENARIO("ISO15118-20 EV authorization setup state transitions") {
 
         const auto result = fsm.feed(ev::d20::Event::V2GTP_MESSAGE);
 
-        THEN("Check that the session stops in AuthorizationSetup without sending an AuthorizationRequest") {
-            REQUIRE(result.transitioned() == false);
-            REQUIRE(result.output == ev::d20::Disposition::Stopping);
-            REQUIRE(fsm.get_current_state_id() == ev::d20::StateID::AuthorizationSetup);
-            REQUIRE(ctx.is_session_stopped() == true);
-
-            const auto requests = take_all_requests(state_helper.get_message_exchange());
-            REQUIRE(requests.empty());
+        THEN("The EV terminates the session before authorization") {
+            REQUIRE(result.transitioned());
+            REQUIRE(fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
         }
     }
 
@@ -96,11 +93,11 @@ SCENARIO("ISO15118-20 EV authorization setup state transitions") {
 
         const auto result = fsm.feed(ev::d20::Event::V2GTP_MESSAGE);
 
-        THEN("Check that the session stops in AuthorizationSetup without sending a request") {
-            REQUIRE(result.transitioned() == false);
-            REQUIRE(fsm.get_current_state_id() == ev::d20::StateID::AuthorizationSetup);
-            REQUIRE(ctx.is_session_stopped() == true);
-            REQUIRE(take_all_requests(state_helper.get_message_exchange()).empty());
+        THEN("The EV ends the session with a payment mismatch") {
+            REQUIRE(mismatch);
+            REQUIRE(mismatch->reason == ev::config::Mismatch::NoCommonPayment);
+            REQUIRE(result.transitioned());
+            REQUIRE(fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
         }
     }
 

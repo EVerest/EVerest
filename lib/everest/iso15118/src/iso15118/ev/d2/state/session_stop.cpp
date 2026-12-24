@@ -38,6 +38,7 @@ Result SessionStop::feed(Event ev) {
     if (expect_response<message_2::SessionStopResponse>(m_ctx, *variant) == nullptr) {
         return Result::stopping();
     }
+    m_ctx.feedback.session_stop_acknowledged();
     if (session::is_pause(m_reason)) {
         m_ctx.pause_session();
     } else {

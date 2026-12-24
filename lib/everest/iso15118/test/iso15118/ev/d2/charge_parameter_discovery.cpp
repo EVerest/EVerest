@@ -153,7 +153,9 @@ SCENARIO("ISO15118-2 EV ChargeParameterDiscovery transitions to CableCheck on DC
 
 SCENARIO("ISO15118-2 EV ChargeParameterDiscovery transitions to PowerDelivery on AC Finished") {
     std::optional<float> evse_max_current;
+    std::optional<float> current_at_power_ready;
     ev::feedback::Callbacks callbacks{};
+    callbacks.ev_power_ready = [&] { current_at_power_ready = evse_max_current; };
     callbacks.ac_evse_max_current = [&evse_max_current](float current) { evse_max_current = current; };
     PrimedState<ev::d2::state::ChargeParameterDiscovery> primed{callbacks, ac_params(), false, d2_no_seed};
 
@@ -161,7 +163,7 @@ SCENARIO("ISO15118-2 EV ChargeParameterDiscovery transitions to PowerDelivery on
     REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).transitioned() == true);
     REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::PowerDelivery);
     REQUIRE(primed.ctx.evse_info.ac_nominal_voltage.has_value());
-    REQUIRE(evse_max_current == 32.0f);
+    REQUIRE(current_at_power_ready == 32.0f);
 }
 
 SCENARIO("ISO15118-2 EV ChargeParameterDiscovery stops on Finished without an SAScheduleList") {
@@ -353,4 +355,30 @@ SCENARIO("ISO15118-2 EV ChargeParameterDiscovery warns once per session when it 
     REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).output == ev::d2::Disposition::Awaiting);
     REQUIRE(primed.take_requests().get<message_2::ChargeParameterDiscoveryRequest>().has_value());
     REQUIRE(warnings.count == 1);
+}
+
+SCENARIO("ISO 15118-2 AC holds Start until the inlet permits power", "[state_machine_iso_15118_2_and_din_selection]") {
+    PrimedState<ev::d2::state::ChargeParameterDiscovery> primed{{}, ac_params(), false, d2_no_seed};
+    primed.helper.latch(ev::d20::AcPowerPermission{false});
+    primed.handle_response(make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Finished, true, false));
+    REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).output == ev::d2::Disposition::Waiting);
+    primed.helper.latch(ev::d20::AcPowerPermission{true});
+    primed.feed(ev::d2::Event::CONTROL_MESSAGE);
+    CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::PowerDelivery);
+    REQUIRE(primed.ctx.has_request());
+    primed.ctx.set_stop_charging_requested(true);
+    primed.feed(ev::d2::Event::CONTROL_MESSAGE);
+    CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
+}
+
+SCENARIO("ISO 15118-2 sends a reported lock failure in DC_EVStatus") {
+    const auto fault = [](D2StateHelper& helper) {
+        helper.latch(ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}});
+    };
+    PrimedState<ev::d2::state::ChargeParameterDiscovery> primed{{}, fault, by_authorization};
+    const auto req = primed.take_requests().get<message_2::ChargeParameterDiscoveryRequest>();
+    REQUIRE(req);
+    REQUIRE(req->dc_ev_charge_parameter);
+    CHECK(req->dc_ev_charge_parameter->dc_ev_status.ev_error_code ==
+          shared_datatypes::DcEvErrorCode::FAILED_ChargerConnectorLockFault);
 }

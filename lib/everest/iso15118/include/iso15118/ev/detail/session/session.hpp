@@ -77,6 +77,8 @@ public:
     // Peer closed the connection. Regular after SessionStopRes; a mid-session close stops the session.
     void on_peer_closed();
 
+    void on_request_sent();
+
     // Latched before the feed, so it also survives delivery before start() and a handover.
     void deliver_control_event(const d20::ControlEvent& event);
 
@@ -95,6 +97,7 @@ public:
 
     bool is_finished() const;
     bool is_paused() const;
+    std::optional<config::PausedSession> paused_session(v2gtp::Security security) const;
     std::optional<std::array<uint8_t, 8>> session_id() const;
     std::optional<ProtocolId> selected_protocol() const;
     // The -20 engine's clock; empty for the other generations.
@@ -138,7 +141,9 @@ private:
     everest::lib::util::monitor<params::DcChargeParams> owned_dc_params{params::DcChargeParams{}};
     everest::lib::util::monitor<params::AcChargeParams> owned_ac_params{params::AcChargeParams{}};
 
-    const feedback::Callbacks callbacks;
+    feedback::Callbacks callbacks;
+    std::optional<config::Selection> accepted_selection;
+    std::optional<std::string> handover_namespace;
     const Feedback feedback;
     everest::lib::util::monitor<params::DcChargeParams>& dc_params;
     params::EvSessionParams params;

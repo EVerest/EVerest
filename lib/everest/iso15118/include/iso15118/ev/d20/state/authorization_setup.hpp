@@ -8,6 +8,9 @@
 
 namespace iso15118::ev::d20::state {
 
+std::optional<message_20::datatypes::Authorization>
+select_payment(const std::vector<config::Payment>& preferred, const message_20::AuthorizationSetupResponse& response);
+
 struct AuthorizationSetup : public StateBase {
 public:
     AuthorizationSetup(Context& ctx) : StateBase(ctx, StateID::AuthorizationSetup) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 #include "board_support/evse_board_supportImpl.hpp"
+#include "util/cp_signal.hpp"
 #include "util/state.hpp"
 #include "util/util.hpp"
 
@@ -291,9 +292,7 @@ void YetiSimulator::run_telemetry_fast() const {
 
 [[noreturn]] void YetiSimulator::run_simulation(const int sleep_time_ms) {
     while (true) {
-        if (module_state->simulation_enabled) {
-            simulation_step();
-        }
+        simulation_step();
 
         module_state->pubCnt++;
         switch (module_state->pubCnt) {
@@ -314,9 +313,14 @@ void YetiSimulator::run_telemetry_fast() const {
 }
 
 void YetiSimulator::simulation_step() {
+    if (!module_state->simulation_enabled) {
+        publish_ev_contactor_feedback();
+        return;
+    }
     check_error_rcd();
     read_from_car();
     simulation_statemachine();
+    publish_ev_contactor_feedback();
     add_noise();
     simulate_powermeter();
     publish_ev_board_support();
@@ -347,14 +351,13 @@ void YetiSimulator::read_from_car() {
 
     double amps{0.0};
 
-    // 5% dutycycle: Getting current from HLC
     if (module_state->pwm_duty_cycle >= 0.03 and module_state->pwm_duty_cycle <= 0.07) {
-        amps = module_state->ev_max_current;
-    } else if (module_state->ev_max_current == 0.0) { // Basic charging: only pwm dutycycle
+        amps = module_state->ev_max_current.value_or(0);
+    } else if (!module_state->ev_max_current) {
         amps = duty_cycle_to_amps(module_state->pwm_duty_cycle);
-    } else { // Nominal dutycycle: Smallest amp between hlc and pwm dutycycle, ev_max_current can be negative
-        amps = std::min(duty_cycle_to_amps(module_state->pwm_duty_cycle), std::fabs(module_state->ev_max_current));
-        if (module_state->ev_max_current < 0) {
+    } else {
+        amps = std::min(duty_cycle_to_amps(module_state->pwm_duty_cycle), std::fabs(*module_state->ev_max_current));
+        if (*module_state->ev_max_current < 0) {
             amps = -amps;
         }
     }
@@ -390,6 +393,25 @@ void YetiSimulator::read_from_car() {
     const auto cpLo = module_state->pwm_voltage_lo;
     const auto cpHi = module_state->pwm_voltage_hi;
 
+    // Raise/clear the diode fault from the CP signal independently of the state
+    // classification, so under PWM it also clears once the negative half is
+    // restored while the car stays connected. Without PWM it clears on disconnect or E.
+    const auto diode_fault_active =
+        p_board_support->error_state_monitor->is_error_active(diode_fault.type, diode_fault.sub_type);
+    switch (diode_fault_latch.step(module_state->pwm_running, cpHi, cpLo, diode_fault_active)) {
+    case cp_signal::DiodeFaultLatch::Action::Raise:
+        forward_error(p_board_support,
+                      p_board_support->error_factory->create_error(diode_fault.type, diode_fault.sub_type,
+                                                                   diode_fault.message, diode_fault.severity),
+                      true);
+        break;
+    case cp_signal::DiodeFaultLatch::Action::Clear:
+        p_board_support->clear_error(diode_fault.type);
+        break;
+    case cp_signal::DiodeFaultLatch::Action::None:
+        break;
+    }
+
     // sth is wrong with negative signal
     if (module_state->pwm_running and not is_voltage_in_range(cpLo, -12.0)) {
         // CP-PE short or signal somehow gone
@@ -397,10 +419,6 @@ void YetiSimulator::read_from_car() {
             module_state->current_state = state::State::STATE_E;
             drawPower(0, 0, 0, 0);
         } else if (is_voltage_in_range(cpHi + cpLo, 0.0)) { // Diode fault
-            const auto error = p_board_support->error_factory->create_error(diode_fault.type, diode_fault.sub_type,
-                                                                            diode_fault.message, diode_fault.severity);
-            forward_error(p_board_support, error, true);
-
             drawPower(0, 0, 0, 0);
         }
     } else if (is_voltage_in_range(cpHi, 12.0)) {
@@ -440,6 +458,9 @@ void YetiSimulator::simulation_statemachine() {
         break;
 
     case state::State::STATE_A: {
+        if (module_state->last_state not_eq state::State::STATE_A) {
+            module_state->ev_max_current.reset();
+        }
         module_state->use_three_phases_confirmed = module_state->use_three_phases;
         cp_state_x1();
         module_state->simplified_mode = false;

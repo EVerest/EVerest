@@ -1,5 +1,5 @@
 # MCS ChargeBridge, EV side, FULL ISO 15118-20 SESSION stack.
-# EvManager plus the C++ EVCC (Ev15118) drive a complete MCS session over the SPE wire.
+# EvController drives a complete MCS session over the SPE wire.
 # Meant to run inside a network namespace so SDP, TCP and neighbour discovery genuinely cross
 # the wire rather than looping back on the host.
 #
@@ -8,21 +8,23 @@
 # "cb_plc_ev", ev_bsp.module_id "ev_bsp"). The EVSE side runs from config-CB-EVAL-MCS.yaml in
 # the root namespace.
 #
-# Driving the session: auto_exec true, so the EV fires the sequence itself a few seconds after
-# its stack is up, the way a real truck would. This matters - the SECC arms an 18 s V2G
-# communication-setup window the moment the EV daemon's PHY comes up, and a manual trigger
-# reliably loses that race. One session runs per EV-side manager start.
+# Driving the session: EvController starts on pilot presence, the way a real truck would. This
+# matters - the SECC arms an 18 s V2G communication-setup window the moment the EV daemon's
+# PHY comes up, and a manual trigger reliably loses that race. Every MCS match, a fresh plug
+# included, starts with a 4 s CP C pulse before SLAC.
 #
-# The energy service is requested by name: 'iso_start_v2g_session mcs' asks for the MCS service
-# and nothing else. There is no fallback - if the SECC does not offer MCS the session fails,
-# which is the point of the test.
+# The car requests the MCS service and nothing else. There is no fallback - if the SECC does
+# not offer MCS the session fails, which is the point of the test.
 #
-# A second session while still mated needs the EV to WAKE the EVSE first: the CC.5.2.4 toggle,
-# driven by holding CP C while the EVSE idles (cp_c_pulse; the EV firmware shapes the S V3
-# pulses, the EVSE firmware answers with a synthesized BCB toggle). Trigger it over EvManager's
-# external MQTT topic, keyed on connector_id:
-#   mosquitto_pub -t 'everest_external/nodered/1/carsim/cmd/modify_charging_session' \
-#     -m 'cp_c_pulse 4;iso_wait_slac_matched;iso_wait_pwm_is_running 30;iso_start_v2g_session mcs;iso_wait_pwr_ready;iso_dc_power_on;iso_wait_for_stop 30;iso_wait_v2g_session_stopped;unplug'
+# The car charges 533 Wh from 50 to 100 %, counting the present current the charger reports.
+# At 20 A and 400 V (8 kW) that takes about 120 s; a bench with no load never reaches the
+# target, so end the session with stop_session.
+#
+# One session runs per physical plug. Publish on
+# everest_api/1/ev_controller/ev_manager/m2e/:
+#   enable false, then enable true    start another session on the same plug and car
+#   stop_session {}                   end the session early
+#   patch_car <CarProfilePatch>       edit the car for the next physical unplug and plug
 settings:
   telemetry_enabled: false
   mqtt_everest_prefix: everest_mcs_ev
@@ -36,31 +38,29 @@ active_modules:
     config_implementation:
       main:
         device: cb_plc_ev
-  iso15118_car:
-    module: Ev15118
+  ev_manager:
+    module: EvController
     config_module:
-      supported_protocols: ISO15118_20
-      device: cb_plc_ev
+      car: >-
+        {"mode":"conformant",
+         "protocols":["ISO15118_20"],
+         "services":["MCS"],
+         "payment":["EIM"],
+         "inlet":"MCS",
+         "battery":{"capacity_wh":533,"initial_soc_pct":50,"target_soc_pct":100},
+         "ac":{"nominal_voltage":230,"voltage_min":207,"voltage_max":253,"max_current_a":16,"phases":3},
+         "dc":{"max_current_a":300,"max_power_w":150000,"voltage_min":150,"voltage_max":900,"target_current_a":20,"target_voltage_v":400},
+         "behaviors":{"slac_fallback_s":20,"ac_hlc_trigger":"nominal_or_fallback","on_pwm_off_during_iso":"hold_c","at_target":"stop","inlet_lock":"lock_on_plug"},
+         "session":{"departure_time_s":86400,"e_amount_wh":0}}
+      hlc_device: cb_plc_ev
       tls: prefer
       tls_version: "1.3"
       # Test PKI: the SECC's leaf is not anchored in a V2G root this EVCC ships with.
       verify_server_certificate: false
-  ev_manager:
-    module: EvManager
-    config_module:
-      connector_id: 1
-      auto_enable: true
-      auto_exec: true
-      auto_exec_commands: sleep 3;iso_wait_slac_matched;iso_start_v2g_session mcs;iso_wait_pwr_ready;iso_dc_power_on;iso_wait_for_stop 120;iso_wait_v2g_session_stopped;sleep 36000
-      dc_target_current: 20
-      dc_target_voltage: 400
     connections:
       ev_board_support:
         - module_id: ev_bsp
           implementation_id: main
-      ev:
-        - module_id: iso15118_car
-          implementation_id: ev
       slac:
         - module_id: mcs_ev_datalink
           implementation_id: main

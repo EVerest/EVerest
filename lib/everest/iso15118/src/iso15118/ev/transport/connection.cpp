@@ -208,6 +208,10 @@ void Connection::fire_closed() {
     }
 }
 
+void Connection::on_tx_drained(std::function<void()> handler_) {
+    m_on_tx_drained = std::move(handler_);
+}
+
 void Connection::on_closed(std::function<void()> handler_) {
     m_on_closed = std::move(handler_);
 }
@@ -315,6 +319,7 @@ void Connection::connect(const iso15118::io::Ipv6EndPoint& endpoint, const std::
 
     // Shared wiring for both client types; only the ready action differs.
     const auto wire = [this](auto& transport) {
+        transport.set_tx_drained_action([this] { call_if_available(m_on_tx_drained); });
         transport.set_rx_handler([this](std::vector<uint8_t> const& bytes, auto& /*device*/) {
             if (m_on_rx) {
                 m_on_rx(bytes);

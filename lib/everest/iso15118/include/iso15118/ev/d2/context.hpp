@@ -6,9 +6,11 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -74,9 +76,9 @@ public:
         return std::make_unique<StateType>(*this, std::forward<Args>(args)...);
     }
 
-    template <typename MessageType> void send_request(MessageType msg) {
+    template <typename MessageType> void send_request(MessageType msg, std::function<void()> on_sent = {}) {
         msg.header.session_id = session_id;
-        message_exchange.set_request(msg);
+        message_exchange.set_request(msg, std::move(on_sent));
     }
 
     // Signed EXI the EV encoded itself (AuthorizationReq, MeteringReceiptReq, CertificateInstallationReq).
@@ -127,6 +129,9 @@ public:
     bool has_cp_state_feedback() const {
         return has_cp_state_feedback_;
     }
+    bool ac_power_permitted() const {
+        return latches.ac_power_permitted;
+    }
     bool cp_state_c_or_d() const {
         return latches.cp_c_or_d;
     }
@@ -144,14 +149,25 @@ public:
         return resumed_session_id_;
     }
 
+    void restore_preferences() {
+        if (params_.resumed_preferences) {
+            params_.preferences = *params_.resumed_preferences;
+        }
+    }
+
+    void select_transfer_mode(config::TransferMode mode) {
+        params_.energy_transfer_mode = mode;
+    }
+
     const params::EvSessionParams& params() const {
         return params_;
     }
 
     // Locked-copy snapshot of the DC limits/targets shared with the module.
     params::DcChargeParams get_dc_params() const {
-        auto h = dc_params.handle();
-        return *h;
+        auto params = *dc_params.handle();
+        params.connector_lock_fault = latches.connector_lock_fault.has_value();
+        return params;
     }
 
     // [V2G2-286]: the SAScheduleTupleID ChargeParameterDiscovery selected, which PowerDelivery and
@@ -163,8 +179,17 @@ public:
         sa_schedule_tuple_id_ = tuple_id;
     }
 
+    // A CableCheckRes answered a CableCheckReq that carried the connector lock fault, or CableCheck finished.
+    bool lock_fault_hold_ended() const {
+        return lock_fault_hold_ended_;
+    }
+    void end_lock_fault_hold() {
+        lock_fault_hold_ended_ = true;
+    }
+
     const config::WeldingDetectionConfig welding_detection;
-    const iso15118::ev::Feedback feedback;
+    iso15118::ev::Feedback feedback;
+    params::DcEvseLimits evse_dc_limits;
     EvseInfo evse_info;
     PnCState pnc;
 
@@ -181,6 +206,7 @@ private:
     bool session_stopped{false};
     bool session_paused{false};
     uint8_t sa_schedule_tuple_id_{0};
+    bool lock_fault_hold_ended_{false};
 };
 
 } // namespace iso15118::ev::d2

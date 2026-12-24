@@ -62,6 +62,7 @@ inline ev::params::DcChargeParams default_dc_params() {
 inline ev::params::EvSessionParams ac_params() {
     ev::params::EvSessionParams params;
     params.energy_transfer_mode = message_2::datatypes::EnergyTransferMode::AC_three_phase_core;
+    params.preferences.transfer_modes = {params.energy_transfer_mode};
     return params;
 }
 

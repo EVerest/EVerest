@@ -117,6 +117,15 @@ void ChargeParameterDiscovery::enter() {
 }
 
 Result ChargeParameterDiscovery::feed(Event ev) {
+    if (m_waiting_power) {
+        if (ev != Event::CONTROL_MESSAGE)
+            return Result::ignored();
+        if (auto stop = stop_before_start(m_ctx))
+            return std::move(*stop);
+        if (m_ctx.ac_power_permitted())
+            return to_power_delivery(m_ctx, PowerDelivery::Start{});
+        return Result::ignored();
+    }
     if (ev != Event::V2GTP_MESSAGE) {
         return Result::ignored();
     }
@@ -144,9 +153,6 @@ Result ChargeParameterDiscovery::feed(Event ev) {
         return Result::stopping();
     }
 
-    // Charge parameters settled: the EV is ready to take power, before any PowerDelivery.
-    m_ctx.feedback.ev_power_ready();
-
     if (result.sa_schedule_tuple_id.has_value()) {
         m_ctx.set_sa_schedule_tuple_id(result.sa_schedule_tuple_id.value());
     }
@@ -154,7 +160,7 @@ Result ChargeParameterDiscovery::feed(Event ev) {
 
     const bool is_dc = is_dc_mode(m_ctx.params().energy_transfer_mode);
     if (is_dc and result.dc_limits.has_value()) {
-        m_ctx.feedback.dc_evse_present_limits(result.dc_limits.value());
+        report_dc_limits(m_ctx, result.dc_limits.value());
     }
     if (result.ac_nominal_voltage.has_value()) {
         m_ctx.evse_info.ac_nominal_voltage = result.ac_nominal_voltage;
@@ -163,9 +169,12 @@ Result ChargeParameterDiscovery::feed(Event ev) {
         m_ctx.feedback.ac_evse_max_current(static_cast<float>(from_physical_value(result.ac_evse_max_current.value())));
     }
 
+    m_ctx.feedback.ev_power_ready();
     if (is_dc) {
         return CableCheck::begin(m_ctx);
     }
+    if (!m_ctx.ac_power_permitted())
+        return Result::waiting(m_ctx.create_state<ChargeParameterDiscovery>(true));
     return to_power_delivery(m_ctx, PowerDelivery::Start{});
 }
 

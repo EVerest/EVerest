@@ -12,6 +12,7 @@
 namespace iso15118::ev::d2::state {
 
 void ServiceDetail::enter() {
+    m_ctx.feedback.selection_phase(config::Phase::CertificateProbe);
     logf_debug("Enter state: ServiceDetail (ISO 15118-2)");
 }
 
@@ -34,6 +35,7 @@ Result ServiceDetail::feed(Event ev) {
     if (not m_ctx.evse_info.certificate_installation_offered) {
         logf_warning("ServiceDetailResponse does not offer certificate installation (service_id %u)", res->service_id);
     }
+    m_ctx.feedback.selection_phase(config::Phase::Payment2);
     return to_payment_service_selection(m_ctx);
 }
 

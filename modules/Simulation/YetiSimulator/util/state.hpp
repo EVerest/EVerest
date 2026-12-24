@@ -4,6 +4,7 @@
 
 // NOLINTBEGIN: ignore things like public access or magic values
 #include "nlohmann/json.hpp"
+#include <optional>
 #include <string>
 
 namespace module::state {
@@ -233,7 +234,7 @@ struct ModuleState {
 
     int64_t powermeter_sim_last_time_stamp = 0L;
 
-    double ev_max_current = 0.0;
+    std::optional<double> ev_max_current;
     int ev_phases = 3;
 
     bool republish_state = false;

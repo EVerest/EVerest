@@ -7,6 +7,21 @@ The utilities are seperated into
 - core_utils: Providing classes and fixtures to get a running and properly configured EVerest instance
 - ocpp_utils (under development): Providing class and fixtures to test against an OCPP1.6J or OCPP2.0.1J central system
 
+## Breaking changes in 0.10.0
+
+- Car commands require an `EvController` for the requested connector. Plug,
+  unplug, scenario and world fault helpers also require a paired `EvDriverSim`.
+  A helper that needs a missing module raises `NoSimulatorError`.
+- `plug_out()` requests a clean stop if the last reported state is active,
+  waits for inlet release when locked, then waits for the unplug acknowledgment.
+  Use `plug_out(abrupt=True)` to request an immediate unplug.
+- `plug_in_ac_iso` and `plug_in_dc_iso` require a nonempty `payment_type`.
+  Use `payment_type="eim"` for external payment or `payment_type="contract"`
+  for Plug and Charge. Missing or empty values raise `ValueError`.
+- The ISO plug helpers offer one protocol. `plug_in_ac_iso` and `plug_in_dc_iso`
+  default to ISO 15118-2. Set `iso15118_20=True` for ISO 15118-20.
+  `plug_in_dc_iso(energy_mode="dc_bpt", payment_type="eim")` always offers ISO 15118-20.
+
 ## Core Utils
 
 ### everest_core
@@ -18,12 +33,38 @@ the generation of temporary directories and adjusting the configuration accordin
 
 Controller that can be used to start/stop the Everest instance and send events to control/simulate the stack's behavior.
 
+Both controllers look up cars by connector_id, read from the config wiring:
+an `EvController`'s `ev_board_support` connects to an `EvDriverSim` whose
+`ev_controller` connects back to that `EvController`. The `EvDriverSim`'s
+`ev_board_support` board is the `bsp` of exactly one `EvseManager`, and that
+`EvseManager`'s `connector_id` is the car's. A helper for a connector no car
+resolves to raises `NoSimulatorError` naming each unresolved car's wiring, and
+two cars on one connector_id fail setup. `start()` starts EVerest and sends each car a best-effort
+enable command. Use `plug_in_default_car()` to negotiate with the installation's
+car. Each complete plug helper sends `reset_car`, waits for acceptance, sends its
+`patch_car` patch, waits for acceptance, and plugs through `EvDriverSim`.
+To compose a custom car, call `set_soc()` or `patch_car()`, then `plug()`
+on `evctl_test_controller`. A complete plug helper resets those pending edits.
+`patch_car()`, `reset_car()`, `set_behaviors()` and `force_unlock()` wait for car acknowledgment. `force_unlock()` is an override for a car whose session is over: it unlocks without a reading below 60 V, which departs from IEC 61851-23 6.3.1.103. The wire acknowledgment identifies the command by name. A `patch_car()` patch that carries a `request_id` waits for the acknowledgment echoing it. Each
+driver serializes calls of the same name and waits for any outstanding reply
+after a timeout before sending that command again. Coordinate independent MQTT
+publishers when issuing the same command to one car.
+
+Use `evctl_test_controller.state_collector.state_reports` to inspect connector 1's
+`state` and `substate`. Its flat `states` view also includes fault substates and
+charging substates other than `Transfer`.
+
+A scenario's `Finished` event means the driver dispatched its last step.
+The test waits for the desired car state and requests the unplug. Pilot and
+electrical faults go to `EvDriverSim`.
+
 ### Fixtures
 
-The core_utils basically provide two fixtures that you can require in your test cases:
+The core_utils basically provide these fixtures that you can require in your test cases:
 
 - **everest_core** The main fixture `everest_core` can be used to start and stop the EVerest application.
 - **test_controller**: Fixture that references the test_controller that can be used for control events for the test cases. This includes control over simulations that trigger events like an EV plug in, EV plug out, swipe RFID and more. 
+- **evctl_test_controller**: Fixture that yields an `EvControllerTestController`, a `test_controller` that also has the commands `EvController` accepts over its external MQTT API.
 
 #### Configuration Fixtures:
 

@@ -1,0 +1,31 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    state V2GNegotiating {
+        state "ISO 15118-20 service and payment" as Selection20
+        state "ISO 15118-2 or DIN service and payment" as Selection2
+        [*] --> SAP : negotiation entry [SLAC ready or retained link]
+        SAP --> Selection20 : SAP response [valid ISO15118_20 schema ID]
+        SAP --> Selection2 : SAP response [valid ISO15118_2 or DIN schema ID]
+        SAP --> Selected : resumed ISO 15118-20 session accepted with saved selection
+        Selection20 --> Selected : selection accepted [common service and payment]
+        Selection2 --> Selected : selection accepted [common service and payment]
+    }
+    SAP --> Next : valid SAP refusal then session finish / no common protocol
+    SAP --> Faulted : invalid SAP response [missing or unoffered schema ID]
+    Selection20 --> Next : selection miss then session finish [no common service or payment]
+    Selection2 --> Next : selection miss then session finish [no common service or payment]
+    Selected --> Selected : AC power ready [lock gate open] / stage current, permit PowerDelivery Start
+    Selected --> Charging : AC PowerDelivery Start sent [permission granted, lock gate still open] / CP C, allow power
+    Selected --> Charging : DC power on [power ready, lock gate still open, CP C]
+    Selected --> Selected : DC power ready [lock gate open] / CP C, allow power
+    V2GNegotiating --> Stopping : StopSession [live session] / request clean EV stop
+    V2GNegotiating --> Done : StopSession [no live session] / hold CP B, power off
+    V2GNegotiating --> Stopping : charger stop / mark for restart
+    V2GNegotiating --> Done : IsoV2GFinished [before power, unexpected] / CP B, power off, report V2GTimeout
+    state Next <<choice>>
+    note right of V2GNegotiating
+        SAP fixes the protocol and namespace for the session.
+        A mismatch never opens another V2G session with another protocol.
+        Service and payment details are shown in the next two views.
+    end note

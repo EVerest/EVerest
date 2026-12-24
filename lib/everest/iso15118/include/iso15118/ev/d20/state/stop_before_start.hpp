@@ -20,6 +20,8 @@ inline std::optional<Result> stop_before_start(Context& ctx) {
         if (session::is_pause(*reason)) {
             logf_warning("pause requested before charging started; terminating per [V2G20-2644]");
         }
+        if (ctx.has_request())
+            ctx.discard_request();
         return Result{to_session_stop(ctx, session::StopReason::EvStop)};
     }
     return std::nullopt;

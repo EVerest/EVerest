@@ -1,0 +1,21 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    state IssueLock <<choice>>
+    IssueLock --> Locked : last Locked retained / use feedback
+    IssueLock --> Locked : no retained Locked and timeout zero / trust command
+    IssueLock --> Locking : positive timeout and no retained Locked / arm deadline
+    Locking --> Locked : Locked observed before deadline
+    Locking --> Locking : Unknown or Unlocked before deadline / keep waiting
+    Locking --> LockFailed : deadline or ConnectorLockFailedLock
+    Locked --> LockFailed : ConnectorLockFailedLock
+    Locked --> Unlocking : safe release and physical unlock required / clear latch and raw state
+    Unlocking --> Unlocked : Unlocked observed after unlock issued
+    Unlocking --> Unlocking : Unknown or Locked / keep waiting
+    Unlocking --> UnlockFailed : ConnectorLockFailedUnlock
+    LockFailed --> IssueLock : one early DC retry at CP B during selection
+    note right of Locking
+        The lock command is issued even when a saved confirmation opens the gate.
+        Disconnect resets confirmation. Unlock waits for feedback even if the
+        lock command was trusted. The lock timeout does not time out an unlock.
+    end note

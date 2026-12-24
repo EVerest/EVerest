@@ -71,6 +71,15 @@ void ScheduleExchange::enter() {
 }
 
 Result ScheduleExchange::feed(Event ev) {
+    if (m_waiting_power) {
+        if (ev != Event::CONTROL_MESSAGE)
+            return Result::ignored();
+        if (auto stop = stop_before_start(m_ctx))
+            return std::move(*stop);
+        if (m_ctx.ac_power_permitted())
+            return to_power_delivery(m_ctx, PowerDelivery::Start{m_sae});
+        return Result::ignored();
+    }
     if (ev != Event::V2GTP_MESSAGE) {
         return Result::ignored();
     }
@@ -126,6 +135,8 @@ Result ScheduleExchange::feed(Event ev) {
 
         m_ctx.feedback.ev_power_ready();
         if (m_ctx.is_ac_family()) {
+            if (!m_ctx.ac_power_permitted())
+                return Result::waiting(m_ctx.create_state<ScheduleExchange>(m_sae, true));
             return to_power_delivery(m_ctx, PowerDelivery::Start{m_sae});
         }
         return DC_CableCheck::begin(m_ctx);

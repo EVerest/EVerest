@@ -1,0 +1,18 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    BcbToggling --> BcbToggling : 250 ms deadline [edges remain, lock permits C] / alternate C and B
+    BcbToggling --> BcbToggling : C edge due while lock pending / rearm 250 ms
+    BcbToggling --> AwaitPwm : last edge [link retained] / CP B, arm 60 s
+    BcbToggling --> SlacMatching : last edge [link lost] / rematch for resume
+    SlacMatching --> AwaitPwm : MATCHED [resume pending] / CP B, arm 60 s
+    AwaitPwm --> V2GNegotiating : running PWM [resume pending] / start resumed ISO
+    AwaitPwm --> Faulted : deadline [60 s without running PWM] / V2GTimeout
+    BcbToggling --> Stopping : StopSession [live ISO]
+    BcbToggling --> Done : StopSession [no live ISO] / CP B, power off
+    note right of BcbToggling
+        Check the lock before each C edge. Resume defaults to six edges.
+        Explicit BCB count requests twice
+        that many. Publish Charging/BcbToggling during the edges.
+        AwaitPwm publishes V2GNegotiating/AwaitPwm.
+    end note

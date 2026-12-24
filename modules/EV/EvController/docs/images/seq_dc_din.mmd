@@ -1,0 +1,92 @@
+%%{init: {"sequence":{"actorMargin":14,"width":105,"height":30,"messageMargin":0,"noteMargin":2,"boxMargin":3,"actorFontSize":14,"messageFontSize":14,"noteFontSize":14,"mirrorActors":false},"themeVariables":{"fontSize":"14px"}}}%%
+sequenceDiagram
+    autonumber
+    participant Test as Test driver<br/>(MQTT API)
+    participant Driver as EvDriverSim
+    participant Car as EvController
+    participant EV as libiso15118<br/>EV session
+    participant PLC as EV SLAC peer
+    participant Ch as Charger
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    Note over Test,Ch: One plug with the default car and lock_on_plug.
+    Note over Test,Ch: DC charger offers only DIN 70121, DC service and EIM payment.
+    rect rgb(239, 246, 252)
+        Test->>Driver: m2e/plug
+        Driver-->>Car: bsp_event A (physical presence)
+        Car->>Driver: inlet_lock.lock (lock_on_plug)
+        Car->>Driver: set_cp_state(B), allow_power_on(false)
+        Driver->>Ch: CP B
+        Car-->>Test: e2m/state Plugged, substate null
+        Driver-->>Car: inlet_lock.lock_state Locked
+        Ch-->>Driver: PWM 5 percent
+        Driver-->>Car: bsp_measurement PWM 5 percent
+    end
+    rect rgb(240, 249, 242)
+        Car-->>Test: e2m/state SlacMatching, substate null
+        Car->>PLC: ev_slac.trigger_matching()
+        PLC-->>Car: state MATCHING
+        Note over PLC: SlacSimulator completes the match with its armed EVSE side.
+        PLC-->>Car: state MATCHED
+        Car->>EV: start_charging with pilot-eligible preferences
+        Car-->>Test: e2m/state V2GNegotiating, substate SAP
+        Note over EV,Ch: SDP and TCP connection (DIN without TLS)
+        EV->>Ch: SupportedAppProtocolReq
+        Ch-->>EV: Res(DIN70121)
+        EV-->>Car: selected_protocol(DIN70121)
+        EV->>Ch: SessionSetupReq
+        Ch-->>EV: SessionSetupRes
+        EV->>Ch: ServiceDiscoveryReq
+        Ch-->>EV: ServiceDiscoveryRes(DC, EIM only)
+        Note over EV,Ch: First common service in [DC, AC] is DC. EIM is the first common payment in [Contract, EIM].
+        EV-->>Car: selection_phase(Payment2)
+        EV->>Ch: ServicePaymentSelectionReq(EIM)
+        Ch-->>EV: ServicePaymentSelectionRes
+        EV-->>Car: selected (DIN70121, DC, ExternalPayment)
+        Car-->>Test: e2m/selected DIN70121, DC, EIM
+        Note over EV,Ch: ContractAuthenticationReq/Res, then ChargeParameterDiscoveryReq/Res(Finished)
+        EV-->>Car: ev_power_ready
+        Car->>Driver: set_cp_state(C)
+        Driver->>Ch: CP C
+        Car->>EV: set_cp_state(true)
+        Car->>Driver: allow_power_on(true)
+        EV->>Ch: CableCheckReq
+        Ch-->>EV: CableCheckRes(Finished)
+        EV->>Ch: PreChargeReq
+        Ch-->>EV: PreChargeRes(target reached)
+        EV-->>Car: dc_power_on
+        par EvController handles dc_power_on
+            Car-->>Test: e2m/state Charging, substate Transfer
+        and ISO session starts power delivery
+            EV->>Ch: PowerDeliveryReq(ReadyToChargeState=true)
+            Ch-->>EV: PowerDeliveryRes
+        end
+        EV->>Ch: CurrentDemandReq
+        Ch-->>EV: CurrentDemandRes
+    end
+    rect rgb(250, 245, 235)
+        Test->>Car: m2e/stop_session
+        Car->>EV: request_stop
+        Car-->>Test: e2m/state Stopping, substate null
+        EV->>Ch: PowerDeliveryReq(ReadyToChargeState=false)
+        Ch-->>EV: PowerDeliveryRes
+        EV-->>Car: power_delivery_stopped
+        par EvController handles the stop callback
+            Car->>Driver: allow_power_on(false), set_cp_state(B)
+        and ISO session completes welding detection and stop
+            EV->>Ch: WeldingDetectionReq
+            Ch-->>EV: WeldingDetectionRes(safe)
+            EV->>Ch: SessionStopReq
+            Ch-->>EV: SessionStopRes
+            EV-->>Car: session_stop_acknowledged, then worker finish
+        end
+        Car-->>Test: e2m/state Done, substate null
+        Driver-->>Car: board off, then a DC inlet_voltage acquired after power withdrawal, magnitude below 60 V
+        Car->>Driver: inlet_lock.unlock
+        Driver-->>Car: inlet_lock.lock_state Unlocked
+        Car-->>Test: e2m/inlet_lock Unlocked
+        Test->>Driver: m2e/unplug (normal)
+        Driver->>Ch: CP A, cable removed
+        Driver-->>Car: bsp_event Disconnected
+        Car-->>Test: e2m/state Unplugged, substate null
+    end

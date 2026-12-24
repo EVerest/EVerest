@@ -1,0 +1,19 @@
+stateDiagram-v2
+    %% SPDX-License-Identifier: Apache-2.0
+    %% Copyright Pionix GmbH and Contributors to EVerest
+    state Next <<choice>>
+    Next --> AcBasic : fallback decision [IEC61851 and AC listed, existing PWM nominal]
+    Next --> NoCommonMode : fallback decision [basic AC unavailable or PWM nonnominal] / publish recorded mismatch
+    Plugged --> NoCommonMode : StopSession [awaiting_hlc_offer] / publish no HLC offer
+    Plugged --> Done : StopSession [not awaiting_hlc_offer] / CP B, power off
+    Plugged --> NoCommonMode : nominal PWM deadline [10 s after nominal PWM for DC HLC without pending AC HLC wait] / publish no HLC offer
+    Plugged --> Unplugged : unplug [plug present] / publish no HLC offer if awaiting_hlc_offer, clear plug overrides
+    NoCommonMode --> Unplugged : unplug [plug present] / clear plug overrides
+    Done --> Unplugged : unplug [plug present] / clear plug overrides
+    note right of Next
+        Next is a decision point, not a published FSM state.
+        Reasons are SLAC failed, no common protocol, no common service,
+        or no common payment. Basic AC entry publishes selected once.
+        A car waiting for an AC HLC offer stays at B.
+        Stop and unplug read the awaiting_hlc_offer latch.
+    end note

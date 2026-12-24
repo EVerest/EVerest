@@ -73,6 +73,13 @@ Result SessionSetup::feed(Event ev) {
         return Result::stopping();
     }
 
+    if (res->response_code == dt::ResponseCode::OK_OldSessionJoined) {
+        if (res->header.session_id != *m_ctx.resumed_session_id()) {
+            m_ctx.stop_session();
+            return Result::stopping();
+        }
+        m_ctx.restore_preferences();
+    }
     m_ctx.set_session_id(res->header.session_id);
     m_ctx.evse_info.evse_id = to_hex_string(res->evse_id);
     m_ctx.feedback.evse_id(m_ctx.evse_info.evse_id);

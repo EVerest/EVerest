@@ -180,6 +180,14 @@ SCENARIO("ISO15118-20 EV DC_CableCheck emits no second request on a later contro
 SCENARIO("ISO15118-20 EV DC_CableCheck diverts to SessionStop on a stop or pause while it waits for CP state C or D") {
     auto primed = before_cable_check(no_seed);
     finish_schedule_exchange(primed);
+    SECTION("CP C arrived and the request is pending transmission") {
+        primed.helper.latch(ev::d20::CpState{true});
+        primed.feed(ev::d20::Event::CONTROL_MESSAGE);
+        REQUIRE(primed.ctx.has_request());
+    }
+    SECTION("CP C has yet to arrive") {
+        REQUIRE_FALSE(primed.ctx.has_request());
+    }
 
     const bool stop = GENERATE(true, false);
     if (stop) {

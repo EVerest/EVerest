@@ -54,7 +54,7 @@ Result Authorization::feed(Event ev) {
         return Result::awaiting();
     }
 
-    m_ctx.send_request(ServiceDiscovery::make_request(m_ctx.selected_service()));
+    m_ctx.send_request(make_discovery_request(m_ctx.services()));
     return m_ctx.create_state<ServiceDiscovery>();
 }
 

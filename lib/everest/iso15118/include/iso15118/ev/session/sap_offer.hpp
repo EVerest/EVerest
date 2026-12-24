@@ -18,25 +18,24 @@ namespace iso15118::ev::session {
 struct OfferedProtocol {
     message_20::SupportedAppProtocol entry;
     ProtocolId protocol;
+    std::vector<config::Service> services{};
 };
 
 struct SapOfferInput {
-    // Priority order, lower index = higher priority.
-    std::vector<ProtocolId> supported_protocols{ProtocolId::ISO15118_20};
-    message_20::datatypes::ServiceCategory energy_service{message_20::datatypes::ServiceCategory::DC};
+    config::Preferences preferences;
     // TLS transport: DIN SPEC 70121 is not offered [V2G-DC-868].
     bool tls{false};
     std::optional<std::string> custom_protocol{std::nullopt};
     // Resuming a paused session: the offer is constrained to that protocol.
     std::optional<ProtocolId> resume_protocol{std::nullopt};
+    std::optional<std::string> resume_namespace{};
     // TLS version negotiated under tls_version Auto: 1.3 keeps only -20, 1.2 only -2.
     std::optional<config::TlsVersion> negotiated_tls{std::nullopt};
 };
 
-// Builds the SAP offer: one entry per supported protocol in priority order, DIN skipped under TLS,
-// only the protocol matching negotiated_tls when it is set, schema_id == priority, numbered from 1.
-// Empty when nothing can be offered.
 std::vector<OfferedProtocol> build_sap_offer(const SapOfferInput& input);
+
+std::optional<OfferedProtocol> resolve_schema_id(const std::vector<OfferedProtocol>& sent, std::uint8_t schema_id);
 
 // Adopts an explicit SupportedAppProtocol list (tests, custom setups); entries whose namespace is
 // unknown map to no protocol and are dropped.
@@ -46,7 +45,8 @@ std::vector<OfferedProtocol> offer_from_app_protocols(const std::vector<message_
 // build_sap_offer over its protocols, energy service, transport and resume, narrowed to
 // `negotiated_tls` when its tls version is Auto.
 std::vector<OfferedProtocol> offer_for_config(const config::EvConfig& config,
-                                              std::optional<config::TlsVersion> negotiated_tls = std::nullopt);
+                                              std::optional<config::TlsVersion> negotiated_tls = std::nullopt,
+                                              std::optional<bool> tls = std::nullopt);
 
 // The TLS versions tls_version Auto offers: 1.3 when the pre-handshake offer holds an ISO 15118-20
 // entry, 1.2 when it holds an ISO 15118-2 entry.

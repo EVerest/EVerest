@@ -80,6 +80,20 @@ SCENARIO("DIN 70121 EV CurrentDemand's targets and limits go out on the PowerDel
     REQUIRE(request->charging_complete == false);
 }
 
+SCENARIO("Each DIN current demand follows the latest EVSE limits") {
+    const ev::feedback::Callbacks callbacks{};
+    PrimedState<State> primed{callbacks, seed_params};
+    for (const double amps : {10, 80}) {
+        auto res = ok_response(header());
+        res.evse_maximum_current_limit = amps;
+        primed.handle_response(res);
+        primed.feed(ev::din::Event::V2GTP_MESSAGE);
+        const auto request = primed.take_requests().get<message_din::CurrentDemandRequest>();
+        REQUIRE(request);
+        CHECK(request->ev_target_current == amps);
+    }
+}
+
 SCENARIO("DIN 70121 EV CurrentDemand keeps charging while the EVSE is ready") {
     const ev::feedback::Callbacks callbacks{};
     PrimedState<State> primed{callbacks, seed_params};

@@ -49,8 +49,9 @@ SCENARIO("ISO15118-20 EV ServiceDiscovery stops session when DC not offered") {
     const ev::feedback::Callbacks callbacks{};
     PrimedState<ev::d20::state::ServiceDiscovery> primed{callbacks, no_seed};
 
-    expect_stops_session(primed, make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::AC),
-                         ev::d20::StateID::ServiceDiscovery);
+    primed.handle_response(make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::AC));
+    REQUIRE(primed.feed(ev::d20::Event::V2GTP_MESSAGE).transitioned());
+    REQUIRE(primed.fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
 }
 
 SCENARIO("ISO15118-20 EV ServiceDiscovery lists the configured AC service") {
@@ -87,8 +88,9 @@ SCENARIO("ISO15118-20 EV ServiceDiscovery stops session when AC not offered") {
     const ev::feedback::Callbacks callbacks{};
     PrimedState<ev::d20::state::ServiceDiscovery> primed{callbacks, ServiceCategory::AC, no_seed};
 
-    expect_stops_session(primed, make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::DC),
-                         ev::d20::StateID::ServiceDiscovery);
+    primed.handle_response(make_response(SESSION_HEADER, ResponseCode::OK, ServiceCategory::DC));
+    REQUIRE(primed.feed(ev::d20::Event::V2GTP_MESSAGE).transitioned());
+    REQUIRE(primed.fsm.get_current_state_id() == ev::d20::StateID::SessionStop);
 }
 
 SCENARIO("ISO15118-20 EV ServiceDiscovery rejects malformed responses") {

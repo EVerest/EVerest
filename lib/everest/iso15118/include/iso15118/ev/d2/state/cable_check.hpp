@@ -12,13 +12,16 @@ namespace iso15118::ev::d2::state {
 struct CableCheck : public StateBase {
     // Only begin() makes one, so whether the first request went out is decided where it is sent.
     class Entry {
-        explicit Entry(bool request_sent_) : request_sent(request_sent_) {
+        explicit Entry(bool request_sent_, bool lock_fault_sent_ = false) :
+            request_sent(request_sent_), lock_fault_sent(lock_fault_sent_) {
         }
         bool request_sent;
+        bool lock_fault_sent;
         friend CableCheck;
     };
 
-    CableCheck(Context& ctx, Entry entry) : StateBase(ctx, StateID::CableCheck), request_sent(entry.request_sent) {
+    CableCheck(Context& ctx, Entry entry) :
+        StateBase(ctx, StateID::CableCheck), request_sent(entry.request_sent), lock_fault_sent(entry.lock_fault_sent) {
     }
 
     // Sends the first CableCheckReq and creates the state awaiting it. [V2G2-847]: while CP is not yet in
@@ -30,6 +33,8 @@ struct CableCheck : public StateBase {
 
 private:
     bool request_sent;
+    // The last CableCheckReq carried the connector lock fault.
+    bool lock_fault_sent;
 };
 
 } // namespace iso15118::ev::d2::state

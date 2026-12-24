@@ -7,6 +7,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "helper.hpp"
+#include "value_of.hpp"
 
 #include <iso15118/ev/d20/state/power_delivery.hpp>
 #include <iso15118/ev/d20/state/schedule_exchange.hpp>
@@ -550,6 +551,30 @@ SCENARIO("ISO15118-20 EV PowerDelivery signals an accepted DC-family Stop before
     }
 }
 
+// [V2G20-848]: the AC-family EV signals CP B within 250 ms of sending PowerDeliveryReq(Stop), not on its
+// response; DC releases CP only after the response ([V2G20-913]).
+SCENARIO("ISO15118-20 EV PowerDelivery reports an AC-family Stop once its request is written") {
+    const auto service = GENERATE(ServiceCategory::DC, ServiceCategory::AC, ServiceCategory::DC_BPT,
+                                  ServiceCategory::AC_BPT, ServiceCategory::AC_DER_IEC, ServiceCategory::AC_DER_SAE,
+                                  ServiceCategory::MCS, ServiceCategory::MCS_BPT);
+    const auto progress = GENERATE(as<PowerDelivery::ChargeProgress>{}, PowerDelivery::Start{},
+                                   PowerDelivery::Stop{ev::session::StopReason::EvStop},
+                                   PowerDelivery::ScheduleRenegotiation{}, PowerDelivery::Standby{});
+    int written = 0;
+    ev::feedback::Callbacks callbacks{};
+    callbacks.power_delivery_stop_sent = [&] { ++written; };
+    PrimedState<PowerDelivery> primed{callbacks, service, no_seed, entered_by([progress](FsmStateHelper& helper) {
+                                          return ev::d20::state::to_power_delivery(helper.get_context(), progress);
+                                      })};
+    auto& exchange = primed.helper.get_message_exchange();
+    REQUIRE(exchange.take_request().has_value());
+    REQUIRE(written == 0);
+    exchange.notify_request_sent();
+    const bool ac_family = service == ServiceCategory::AC or service == ServiceCategory::AC_BPT or
+                           service == ServiceCategory::AC_DER_IEC or service == ServiceCategory::AC_DER_SAE;
+    REQUIRE(written == (ac_family and std::holds_alternative<PowerDelivery::Stop>(progress) ? 1 : 0));
+}
+
 namespace {
 void select_schedule(FsmStateHelper& helper, std::uint64_t anchor_ms, std::initializer_list<std::uint32_t> durations) {
     namespace dt = message_20::datatypes;
@@ -587,8 +612,8 @@ SCENARIO("ISO15118-20 EV PowerDelivery ends its profile within the selected sche
     const auto request =
         sent_entering(ServiceCategory::DC, seed, PowerDelivery::Start{}).get<message_20::PowerDeliveryRequest>();
     REQUIRE(request.has_value());
-    REQUIRE(request->power_profile.has_value());
-    const auto& profile = *request->power_profile;
+    REQUIRE(value_of(request).power_profile.has_value());
+    const auto& profile = value_of(value_of(request).power_profile);
     REQUIRE(profile.entries.size() == 1);
     REQUIRE(profile.time_anchor / 1'000'000 == 16);
     REQUIRE(profile.entries[0].duration == 86394);
@@ -618,9 +643,9 @@ SCENARIO("ISO15118-20 EV PowerDelivery zeroes power when less than one schedule 
     REQUIRE(dt::from_RationalNumber(entry.power) == 0.0f);
     if (service == ServiceCategory::AC) {
         REQUIRE(entry.power_l2.has_value());
-        REQUIRE(dt::from_RationalNumber(*entry.power_l2) == 0.0f);
+        REQUIRE(dt::from_RationalNumber(value_of(entry.power_l2)) == 0.0f);
         REQUIRE(entry.power_l3.has_value());
-        REQUIRE(dt::from_RationalNumber(*entry.power_l3) == 0.0f);
+        REQUIRE(dt::from_RationalNumber(value_of(entry.power_l3)) == 0.0f);
     }
     REQUIRE(logs.has_warning_containing("schedule has ended"));
 }
@@ -639,8 +664,8 @@ SCENARIO("ISO15118-20 EV PowerDelivery re-anchors a schedule received with a sec
     const auto request =
         sent_entering(ServiceCategory::DC, seed, PowerDelivery::Start{}).get<message_20::PowerDeliveryRequest>();
     REQUIRE(request.has_value());
-    REQUIRE(request->power_profile.has_value());
-    const auto& profile = *request->power_profile;
+    REQUIRE(value_of(request).power_profile.has_value());
+    const auto& profile = value_of(value_of(request).power_profile);
     REQUIRE(profile.entries.size() == 1);
     CHECK(dt::from_RationalNumber(profile.entries[0].power) == 11000.0f);
     CHECK(profile.entries[0].duration == 86394);

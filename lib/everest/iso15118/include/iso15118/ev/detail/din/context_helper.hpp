@@ -29,6 +29,8 @@ template <typename Res> const Res* expect_response(Context& ctx, const message_d
         return nullptr;
     }
     if (res->response_code >= message_din::datatypes::ResponseCode::FAILED) {
+        if (res->response_code <= message_din::datatypes::ResponseCode::FAILED_WrongEnergyTransferType)
+            ctx.feedback.session_stop_acknowledged();
         logf_error("Response rejected with response_code: %d", static_cast<int>(res->response_code));
         ctx.stop_session();
         return nullptr;
@@ -36,9 +38,22 @@ template <typename Res> const Res* expect_response(Context& ctx, const message_d
     return res;
 }
 
+// EvSessionParams::test_lock_fault_in_cable_check: before and during CableCheck, hold an EV stop until a
+// CableCheckRes answers a CableCheckReq that carried the connector lock fault. An answer to a request sent before
+// the fault does not count. The hold ends when CableCheck finishes.
+inline bool holds_stop_for_lock_fault(const Context& ctx) {
+    return ctx.params().test_lock_fault_in_cable_check and ctx.get_dc_params().connector_lock_fault and
+           not ctx.lock_fault_hold_ended();
+}
+
 // Before PowerDelivery(Start): an EV stop or pause goes straight to SessionStop.
 inline std::optional<Result> stop_before_start(Context& ctx) {
+    if (holds_stop_for_lock_fault(ctx)) {
+        return std::nullopt;
+    }
     if (const auto reason = session::requested_by_ev(ctx)) {
+        if (ctx.has_request())
+            ctx.discard_request();
         return Result{state::to_session_stop(ctx, *reason)};
     }
     return std::nullopt;

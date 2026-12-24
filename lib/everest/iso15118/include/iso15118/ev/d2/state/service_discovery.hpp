@@ -7,6 +7,14 @@
 
 namespace iso15118::ev::d2::state {
 
+struct ChargeService {
+    config::TransferMode mode;
+    uint16_t service_id;
+};
+
+std::optional<ChargeService> select_service(const std::vector<config::TransferMode>& preferred,
+                                            const message_2::ServiceDiscoveryResponse& response);
+
 struct ServiceDiscovery : public StateBase {
     ServiceDiscovery(Context& ctx) : StateBase(ctx, StateID::ServiceDiscovery) {
     }

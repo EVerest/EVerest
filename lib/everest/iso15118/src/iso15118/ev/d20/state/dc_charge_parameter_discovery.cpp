@@ -84,7 +84,7 @@ Result DC_ChargeParameterDiscovery::feed(Event ev) {
             return Result::stopping();
         }
         m_ctx.feedback.dc_bpt_limits(*mode);
-        m_ctx.feedback.dc_evse_present_limits(evse_present_limits(*mode));
+        report_dc_limits(m_ctx, evse_present_limits(*mode));
         m_ctx.send_request(ScheduleExchange::make_request(m_ctx));
         return m_ctx.create_state<ScheduleExchange>();
     }
@@ -96,7 +96,7 @@ Result DC_ChargeParameterDiscovery::feed(Event ev) {
         return Result::stopping();
     }
 
-    m_ctx.feedback.dc_evse_present_limits(evse_present_limits(*mode));
+    report_dc_limits(m_ctx, evse_present_limits(*mode));
     m_ctx.send_request(ScheduleExchange::make_request(m_ctx));
     return m_ctx.create_state<ScheduleExchange>();
 }

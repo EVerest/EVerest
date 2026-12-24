@@ -125,7 +125,7 @@ message_2::WeldingDetectionResponse welding_safe() {
 ev::params::EvSessionParams pnc_params() {
     ev::params::EvSessionParams params;
     params.secure_transport = true;
-    params.pnc.prefer_contract = true;
+    params.preferences.payment = {ev::config::Payment::Contract, ev::config::Payment::ExternalPayment};
     params.pnc.contract =
         ev::d2::ContractMaterial{{0x30, 0x01}, {}, make_test_ec_key_pem(), std::nullopt, "DEPNXCONTRACT1"};
     return params;
@@ -264,7 +264,9 @@ SCENARIO("ISO15118-2 EV session setup transitions send the successor's first req
     GIVEN("ServiceDiscovery offering Contract and the Certificate service to an EV without a contract") {
         ev::params::EvSessionParams params;
         params.secure_transport = true;
-        params.pnc.prefer_contract = true;
+        params.preferences.payment = {ev::config::Payment::Contract, ev::config::Payment::ExternalPayment};
+        params.pnc.oem_prov_cert_der = {0x30};
+        params.pnc.oem_prov_key_pem = "key";
         auto pred = D2Predecessor::make<state::ServiceDiscovery>(params, false, d2_no_seed);
         const auto sent = pred.transitions_to(StateID::ServiceDetail, service_discovery_ok(true, true));
         REQUIRE(sent.types() == std::vector<message_2::Type>{message_2::Type::ServiceDetailReq});

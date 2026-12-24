@@ -8,7 +8,7 @@
 # applications/pionix_chargebridge/config/config-CB-MCS-EVSE.yaml (charge_bridge.type EVSE,
 # plc.carrier firmware, TAP "cb_plc", evse_bsp.module_id "cb_bsp").
 #
-# The EV side runs as a second EVerest instance against config-CB-MCS-EV.yaml, inside a
+# The EV side runs as a second EVerest instance against config-CB-EVAL-MCS-EV.yaml, inside a
 # network namespace so SDP and TCP genuinely cross the SPE wire.
 #
 # Auth is a dummy chain (TOKEN1 auto-accepted); certificates come from the dist's generated

@@ -13,7 +13,7 @@ Prerequisites
 -------------
 
 If you're new to EVerest, start with our
-`Quick Start Guide <02_quick_start_guide.html>`_ to get a simulation in
+:doc:`Quick Start Guide </how-to-guides/getting-started/get-started-sw>` to get a simulation in
 EVerest running for the first time.
 If you have done that successfully, you can move on with this tutorial.
 
@@ -28,15 +28,15 @@ Certificates for ISO 15118 communication
 The EVerest install ships a test PKI under ``etc/everest/certs`` of the install
 prefix (sources in ``config/certs``): CA certificates in ``certs/ca`` and client
 certificates, private keys and password files in ``certs/client``. The EV
-simulation (``Ev15118``) and the charger (``Evse15118D20``) use it,
-so no extra setup is needed for Plug&Charge in the software in the loop.
+modules (``EvController``, ``Ev15118``) and the charger module
+(``Evse15118D20``) can use this PKI.
 
 CMake generates this PKI at configure time when all of these hold:
 
 - ``ISO15118_2_GENERATE_AND_INSTALL_CERTIFICATES`` is ``ON``, the default;
 - edm is enabled; packaging builds with ``DISABLE_EDM=ON``, such as Yocto, get no
   development keys;
-- at least one of ``Ev15118`` and ``Evse15118D20`` is built.
+- at least one of ``EvController``, ``Ev15118`` and ``Evse15118D20`` is built.
 
 Configure fails if the generation fails, and says why when it skips it.
 
@@ -73,7 +73,7 @@ The components included in this setup are the following:
 Let's get started step by step
 ------------------------------
 
-1. Prerequisites must be fullfilled: EVerest must be installed on your system.
+1. Prerequisites must be fulfilled: EVerest must be installed on your system.
    A default build includes a complete and automatic installation of a test PKI,
    under the conditions listed in `Certificates for ISO 15118 communication`_.
    The certificates and keys are located under ``dist/etc/everest/certs``.
@@ -83,7 +83,7 @@ Let's get started step by step
    https://github.com/EVerest/ocpp-csms
 
 3. Run EVerest with either OCPP1.6, OCPP2.x using the prepared run-scripts.
-   Make sure the the endpoint ``localhost:9000/<id>`` is specified in the respective
+   Make sure the endpoint ``localhost:9000/<id>`` is specified in the respective
    ocpp configuration file (OCPP2.x config defaults to this address, while for
    OCPP1.6 the default is different). The recommended OCPPmulti module
    covers OCPP 1.6 and OCPP 2.x; see the
@@ -102,7 +102,10 @@ or
 
 Make sure Node-RED is running and access the UI on ``localhost:1880/ui``.
 
-In Node-RED select ``AC ISO 15118-2`` from the Car Simulation dropdown and click "Car Plugin". This will initiate the EV plugin and start the Plug&Charge process.
+Use the two-EVSE flow (``config/nodered/config-sil-two-evse-flow.json``).
+For connector 1, select **Default car** and click **Car Plugin**. Both PnC
+configurations give this car ISO 15118-2 AC, Contract ahead of EIM, and
+forced certificate installation. The **AC ISO15118-2** preset selects EIM.
 
 Check the EVerest console and OCPP logs. By default OCPP logs are located in ``/tmp/everest_ocpp_logs`` .
 
@@ -113,7 +116,7 @@ If you observe logging messages indicating a timeout of the SDP request like
 
 .. code-block:: text
 
-    [WARN] iso15118_car    EV Controller: SDP discovery / connect did not complete in time
+    [WARN] ev_manager_1    EV Controller: SDP discovery / connect did not complete in time
 
 you may need to adjust your firewall settings to allow communication between
 the EVCC and SECC modules.

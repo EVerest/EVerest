@@ -15,6 +15,7 @@
 #include <iso15118/session/protocol.hpp>
 #include <iso15118/v2gtp/sdp.hpp>
 
+#include <iso15118/ev/config/preferences.hpp>
 #include <iso15118/ev/d20/der/iec_functions.hpp>
 #include <iso15118/ev/d20/der/sae_profile.hpp>
 #include <iso15118/ev/d20/secc_clock.hpp>
@@ -76,6 +77,9 @@ struct PausedSession {
     // -20 only: the selection OK_OldSessionJoined continues with. Unset when the session paused
     // before ServiceDetail selected a parameter set.
     std::optional<d20::SelectedService> selected_service{std::nullopt};
+    std::optional<std::string> protocol_namespace{};
+    std::optional<Selection> selection{};
+    std::optional<TransferMode> transfer_mode{};
 };
 
 // ISO 15118-20 session settings, handed to the -20 engine as they are.
@@ -83,8 +87,6 @@ struct D20SessionConfig {
     // Preferred charge-loop control mode; ServiceDetail picks the parameter set matching it and falls
     // back to the first offered set.
     message_20::datatypes::ControlMode control_mode{message_20::datatypes::ControlMode::Dynamic};
-
-    std::vector<message_20::datatypes::Authorization> supported_auth_options{message_20::datatypes::Authorization::EIM};
 
     // Bound on the ISO 15118-20 authorization loop, which re-sends while the EVSE reports Ongoing
     // and after a declined attempt. Zero: the ONGOING_AUTHORIZATION table value.
@@ -109,6 +111,11 @@ struct D20SessionConfig {
     bool der_stop_on_invalid_control{false};
 };
 
+struct AcVoltageRange {
+    float min_v;
+    float max_v;
+};
+
 /**
  * Static configuration for the EV-side \ref Controller.
  */
@@ -128,16 +135,9 @@ struct EvConfig {
     // EVCC identifier sent to the SECC.
     message_20::datatypes::Identifier evcc_id;
 
-    // Priority-ordered protocol generations offered in the SAP request.
-    std::vector<ProtocolId> supported_protocols{ProtocolId::ISO15118_20};
     std::optional<std::string> custom_protocol{std::nullopt};
 
-    // Explicit SAP list; when non-empty it replaces the offer derived from supported_protocols,
-    // energy_service and TLS (tests, custom namespaces).
     std::vector<message_20::SupportedAppProtocol> advertised_app_protocols{};
-
-    // Energy service for this session.
-    message_20::datatypes::ServiceCategory energy_service{message_20::datatypes::ServiceCategory::DC};
 
     D20SessionConfig d20{};
 
@@ -150,6 +150,7 @@ struct EvConfig {
 
     // The owner reports the control pilot via Controller::set_cp_state; gates DC_CableCheck.
     bool has_cp_state_feedback{false};
+    bool require_ac_power_permission{false};
 
     // Delay between a request becoming ready and being transmitted; events may replace it
     // within that window. Zero makes Ongoing re-poll states flood the SECC at reactor speed.
@@ -157,6 +158,9 @@ struct EvConfig {
 
     // Response watchdog per request. Zero: the per-message table (ev/d20/timeouts.hpp).
     std::chrono::milliseconds response_timeout{0};
+
+    std::optional<AcVoltageRange> ac_voltage{};
+    Preferences preferences{};
 
     // Security byte of the SDP request: TLS when TLS is requested, else the paused session's.
     v2gtp::Security sdp_security() const {

@@ -22,47 +22,52 @@ empty unless set, so a configuration offers only the protocols it names. The
 module fails at startup when the list is empty, names an unknown protocol, or
 names one twice.
 
-- **ISO 15118-20** (AC, AC BPT, AC DER IEC, AC DER SAE, DC, DC BPT), EIM, plaintext or
+- **ISO 15118-20** (AC, AC BPT, AC DER IEC, AC DER SAE, DC, DC BPT, MCS, MCS BPT), EIM, plaintext or
   TLS 1.3 with a client certificate.
 - **ISO 15118-2** (AC and DC), EIM or Plug & Charge (Contract). PnC needs TLS
-  [V2G2-632]: with ``enable_pnc`` and TLS the EV offers ``PnC`` and ``EIM``, and
-  presents the configured contract certificate in PaymentDetails; without a
+  [V2G2-632]: when Contract is selected the EV presents the
+  configured contract certificate in PaymentDetails. Without a
   contract certificate (or with ``pnc_force_cert_install``) it runs a
   CertificateInstallation with the OEM provisioning certificate first, if the
   SECC offers installation in ServiceDetail for ServiceID 2 (ParameterSetID 1).
   A FAILED ServiceDetail response stops the session. If a successful response
-  does not offer installation, it uses an available contract, or EIM if
-  offered, and stops if neither is usable. An enforced Contract payment option
-  remains selected without a certificate. TLS 1.2 is used for -2; a
-  ``tls_version`` pinned to ``"1.3"`` runs it over TLS 1.3 anyway, and the
-  module warns at startup about the deviation. An installed contract is
-  kept in ``pnc_contract_store_dir`` when that is set, and later sessions
-  present it instead of the configured contract.
-- **DIN SPEC 70121** (DC, plaintext only), no authorization step.
+  does not offer installation, the EV uses an available contract or the next
+  usable payment option, if any. An enforced Contract can stay selected
+  without a certificate. TLS defaults to 1.2 for this protocol. Pinning
+  ``tls_version`` to ``"1.3"`` runs it over TLS 1.3 and logs a warning.
+  An installed contract is kept in ``pnc_contract_store_dir`` when set
+  and takes precedence over the configured contract in later sessions.
+- **DIN SPEC 70121** (DC, plaintext only), EIM. The EV polls
+  ContractAuthentication until the SECC reports Finished.
 
-The ISO 15118-2 / DIN EVCCID is the 6 byte MAC of the resolved ``device`` (the
-``evcc_id`` string is ISO 15118-20 only). The EnergyTransferMode of
+ISO 15118-2 and DIN use the MAC of the resolved ``device`` as the EVCCID.
+If the MAC cannot be read, they use ``02:00:00:00:00:01``. The ``evcc_id``
+string applies only to ISO 15118-20. The EnergyTransferMode of
 ``start_charging`` selects the -2 / DIN transfer mode; the AC values are taken
 from the ``iso2_ac_*`` options. A BPT or DER mode has no -2 / DIN equivalent and
 degrades to the matching unidirectional mode, with a warning when the pre-20
 generation is offered at all.
 
-Which payment option the EV picks is config driven, because the ``EvManager``
-default payment option is ``auto``: with ``enable_pnc`` and TLS the EV prefers
-Contract whenever the SECC offers it, and the -2 engine falls back to EIM when
-it does not. ``SelectedPaymentOption`` only overrides that per session; an
-explicit ``ExternalPayment`` turns the preference off for that session, an
-explicit ``Contract`` keeps it on. ``enforce_payment_option`` makes the EV
-select Contract even when the SECC does not offer it (negative testing).
-Without ``enable_pnc`` the EV offers EIM only.
+Each start requests one energy transfer mode. With automatic payment and
+``enable_pnc``, the list is Contract then ExternalPayment if TLS is enabled
+or ``allow_pnc_without_tls`` is set. Otherwise the list is ExternalPayment.
+An explicit payment requests just that option. With ``enable_pnc`` off, an
+explicit Contract request falls back to ExternalPayment unless
+``enforce_payment_option`` is set.
+
+ISO 15118-20 and DIN select only ExternalPayment. ISO 15118-2 selects the
+first usable common payment. It can force an explicitly enforced Contract
+for a negative test even without a charger offer or contract material.
+Selecting Contract requires a TLS connection or ``allow_pnc_without_tls``,
+including for that test. No common service or usable payment ends the session.
 
 The session runs over plain TCP or TLS (``tls`` / ``tls_version``, see
 `Transport security`_). The AC DER IEC and AC DER SAE services are also
 negotiated (assuming a three-phase inverter relay). The EV negotiates DER functions but never executes one; it
 publishes what was negotiated and received (see `Published DER variables`_).
 
-Bidirectional power transfer (BPT) is negotiated for both AC_BPT and DC_BPT in
-Dynamic control mode. The advertised discharge limits come from the
+AC_BPT, DC_BPT and MCS_BPT support Dynamic and Scheduled control modes.
+The advertised discharge limits come from the
 ``*_discharge_*`` config settings; ``set_bpt_dc_params`` overrides the
 configured DC discharge power and current. Like ``set_dc_params`` it states
 vehicle limits: they reach a running DC_BPT or MCS_BPT session at once and stay
@@ -72,8 +77,8 @@ update is validated with the session's parameters and rejected whole when
 invalid. These settings are magnitudes: the EV sends
 discharge limits, var injection limits and excited discharge powers negated, as
 ISO 15118-20 [V2G20-1035] requires. AC_BPT assumes a three-phase inverter relay.
-Reverse power flow itself is driven entirely by the SECC's target-power
-directives; the EVSE's advertised discharge limits are logged for visibility.
+In Dynamic AC BPT, the SECC supplies the target power. A Scheduled DC BPT
+request carries the vehicle's target current and voltage.
 
 Transport security
 ------------------
@@ -87,18 +92,15 @@ over plain TCP additionally needs ``allow_pnc_without_tls``. ``tls_version``
 picks the version when TLS runs:
 
 - ``auto`` offers TLS 1.3, with the vehicle chain loaded for mutual TLS, when
-  the SAP offer holds ISO 15118-20, and TLS 1.2 when it holds ISO 15118-2. An
-  explicit ``advertised_app_protocols`` list counts as the offer. When the
-  vehicle chain or key is not configured, missing or unreadable at connect, 1.3
+  the SAP offer holds ISO 15118-20, and TLS 1.2 when it holds ISO 15118-2.
+  When the vehicle chain or key is missing or unreadable at connect, 1.3
   is dropped and the EV logs why, once per reason. When no version is left
   ``start_charging`` is rejected with an error naming the enabled protocols and
   why 1.3 is unavailable; a chain file found unusable only at connect stops the
   session there with the same error. After the handshake the SAP offer is
   rebuilt for the negotiated version: only ISO 15118-20 over TLS 1.3, only
   ISO 15118-2 over TLS 1.2. When no enabled protocol is left the EV closes the
-  connection and stops with an error naming the version and the enabled
-  protocols; it never falls back to plaintext. An explicit
-  ``advertised_app_protocols`` list is never narrowed after the handshake.
+  connection and logs the enabled protocols.
 - ``"1.2"`` and ``"1.3"`` pin that version and offer every enabled protocol
   over it. ISO 15118-2 over TLS 1.3 and ISO 15118-20 over TLS 1.2 deviate from
   the standards and are named in a startup warning. A pinned ``"1.3"`` offers
@@ -139,8 +141,9 @@ Configuration
        bound expires. ``0`` uses ``V2G_EVCC_Ongoing_Timeout`` (60000 ms).
    * - ``control_mode``
      - ``Dynamic``
-     - Preferred charge-loop control mode, ``Scheduled`` or ``Dynamic``.
-       ISO 15118-20 only; ISO 15118-2 and DIN SPEC 70121 always run scheduled.
+     - Preferred ISO 15118-20 charge-loop control mode. Among usable sets,
+       the EV prefers this mode, then the matching AC connector, then offer
+       order. AC DER SAE requires Dynamic.
    * - ``supported_protocols``
      - ``""``
      - Comma-separated SAP offer in priority order, from ``ISO15118_20``,
@@ -150,10 +153,9 @@ Configuration
      - ``off``, ``prefer`` or ``require``; see `Transport security`_.
    * - ``allow_pnc_without_tls``
      - ``false``
-     - Accept the deviation from the standard and present a contract over a
-       session with no transport security. ``false`` charges by EIM on a
-       plaintext link instead. ``true`` puts the contract chain, the eMAID and a
-       contract-key signature on the wire in clear.
+     - Permit ISO 15118-2 Contract payment over plaintext. With the default,
+       only EIM is usable on plaintext. If EIM is absent from either payment
+       list, negotiation ends.
    * - ``tls_version``
      - ``auto``
      - ``auto``, ``"1.2"`` or ``"1.3"``, ignored when ``tls`` is ``off``; see
@@ -210,9 +212,8 @@ Configuration
      - ISO 15118-2 ``AC_EVChargeParameter`` EVMinCurrent in amperes (per line).
    * - ``enable_pnc``
      - ``false``
-     - Offer ISO 15118-2 Plug & Charge (Contract) next to EIM and prefer Contract
-       whenever the SECC offers it. Requires TLS; without it the EV warns and
-       falls back to EIM only, unless ``allow_pnc_without_tls`` says otherwise.
+     - Enable ISO 15118-2 Plug & Charge. With automatic payment, prefer
+       a usable Contract over EIM. See `Protocols`_.
    * - ``pnc_contract_cert_chain_path``
      - ``""``
      - One PEM file holding the whole contract (MO) certificate chain, leaf
@@ -401,16 +402,14 @@ ISO 15118-20 only when it lists ``ISO15118_20``.
 DER control function negotiation
 --------------------------------
 
-For the AC DER IEC service the EV declares which IEC DER control functions it
-supports through the ``der_*`` options above; these form a bitmask carried in the
-ServiceDetail exchange. Among the SECC's Dynamic parameter sets the EV selects
-the first whose declared functions are a subset of the supported set (a set with
-no ``DERControlFunctions`` parameter counts as compatible). A mask carrying bits
-above the functions the EV models names functions it cannot honor, so such a set
-is not a subset even when its remaining bits are supported. When no offered set
-fits, ``der_stop_on_unsupported_functions`` decides the outcome: ``true`` stops
-the session cleanly, while ``false`` proceeds with the first Dynamic set and warns
-about the unsupported functions. At runtime, a DSO setpoint (Q or cos phi) that
+For AC DER IEC, the EV compares the SECC's ``DERControlFunctions`` in each
+parameter set against its configured ``der_*`` functions. An absent mask
+requires no functions. An unreadable mask or an unknown function bit makes
+the set incompatible. Among usable sets, the EV prefers its configured
+control mode, then its connector, then offer order. If no set supports the
+requested functions, ``der_stop_on_unsupported_functions`` ends the session
+by default. With it disabled, the EV can select an otherwise usable set
+and warn. At runtime, a DSO setpoint (Q or cos phi) that
 arrives in a charge-loop response without the matching function having been
 negotiated is dropped before the directive is surfaced; all other fields pass
 through unchanged.
@@ -504,6 +503,11 @@ frequency and DER alarm status, so values reported before it are discarded; a
 voltage or frequency not reported since falls back to the profile's nominal
 value.
 
+``update_soc`` supplies the present SoC for ISO 15118-20 charge-loop
+DisplayParameters. The EV rounds to the nearest percent, clamps to 0 through
+100, and marks charging complete at 100. It includes the battery capacity
+when positive. Before the first SoC report it omits DisplayParameters.
+
 Departure time and requested energy
 -----------------------------------
 
@@ -555,9 +559,7 @@ The implementation has a deliberately narrow scope:
 - **Plug & Charge is ISO 15118-2 only.** ISO 15118-20 authorization is EIM only.
   An installed contract is persisted only to ``pnc_contract_store_dir``, not to
   ``EvseSecurity``.
-- **Dynamic BPT only.** BPT is negotiated in Dynamic control mode; reverse power
-  flow follows SECC targets. SAE J2847/2 (``enable_sae_j2847_v2g_v2h``) is not
-  implemented.
+- **SAE J2847/2.** ``enable_sae_j2847_v2g_v2h`` logs that this command is unsupported.
 
 Threading
 ---------

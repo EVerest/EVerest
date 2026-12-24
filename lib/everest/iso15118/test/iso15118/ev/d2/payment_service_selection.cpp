@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 
@@ -32,15 +33,17 @@ message_2::PaymentServiceSelectionResponse make_response(const message_2::Header
 ev::params::EvSessionParams params_with_contract() {
     ev::params::EvSessionParams params;
     params.secure_transport = true;
-    params.pnc.prefer_contract = true;
+    params.preferences.payment = {ev::config::Payment::Contract, ev::config::Payment::ExternalPayment};
     params.pnc.contract = ev::d2::ContractMaterial{{0x30, 0x01}, {}, "key", std::nullopt, "DEPNXCONTRACT1"};
     return params;
 }
 
-ev::params::EvSessionParams params_prefer_contract() {
+ev::params::EvSessionParams params_with_contract_preferences() {
     ev::params::EvSessionParams params;
     params.secure_transport = true;
-    params.pnc.prefer_contract = true;
+    params.preferences.payment = {ev::config::Payment::Contract, ev::config::Payment::ExternalPayment};
+    params.pnc.oem_prov_cert_der = {0x30};
+    params.pnc.oem_prov_key_pem = "key";
     return params;
 }
 
@@ -132,8 +135,8 @@ SCENARIO("ISO15118-2 EV PaymentServiceSelection selects ExternalPayment by defau
 
 SCENARIO("ISO15118-2 EV PaymentServiceSelection adds the Certificate service for an installation") {
     const ev::feedback::Callbacks callbacks{};
-    PrimedState<ev::d2::state::PaymentServiceSelection> primed{callbacks, params_prefer_contract(), false, d2_no_seed,
-                                                               offering_installation};
+    PrimedState<ev::d2::state::PaymentServiceSelection> primed{callbacks, params_with_contract_preferences(), false,
+                                                               d2_no_seed, offering_installation};
 
     const auto request = primed.take_requests().get<message_2::PaymentServiceSelectionRequest>();
     REQUIRE(request.has_value());
@@ -156,7 +159,7 @@ SCENARIO("ISO15118-2 EV PaymentServiceSelection routes EIM to Authorization") {
 SCENARIO("ISO15118-2 EV PaymentServiceSelection routes a missing contract to CertificateInstallation") {
     const ev::feedback::Callbacks callbacks{};
     const auto pki = test_pki::make_pki("prime256v1");
-    auto params = params_prefer_contract();
+    auto params = params_with_contract_preferences();
     params.v2g_root_cert_path = pki.root_bundle_path;
     params.pnc.oem_prov_cert_der = pki.leaf_der();
     params.pnc.oem_prov_key_pem = test_pki::key_to_pem(pki.leaf_key.get());
@@ -201,8 +204,8 @@ SCENARIO("ISO15118-2 EV PaymentServiceSelection falls back to EIM without usable
     const ev::feedback::Callbacks callbacks{};
     // Contract offered and preferred, but the SECC offers no Certificate service and the EV carries no
     // pre-installed contract: nothing to authenticate with.
-    PrimedState<ev::d2::state::PaymentServiceSelection> primed{callbacks, params_prefer_contract(), false, d2_no_seed,
-                                                               offering_contract_only};
+    PrimedState<ev::d2::state::PaymentServiceSelection> primed{callbacks, params_with_contract_preferences(), false,
+                                                               d2_no_seed, offering_contract_only};
 
     const auto request = primed.take_requests().get<message_2::PaymentServiceSelectionRequest>();
     REQUIRE(request.has_value());
@@ -305,17 +308,17 @@ SCENARIO("ISO15118-2 EV PaymentServiceSelection never selects an unoffered Exter
 
     GIVEN("Contract preferred without contract material and no Certificate service offered") {
         const ErrorLog errors;
-        stops_after_discovery(params_prefer_contract());
-        REQUIRE(errors.contains("No usable contract certificate and no ExternalPayment offer"));
+        stops_after_discovery(params_with_contract_preferences());
+        REQUIRE(errors.contains("No common usable payment option"));
     }
 
     GIVEN("Contract preferred without contract material on a plaintext session that allows insecure PnC") {
-        auto params = params_prefer_contract();
+        auto params = params_with_contract_preferences();
         params.secure_transport = false;
         params.pnc.allow_insecure_pnc = true;
         const ErrorLog errors;
         stops_after_discovery(std::move(params));
-        REQUIRE(errors.contains("No usable contract certificate and no ExternalPayment offer"));
+        REQUIRE(errors.contains("No common usable payment option"));
     }
 
     GIVEN("Contract preferred with contract material on a plaintext session") {
@@ -323,7 +326,7 @@ SCENARIO("ISO15118-2 EV PaymentServiceSelection never selects an unoffered Exter
         params.secure_transport = false;
         const ErrorLog errors;
         stops_after_discovery(std::move(params));
-        REQUIRE(errors.contains("the session is plaintext and allow_insecure_pnc is off"));
+        REQUIRE(errors.contains("No common usable payment option"));
     }
 
     GIVEN("Contract enforced on a plaintext session") {
@@ -332,7 +335,7 @@ SCENARIO("ISO15118-2 EV PaymentServiceSelection never selects an unoffered Exter
         params.pnc.enforce_contract = true;
         const ErrorLog errors;
         stops_after_discovery(std::move(params));
-        REQUIRE(errors.contains("the session is plaintext and allow_insecure_pnc is off"));
+        REQUIRE(errors.contains("No common usable payment option"));
     }
 
     GIVEN("no Plug and Charge preference") {
@@ -341,12 +344,11 @@ SCENARIO("ISO15118-2 EV PaymentServiceSelection never selects an unoffered Exter
         auto& ctx = helper.get_context();
         ctx.set_session_id(D2_SESSION_ID);
         ctx.evse_info.selected_charge_service_id = dt::CHARGE_SERVICE_ID;
-        ctx.evse_info.contract_offered = true;
-        ctx.evse_info.eim_offered = false;
+        ctx.evse_info.payment_options = {dt::PaymentOption::Contract};
         const ErrorLog errors;
         const auto state = ev::d2::state::to_payment_service_selection(ctx);
         REQUIRE(state->get_id() == ev::d2::StateID::SessionStop);
-        REQUIRE(errors.contains("Plug and Charge is not enabled"));
+        REQUIRE(errors.contains("No common usable payment option"));
         REQUIRE(take_all_requests(helper.get_message_exchange()).types() ==
                 std::vector<message_2::Type>{message_2::Type::SessionStopReq});
     }
@@ -365,4 +367,30 @@ SCENARIO("ISO15118-2 EV PaymentServiceSelection never selects an unoffered Exter
             REQUIRE(request->selected_payment_option == dt::PaymentOption::Contract);
         }
     }
+}
+
+SCENARIO("Only the Contract fixture requests unoffered payment on an EIM link") {
+    const bool fixture = GENERATE(false, true);
+    ev::params::EvSessionParams params;
+    params.secure_transport = true;
+    params.test_contract_on_eim_offer = fixture;
+    params.preferences.payment = {ev::config::Payment::ExternalPayment};
+    PrimedState<ev::d2::state::PaymentServiceSelection> primed{{}, params, false, d2_no_seed, offering_eim};
+    const auto req = primed.take_requests().get<message_2::PaymentServiceSelectionRequest>();
+    REQUIRE(req);
+    CHECK(req->selected_payment_option == (fixture ? dt::PaymentOption::Contract : dt::PaymentOption::ExternalPayment));
+}
+
+TEST_CASE("ISO 15118-2 EV reports an explicit end for a failed PaymentServiceSelection response", "[explicit-end]") {
+    ev::feedback::Callbacks callbacks{};
+    int explicit_ends = 0;
+    callbacks.session_stop_acknowledged = [&] { ++explicit_ends; };
+    PrimedState<ev::d2::state::PaymentServiceSelection> primed{callbacks, d2_no_seed, offering_eim};
+    auto response = make_response(d2_header(), dt::ResponseCode::FAILED_PaymentSelectionInvalid);
+    const bool same_session = GENERATE(true, false);
+    if (!same_session)
+        response.header.session_id = D2_WRONG_SESSION_ID;
+    primed.handle_response(response);
+    REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).output == ev::d2::Disposition::Stopping);
+    CHECK(explicit_ends == (same_session ? 1 : 0));
 }
