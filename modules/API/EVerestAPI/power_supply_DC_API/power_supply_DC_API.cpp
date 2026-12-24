@@ -38,6 +38,7 @@ void power_supply_DC_API::ready() {
 
     generate_api_var_raise_error();
     generate_api_var_clear_error();
+    generate_api_var_update_error();
 
     helper.generate_api_var_communication_check(&comm_check);
 
@@ -102,10 +103,26 @@ void power_supply_DC_API::generate_api_var_clear_error() {
         API_types_ext::Error payload;
         if (deserialize(data, payload)) {
             std::string error_str = make_error_string(payload);
-            if (payload.sub_type) {
-                p_main->clear_error(error_str, payload.sub_type.value());
-            } else {
-                p_main->clear_error(error_str);
+            p_main->clear_error(error_str, payload.sub_type.value_or(""),
+                                ev_API::to_trigger_value(payload.trigger_value));
+            return true;
+        }
+        return false;
+    });
+}
+
+void power_supply_DC_API::generate_api_var_update_error() {
+    helper.subscribe_api_topic("update_error", [this](const std::string& data) {
+        API_types_ext::Error payload;
+        if (deserialize(data, payload)) {
+            auto sub_type_str = payload.sub_type ? payload.sub_type.value() : "";
+            auto message_str = payload.message ? payload.message.value() : "";
+            auto error_str = make_error_string(payload);
+            auto ev_error = p_main->error_factory->create_error(error_str, sub_type_str, message_str,
+                                                                Everest::error::Severity::High,
+                                                                ev_API::to_trigger_value(payload.trigger_value));
+            if (!p_main->update_error(ev_error)) {
+                EVLOG_debug << "update_error ignored, error is not active: " << error_str;
             }
             return true;
         }

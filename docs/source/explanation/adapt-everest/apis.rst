@@ -178,6 +178,8 @@ If no *communication_check* arrives in time, the API module raises a
 value. Sending *false* also switches the check off until the module restarts.
 
 To clear an error raised through an API, send *clear_error* with the same type
+and sub type. It can carry the trigger value the error went away with. To change
+an active error, e.g. its trigger value, send *update_error* with the same type
 and sub type.
 
 Most numbers with a fractional part are handled as 32-bit floats, so they keep

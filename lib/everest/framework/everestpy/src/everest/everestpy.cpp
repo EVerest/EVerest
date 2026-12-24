@@ -152,13 +152,9 @@ PYBIND11_MODULE(everestpy, m) {
         .def("implement_command", &Module::implement_command)
         .def("subscribe_variable", &Module::subscribe_variable)
         .def("raise_error", &Module::raise_error)
-        .def("clear_error",
-             py::overload_cast<const std::string&, const Everest::error::ErrorType&>(&Module::clear_error),
-             py::arg("impl_id"), py::arg("type"))
-        .def("clear_error",
-             py::overload_cast<const std::string&, const Everest::error::ErrorType&,
-                               const Everest::error::ErrorSubType&>(&Module::clear_error),
-             py::arg("impl_id"), py::arg("type"), py::arg("sub_type"))
+        .def("clear_error", &Module::clear_error, py::arg("impl_id"), py::arg("type"),
+             py::arg("sub_type") = Everest::error::ErrorSubType(""),
+             py::arg("trigger_value") = std::optional<Everest::error::TriggerValue>())
         .def("clear_all_errors_of_impl", py::overload_cast<const std::string&>(&Module::clear_all_errors_of_impl),
              py::arg("impl_id"))
         .def("clear_all_errors_of_impl",

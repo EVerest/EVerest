@@ -912,7 +912,9 @@ error:
    * - ``${uuid}``
      - Unique id of the error instance
    * - ``${trigger_value}``
-     - Value the error was raised with, from the error's ``trigger_value``; empty when the error names none
+     - Value the error was raised, updated or cleared with, from the error's ``trigger_value``; empty when the error
+       names none. Over OCPP 2.x it shows in the event on raise and on clear, over OCPP 1.6 on raise; the cleared
+       OCPP 1.6 StatusNotification keeps the format of libocpp
 
 Any other name, and a ``${`` without a closing ``}``, is warned about and sent as written. Substituted values are not
 scanned for placeholders again. The character limits of the OCPP fields, 255 for ``vendorId``, 500 for ``techInfo`` and

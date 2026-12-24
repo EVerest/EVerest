@@ -3,7 +3,7 @@ asyncapi: 3.0.0
 id: 'pionix:de:everest:evse_board_support_API'
 info:
   title: 'EVerest API definition for EVSE board support'
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     API for EVerest API clients implementing evse board support, AC RCD and connector lock.
     Commands without arguments carry an empty JSON object ({}) as payload.
@@ -148,6 +148,11 @@ channels:
     messages:
       send_clear_error:
         $ref: '#/components/messages/send_clear_error'
+  send_update_error:
+    address: 'm2e/update_error'
+    messages:
+      send_update_error:
+        $ref: '#/components/messages/send_update_error'
 
   receive_heartbeat:
     address: 'e2m/heartbeat'
@@ -304,6 +309,18 @@ operations:
     action: send
     channel:
       $ref: '#/channels/send_clear_error'
+    description: >-
+      Direction: Module to EVerest. The trigger value of the error can be passed along and is reported with the
+      cleared error. If none is passed and the error has one, the cleared error keeps the last one and EVerest logs
+      a warning.
+  send_update_error:
+    title: 'Send update error'
+    action: send
+    channel:
+      $ref: '#/channels/send_update_error'
+    description: >-
+      Direction: Module to EVerest. Update an active error: message and trigger value are replaced; ignored if the
+      error is not active.
 
   receive_heartbeat:
     title: 'Receive heartbeat'
@@ -597,6 +614,20 @@ components:
       name: send_clear_error
       title: 'Send clear error'
       summary: Signal to EVerest that a previously raised error is no longer active.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Error'
+      examples:
+        - summary: ""
+          payload:
+            "type": "DiodeFault"
+            "sub_type": "string"
+            "message": "string"
+
+    send_update_error:
+      name: send_update_error
+      title: 'Send update error'
+      summary: Signal to EVerest that an active error changed.
       contentType: application/json
       payload:
         $ref: '#/components/schemas/Error'

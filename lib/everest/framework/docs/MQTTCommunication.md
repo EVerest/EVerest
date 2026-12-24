@@ -143,7 +143,9 @@ The following structure applies for error topics. Errors are raised by modules a
 `origin.mapping` is only present when the originating module/implementation has a Mapping configured; within
 `mapping`, `connector` is itself optional and only present when a connector-level mapping was configured.
 `trigger_value` is only present when the raising module named the value that caused the error; `text_repr` is that
-value as text, as the raising module would print it (e.g. `"85.3 degC"`).
+value as text, as the raising module would print it (e.g. `"85.3 degC"`). The payload published when an error is
+cleared is the full error object, `trigger_value` included; it holds the value the module passed when clearing the
+error, or the last one the error had.
 `caused_by` is only present when the raising module named the errors this error is a consequence of; it lists their
 `uuid`s.
 

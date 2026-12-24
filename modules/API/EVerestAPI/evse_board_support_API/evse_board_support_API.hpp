@@ -77,6 +77,7 @@ private:
     struct ErrorHandler {
         HandleErrorFtor raiser;
         HandleErrorFtor clearer;
+        std::function<bool()> updater;
         std::string error_id;
     };
     void generate_api_var_event();
@@ -89,6 +90,7 @@ private:
 
     void generate_api_var_raise_error();
     void generate_api_var_clear_error();
+    void generate_api_var_update_error();
 
     ErrorHandler make_error_handler(API_types_ext::Error const& error);
 

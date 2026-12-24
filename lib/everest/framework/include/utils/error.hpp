@@ -102,6 +102,9 @@ struct Error {
 /// vendor_id, trigger_value and caused_by. What identifies the error stays.
 void update_error_attributes(Error& error, const Error& update);
 
+/// Takes over what a cleared error carries into the stored copy of it: its state and trigger value
+void take_over_cleared_error(Error& error, const Error& cleared);
+
 using ErrorHandle = UUID;
 using ErrorPtr = std::shared_ptr<Error>;
 using ErrorCallback = std::function<void(Error)>;

@@ -138,6 +138,20 @@ Everest::error::ErrorSubType convertToErrorSubType(const Napi::Value& value) {
                         napi_valuetype_strings[value.Type()]));
 }
 
+Everest::error::TriggerValue convertToTriggerValue(const Napi::Value& value) {
+    BOOST_LOG_FUNCTION();
+
+    if (value.IsObject()) {
+        const auto text_repr = value.As<Napi::Object>().Get("text_repr");
+        if (text_repr.IsString()) {
+            return Everest::error::TriggerValue{std::string(text_repr.As<Napi::String>())};
+        }
+    }
+    EVTHROW(EVEXCEPTION(Everest::EverestApiError,
+                        "Javascript value can not be converted to Everest::error::TriggerValue, expected an object "
+                        "with a string text_repr"));
+}
+
 Everest::error::Severity convertToErrorSeverity(const Napi::Value& value) {
     BOOST_LOG_FUNCTION();
 
