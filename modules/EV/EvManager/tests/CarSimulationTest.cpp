@@ -299,7 +299,7 @@ SCENARIO("A powered V2G session that ends with no charger stop or pause re-arms 
         }
     }
 
-    GIVEN("A session that ended before power, as in CableCheck or PreCharge") {
+    GIVEN("A session that ended before power without a charger stop, as on a FAILED CableCheck") {
         session_finished();
         REQUIRE(sim.iso_dc_power_on({}));
         adapter.calls.clear();
