@@ -300,6 +300,7 @@ private:
     struct SelectEvseResult {
         std::optional<int> evse_id;
         SelectEvseReturnStatus status;
+        bool waited_for_plug_in{false};
     };
 
     /// \brief An authorization without an active transaction, either granted to an evse or still being processed.
