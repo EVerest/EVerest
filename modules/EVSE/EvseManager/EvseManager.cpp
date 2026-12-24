@@ -1265,6 +1265,9 @@ void EvseManager::ready() {
         });
     }
 
+    bsp->signal_cable_inserted.connect([this]() { charger->cable_presence_changed(true); });
+    bsp->signal_cable_removed.connect([this]() { charger->cable_presence_changed(false); });
+
     bsp->signal_event.connect([this](const CPEvent event) {
         // Forward events from BSP to SLAC module before we process the events in the charger
         if (slac_enabled) {
@@ -1361,13 +1364,6 @@ void EvseManager::ready() {
     });
 
     r_bsp->subscribe_ac_nr_of_phases_available([this](int n) { signalNrOfPhasesAvailable(n); });
-    // Subscribed in init(); replays a value the BSP published before this point.
-    pp_ampacity.connect([this](types::board_support_common::ProximityPilot const& pp) { bsp->set_pp_ampacity(pp); });
-    connector_lock_state.connect([this](types::connector_lock::LockState state) {
-        session_log.evse(false,
-                         fmt::format("Connector lock state: {}", types::connector_lock::lock_state_to_string(state)));
-        charger->get_connector_lock_confirmation().lock_state_reported(state);
-    });
 
     if (r_powermeter_billing().size() > 0) {
         r_powermeter_billing()[0]->subscribe_powermeter([this](types::powermeter::Powermeter const& p) {
@@ -1571,6 +1567,14 @@ void EvseManager::ready() {
         });
 
     invoke_ready(*p_evse);
+    // Subscribed in init(); replay the values received before this point. A cable already in the socket raises
+    // EVSECableInserted, which p_evse only publishes once its ready() connected the session events.
+    connector_lock_state.connect([this](types::connector_lock::LockState state) {
+        session_log.evse(false,
+                         fmt::format("Connector lock state: {}", types::connector_lock::lock_state_to_string(state)));
+        charger->get_connector_lock_confirmation().lock_state_reported(state);
+    });
+    pp_ampacity.connect([this](types::board_support_common::ProximityPilot const& pp) { bsp->set_pp_ampacity(pp); });
     invoke_ready(*p_energy_grid);
     invoke_ready(*p_token_provider);
     invoke_ready(*p_random_delay);

@@ -509,6 +509,8 @@ void IECStateMachine::call_allow_power_on_bsp(bool value) {
 void IECStateMachine::set_pp_ampacity(types::board_support_common::ProximityPilot const& pp) {
     bool start_captive_lock_debounce = false;
     bool stop_captive_lock_debounce = false;
+    bool cable_inserted = false;
+    bool cable_removed = false;
     {
         // Serialized with connector_force_unlock(): a force unlock racing a cable removal must not
         // leave the captive window open on an empty socket.
@@ -535,6 +537,10 @@ void IECStateMachine::set_pp_ampacity(types::board_support_common::ProximityPilo
         default:
             pp_ampacity = 0.;
         }
+
+        // A captive cable stays in the socket, so PP edges do not reflect a user plugging or unplugging it.
+        cable_inserted = not keep_cable_locked and not plug_was_present and pp_ampacity > 0.;
+        cable_removed = not keep_cable_locked and plug_was_present and pp_ampacity == 0.;
 
         if (keep_cable_locked) {
             if (pp_ampacity == 0.) {
@@ -566,6 +572,12 @@ void IECStateMachine::set_pp_ampacity(types::board_support_common::ProximityPilo
         if (start_captive_lock_debounce) {
             timeout_captive_lock.start(std::chrono::milliseconds(keep_cable_locked_lock_delay_ms.load()));
         }
+    }
+
+    if (cable_inserted) {
+        signal_cable_inserted();
+    } else if (cable_removed) {
+        signal_cable_removed();
     }
 }
 
@@ -685,6 +697,7 @@ void IECStateMachine::set_keep_cable_locked(bool enabled) {
         return;
     }
     EVLOG_info << "Captive cable mode (keep_cable_locked) " << (enabled ? "enabled" : "disabled");
+    bool cable_becomes_captive = false;
     {
         // Reset the captive flags so the new mode starts deterministic; serialized with the other flag
         // writers. force_unlocked belongs to the normal rules, which apply in both modes, so it is kept.
@@ -694,11 +707,19 @@ void IECStateMachine::set_keep_cable_locked(bool enabled) {
         captive_latched = false;
         // A plug already present when the mode is enabled is considered seated: lock without waiting.
         captive_lock_delay_elapsed = (pp_ampacity > 0.);
+        cable_becomes_captive = enabled and pp_ampacity > 0. and not car_plugged_in;
         // should_be_locked is kept up to date by the state machine in either mode, so re-evaluating
         // the lock is enough.
         check_connector_lock();
     }
     timeout_captive_lock.stop();
+
+    // Captive mode does not signal the removal of the cable, so an insertion signaled before has to end here, e.g. when
+    // the BSP reports the cable at startup before the capabilities that enable the mode. With an EV connected the
+    // insertion belongs to its session, which a removal would end.
+    if (cable_becomes_captive) {
+        signal_cable_removed();
+    }
 }
 
 } // namespace module

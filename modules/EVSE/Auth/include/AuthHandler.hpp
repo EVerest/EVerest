@@ -48,8 +48,17 @@ enum class TokenHandlingResult {
     USED_TO_REAUTHORIZE
 };
 
+// Session events that count as a plug in for the selection algorithms and the plug in timeout
+enum class SelectionTrigger {
+    EVConnected,
+    EVSECableInserted
+};
+
 namespace conversions {
 std::string token_handling_result_to_string(const TokenHandlingResult& result);
+/// Parses a comma separated list of SelectionTrigger names. Unknown names are ignored; returns
+/// {SelectionTrigger::EVConnected} if no valid name is given.
+std::set<SelectionTrigger> string_to_selection_triggers(const std::string& triggers);
 } // namespace conversions
 
 /**
@@ -195,6 +204,13 @@ public:
     void set_plug_in_timeout_enabled(bool plug_in_timeout_enabled);
 
     /**
+     * @brief Set the session events that count as a plug in.
+     *
+     * @param selection_triggers
+     */
+    void set_selection_triggers(const std::set<SelectionTrigger>& selection_triggers);
+
+    /**
      * @brief Set the master pass group id of the handler.
      *
      * @param master_pass_group_id
@@ -318,6 +334,7 @@ private:
     SelectionAlgorithm selection_algorithm;
     int connection_timeout;
     bool plug_in_timeout_enabled;
+    std::set<SelectionTrigger> selection_triggers{SelectionTrigger::EVConnected};
     std::optional<std::string> master_pass_group_id;
     bool prioritize_authorization_over_stopping_transaction;
     bool ignore_faults;
@@ -356,6 +373,9 @@ private:
 
     void publish_token_validation_status(const ProvidedIdToken& token, TokenValidationStatus status,
                                          const std::vector<MessageContent>& tariff_messages = {});
+
+    /// \brief Publishes \p status for the token that currently authorizes \p evse, if any.
+    void publish_authorization_status(const EVSEContext& evse, TokenValidationStatus status);
 
     std::vector<int> get_referenced_evses(const ProvidedIdToken& provided_token);
     int used_for_transaction(const std::vector<int>& evse_ids, const std::string& id_token);
@@ -404,6 +424,18 @@ private:
     /// \brief Returns the referenced evse from \p evse_ids whose EV plugged in most recently, or -1 if none of the
     /// referenced evses has a pending plug in.
     int get_last_plugin(const std::vector<int>& evse_ids);
+    /// \brief Makes \p evse_id a plug in candidate and starts the plug in timeout if enabled.
+    void register_plug_in(const int evse_id);
+    /// \brief (Re)starts the plug in timeout of \p evse_id if enabled.
+    void start_plug_in_timeout(const int evse_id);
+    /// \brief True if this handler manages multiple evses and the plug in timeout is enabled.
+    bool plug_in_timeout_applies() const;
+    /// \brief Registers a cable plug in at \p evse_id.
+    void handle_cable_inserted(const int evse_id, std::unique_lock<std::mutex>& lk);
+    /// \brief Restarts the plug in timeout of a pending cable plug in of \p evse_id when the EV is connected.
+    void restart_cable_plug_in_timeout(const int evse_id, std::unique_lock<std::mutex>& lk);
+    /// \brief Ends the plug in of \p evse_id when its cable is removed, unless a transaction is active.
+    void handle_cable_removed(const int evse_id, std::unique_lock<std::mutex>& lk);
     void notify_evse(int evse_id, const ProvidedIdToken& provided_token, const ValidationResult& validation_result,
                      std::unique_lock<std::mutex>& lk);
     Identifier get_identifier(const ValidationResult& validation_result, const std::string& id_token,

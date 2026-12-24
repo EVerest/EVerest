@@ -310,6 +310,8 @@ public:
     void cleanup_transactions_on_startup();
     EventQueue<CPEvent> bsp_event_queue;
 
+    void cable_presence_changed(bool inserted);
+
 private:
     utils::Stopwatch stopwatch;
 

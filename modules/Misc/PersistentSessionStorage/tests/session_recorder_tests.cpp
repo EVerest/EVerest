@@ -644,11 +644,12 @@ TEST_F(EvseSessionRecorderUnsetEvseTest, session_finished_before_set_evse_is_dro
 
 TEST_F(EvseSessionRecorderStrictTest, unrelated_session_events_do_not_touch_the_store) {
     const std::vector<SessionEventEnum> events{
-        SessionEventEnum::Authorized,       SessionEventEnum::Deauthorized,     SessionEventEnum::Enabled,
-        SessionEventEnum::Disabled,         SessionEventEnum::AuthRequired,     SessionEventEnum::PrepareCharging,
-        SessionEventEnum::ChargingStarted,  SessionEventEnum::ChargingPausedEV, SessionEventEnum::ChargingPausedEVSE,
-        SessionEventEnum::StoppingCharging, SessionEventEnum::ChargingFinished, SessionEventEnum::ReservationStart,
-        SessionEventEnum::ReservationEnd,   SessionEventEnum::PluginTimeout,    SessionEventEnum::SwitchingPhases,
+        SessionEventEnum::Authorized,        SessionEventEnum::Deauthorized,     SessionEventEnum::Enabled,
+        SessionEventEnum::Disabled,          SessionEventEnum::AuthRequired,     SessionEventEnum::PrepareCharging,
+        SessionEventEnum::ChargingStarted,   SessionEventEnum::ChargingPausedEV, SessionEventEnum::ChargingPausedEVSE,
+        SessionEventEnum::StoppingCharging,  SessionEventEnum::ChargingFinished, SessionEventEnum::ReservationStart,
+        SessionEventEnum::ReservationEnd,    SessionEventEnum::PluginTimeout,    SessionEventEnum::SwitchingPhases,
+        SessionEventEnum::EVSECableInserted, SessionEventEnum::EVSECableRemoved,
     };
 
     // The StrictMock store fails the test if any of them reaches it

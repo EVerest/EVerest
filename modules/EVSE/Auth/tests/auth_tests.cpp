@@ -20,6 +20,7 @@
 
 using ::testing::_;
 using ::testing::AllOf;
+using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Field;
 using ::testing::MockFunction;
@@ -42,6 +43,12 @@ static SessionEvent get_session_started_event(const types::evse_manager::StartSe
     SessionStarted session_started;
     session_started.reason = reason;
     session_event.session_started = session_started;
+    return session_event;
+}
+
+static SessionEvent get_session_event(const SessionEventEnum event) {
+    SessionEvent session_event;
+    session_event.event = event;
     return session_event;
 }
 
@@ -169,6 +176,17 @@ protected:
         event.event = SessionEventEnum::SessionFinished;
         this->auth_handler->handle_session_event(1, event);
         this->auth_handler->handle_session_event(2, event);
+    }
+
+    void expect_used_to_start(const ProvidedIdToken& provided_token) {
+        EXPECT_CALL(
+            mock_publish_token_validation_status_callback,
+            Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Processing));
+        EXPECT_CALL(mock_publish_token_validation_status_callback,
+                    Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Accepted));
+        EXPECT_CALL(
+            mock_publish_token_validation_status_callback,
+            Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::UsedToStart));
     }
 };
 
@@ -887,6 +905,504 @@ TEST_F(AuthTest, test_plug_events_lifo_selects_most_recent_plugin) {
     // evse#1 (evse_index 0) plugged in most recently and must receive the authorization, not evse#2 (evse_index 1)
     ASSERT_TRUE(this->auth_receiver->get_authorization(0));
     ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+TEST(AuthConversionsTest, string_to_selection_triggers) {
+    using conversions::string_to_selection_triggers;
+    EXPECT_EQ(string_to_selection_triggers("EVConnected"), std::set<SelectionTrigger>{SelectionTrigger::EVConnected});
+    EXPECT_EQ(string_to_selection_triggers(" EVConnected , EVSECableInserted "),
+              (std::set<SelectionTrigger>{SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted}));
+    EXPECT_EQ(string_to_selection_triggers("Unknown,EVSECableInserted,"),
+              std::set<SelectionTrigger>{SelectionTrigger::EVSECableInserted});
+    EXPECT_EQ(string_to_selection_triggers(""), std::set<SelectionTrigger>{SelectionTrigger::EVConnected});
+    EXPECT_EQ(string_to_selection_triggers("Unknown"), std::set<SelectionTrigger>{SelectionTrigger::EVConnected});
+}
+
+/// \brief By default only EVConnected counts as a plug in: an earlier EVSECableInserted on evse#2 is not a candidate
+TEST_F(AuthTest, test_cable_inserted_is_no_plug_in_by_default) {
+    this->auth_handler->handle_session_event(2, get_session_event(SessionEventEnum::EVSECableInserted));
+    this->auth_handler->handle_session_event(
+        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief With EVSECableInserted as trigger, the cable inserted at evse#2 is the earliest plug in and is selected
+TEST_F(AuthTest, test_cable_inserted_counts_as_plug_in_when_configured) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+
+    this->auth_handler->handle_session_event(2, get_session_event(SessionEventEnum::EVSECableInserted));
+    this->auth_handler->handle_session_event(
+        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+    ASSERT_TRUE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief With only EVSECableInserted as trigger, EVConnected is no plug in
+TEST_F(AuthTest, test_ev_connected_is_no_plug_in_with_cable_inserted_only) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVSECableInserted});
+
+    this->auth_handler->handle_session_event(
+        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+    this->auth_handler->handle_session_event(2, get_session_event(SessionEventEnum::EVSECableInserted));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+    ASSERT_TRUE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief The EVConnected following an EVSECableInserted of the same EVSE is not registered as a second, more recent
+/// plug in
+TEST_F(AuthTest, test_ev_connected_after_cable_inserted_is_same_plug_in) {
+    this->init_auth_handler(SelectionAlgorithm::PlugEventsLIFO);
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+
+    const auto ev_connected = get_session_started_event(types::evse_manager::StartSessionReason::EVConnected);
+    this->auth_handler->handle_session_event(2, get_session_event(SessionEventEnum::EVSECableInserted));
+    this->auth_handler->handle_session_event(1, ev_connected);
+    this->auth_handler->handle_session_event(2, ev_connected);
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief A EVSECableInserted following the EVConnected of the same EVSE is not registered as a second plug in
+TEST_F(AuthTest, test_cable_inserted_after_ev_connected_is_same_plug_in) {
+    this->init_auth_handler(SelectionAlgorithm::PlugEventsLIFO);
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+
+    const auto ev_connected = get_session_started_event(types::evse_manager::StartSessionReason::EVConnected);
+    this->auth_handler->handle_session_event(2, ev_connected);
+    this->auth_handler->handle_session_event(1, ev_connected);
+    this->auth_handler->handle_session_event(2, get_session_event(SessionEventEnum::EVSECableInserted));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief Removing the cable ends a plug in registered by EVSECableInserted, even though no session was started
+TEST_F(AuthTest, test_cable_removed_ends_cable_plug_in) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+
+    this->auth_handler->handle_session_event(2, get_session_event(SessionEventEnum::EVSECableInserted));
+    this->auth_handler->handle_session_event(2, get_session_event(SessionEventEnum::EVSECableRemoved));
+    this->auth_handler->handle_session_event(
+        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief After the plug in timeout of a cable plug in, connecting the EV does not count as a new plug in; the cable
+/// has to be replugged
+TEST_F(AuthTest, test_cable_plug_in_timeout_requires_cable_replug) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(0));
+
+    const auto ev_connected = get_session_started_event(types::evse_manager::StartSessionReason::EVConnected);
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 1000 + 500));
+    this->auth_handler->handle_session_event(1, ev_connected);
+    this->auth_handler->handle_session_event(2, ev_connected);
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+    ASSERT_TRUE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief Connecting the EV to the cable restarts the plug in timeout of the cable plug in
+TEST_F(AuthTest, test_ev_connected_restarts_cable_plug_in_timeout) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(_)).Times(0);
+
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 700));
+    this->auth_handler->handle_session_event(
+        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+    // Past the timeout counted from the cable insertion, within the one counted from the EV connection
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 700));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief A token accepted at a pending cable plug in gets the full connection timeout to connect the EV, counted from
+/// the token and not from the cable insertion
+TEST_F(AuthTest, test_token_at_cable_plug_in_starts_authorization_timeout) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(0));
+
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::TimedOut));
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+
+    // Past the timeout counted from the cable insertion, within the one counted from the token
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+}
+
+/// \brief A token accepted after the EV was connected to the cable gets the full connection timeout as well, instead
+/// of the remainder of the plug in timeout
+TEST_F(AuthTest, test_token_after_ev_connected_to_cable_starts_authorization_timeout) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(0));
+
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+    this->auth_handler->handle_session_event(
+        1, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::TimedOut));
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+
+    // Past the plug in timeout counted from the EV connection, within the timeout counted from the token
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+}
+
+/// \brief Without plug in timeout, an authorization given at a pending cable plug in still times out if no transaction
+/// starts, both before and after the EV is connected
+TEST_F(AuthTest, test_authorization_at_cable_plug_in_times_out_without_plug_in_timeout) {
+    this->auth_handler->set_plug_in_timeout_enabled(false);
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(0));
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(1));
+
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+    this->auth_handler->handle_session_event(2, get_session_event(SessionEventEnum::EVSECableInserted));
+    this->auth_handler->handle_session_event(
+        2, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+
+    const auto token_1 = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1});
+    const auto token_2 = get_provided_token(VALID_TOKEN_2, std::vector<int32_t>{2});
+    expect_used_to_start(token_1);
+    expect_used_to_start(token_2);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, token_1.id_token), TokenValidationStatus::TimedOut));
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, token_2.id_token), TokenValidationStatus::TimedOut));
+
+    ASSERT_EQ(this->auth_handler->on_token(token_1), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_EQ(this->auth_handler->on_token(token_2), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+    ASSERT_TRUE(this->auth_receiver->get_authorization(1));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 1000 + 500));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief Removing the cable withdraws an authorization held by the cable plug in and reports the token as Withdrawn
+TEST_F(AuthTest, test_cable_removed_withdraws_held_authorization) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(0));
+
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(AllOf(Field(&ProvidedIdToken::id_token, provided_token.id_token),
+                           Field(&ProvidedIdToken::connectors, Optional(ElementsAre(1)))),
+                     TokenValidationStatus::Withdrawn));
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableRemoved));
+}
+
+/// \brief Removing a cable that was inserted after the token withdraws the authorization, with and without plug in
+/// timeout
+TEST_F(AuthTest, test_cable_removed_withdraws_authorization_given_before_cable) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+
+    int evse_id = 1;
+    for (const bool plug_in_timeout_enabled : {true, false}) {
+        this->auth_handler->set_plug_in_timeout_enabled(plug_in_timeout_enabled);
+        const auto provided_token =
+            get_provided_token(evse_id == 1 ? VALID_TOKEN_1 : VALID_TOKEN_2, std::vector<int32_t>{evse_id});
+        expect_used_to_start(provided_token);
+        EXPECT_CALL(mock_publish_token_validation_status_callback,
+                    Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Withdrawn));
+        EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(evse_id - 1));
+
+        ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+        this->auth_handler->handle_session_event(evse_id, get_session_event(SessionEventEnum::EVSECableInserted));
+        this->auth_handler->handle_session_event(evse_id, get_session_event(SessionEventEnum::EVSECableRemoved));
+        ASSERT_FALSE(this->auth_receiver->get_authorization(evse_id - 1));
+        evse_id++;
+    }
+}
+
+/// \brief A cable inserted while the token waits for a plug in selects the EVSE; the authorization times out if the EV
+/// is not connected
+TEST_F(AuthTest, test_cable_inserted_after_waiting_token_starts_authorization_timeout) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(0));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1, 2});
+    expect_used_to_start(provided_token);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::TimedOut));
+
+    TokenHandlingResult result;
+    std::thread t([this, provided_token, &result]() { result = this->auth_handler->on_token(provided_token); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+    t.join();
+
+    ASSERT_EQ(result, TokenHandlingResult::USED_TO_START_TRANSACTION);
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 1000 + 500));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+}
+
+/// \brief A cable inserted at an authorized EVSE replaces the authorization timeout by the plug in timeout, which
+/// reports the token as TimedOut when it withdraws the authorization
+TEST_F(AuthTest, test_cable_inserted_replaces_authorization_timeout) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(0));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1});
+    expect_used_to_start(provided_token);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(AllOf(Field(&ProvidedIdToken::id_token, provided_token.id_token),
+                           Field(&ProvidedIdToken::connectors, Optional(ElementsAre(1)))),
+                     TokenValidationStatus::TimedOut));
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+    // Past the authorization timeout counted from the token, within the plug in timeout counted from the cable
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+    ASSERT_TRUE(this->auth_receiver->get_authorization(0));
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+}
+
+/// \brief Without plug in timeout, a cable inserted at an authorized EVSE keeps its authorization timeout running
+TEST_F(AuthTest, test_cable_inserted_keeps_authorization_timeout_without_plug_in_timeout) {
+    this->auth_handler->set_plug_in_timeout_enabled(false);
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(0));
+
+    const auto provided_token = get_provided_token(VALID_TOKEN_1, std::vector<int32_t>{1});
+    expect_used_to_start(provided_token);
+    EXPECT_CALL(mock_publish_token_validation_status_callback,
+                Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::TimedOut));
+
+    ASSERT_EQ(this->auth_handler->on_token(provided_token), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+    // Past the timeout counted from the token, within one counted from the cable insertion
+    std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 600));
+    ASSERT_FALSE(this->auth_receiver->get_authorization(0));
+}
+
+/// \brief The SessionFinished that follows a withdrawn authorization registers the plug in of a cable that is still
+/// inserted again, so the next token selects the same EVSE
+class AuthCablePlugInTest : public AuthTest, public testing::WithParamInterface<SelectionAlgorithm> {
+protected:
+    void SetUp() override {
+        AuthTest::SetUp();
+        this->init_auth_handler(GetParam());
+        this->auth_handler->set_selection_triggers(
+            {SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+        EXPECT_CALL(mock_publish_token_validation_status_callback, Call(_, _)).Times(testing::AnyNumber());
+        EXPECT_CALL(mock_withdraw_authorization_callback_mock, Call(_)).Times(testing::AnyNumber());
+    }
+
+    void send_event(const int evse_id, const SessionEventEnum event) {
+        this->auth_handler->handle_session_event(evse_id, get_session_event(event));
+    }
+
+    // The EvseManager answers a withdrawn authorization with these events if no transaction is active
+    void finish_session(const int evse_id) {
+        this->send_event(evse_id, SessionEventEnum::Deauthorized);
+        this->send_event(evse_id, SessionEventEnum::SessionFinished);
+    }
+
+    void connect_ev(const int evse_id) {
+        this->auth_handler->handle_session_event(
+            evse_id, get_session_started_event(types::evse_manager::StartSessionReason::EVConnected));
+    }
+
+    TokenHandlingResult present_token(const std::vector<int32_t>& evse_ids = {1, 2}) {
+        return this->auth_handler->on_token(get_provided_token(VALID_TOKEN_1, evse_ids));
+    }
+
+    void wait_for_timeout() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(CONNECTION_TIMEOUT * 1000 + 500));
+    }
+
+    void expect_next_token_selects_evse_2() {
+        ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+        EXPECT_FALSE(this->auth_receiver->get_authorization(0));
+        EXPECT_TRUE(this->auth_receiver->get_authorization(1));
+    }
+};
+
+INSTANTIATE_TEST_SUITE_P(SelectionAlgorithms, AuthCablePlugInTest,
+                         testing::Values(SelectionAlgorithm::FindFirst, SelectionAlgorithm::PlugEvents,
+                                         SelectionAlgorithm::PlugEventsLIFO));
+
+TEST_P(AuthCablePlugInTest, registered_again_after_authorization_timeout) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    this->wait_for_timeout();
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+    this->finish_session(2);
+
+    this->expect_next_token_selects_evse_2();
+}
+
+TEST_P(AuthCablePlugInTest, registered_again_after_timeout_of_token_presented_before_cable) {
+    ASSERT_EQ(this->present_token({2}), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    this->wait_for_timeout();
+    ASSERT_FALSE(this->auth_receiver->get_authorization(1));
+    this->finish_session(2);
+
+    this->expect_next_token_selects_evse_2();
+}
+
+TEST_P(AuthCablePlugInTest, registered_again_after_withdraw_request) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    WithdrawAuthorizationRequest request;
+    request.evse_id = 2;
+    ASSERT_EQ(this->auth_handler->handle_withdraw_authorization(request), WithdrawAuthorizationResult::Accepted);
+    this->finish_session(2);
+
+    this->expect_next_token_selects_evse_2();
+}
+
+TEST_P(AuthCablePlugInTest, registered_again_after_ev_disconnected_without_token) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    this->connect_ev(2);
+    this->finish_session(2);
+
+    this->expect_next_token_selects_evse_2();
+}
+
+TEST_P(AuthCablePlugInTest, registered_again_restarts_plug_in_timeout) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    this->connect_ev(2);
+    this->finish_session(2);
+    this->wait_for_timeout();
+
+    // EVSE 2 requires a replug
+    EXPECT_EQ(this->present_token({2}), TokenHandlingResult::NO_CONNECTOR_AVAILABLE);
+    this->send_event(2, SessionEventEnum::EVSECableRemoved);
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    this->expect_next_token_selects_evse_2();
+}
+
+TEST_P(AuthCablePlugInTest, not_registered_again_after_transaction) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    this->auth_handler->handle_session_event(2, get_transaction_started_event(get_provided_token(VALID_TOKEN_1)));
+    this->send_event(2, SessionEventEnum::TransactionFinished);
+    this->send_event(2, SessionEventEnum::SessionFinished);
+    this->auth_receiver->reset();
+
+    // Only the EV at EVSE 1 is a plug in candidate
+    this->connect_ev(1);
+    ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    EXPECT_TRUE(this->auth_receiver->get_authorization(0));
+    EXPECT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+TEST_P(AuthCablePlugInTest, not_registered_again_after_plug_in_timeout_without_token) {
+    this->send_event(2, SessionEventEnum::EVSECableInserted);
+    this->connect_ev(2);
+    this->wait_for_timeout();
+    this->finish_session(2);
+
+    this->connect_ev(1);
+    ASSERT_EQ(this->present_token(), TokenHandlingResult::USED_TO_START_TRANSACTION);
+    EXPECT_TRUE(this->auth_receiver->get_authorization(0));
+    EXPECT_FALSE(this->auth_receiver->get_authorization(1));
+}
+
+/// \brief An inserted cable makes its EVSE unavailable for global reservations; removing it drops the reserved status
+/// of the EVSE that was needed to fulfill them
+TEST_F(AuthTest, test_cable_removed_updates_reserved_evses) {
+    this->auth_handler->set_selection_triggers({SelectionTrigger::EVConnected, SelectionTrigger::EVSECableInserted});
+    std::vector<int> reserved;
+    std::vector<int> dropped;
+    this->auth_handler->register_reserved_callback(
+        [&reserved](const std::optional<int>& evse_id, const int&, const std::optional<Reservation>&) {
+            if (evse_id.has_value()) {
+                reserved.push_back(evse_id.value());
+            }
+            return true;
+        });
+    this->auth_handler->register_reservation_cancelled_callback(
+        [&dropped](const std::optional<int32_t> evse_id, const int32_t, const ReservationEndReason, const bool) {
+            if (evse_id.has_value()) {
+                dropped.push_back(evse_id.value());
+            }
+        });
+
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableInserted));
+    Reservation reservation;
+    reservation.reservation_id = 1;
+    reservation.id_token = VALID_TOKEN_2;
+    reservation.expiry_time = Everest::Date::to_rfc3339(date::utc_clock::now() + std::chrono::hours(1));
+    ASSERT_EQ(this->auth_handler->place_reservation(reservation), ReservationResult::Accepted);
+    ASSERT_THAT(reserved, ElementsAre(2));
+    ASSERT_TRUE(dropped.empty());
+
+    this->auth_handler->handle_session_event(1, get_session_event(SessionEventEnum::EVSECableRemoved));
+    EXPECT_THAT(dropped, ElementsAre(2));
 }
 
 /// \brief Test if state permanent fault leads to not provide authorization

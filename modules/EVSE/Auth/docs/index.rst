@@ -155,6 +155,72 @@ UserInput
 The ``UserInput`` algorithm is not yet implemented. Configuring it will cause the module to report an error when it
 needs to select a connector, so it should not be used.
 
+Selection triggers
+------------------
+
+The config key ``selection_triggers`` defines which session events of the EvseManager count as a plug-in for the
+algorithms above and for the plug-in timeout (``plug_in_timeout_enabled``). It is a comma separated list of:
+
+* ``EVConnected`` (default): a ``SessionStarted`` event with reason ``EVConnected``, i.e. an EV was connected
+  (CP state B).
+* ``EVSECableInserted``: an ``EVSECableInserted`` event, i.e. a cable was plugged into the EVSE socket, detected
+  through the proximity pilot. This lets a user plug the cable into the socket, then present a token, and only then
+  connect the EV. The plug-in ends when the cable is removed (``EVSECableRemoved``), even if no EV was ever connected.
+  EvseManagers with a fixed cable or in captive cable mode (``keep_cable_locked``) never send ``EVSECableInserted``.
+
+With ``EVSECableInserted``, the timeouts (``connection_timeout``) follow the order in which cable, EV and token arrive:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Sequence
+     - Behavior
+   * - Cable, EV, token
+     - The cable insertion registers the plug-in and starts the plug-in timeout. Connecting the EV does not register
+       a second plug-in, but restarts the plug-in timeout. The token selects the EVSE and replaces the plug-in
+       timeout by the authorization timeout, which the transaction start stops.
+   * - Cable, EV, no token
+     - The plug-in timeout expires. The cable has to be removed and inserted again. With ``EVConnected`` set,
+       disconnecting and reconnecting the EV counts as a new plug-in as well.
+   * - Cable, token, EV
+     - The token selects the EVSE through its cable plug-in and replaces the plug-in timeout by the authorization
+       timeout, so the full ``connection_timeout`` is available to connect the EV, counted from the token. If it
+       expires before the transaction starts, the authorization is withdrawn. Removing the cable withdraws it as well.
+   * - Token, no cable, no EV
+     - The authorization timeout expires and withdraws the authorization.
+   * - Token, cable, EV
+     - The cable insertion stops the authorization timeout and starts the plug-in timeout. The transaction start
+       stops it. Without plug-in timeout, the authorization timeout counted from the token keeps running. A token
+       still waiting for a plug-in (``PlugEvents``, ``PlugEventsLIFO``) is selected by the cable insertion, and its
+       authorization timeout starts then. Removing the cable before the transaction starts withdraws the authorization.
+   * - Token, cable, no EV
+     - The plug-in timeout expires and withdraws the authorization. Without plug-in timeout, the authorization
+       timeout does.
+
+The plug-in timeout only runs with ``plug_in_timeout_enabled`` and more than one EVSE.
+
+A cable plug-in stays active until a transaction starts, the plug-in timeout expires without a token or the cable is
+removed. If the session ends before that with the cable still inserted, because the authorization was withdrawn or the EV
+was disconnected, the plug-in is registered again and a new plug-in timeout starts. The next token then selects the same
+EVSE without the cable being reinserted.
+
+Every withdrawal in this table is reported through ``token_validation_status``: ``TimedOut`` when a timeout withdraws
+the authorization, ``Withdrawn`` when the removal of the cable does.
+
+With an EVSE socket the cable is always inserted before an EV can be connected. If the ``SessionStarted`` event of
+the EV connection still arrives before ``EVSECableInserted``, it registers the plug-in (with ``EVConnected`` set) and the
+following ``EVSECableInserted`` is ignored. A cable inserted into an EVSE with an active transaction is ignored as well.
+
+With ``EVSECableInserted`` alone, EVSEs with a fixed cable or in captive cable mode, and an EV connected to a cable that
+stayed in the socket after the previous session, never produce a plug-in. Use ``EVConnected,EVSECableInserted`` unless
+that is intended.
+
+When cable is inserted into an EVSE without connecting the EV and the ``EVSECableInserted`` is enabled, the reported
+CSMS state will still be ``Available``. This might cause an inconsistency if a new reservation request is made,
+as it will be rejected with ``Occupied``.
+
+Unknown values are ignored with a warning; if no valid value remains, ``EVConnected`` is used.
+
 Connector State Machine
 =======================
 

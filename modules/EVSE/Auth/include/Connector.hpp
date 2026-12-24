@@ -86,6 +86,8 @@ struct EVSEContext {
     bool plugged_in;
     bool plug_in_timeout; // indicates no authorization received within connection_timeout. Replug is required for this
                           // EVSE to get authorization and start a transaction
+    bool cable_plug_in_active{
+        false};                   // cable inserted, and neither a transaction nor a plug in timeout ended its plug in
     bool reported_enabled{false}; // last Enabled / Disabled session event from the EvseManager was Enabled
 
     bool is_available();
