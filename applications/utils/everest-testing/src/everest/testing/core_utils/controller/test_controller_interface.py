@@ -120,3 +120,16 @@ class TestController():
         Clears an error (default MREC6UnderVoltage).
         """
         raise NotImplementedError()
+
+    def insert_cable(self, ampacity, connector_id):
+        """
+        Insert a cable of the given ampacity (A_13, A_20, A_32, A_63_3ph_70_1ph) into the socket
+        outlet of the chargepoint. Independent of the connection to the EV.
+        """
+        raise NotImplementedError()
+
+    def remove_cable(self, connector_id):
+        """
+        Remove the cable from the socket outlet of the chargepoint.
+        """
+        raise NotImplementedError()

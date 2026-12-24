@@ -79,6 +79,25 @@ config:
       -1 means use max_current_A_import for import and the built-in default for export (16 A).
     type: integer
     default: -1
+  connector_type:
+    description: >-
+      Connector type reported as a hardware capability. IEC62196Type2Socket simulates a socket outlet, every other
+      type has a fixed cable and never publishes ac_pp_ampacity. The socket starts empty. A cable is plugged in or
+      removed by publishing an Ampacity (A_13, A_20, A_32, A_63_3ph_70_1ph; None removes the cable) to the
+      external MQTT topic everest_external/nodered/<connector_id>/carsim/cable_ampacity. ac_pp_ampacity is published
+      at startup and whenever that value changes, independent of the CP state. An EV can only charge at a socket
+      that holds a cable.
+    type: string
+    enum:
+      - IEC62196Type2Cable
+      - IEC62196Type2Socket
+      - cCCS1
+      - cCCS2
+      - cTesla
+      - cNACS
+      - cG105
+      - cMCS
+    default: IEC62196Type2Cable
 provides:
   powermeter:
     interface: powermeter
