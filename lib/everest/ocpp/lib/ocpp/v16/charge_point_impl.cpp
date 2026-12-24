@@ -2363,6 +2363,25 @@ void ChargePointImpl::handleRemoteStartTransactionRequest(ocpp::Call<RemoteStart
         }
     }
 
+<<<<<<< HEAD
+=======
+    if (this->validate_remote_start_callback != nullptr and
+        this->validate_remote_start_callback(call.msg) != RemoteStartStopStatus::Accepted) {
+        EVLOG_info << "RemoteStartTransactionRequest rejected by the validate_remote_start_callback";
+        response.status = RemoteStartStopStatus::Rejected;
+        const ocpp::CallResult<RemoteStartTransactionResponse> call_result(response, call.uniqueId);
+        this->message_dispatcher->dispatch_call_result(call_result);
+        return;
+    }
+
+    if (call.msg.chargingProfile) {
+        const auto& profile = call.msg.chargingProfile.value();
+        this->smart_charging_handler->clear_all_profiles_with_filter(profile.chargingProfileId, std::nullopt,
+                                                                     std::nullopt, std::nullopt, true);
+        this->smart_charging_handler->add_tx_profile(profile, call.msg.connectorId.value());
+    }
+
+>>>>>>> dfc3dbf (fix(ocpp): allow replacing profiles when MaxChargingProfilesInstalled is reached (#3603))
     response.status = RemoteStartStopStatus::Accepted;
     const ocpp::CallResult<RemoteStartTransactionResponse> call_result(response, call.uniqueId);
     this->message_dispatcher->dispatch_call_result(call_result);
