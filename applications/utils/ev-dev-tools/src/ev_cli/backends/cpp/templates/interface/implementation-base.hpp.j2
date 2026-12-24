@@ -100,7 +100,7 @@ protected:
 {% endif %}
 
 private:
-    Everest::ModuleAdapter* const _ev;
+    [[maybe_unused]] Everest::ModuleAdapter* const _ev;
     const std::string _name;
     std::optional<Mapping> impl_mapping;
 

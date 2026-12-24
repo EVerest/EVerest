@@ -121,7 +121,7 @@ Result result = _adapter->call(_req, "store", Parameters{
 
 private:
     std::shared_ptr<Everest::error::ErrorManagerReq> error_manager;
-    Everest::ModuleAdapter* const _adapter;
+    [[maybe_unused]] Everest::ModuleAdapter* const _adapter;
     Requirement _req;
     std::optional<Mapping> _mapping;
 };

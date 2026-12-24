@@ -91,9 +91,9 @@ protected:
     // ev@d2d1847a-7b88-41dd-ad07-92785f06f5c4:v1
 
 private:
-    const Everest::PtrContainer<Example>& mod;
-    const Conf& config;
-    RwConf& rw_config;
+    [[maybe_unused]] const Everest::PtrContainer<Example>& mod;
+    [[maybe_unused]] const Conf& config;
+    [[maybe_unused]] RwConf& rw_config;
 
     virtual void init() override;
     virtual void ready() override;

@@ -40,8 +40,8 @@ protected:
     // ev@d2d1847a-7b88-41dd-ad07-92785f06f5c4:v1
 
 private:
-    const Everest::PtrContainer<auth_token_provider_API>& mod;
-    const Conf& config;
+    [[maybe_unused]] const Everest::PtrContainer<auth_token_provider_API>& mod;
+    [[maybe_unused]] const Conf& config;
 
     virtual void init() override;
     virtual void ready() override;

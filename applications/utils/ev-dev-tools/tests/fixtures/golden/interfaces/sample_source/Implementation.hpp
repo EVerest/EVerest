@@ -99,7 +99,7 @@ protected:
     virtual bool handle_store(std::variant<std::nullptr_t, Array, Object, bool, double, int, std::string>& value) = 0;
 
 private:
-    Everest::ModuleAdapter* const _ev;
+    [[maybe_unused]] Everest::ModuleAdapter* const _ev;
     const std::string _name;
     std::optional<Mapping> impl_mapping;
 

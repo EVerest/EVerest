@@ -17,7 +17,8 @@
 namespace module {
 
 // helper class for invoking private functions on module
-struct LdEverest {
+class LdEverest {
+public:
     static void init(ModuleConfigs module_configs, const ModuleInfo& info);
     static void ready();
     static void shutdown();
