@@ -128,6 +128,15 @@ struct __attribute__((packed)) cm_amp_map_cnf {
     std::uint8_t result; // 0x00 = success
 };
 
+// HomePlug AV CM_NW_STATS: the local station's list of the other stations in its AVLN. The REQ has
+// no fields; the CNF carries num_stas records of {DA[6], AvgPHYDR_TX[2], AvgPHYDR_RX[2]}, of which
+// only the count is read.
+struct __attribute__((packed)) cm_nw_stats_req {};
+
+struct __attribute__((packed)) cm_nw_stats_cnf {
+    std::uint8_t num_stas;
+};
+
 struct __attribute__((packed)) cm_validate_req {
     std::uint8_t signal_type; // fixed to 0x00: PEV S2 toggles on control pilot line
     std::uint8_t timer;       // in the first request response exchange: should be set to 0x00
@@ -276,6 +285,8 @@ static_assert(std::is_trivially_copyable_v<cm_validate_req>);
 static_assert(std::is_trivially_copyable_v<cm_validate_cnf>);
 static_assert(std::is_trivially_copyable_v<cm_set_key_req>);
 static_assert(std::is_trivially_copyable_v<cm_set_key_cnf>);
+static_assert(std::is_trivially_copyable_v<cm_nw_stats_req>);
+static_assert(std::is_trivially_copyable_v<cm_nw_stats_cnf>);
 static_assert(std::is_trivially_copyable_v<qualcomm::cm_reset_device_req>);
 static_assert(std::is_trivially_copyable_v<qualcomm::cm_reset_device_cnf>);
 static_assert(std::is_trivially_copyable_v<qualcomm::link_status_req>);
