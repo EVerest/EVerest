@@ -3,11 +3,13 @@
 #ifndef OCPP_COMMON_STRING_HPP
 #define OCPP_COMMON_STRING_HPP
 
+#include <algorithm>
 #include <cstddef>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace ocpp {
 
@@ -46,16 +48,19 @@ public:
     }
 
     /// \brief Sets the content of the string to the given \p data
+    /// The length is counted in characters (Unicode code points of the UTF-8 \p data), as the maxLength of the
+    /// OCPP JSON schemas counts it, not in bytes
     void set(const std::string& data, StringTooLarge to_large = StringTooLarge::Throw) {
         std::string_view view = data;
-        if (view.length() > String<L>::length) {
+        const auto characters = character_count(view);
+        if (characters > String<L>::length) {
             if (to_large == StringTooLarge::Throw) {
-                throw StringConversionException("String length (" + std::to_string(view.length()) +
+                throw StringConversionException("String length (" + std::to_string(characters) +
                                                 ") exceeds permitted length (" + std::to_string(String<L>::length) +
                                                 ")");
             }
-            // Truncate
-            view = view.substr(0, length);
+            // Truncate after the first L characters
+            view = view.substr(0, byte_offset_of_character(view, length));
         }
 
         if (this->is_valid(view)) {
@@ -63,6 +68,28 @@ public:
         } else {
             throw StringConversionException("String has invalid format");
         }
+    }
+
+    /// \brief Returns the number of characters of the UTF-8 string \p view: every byte that is not a UTF-8
+    /// continuation byte (10xxxxxx) starts a character
+    static std::size_t character_count(std::string_view view) {
+        return static_cast<std::size_t>(std::count_if(
+            view.begin(), view.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }));
+    }
+
+    /// \brief Returns the byte offset in the UTF-8 string \p view at which character number \p index starts, or
+    /// the size of \p view if it has no more than \p index characters
+    static std::size_t byte_offset_of_character(std::string_view view, std::size_t index) {
+        std::size_t characters = 0;
+        for (std::size_t offset = 0; offset < view.size(); ++offset) {
+            if ((static_cast<unsigned char>(view[offset]) & 0xC0) != 0x80) {
+                if (characters == index) {
+                    return offset;
+                }
+                ++characters;
+            }
+        }
+        return view.size();
     }
 
     /// \brief Override this to check for a specific format
