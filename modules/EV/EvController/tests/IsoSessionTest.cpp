@@ -9,6 +9,7 @@
 #include "../main/EvCtlRuntime.hpp"
 #include "../main/states/Disabled.hpp"
 #include "../main/states/Plugged.hpp"
+#include "../main/states/Stopping.hpp"
 #include "TestFixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -71,7 +72,7 @@ TEST_CASE("the loop admits a session's event only while that session is live", "
 
         EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
 
-        CHECK(fx.mocks.iso.records == std::vector<std::string>{"admit(session=3,ended=1)"});
+        CHECK(fx.mocks.iso.records == std::vector<std::string>{"admit(session=3,ended=0)", "admit(session=3,ended=1)"});
         CHECK_FALSE(ctx->vars.iso_session_active);
         CHECK(topic_recorded(fx.sink, topic));
     }
@@ -82,7 +83,7 @@ TEST_CASE("the loop admits a session's event only while that session is live", "
 
         EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
 
-        CHECK(fx.mocks.iso.records == std::vector<std::string>{"admit(session=3,ended=1)"});
+        CHECK(fx.mocks.iso.records == std::vector<std::string>{"admit(session=3,ended=0)"});
         CHECK(ctx->vars.iso_session_active);
         CHECK_FALSE(topic_recorded(fx.sink, topic));
     }
@@ -170,6 +171,32 @@ TEST_CASE("the loop admits a session's event only while that session is live", "
 
         CHECK(ctx->vars.dc_present_voltage_v == 400.0f);
     }
+}
+
+// The EV leaves CP C or D before it closes the connection ([V2G2-728], ISO 15118-4 EVCC error cases).
+TEST_CASE("a finished session drops CP to B before its connection closes", "[evctl][iso_session]") {
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    set_mode(*ctx, API_types::ev_controller::ChargeMode::DcIso2);
+    power_flowing(*ctx);
+    ctx->vars.iso_session_active = true;
+    auto fsm = std::make_unique<fsm::v2::FSM<StateBase>>(std::make_unique<Stopping>(*ctx));
+    std::vector<std::string> order;
+    ctx->peer_actions.bsp.set_cp = [&order](::types::ev_board_support::EvCpState state) {
+        order.push_back(state == ::types::ev_board_support::EvCpState::B ? "CP B" : "CP not B");
+    };
+    ctx->peer_actions.iso.admit = [&order](std::uint32_t, bool ended) {
+        if (ended) {
+            order.push_back("connection closed");
+        }
+        return true;
+    };
+    everest::lib::util::thread_safe_queue<Event> queue;
+    queue.push(tagged(IsoV2GFinishedEvt{}, 3));
+
+    EvCtlRuntime::drain_step(fsm, *ctx, queue, false);
+
+    CHECK(order == std::vector<std::string>{"CP B", "connection closed"});
 }
 
 namespace {
