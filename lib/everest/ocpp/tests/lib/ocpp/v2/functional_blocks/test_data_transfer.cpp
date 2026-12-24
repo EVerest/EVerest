@@ -184,7 +184,7 @@ TEST_F(DataTransferTest, DataTransferReq_EnumConversionException) {
         })));
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_error(_)).WillOnce([](const ocpp::CallError& call_error) {
-        EXPECT_EQ(call_error.errorCode, "FormationViolation");
+        EXPECT_EQ(call_error.errorCode, "FormatViolation");
     });
 
     auto result = data_transfer.data_transfer_req(request);
@@ -209,7 +209,7 @@ TEST_F(DataTransferTest, DataTransferReq_JsonException) {
         })));
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_error(_)).WillOnce([](const ocpp::CallError& call_error) {
-        EXPECT_EQ(call_error.errorCode, "FormationViolation");
+        EXPECT_EQ(call_error.errorCode, "FormatViolation");
     });
 
     auto result = data_transfer.data_transfer_req(request);

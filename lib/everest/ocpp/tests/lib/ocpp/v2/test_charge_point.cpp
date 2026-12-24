@@ -1387,8 +1387,10 @@ TEST_F(ChargePointConstructorTestFixtureV2, ConnectThenDisconnectAwaitCallInFlig
 }
 
 // Invalid payloads, sent over the websocket of a registered charging station: an integer beyond the
-// int32 range, one beyond the uint64 range, which nlohmann parses as a double, and a float.
-TEST_F(ChargePointConstructorTestFixtureV2, OutOfRangeIntegerInCallIsAnsweredWithFormationViolation) {
+// int32 range, one beyond the uint64 range, which nlohmann parses as a double, a float, a missing required
+// field, a field of the wrong type and an unknown enum value. OCPP 2.x Part 4 section 4.3 spells the error
+// code FormatViolation; FormationViolation is the OCPP-J 1.6 spelling.
+TEST_F(ChargePointConstructorTestFixtureV2, UnreadableCallIsAnsweredWithFormatViolation) {
     configure_callbacks_with_mocks();
 
     auto connectivity_manager = std::make_shared<::testing::NiceMock<ConnectivityManagerMock>>();
@@ -1444,12 +1446,15 @@ TEST_F(ChargePointConstructorTestFixtureV2, OutOfRangeIntegerInCallIsAnsweredWit
              {"beyond-int32", R"({"operationalStatus":"Inoperative","evse":{"id":2147483648}})"},
              {"beyond-uint64", R"({"operationalStatus":"Inoperative","evse":{"id":100000000000000000000000}})"},
              {"float", R"({"operationalStatus":"Inoperative","evse":{"id":1.0}})"},
+             {"missing-field", R"({"evse":{"id":1}})"},
+             {"wrong-type", R"({"operationalStatus":42,"evse":{"id":1}})"},
+             {"unknown-enum", R"({"operationalStatus":"Sideways","evse":{"id":1}})"},
          }) {
         csms_to_charge_point(R"([2, ")" + message_id + R"(", "ChangeAvailability", )" + payload + "]");
         const auto answer = wait_for_answer(message_id);
         ASSERT_TRUE(answer.has_value()) << "no answer to " << payload;
         EXPECT_EQ(answer->at(MESSAGE_TYPE_ID), MessageTypeId::CALLERROR) << payload;
-        EXPECT_EQ(answer->at(CALLERROR_ERROR_CODE), "FormationViolation") << payload;
+        EXPECT_EQ(answer->at(CALLERROR_ERROR_CODE), "FormatViolation") << payload;
     }
 
     csms_to_charge_point(R"([2, "in-range", "ChangeAvailability", {"operationalStatus":"Operative","evse":{"id":1}}])");
