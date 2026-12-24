@@ -306,16 +306,21 @@ float get_watt_from_freq_table(const std::vector<types::energy::FrequencyWattPoi
     float watt1 = table[0].total_power_W;
     float watt2 = 0.;
     float freq1 = 0.;
+    float freq2 = 0.;
 
     for (const auto e : table) {
         watt2 = e.total_power_W;
+        freq2 = e.frequency_Hz;
         if (e.frequency_Hz > freq) {
             break;
         }
         watt1 = e.total_power_W;
         freq1 = e.frequency_Hz;
     }
-    return watt1 + (freq - freq1) * (watt2 - watt1);
+    if (freq2 <= freq1) {
+        return watt1;
+    }
+    return watt1 + (freq - freq1) / (freq2 - freq1) * (watt2 - watt1);
 }
 
 void apply_limit_if_smaller(std::optional<types::energy::NumberWithSource>& base, float limit,

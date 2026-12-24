@@ -45,6 +45,29 @@ TEST(FreeFunctionTests, GetWattFreqTable) {
     EXPECT_EQ(module::get_watt_from_freq_table(table, 52.), 7000.);
 }
 
+TEST(FreeFunctionTests, GetWattFreqTablePointSpacing) {
+    std::vector<types::energy::FrequencyWattPoint> half_hertz{{49.5, -7000}, {50., 0}, {50.5, 7000}};
+
+    EXPECT_EQ(module::get_watt_from_freq_table(half_hertz, 49.), -7000.);
+    EXPECT_EQ(module::get_watt_from_freq_table(half_hertz, 49.5), -7000.);
+    EXPECT_EQ(module::get_watt_from_freq_table(half_hertz, 49.75), -3500.);
+    EXPECT_EQ(module::get_watt_from_freq_table(half_hertz, 50.), 0.);
+    EXPECT_EQ(module::get_watt_from_freq_table(half_hertz, 50.25), 3500.);
+    EXPECT_EQ(module::get_watt_from_freq_table(half_hertz, 50.5), 7000.);
+    EXPECT_EQ(module::get_watt_from_freq_table(half_hertz, 51.), 7000.);
+
+    std::vector<types::energy::FrequencyWattPoint> two_hertz{{48., -7000}, {50., 0}, {52., 7000}};
+
+    EXPECT_EQ(module::get_watt_from_freq_table(two_hertz, 49.), -3500.);
+    EXPECT_EQ(module::get_watt_from_freq_table(two_hertz, 51.), 3500.);
+    EXPECT_EQ(module::get_watt_from_freq_table(two_hertz, 51.5), 5250.);
+
+    std::vector<types::energy::FrequencyWattPoint> fifth_hertz{{49.8, -7000}, {50., 0}, {50.2, 7000}};
+
+    EXPECT_NEAR(module::get_watt_from_freq_table(fifth_hertz, 49.9), -3500., 1.);
+    EXPECT_NEAR(module::get_watt_from_freq_table(fifth_hertz, 50.1), 3500., 1.);
+}
+
 TEST(FreeFunctionTests, ApplyLimitIfSmaller) {
     std::optional<types::energy::NumberWithSource> base;
     types::energy::NumberWithSource result;
