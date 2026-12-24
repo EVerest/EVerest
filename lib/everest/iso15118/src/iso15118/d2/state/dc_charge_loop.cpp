@@ -104,7 +104,7 @@ Result DcChargeLoop::on_event(Event ev) {
 }
 
 Result DcChargeLoop::on_request(const message_2::Variant& received) {
-    // SessionStopReq is handled by StateBase::feed(). The receipt is not accepted here: setting
+    // SessionStopReq is a sequence error here [V2G2-538]. The receipt is not accepted here: setting
     // ReceiptRequired hands over to MeteringReceipt, whose node accepts it [V2G2-795].
     const auto type = received.get_type();
     if (type == message_2::Type::CurrentDemandReq) {

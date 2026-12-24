@@ -158,8 +158,7 @@ Result CableCheck::on_request(const message_2::Variant& received) {
 }
 
 void CableCheck::leave() {
-    // Runs on every transition out, including the SessionStopReq abort that StateBase::feed() handles
-    // without consulting this state, so no parked request's CP-state timeout survives into the next one.
+    // Runs on every transition out, so no parked request's CP-state timeout survives into the next state.
     m_ctx.clear_cp_state_timeout();
 }
 
