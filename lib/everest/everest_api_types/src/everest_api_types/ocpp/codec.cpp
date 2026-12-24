@@ -50,6 +50,7 @@ create_serialize_impl(OperationalStatusEnumType);
 create_serialize_impl(ChangeAvailabilityStatusEnumType);
 create_serialize_impl(ChangeAvailabilityRequest);
 create_serialize_impl(ChangeAvailabilityResponse);
+create_serialize_impl(NotifyInfoRequest);
 create_serialize_impl(BootNotificationResponse);
 create_serialize_impl(OcppTransactionEvent);
 create_serialize_impl(MonitorVariableRequestList);

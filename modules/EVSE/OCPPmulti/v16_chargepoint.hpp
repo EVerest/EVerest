@@ -179,6 +179,7 @@ public:
     ocpp::v2::ChangeAvailabilityResponse
     on_change_availability(const ocpp::v2::ChangeAvailabilityRequest& request) override;
     void on_enabled(std::int32_t evse_id, std::int32_t connector_id) override;
+    void on_notify_info(const types::ocpp::NotifyInfoRequest& request, std::int32_t event_id) override;
     void on_ev_charging_needs(const ocpp::v2::NotifyEVChargingNeedsRequest& request) override;
     void on_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) override;
     void on_event(const EventInfo& event) override;
@@ -261,6 +262,12 @@ protected:
     /// \brief Reports the active errors again: libocpp forgets its errors when it is started
     void replay_errors();
     V16ErrorReporter::Mode error_report_mode() const;
+    using info_sender_t = std::function<void(std::int32_t, const ocpp::CiString<50>&)>;
+    /// \brief Calls \p send for the OCPP 1.6 connector \p request addresses
+    void dispatch_notify_info(const types::ocpp::NotifyInfoRequest& request, const info_sender_t& send);
+    void set_connector_mapping(ConnectorStructureV16 connector_mapping) {
+        m_connector_mapping = std::move(connector_mapping);
+    }
 };
 
 } // namespace ocpp_multi

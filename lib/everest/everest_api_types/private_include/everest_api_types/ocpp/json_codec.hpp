@@ -43,6 +43,7 @@ create_json_interface(OperationalStatusEnumType);
 create_json_interface(ChangeAvailabilityStatusEnumType);
 create_json_interface(ChangeAvailabilityRequest);
 create_json_interface(ChangeAvailabilityResponse);
+create_json_interface(NotifyInfoRequest);
 create_json_interface(BootNotificationResponse);
 create_json_interface(OcppTransactionEvent);
 create_json_interface(MonitorVariableRequestList);

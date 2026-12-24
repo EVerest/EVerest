@@ -55,6 +55,7 @@ target_sources(${TEST_TARGET_NAME}
     v16_error_reporter_tests.cpp
     v16_key_binder_tests.cpp
     v16_mrec_freeze_tests.cpp
+    v16_notify_info_tests.cpp
     v16_variable_access_tests.cpp
     offered_limits_tests.cpp
     v2_chargepoint_tests.cpp
