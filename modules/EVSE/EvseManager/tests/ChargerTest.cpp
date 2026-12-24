@@ -8,9 +8,12 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <thread>
 
 namespace module {
 std::vector<std::string> observed_cp_state_commands;
+std::vector<double> observed_pwm_duty_cycles;
+std::optional<double> stub_pp_ampacity;
 int connector_lock_confirmation_timeouts_raised{0};
 int connector_lock_confirmation_timeouts_cleared{0};
 int observed_overcurrent_raises{0};
@@ -29,6 +32,7 @@ struct ChargerDerived : public Charger {
     using Charger::Charger;
     using Charger::get_config_context;
     using Charger::get_enable_disable_source_table;
+    using Charger::get_hlc_failed;
     using Charger::get_hlc_use_5percent_current_session;
     using Charger::get_internal_context;
     using Charger::get_shared_context;
@@ -83,8 +87,10 @@ struct ChargerTest : public testing::Test {
     }
 
     void SetUp() override {
+        stub_pp_ampacity.reset();
         reset_last_event();
         observed_cp_state_commands.clear();
+        observed_pwm_duty_cycles.clear();
         charger = std::make_unique<ChargerDerived>(
             charger_bsp, charger_error_handling, charger_powermeter_billing, charger_store,
             types::evse_board_support::Connector_type::IEC62196Type2Socket, "EVSETEST");
@@ -1461,6 +1467,425 @@ TEST_F(ChargerEnforceHlcTest, FivePercentKeptAfterEimWhenMatched) {
     EXPECT_TRUE(charger->get_hlc_use_5percent_current_session());
 }
 
+// ----------------------------------------------------------------------------
+// Readiness delay before 5% PWM in WaitingForAuthentication. The wait must not block the state machine: an
+// authorization can be recorded during the wait and is evaluated when the delay ends, while unplug, disable, error
+// and cancel are acted on at once.
+
+struct ChargerHlcPwmDelayTest : public ChargerDlinkErrorTest {
+    static constexpr int delay_ms{500};
+    // the duty cycle is a float in the charger
+    static constexpr double five_percent{0.05f};
+
+    void SetUp() override {
+        ChargerDlinkErrorTest::SetUp();
+        auto& ctx = charger->get_shared_context();
+        auto& cfg = charger->get_config_context();
+        cfg.charge_mode = Charger::ChargeMode::AC;
+        cfg.ac_hlc_enabled = true;
+        cfg.ac_hlc_use_5percent = true;
+        cfg.ac_enforce_hlc = false;
+        cfg.sleep_before_enabling_pwm_hlc_mode_ms = delay_ms;
+        ctx.flag_ev_plugged_in = true;
+        ctx.max_current_cable = 32.0f;
+        charger->set_max_current(16.0f, std::chrono::steady_clock::now() + std::chrono::hours(1));
+        // The initialization starts a session, which clears the authorization, unless one is active
+        ctx.session_active = true;
+        ctx.authorized_pnc = false;
+        charger->signal_state.connect([this](Charger::EvseState state) { observed_states.push_back(state); });
+    }
+
+    std::vector<Charger::EvseState> observed_states;
+
+    void run() {
+        charger->get_shared_context().current_state = Charger::EvseState::WaitingForAuthentication;
+        charger->run_state_machine();
+    }
+
+    void enter() {
+        run();
+        ASSERT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+    }
+
+    static int five_percent_count() {
+        return static_cast<int>(
+            std::count(observed_pwm_duty_cycles.begin(), observed_pwm_duty_cycles.end(), five_percent));
+    }
+
+    // Moves the start of the delay into the past so that exactly elapsed_ms have passed since it
+    void set_time_in_delay(int elapsed_ms) {
+        charger->get_internal_context().pwm_5percent_delay_started =
+            std::chrono::steady_clock::now() - std::chrono::milliseconds(elapsed_ms);
+    }
+
+    void elapse_delay() {
+        set_time_in_delay(delay_ms + 100);
+    }
+
+    bool entered(Charger::EvseState state) const {
+        return std::count(observed_states.begin(), observed_states.end(), state) > 0;
+    }
+
+    void authorize(types::authorization::AuthorizationType type = types::authorization::AuthorizationType::RFID) {
+        types::authorization::ProvidedIdToken token;
+        token.id_token.value = "TOKEN";
+        token.id_token.type = types::authorization::IdTokenType::ISO14443;
+        token.authorization_type = type;
+        types::authorization::ValidationResult result;
+        result.authorization_status = types::authorization::AuthorizationStatus::Accepted;
+        ASSERT_TRUE(charger->authorize(true, token, result));
+    }
+};
+
+TEST_F(ChargerHlcPwmDelayTest, AuthorizedDuringDelaySkipsFivePercentAndTStepEF) {
+    enter();
+    ASSERT_EQ(five_percent_count(), 0);
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+    set_time_in_delay(delay_ms - 100);
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication) << "still waiting";
+
+    elapse_delay();
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_FALSE(charger->get_hlc_use_5percent_current_session());
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_FALSE(entered(Charger::EvseState::T_step_EF));
+}
+
+// Nominal PWM at 0 A is X1: an HLC EV gets its charge loop at 0 W only with 5% running.
+TEST_F(ChargerHlcPwmDelayTest, AuthorizedDuringDelayWithoutPowerStillUsesFivePercent) {
+    charger->set_max_current(0.0f, std::chrono::steady_clock::now() + std::chrono::hours(1));
+    enter();
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+    elapse_delay();
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 1);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, AuthorizedAfterDelayTurnsFivePercentOnThenTStepEF) {
+    enter();
+    elapse_delay();
+    charger->run_state_machine();
+    ASSERT_EQ(five_percent_count(), 1);
+
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 1);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, AuthorizedDuringDelayWithEnforcedHlcStillUsesFivePercent) {
+    charger->get_config_context().ac_enforce_hlc = true;
+    enter();
+    EXPECT_EQ(five_percent_count(), 0);
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+    elapse_delay();
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 1);
+    EXPECT_TRUE(charger->get_hlc_use_5percent_current_session());
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_TRUE(charger->get_authorized_eim());
+}
+
+TEST_F(ChargerHlcPwmDelayTest, AuthorizedDuringDelayInDcStillUsesFivePercent) {
+    charger->get_config_context().charge_mode = Charger::ChargeMode::DC;
+    auto& limits = charger->get_shared_context().current_evse_max_limits;
+    limits.evse_maximum_current_limit = 100.;
+    limits.evse_maximum_power_limit = 50000.;
+    charger->get_shared_context().max_current_valid_until = std::chrono::steady_clock::now() + std::chrono::hours(1);
+    enter();
+    EXPECT_EQ(five_percent_count(), 0);
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+    elapse_delay();
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 1);
+    EXPECT_TRUE(charger->get_hlc_use_5percent_current_session());
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, InitializationTimeDoesNotShortenDelay) {
+    constexpr int short_delay_ms{50};
+    charger->get_config_context().sleep_before_enabling_pwm_hlc_mode_ms = short_delay_ms;
+    bool slow_init_ran{false};
+    charger->signal_simple_event.connect([&slow_init_ran](types::evse_manager::SessionEventEnum ev) {
+        if (ev == types::evse_manager::SessionEventEnum::AuthRequired) {
+            // a slow HLC session setup call inside the initialization, longer than the delay
+            slow_init_ran = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(3 * short_delay_ms));
+        }
+    });
+    enter();
+    ASSERT_TRUE(slow_init_ran);
+    charger->run_state_machine();
+    EXPECT_EQ(five_percent_count(), 0) << "5% on right after a slow initialization, no readiness delay observed";
+
+    elapse_delay();
+    charger->run_state_machine();
+    EXPECT_EQ(five_percent_count(), 1);
+}
+
+// The cable rating is read from the BSP before the skip is decided, not only after the delay block.
+TEST_F(ChargerHlcPwmDelayTest, AuthorizedSocketReadsPpBeforeSkippingFivePercent) {
+    charger->set_connector_type(types::evse_board_support::Connector_type::IEC62196Type2Socket);
+    charger->get_shared_context().max_current_cable.reset();
+    stub_pp_ampacity = 32.0;
+    enter();
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+
+    elapse_delay();
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_FALSE(entered(Charger::EvseState::T_step_EF));
+}
+
+TEST_F(ChargerHlcPwmDelayTest, AuthorizedSocketWaitsForPpWithoutFivePercent) {
+    charger->set_connector_type(types::evse_board_support::Connector_type::IEC62196Type2Socket);
+    charger->get_shared_context().max_current_cable.reset();
+    enter();
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+
+    elapse_delay();
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+    EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_FALSE(entered(Charger::EvseState::T_step_EF));
+
+    stub_pp_ampacity = 32.0;
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_FALSE(entered(Charger::EvseState::T_step_EF));
+}
+
+// The warning is shared with the generic PP read; the log cannot be captured here, so the flag is observed.
+TEST_F(ChargerHlcPwmDelayTest, AuthorizedSocketWithoutPpReportsMissingPp) {
+    charger->set_connector_type(types::evse_board_support::Connector_type::IEC62196Type2Socket);
+    charger->get_shared_context().max_current_cable.reset();
+    enter();
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_FALSE(charger->get_internal_context().pp_warning_printed);
+
+    elapse_delay();
+    charger->run_state_machine();
+    EXPECT_TRUE(charger->get_internal_context().pp_warning_printed);
+    charger->run_state_machine();
+
+    EXPECT_TRUE(charger->get_internal_context().pp_warning_printed);
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, UnauthorizedSocketWithoutPpStillEnablesFivePercent) {
+    charger->set_connector_type(types::evse_board_support::Connector_type::IEC62196Type2Socket);
+    charger->get_shared_context().max_current_cable.reset();
+    enter();
+
+    elapse_delay();
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 1);
+}
+
+// The wait must not hold the state machine mutex: neither a pass nor authorize() waits for the delay.
+TEST_F(ChargerHlcPwmDelayTest, WaitDoesNotBlockStateMachineOrAuthorize) {
+    const auto start = std::chrono::steady_clock::now();
+    enter();
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(delay_ms / 2));
+
+    const auto before_authorize = std::chrono::steady_clock::now();
+    std::thread authorizer([this] { authorize(); });
+    authorizer.join();
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_LT(std::chrono::steady_clock::now() - before_authorize, std::chrono::milliseconds(delay_ms / 2));
+    EXPECT_EQ(five_percent_count(), 0);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, NoFivePercentBeforeDelayElapsed) {
+    enter();
+
+    set_time_in_delay(delay_ms - 100);
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+
+    set_time_in_delay(delay_ms);
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 1);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, CancelTransactionDuringDelayFinishesWithoutFivePercent) {
+    enter();
+    types::evse_manager::StopTransactionRequest request;
+    request.reason = types::evse_manager::StopTransactionReason::Local;
+    ASSERT_TRUE(charger->cancel_transaction(request));
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Finished);
+    EXPECT_EQ(five_percent_count(), 0);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, AuthorizedWhileIdleSkipsFivePercentAfterPlugIn) {
+    auto& ctx = charger->get_shared_context();
+    ctx.session_active = false;
+    ctx.flag_ev_plugged_in = false;
+    ctx.current_state = Charger::EvseState::Idle;
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(ctx.flag_authorized);
+    charger->process_event(CPEvent::CarPluggedIn);
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+    ASSERT_TRUE(ctx.flag_authorized);
+    charger->run_state_machine();
+    elapse_delay();
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_FALSE(entered(Charger::EvseState::T_step_EF));
+}
+
+TEST_F(ChargerHlcPwmDelayTest, UnplugDuringDelayFinishesWithoutFivePercent) {
+    enter();
+    charger->get_shared_context().flag_ev_plugged_in = false;
+    charger->run_state_machine();
+    // Finished hands over to Idle within the same pass
+    EXPECT_TRUE(entered(Charger::EvseState::Finished));
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Idle);
+    EXPECT_EQ(five_percent_count(), 0);
+
+    elapse_delay();
+    charger->process_event(CPEvent::CarPluggedIn);
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+    charger->run_state_machine();
+    EXPECT_EQ(five_percent_count(), 0) << "the delay of the first plug-in must not carry over";
+    elapse_delay();
+    charger->run_state_machine();
+    EXPECT_EQ(five_percent_count(), 1);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, DisableDuringDelayFinishesWithoutFivePercent) {
+    enter();
+    charger->get_shared_context().flag_disable_requested = true;
+    charger->run_state_machine();
+    // Finished hands over to Disabled within the same pass
+    EXPECT_TRUE(entered(Charger::EvseState::Finished));
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Disabled);
+    EXPECT_EQ(five_percent_count(), 0);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, FatalErrorDuringDelayFinishesWithoutFivePercent) {
+    enter();
+    charger->get_shared_context().shutdown_type = ShutdownType::ErrorShutdown;
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Finished);
+    EXPECT_EQ(five_percent_count(), 0);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, ExternalCancelDuringDelayFinishesWithoutFivePercent) {
+    enter();
+    charger->get_shared_context().flag_externally_cancelled = true;
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Finished);
+    EXPECT_EQ(five_percent_count(), 0);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, DeauthorizedDuringDelayTurnsFivePercentOnWhenDelayEnds) {
+    enter();
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+    charger->run_state_machine();
+    ASSERT_TRUE(charger->get_shared_context().flag_authorized);
+    charger->deauthorize();
+    EXPECT_FALSE(charger->get_shared_context().flag_authorized);
+    charger->run_state_machine();
+    ASSERT_EQ(five_percent_count(), 0);
+
+    elapse_delay();
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 1);
+    EXPECT_TRUE(charger->get_hlc_use_5percent_current_session());
+}
+
+TEST_F(ChargerHlcPwmDelayTest, ReentryFromTStepEFWithFivePercentRunningKeepsFivePercent) {
+    // The T_step_EF of a SLAC retry returns to WaitingForAuthentication with 5% running. An authorization in the
+    // window right after must go through E/F, not straight to PrepareCharging with 5% still on.
+    enter();
+    elapse_delay();
+    charger->run_state_machine();
+    ASSERT_EQ(five_percent_count(), 1);
+    charger->request_error_sequence();
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+    charger->run_state_machine();
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+    charger->get_internal_context().current_state_started -= std::chrono::seconds(60);
+    charger->run_state_machine();
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+    ASSERT_EQ(five_percent_count(), 2);
+
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 2);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF) << "EIM without matching goes through E/F";
+}
+
+TEST_F(ChargerHlcPwmDelayTest, FailedHlcDoesNotWaitNorUseFivePercent) {
+    charger->get_hlc_failed() = true;
+    enter();
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, ExhaustedSlacRetriesDoNotWaitNorUseFivePercent) {
+    charger->get_internal_context().slac_retries_exhausted = true;
+    enter();
+    authorize();
+    ASSERT_FALSE(HasFatalFailure());
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+}
+
 TEST_F(ChargerDlinkErrorTest, SlacRetryWithNominalPwmWhenNotLimited) {
     auto& ctx = charger->get_shared_context();
     charger->get_config_context().ac_limit_slac_init_retries = false;
@@ -2590,7 +3015,7 @@ void IECStateMachine::allow_power_on(bool value, types::evse_board_support::Reas
 }
 
 std::optional<double> IECStateMachine::read_pp_ampacity() {
-    return std::nullopt;
+    return stub_pp_ampacity;
 }
 void IECStateMachine::switch_three_phases_while_charging(bool n) {
 }
@@ -2601,6 +3026,7 @@ void IECStateMachine::set_overcurrent_limit(double amps) {
 }
 
 void IECStateMachine::set_pwm(double value) {
+    observed_pwm_duty_cycles.push_back(value);
 }
 void IECStateMachine::set_cp_state_X1() {
     observed_cp_state_commands.emplace_back("X1");
@@ -2872,4 +3298,42 @@ TEST_F(ChargerTransactionStopTest, UnplugStopsTheTransactionDespiteTheHold) {
     charger->run_state_machine();
     EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
     EXPECT_EQ(charger->current_state(), Charger::EvseState::Idle);
+}
+
+TEST_F(ChargerHlcPwmDelayTest, CancelBeforeTransactionClearsEimAuthorization) {
+    enter();
+    authorize(types::authorization::AuthorizationType::RFID);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(charger->get_authorized_eim());
+    ASSERT_FALSE(charger->get_shared_context().flag_transaction_active);
+
+    types::evse_manager::StopTransactionRequest request;
+    request.reason = types::evse_manager::StopTransactionReason::Local;
+    ASSERT_TRUE(charger->cancel_transaction(request));
+    EXPECT_FALSE(charger->get_authorized_eim());
+    EXPECT_FALSE(charger->get_authorized_pnc());
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Finished);
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_FALSE(charger->get_authorized_eim());
+}
+
+TEST_F(ChargerHlcPwmDelayTest, CancelBeforeTransactionClearsPncAuthorization) {
+    enter();
+    authorize(types::authorization::AuthorizationType::PlugAndCharge);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(charger->get_authorized_pnc());
+    ASSERT_FALSE(charger->get_shared_context().flag_transaction_active);
+
+    types::evse_manager::StopTransactionRequest request;
+    request.reason = types::evse_manager::StopTransactionReason::Local;
+    ASSERT_TRUE(charger->cancel_transaction(request));
+    EXPECT_FALSE(charger->get_authorized_eim());
+    EXPECT_FALSE(charger->get_authorized_pnc());
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Finished);
+    EXPECT_EQ(five_percent_count(), 0);
+    EXPECT_FALSE(charger->get_authorized_pnc());
 }

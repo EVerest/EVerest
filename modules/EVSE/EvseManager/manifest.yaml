@@ -511,8 +511,9 @@ config:
     default: false
   sleep_before_enabling_pwm_hlc_mode_ms:
     description: >-
-      Sleep before the PWM signal is updated in HLC mode. Teslas are really fast with sending the first slac packet after
-      enabling PWM, so the sleep allows SLAC to be ready for it. Some EV testers have issues with a value >= 1000ms,
+      Minimum wait, measured from the end of the state's initialization, before the initial 5% PWM in HLC mode. An
+      authorization can be recorded during the wait. Teslas are really fast with sending the first slac packet after
+      enabling PWM, so the wait allows SLAC to be ready for it. Some EV testers have issues with a value >= 1000ms,
       although ISO15118 or IEC61851 does not specify a timeout.
     type: integer
     default: 500
