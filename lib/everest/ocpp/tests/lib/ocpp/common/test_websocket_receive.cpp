@@ -42,6 +42,8 @@ constexpr auto TIMEOUT = 5s;
 constexpr std::uint8_t OPCODE_CONTINUATION = 0x0;
 constexpr std::uint8_t OPCODE_TEXT = 0x1;
 constexpr std::uint8_t OPCODE_CLOSE = 0x8;
+constexpr std::uint16_t CLOSE_STATUS_NORMAL = 1000;
+constexpr std::uint16_t CLOSE_STATUS_GOING_AWAY = 1001;
 constexpr std::uint16_t CLOSE_STATUS_MESSAGE_TOO_BIG = 1009;
 
 std::string websocket_accept(const std::string& key) {
@@ -308,6 +310,19 @@ TEST_F(WebsocketReceiveTest, FragmentedMessageIsDeliveredWhole) {
     ASSERT_TRUE(server.send_frame(OPCODE_TEXT, true, R"([2,"2","Heartbeat",{}])"));
 
     EXPECT_THAT(wait_for_messages(2), testing::ElementsAre(R"([2,"1","Heartbeat",{}])", R"([2,"2","Heartbeat",{}])"));
+}
+
+// RFC 6455 section 5.5.1: an endpoint that receives a Close frame sends a Close frame in response
+TEST_F(WebsocketReceiveTest, PeerCloseIsAnsweredWithClose) {
+    connect(DEFAULT_MAX_INCOMING_MESSAGE_SIZE);
+
+    ASSERT_TRUE(server.send_frame(OPCODE_CLOSE, true, std::string{"\x03\xE8", 2} + "bye"));
+    EXPECT_EQ(server.wait_for_close_status(), CLOSE_STATUS_NORMAL);
+    EXPECT_TRUE(server.accept_and_handshake()) << "the client did not reconnect";
+
+    ASSERT_TRUE(server.send_frame(OPCODE_CLOSE, true, std::string{"\x03\xE9", 2}));
+    EXPECT_EQ(server.wait_for_close_status(), CLOSE_STATUS_GOING_AWAY);
+    EXPECT_TRUE(server.accept_and_handshake()) << "the client did not reconnect";
 }
 
 TEST_F(WebsocketReceiveTest, MessageAtMaximumSizeIsDelivered) {

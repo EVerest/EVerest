@@ -1430,10 +1430,10 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
         // connection we  must ALWAYS try to reconnect
         EVLOG_info << "Websocket peer initiated close with reason: [" << close_reason << "] close code: [" << close_code
                    << "]. Reconnecting";
-        data->update_state(EConnectionState::ERROR);
         on_conn_fail(data);
 
-        // Return 0 to echo the peer close frame and close the connection
+        // Return 0 to echo the peer close frame and close the connection. The state is set to ERROR only in
+        // LWS_CALLBACK_CLIENT_CLOSED, so the service loop runs until lws has sent the echo (RFC 6455 section 5.5.1).
         return 0;
     }
 
