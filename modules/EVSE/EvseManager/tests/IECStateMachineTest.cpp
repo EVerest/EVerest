@@ -8,6 +8,7 @@
 #include <chrono>
 #include <gtest/gtest.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -380,6 +381,53 @@ TEST_F(SetPwmTest, duty_cycle_1_is_cp_state_X1) {
 TEST_F(SetPwmTest, duty_cycle_0_is_cp_state_F) {
     state_machine.set_pwm(0.0);
     EXPECT_EQ(bsp.calls, std::vector<std::string>{"cp_state_F"});
+}
+
+// ---------------------------------------------------------------------------
+// Tests for the cable rating derived from the proximity pilot
+
+struct PpAmpacityTest : public testing::Test {
+    BspStub bsp;
+    std::unique_ptr<evse_board_supportIntf> bsp_if{std::make_unique<module::stub::evse_board_supportIntfStub>(bsp)};
+    module::IECStateMachine state_machine{bsp_if, true, false, false, 0};
+
+    std::optional<double> publish_ampacity(types::board_support_common::Ampacity ampacity) {
+        state_machine.set_pp_ampacity(types::board_support_common::ProximityPilot{ampacity});
+        return state_machine.read_pp_ampacity();
+    }
+};
+
+TEST_F(PpAmpacityTest, no_cable_reads_as_no_rating) {
+    EXPECT_FALSE(publish_ampacity(types::board_support_common::Ampacity::None).has_value());
+}
+
+TEST_F(PpAmpacityTest, ratings_map_to_their_current) {
+    using Ampacity = types::board_support_common::Ampacity;
+
+    EXPECT_EQ(publish_ampacity(Ampacity::A_13), 13.0);
+    EXPECT_EQ(publish_ampacity(Ampacity::A_20), 20.0);
+    EXPECT_EQ(publish_ampacity(Ampacity::A_32), 32.0);
+    EXPECT_EQ(publish_ampacity(Ampacity::A_48), 48.0);
+}
+
+TEST_F(PpAmpacityTest, a_48_does_not_depend_on_the_phase_count) {
+    using Ampacity = types::board_support_common::Ampacity;
+
+    state_machine.set_max_phases(module::AcPhases::SinglePhase);
+    EXPECT_EQ(publish_ampacity(Ampacity::A_48), 48.0);
+
+    state_machine.set_max_phases(module::AcPhases::ThreePhases);
+    EXPECT_EQ(publish_ampacity(Ampacity::A_48), 48.0);
+}
+
+TEST_F(PpAmpacityTest, highest_rating_depends_on_the_phase_count) {
+    using Ampacity = types::board_support_common::Ampacity;
+
+    state_machine.set_max_phases(module::AcPhases::SinglePhase);
+    EXPECT_EQ(publish_ampacity(Ampacity::A_63_3ph_70_1ph), 70.0);
+
+    state_machine.set_max_phases(module::AcPhases::ThreePhases);
+    EXPECT_EQ(publish_ampacity(Ampacity::A_63_3ph_70_1ph), 63.0);
 }
 
 // ---------------------------------------------------------------------------

@@ -363,8 +363,13 @@ Cable ampacity    Minimal R Nominal R Maximal R
 13 A              1100 Ω    1500 Ω    2460 Ω
 20 A              400 Ω     680 Ω     936 Ω
 32 A              164 Ω     220 Ω     308 Ω
+48 A              141 Ω     150 Ω     163 Ω
 63 A 3ph/70 A 1ph 80 Ω      100 Ω     140 Ω
 ================= ========= ========= =========
+
+The 48 A row is a coding defined by SAE J3068 (150 Ω nominal), not by
+IEC 61851-1. Its minimal and maximal values fill the gap between the
+32 A row and the 63 A/70 A row.
 
 Values below 60 Ω above 4500 Ω should be treated as errors and the BSP
 should report “None” as PP ampacity. Resistor values in between the
