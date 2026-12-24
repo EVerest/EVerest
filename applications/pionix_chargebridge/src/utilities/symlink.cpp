@@ -44,19 +44,16 @@ bool symlink::set_link(std::string const& src, std::string const& tar) {
 bool symlink::del_link() {
     auto result = true;
     if (not m_tar.empty()) {
-        auto code = ::unlink(m_tar.c_str());
-        result = code == 0 or code == ENOENT;
+        result = ::unlink(m_tar.c_str()) == 0 or errno == ENOENT;
         m_tar = "";
     }
     return result;
 }
 
 symlink::~symlink() {
-    if (not m_tar.empty()) {
-        auto result = del_link();
-        if (not result) {
-            report_errno("Cannot delete symbolic link '" + m_tar + "'");
-        }
+    auto const tar = m_tar;
+    if (not del_link()) {
+        report_errno("Cannot delete symbolic link '" + tar + "'");
     }
 }
 

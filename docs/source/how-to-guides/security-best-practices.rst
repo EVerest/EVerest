@@ -84,6 +84,22 @@ drop-in for ``everest.service``:
 The ``everest.service`` of the meta-everest layers starts the manager as
 root, so add such a drop-in in a bbappend of your layer.
 
+Devices the modules open must be accessible to that user. The serial ports
+of a ChargeBridge are ptys created by ``pionix_chargebridge``; if it runs as
+root, give them the EVerest user's group in its config, e.g. for
+``serial_1``:
+
+.. code-block:: yaml
+
+   serial_1:
+     enable: true
+     local: "/dev/cb_uart"
+     group: "everest"
+     mode: "0660"
+
+``owner`` is accepted as well; names and numeric ids both work. A user or
+group that does not exist yet is retried until it does.
+
 Do not set ``NoNewPrivileges=yes`` in the unit, and do not limit
 ``CapabilityBoundingSet=`` below the capabilities the modules need,
 otherwise the file capabilities described below have no effect.

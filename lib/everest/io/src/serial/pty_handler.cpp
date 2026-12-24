@@ -55,6 +55,11 @@ bool pty_handler::rx(PayloadT& data) {
 }
 
 bool pty_handler::open() {
+    return open(utilities::file_access{});
+}
+
+bool pty_handler::open(utilities::file_access const& slave_access) {
+    m_error_string.clear();
     auto mypty = serial::openpty();
     if (not mypty.has_value()) {
         error_id = errno;
@@ -79,6 +84,11 @@ bool pty_handler::open() {
     if (not binary) {
         std::cout << "ERROR: Preparing pty for binary mode" << std::endl;
         error_id = errno;
+        return false;
+    }
+    if (auto const access_error = utilities::apply_file_access(mypty->slave_fd, slave_access)) {
+        error_id = access_error->error;
+        m_error_string = "pty " + mypty->slave_path + ": " + access_error->message;
         return false;
     }
     m_dev = std::move(mypty.value());
@@ -109,6 +119,10 @@ pty_status pty_handler::get_status() {
 
 int pty_handler::get_error() const {
     return error_id;
+}
+
+std::string const& pty_handler::get_error_string() const {
+    return m_error_string;
 }
 
 std::string pty_handler::get_slave_path() const {

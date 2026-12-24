@@ -29,6 +29,7 @@ target_sources(everest_io
         udp/endpoint.cpp
         udp/udp_payload.cpp
         utilities/stop_watch.cpp
+        utilities/file_access.cpp
         serial/serial.cpp
         serial/pty_handler.cpp
         serial/event_pty.cpp
