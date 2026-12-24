@@ -36,7 +36,9 @@ Prerequisites
 To install the prerequisites, please check your operating system or distribution online documentation:
 
 - Docker installed [#docker]_
-- Docker compose installed version V2 (not working with V1) [#docker_compose]_
+- Docker compose installed version V2 or newer (not working with V1)
+  [#docker_compose]_. V5 and newer also need the Docker Buildx plugin, see
+  :doc:`troubleshooting <troubleshooting>`.
 
 **************
 Required Steps

@@ -15,6 +15,25 @@ If another process is using the port you need here is how to detect it and make 
 
 If a system service is using a port (e.g. mosquitto) stopping/disabling this service may be required.
 
+Missing Docker Buildx plugin
+----------------------------
+
+Docker Compose V5 and newer need the Docker Buildx plugin to build the devcontainer.
+If the plugin is not installed, the build stops with messages like:
+
+.. code-block:: text
+
+    Docker Compose requires buildx plugin to be installed
+    the classic builder doesn't support additional contexts, set DOCKER_BUILDKIT=1 to use BuildKit
+
+Setting ``DOCKER_BUILDKIT=1`` does not solve this. Install the package ``docker-buildx``
+(``docker-buildx-plugin`` if you use the `Docker repositories <https://github.com/docker/buildx#linux-packages>`_)
+and start the containers again:
+
+.. code-block:: bash
+
+    ./applications/devrd/devrd start
+
 Regenerate environment configuration
 ------------------------------------
 
