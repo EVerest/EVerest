@@ -623,3 +623,95 @@ TEST_CASE("CurvePlayer loops on its own clock and ends with stop or unplug", "[e
     ctx->curve.on_timer_fire(*ctx);
     CHECK(fx.timer.enqueued_events.empty());
 }
+
+namespace {
+CurveStep tagged_step(int offset_ms, int tag) {
+    return {std::chrono::milliseconds(offset_ms),
+            Event{api::SetChargingCurrentParams{static_cast<float>(tag), true, std::nullopt}}};
+}
+std::vector<int> take_tags(TimerSink& timer) {
+    std::vector<int> tags;
+    for (const auto& ev : timer.enqueued_events) {
+        tags.push_back(static_cast<int>(std::get<api::SetChargingCurrentParams>(ev.payload).current_a));
+    }
+    timer.enqueued_events.clear();
+    return tags;
+}
+} // namespace
+
+TEST_CASE("CurvePlayer orders steps by due time, then by index", "[evctl][curve][order][controlled-clock]") {
+    using std::chrono::milliseconds;
+    using Tags = std::vector<int>;
+    ControlledClock clock;
+    TestFixture fx;
+    auto ctx = fx.make_ctx();
+    const auto fire_at = [&](int elapsed_ms) {
+        clock.set(milliseconds(elapsed_ms));
+        fx.timer.curve_timer_arms.clear();
+        ctx->curve.on_timer_fire(*ctx);
+        return take_tags(fx.timer);
+    };
+    const auto arms = [&] { return fx.timer.curve_timer_arms; };
+
+    SECTION("out-of-order offsets fire in due order, ties in declaration order") {
+        ctx->curve.append_steps({tagged_step(300, 1), tagged_step(100, 2), tagged_step(200, 3), tagged_step(100, 4)},
+                                false, *ctx);
+        CHECK(take_tags(fx.timer).empty());
+        CHECK(arms() == std::vector<milliseconds>{milliseconds(100)});
+
+        CHECK(fire_at(100) == Tags{2, 4});
+        CHECK(arms() == std::vector<milliseconds>{milliseconds(100)});
+        CHECK(fire_at(200) == Tags{3});
+        CHECK(fire_at(300) == Tags{1});
+        CHECK(arms().empty());
+        CHECK_FALSE(ctx->curve.active());
+    }
+
+    SECTION("a later block's ties fire after the earlier block's") {
+        ctx->curve.append_steps({tagged_step(100, 1)}, false, *ctx);
+        ctx->curve.append_steps({tagged_step(100, 2), tagged_step(50, 3)}, false, *ctx);
+        CHECK(fire_at(50) == Tags{3});
+        CHECK(fire_at(100) == Tags{1, 2});
+        CHECK_FALSE(ctx->curve.active());
+    }
+
+    SECTION("an out-of-order loop body interleaves with other steps across rewinds") {
+        ctx->curve.append_steps({tagged_step(200, 10), tagged_step(250, 11)}, false, *ctx);
+        fx.timer.curve_timer_arms.clear();
+        ctx->curve.append_steps({tagged_step(200, 1), tagged_step(0, 2), tagged_step(100, 3)}, true, *ctx);
+        CHECK(take_tags(fx.timer) == Tags{2});
+        CHECK(arms() == std::vector<milliseconds>{milliseconds(100)});
+
+        CHECK(fire_at(100) == Tags{3});
+        CHECK(arms() == std::vector<milliseconds>{milliseconds(100)});
+        // The non-loop step wins the tie at 200 by index; the rewind then makes 2 due at once.
+        CHECK(fire_at(200) == Tags{10, 1, 2});
+        CHECK(arms() == std::vector<milliseconds>{milliseconds(50)});
+        CHECK(fire_at(250) == Tags{11});
+        CHECK(arms() == std::vector<milliseconds>{milliseconds(50)});
+        CHECK(fire_at(300) == Tags{3});
+        CHECK(arms() == std::vector<milliseconds>{milliseconds(100)});
+        CHECK(fire_at(400) == Tags{1, 2});
+        CHECK(arms() == std::vector<milliseconds>{milliseconds(100)});
+        CHECK(ctx->curve.active());
+    }
+
+    SECTION("a large scrambled curve fires as a stable sort by offset") {
+        constexpr int n = 2000;
+        std::vector<CurveStep> steps;
+        std::vector<int> expected(n);
+        std::vector<int> offsets(n);
+        for (int i = 0; i < n; ++i) {
+            offsets[i] = 1 + (i * 37) % (n / 2); // every offset twice, out of order
+            steps.push_back(tagged_step(offsets[i], i));
+            expected[i] = i;
+        }
+        std::stable_sort(expected.begin(), expected.end(), [&](int a, int b) { return offsets[a] < offsets[b]; });
+
+        ctx->curve.append_steps(std::move(steps), false, *ctx);
+        CHECK(arms() == std::vector<milliseconds>{milliseconds(1)});
+        CHECK(fire_at(n) == expected);
+        CHECK(arms().empty());
+        CHECK_FALSE(ctx->curve.active());
+    }
+}
