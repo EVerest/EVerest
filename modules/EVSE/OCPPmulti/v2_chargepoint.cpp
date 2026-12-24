@@ -945,6 +945,13 @@ ChargePointV2::on_event_transaction_started(std::int32_t evse_id, std::int32_t c
 
     SessionResult result{false};
 
+    if (m_device_model != nullptr) {
+        const bool unlock =
+            m_device_model->get_optional_value<bool>(ocpp::v2::ControllerComponentVariables::UnlockOnEVSideDisconnect)
+                .value_or(true);
+        m_callbacks_ptr->cb_set_unlock_on_ev_side_disconnect(evse_id, unlock);
+    }
+
     if (session_event.transaction_started.has_value()) {
         auto transaction_data = m_callbacks_ptr->transaction_data(evse_id);
         if (transaction_data == nullptr) {

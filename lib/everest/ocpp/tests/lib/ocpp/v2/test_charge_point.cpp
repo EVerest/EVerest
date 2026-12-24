@@ -1073,6 +1073,41 @@ TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_WhenSmartCharg
     charge_point_without_smart_charging->stop();
 }
 
+TEST_F(ChargePointFunctionalityTestFixtureV2, TransactionFinished_EVDisconnected_UnlocksBasedOnConfig) {
+    const auto& unlock_cv = ControllerComponentVariables::UnlockOnEVSideDisconnect;
+    const std::int32_t connector_id = 1;
+    const ocpp::DateTime timestamp("2024-01-17T17:00:00");
+
+    UnlockConnectorResponse unlocked_response;
+    unlocked_response.status = UnlockStatusEnum::Unlocked;
+
+    // UnlockOnEVSideDisconnect false: must not unlock.
+    device_model->set_value(unlock_cv.component, unlock_cv.variable.value(), AttributeEnum::Actual, "false", "TEST",
+                            true);
+    EXPECT_CALL(unlock_connector_callback_mock, Call(DEFAULT_EVSE_ID, connector_id)).Times(0);
+    charge_point->on_transaction_started(DEFAULT_EVSE_ID, connector_id, "s1", timestamp, TriggerReasonEnum::Authorized,
+                                         MeterValue(), {}, {}, {}, {}, ChargingStateEnum::EVConnected);
+    charge_point->on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::EVDisconnected,
+                                          TriggerReasonEnum::EVCommunicationLost, {}, {}, ChargingStateEnum::Idle);
+
+    // UnlockOnEVSideDisconnect true with EVDisconnected: must unlock.
+    device_model->set_value(unlock_cv.component, unlock_cv.variable.value(), AttributeEnum::Actual, "true", "TEST",
+                            true);
+    EXPECT_CALL(unlock_connector_callback_mock, Call(DEFAULT_EVSE_ID, connector_id))
+        .WillOnce(testing::Return(unlocked_response));
+    charge_point->on_transaction_started(DEFAULT_EVSE_ID, connector_id, "s2", timestamp, TriggerReasonEnum::Authorized,
+                                         MeterValue(), {}, {}, {}, {}, ChargingStateEnum::EVConnected);
+    charge_point->on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::EVDisconnected,
+                                          TriggerReasonEnum::EVCommunicationLost, {}, {}, ChargingStateEnum::Idle);
+
+    // Non-EVDisconnected reason with UnlockOnEVSideDisconnect true: must not unlock.
+    EXPECT_CALL(unlock_connector_callback_mock, Call(DEFAULT_EVSE_ID, connector_id)).Times(0);
+    charge_point->on_transaction_started(DEFAULT_EVSE_ID, connector_id, "s3", timestamp, TriggerReasonEnum::Authorized,
+                                         MeterValue(), {}, {}, {}, {}, ChargingStateEnum::EVConnected);
+    charge_point->on_transaction_finished(DEFAULT_EVSE_ID, timestamp, MeterValue(), ReasonEnum::StoppedByEV,
+                                          TriggerReasonEnum::StopAuthorized, {}, {}, ChargingStateEnum::Idle);
+}
+
 // on_der_alarm must no-op (not dereference null) when no DER component exists and der_control is unbuilt.
 TEST_F(ChargePointFunctionalityTestFixtureV2, OnDerAlarm_WhenDerControlAbsent_NoOpsWithoutCrash) {
     ocpp::v21::NotifyDERAlarmRequest req;

@@ -204,6 +204,9 @@ std::queue<CPEvent> IECStateMachine::state_machine(std::optional<RawCPState> con
                 car_plugged_in = false;
                 call_allow_power_on_bsp(false);
                 timer_state_C1 = TimerControl::stop;
+                if (not unlock_on_ev_side_disconnect and is_locked and pp_ampacity > 0.) {
+                    hold_lock_on_ev_disconnect = true;
+                }
                 connector_unlock();
             }
 
@@ -554,6 +557,9 @@ void IECStateMachine::set_pp_ampacity(types::board_support_common::ProximityPilo
             }
             // Only the lock depends on plug presence; no need to re-run the whole state machine.
             check_connector_lock();
+        } else if (pp_ampacity == 0. and hold_lock_on_ev_disconnect) {
+            hold_lock_on_ev_disconnect = false;
+            check_connector_lock();
         }
     }
 
@@ -631,6 +637,7 @@ void IECStateMachine::connector_force_unlock() {
             }
             captive_latched = false;
         }
+        hold_lock_on_ev_disconnect = false;
 
         if (not relais_on) {
             // Unconditionally try to unlock, as `is_locked` might not always reflect the physical state of the lock.
@@ -649,7 +656,7 @@ void IECStateMachine::connector_force_unlock() {
 
 void IECStateMachine::check_connector_lock() {
     bool should_be_locked_considering_relais_and_force =
-        relais_on or (should_be_locked and not force_unlocked and authorized);
+        relais_on or (should_be_locked and not force_unlocked and authorized) or hold_lock_on_ev_disconnect;
 
     if (keep_cable_locked) {
         // In addition to the rules above, hold a plug once the seating debounce has elapsed, so the
@@ -668,6 +675,15 @@ void IECStateMachine::check_connector_lock() {
     } else if (is_locked and not should_be_locked_considering_relais_and_force) {
         signal_unlock();
         is_locked = false;
+    }
+}
+
+void IECStateMachine::set_unlock_on_ev_side_disconnect(bool unlock) {
+    Everest::scoped_lock_timeout lock(state_machine_mutex, Everest::MutexDescription::IEC_force_unlock);
+    unlock_on_ev_side_disconnect = unlock;
+    if (unlock and hold_lock_on_ev_disconnect) {
+        hold_lock_on_ev_disconnect = false;
+        check_connector_lock();
     }
 }
 

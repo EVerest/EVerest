@@ -526,6 +526,11 @@ bool evse_managerImpl::handle_force_unlock(int& connector_id) {
     return false;
 };
 
+bool evse_managerImpl::handle_set_unlock_on_ev_side_disconnect(bool& unlock) {
+    mod->bsp->set_unlock_on_ev_side_disconnect(unlock);
+    return true;
+};
+
 void evse_managerImpl::handle_set_plug_and_charge_configuration(
     types::evse_manager::PlugAndChargeConfiguration& plug_and_charge_configuration) {
     if (plug_and_charge_configuration.pnc_enabled.has_value()) {
