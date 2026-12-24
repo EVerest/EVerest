@@ -788,6 +788,70 @@ TEST(MergeLowestLimitDedupTest, AdjacentPeriodsWithDifferentOperationModesNotCol
     EXPECT_EQ(effective_mode(merged[1].operationMode), OperationModeEnum::Idle);
 }
 
+// Two adjacent periods that differ only on phase L2 or L3 are two periods of the composite schedule. Each period
+// below changes one per-phase value of the period before it and nothing else.
+TEST(ConvertIntermediateDedupTest, AdjacentPeriodsWithDifferentPhaseValuesNotCollapsed) {
+    constexpr float DEFAULT_LIMIT = 48.0F;
+    constexpr std::int32_t DEFAULT_NUMBER_PHASES = 3;
+    constexpr float SUPPLY_VOLTAGE = 230.0F;
+
+    // value-initialize so the members not set below (the stack levels) don't hold garbage
+    IntermediatePeriod first{};
+    first.startPeriod = 0;
+    first.numberPhases = 3;
+    first.operationMode = OperationModeEnum::CentralSetpoint;
+    first.current_limit = {16.0F, 16.0F, 16.0F};
+    first.power_limit = {NO_LIMIT_SPECIFIED, NO_LIMIT_SPECIFIED, NO_LIMIT_SPECIFIED};
+    first.current_setpoint = {10.0F, 10.0F, 10.0F};
+    first.power_setpoint = {NO_SETPOINT_SPECIFIED, NO_SETPOINT_SPECIFIED, NO_SETPOINT_SPECIFIED};
+    first.current_discharge_limit = {-12.0F, -12.0F, -12.0F};
+    first.power_discharge_limit = {NO_DISCHARGE_LIMIT_SPECIFIED, NO_DISCHARGE_LIMIT_SPECIFIED,
+                                   NO_DISCHARGE_LIMIT_SPECIFIED};
+
+    IntermediatePeriod limit_l2 = first;
+    limit_l2.startPeriod = 1800;
+    limit_l2.current_limit.limit_L2 = 12.0F;
+
+    IntermediatePeriod limit_l3 = limit_l2;
+    limit_l3.startPeriod = 3600;
+    limit_l3.current_limit.limit_L3 = 12.0F;
+
+    IntermediatePeriod setpoint_l2 = limit_l3;
+    setpoint_l2.startPeriod = 5400;
+    setpoint_l2.current_setpoint.limit_L2 = 6.0F;
+
+    IntermediatePeriod setpoint_l3 = setpoint_l2;
+    setpoint_l3.startPeriod = 7200;
+    setpoint_l3.current_setpoint.limit_L3 = 6.0F;
+
+    IntermediatePeriod discharge_limit_l2 = setpoint_l3;
+    discharge_limit_l2.startPeriod = 9000;
+    discharge_limit_l2.current_discharge_limit.limit_L2 = -8.0F;
+
+    IntermediatePeriod discharge_limit_l3 = discharge_limit_l2;
+    discharge_limit_l3.startPeriod = 10800;
+    discharge_limit_l3.current_discharge_limit.limit_L3 = -8.0F;
+
+    const IntermediateProfile profile = {first,       limit_l2,           limit_l3,          setpoint_l2,
+                                         setpoint_l3, discharge_limit_l2, discharge_limit_l3};
+
+    const auto schedule = convert_intermediate_into_schedule(profile, ChargingRateUnitEnum::A, DEFAULT_LIMIT,
+                                                             DEFAULT_NUMBER_PHASES, SUPPLY_VOLTAGE);
+    ASSERT_EQ(schedule.size(), 7);
+    EXPECT_EQ(schedule[1].startPeriod, 1800);
+    EXPECT_EQ(schedule[1].limit_L2, 12.0F);
+    EXPECT_EQ(schedule[2].startPeriod, 3600);
+    EXPECT_EQ(schedule[2].limit_L3, 12.0F);
+    EXPECT_EQ(schedule[3].startPeriod, 5400);
+    EXPECT_EQ(schedule[3].setpoint_L2, 6.0F);
+    EXPECT_EQ(schedule[4].startPeriod, 7200);
+    EXPECT_EQ(schedule[4].setpoint_L3, 6.0F);
+    EXPECT_EQ(schedule[5].startPeriod, 9000);
+    EXPECT_EQ(schedule[5].dischargeLimit_L2, -8.0F);
+    EXPECT_EQ(schedule[6].startPeriod, 10800);
+    EXPECT_EQ(schedule[6].dischargeLimit_L3, -8.0F);
+}
+
 // A non-default operationMode on any contributor must propagate even when the
 // period carries no setpoint. LocalLoadBalancing is the canonical example: per
 // the OCPP 2.1 Edition 2 operation-mode table (p.505), the mode has neither a
