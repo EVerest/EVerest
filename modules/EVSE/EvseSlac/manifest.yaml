@@ -181,8 +181,9 @@ provides:
       amp_map_file:
         description: >-
           Path to a YAML file describing the CM_AMP_MAP amplitude map (keys: carriers,
-          default_amplitude 0..15, overrides {carrier: amplitude}). Empty uses a built-in
-          all-maximum-TX default (no reduction). See config/slac_amp_map_example.yaml.
+          default_amplitude 0..15, overrides {carrier: amplitude}). A value is a power reduction in
+          steps of 2 dB: 0 = no reduction, 15 = carrier off. Empty uses a built-in map without
+          any reduction. See config/slac_amp_map_example.yaml.
           Only used when initiate_amp_map is true.
         type: string
         default: ""
