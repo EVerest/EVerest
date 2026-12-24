@@ -301,9 +301,7 @@ SCENARIO("ISO15118-2 EV PaymentServiceSelection never selects an unoffered Exter
     const auto stops_after_discovery = [&callbacks](ev::params::EvSessionParams params) {
         PrimedState<ev::d2::state::ServiceDiscovery> primed{callbacks, std::move(params), false, d2_no_seed};
         primed.handle_response(service_discovery_response(true, false, false));
-        REQUIRE(primed.feed(ev::d2::Event::V2GTP_MESSAGE).transitioned());
-        REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
-        REQUIRE(primed.take_requests().types() == std::vector<message_2::Type>{message_2::Type::SessionStopReq});
+        require_error_stop(primed, primed.feed(ev::d2::Event::V2GTP_MESSAGE));
     };
 
     GIVEN("Contract preferred without contract material and no Certificate service offered") {
@@ -346,11 +344,11 @@ SCENARIO("ISO15118-2 EV PaymentServiceSelection never selects an unoffered Exter
         ctx.evse_info.selected_charge_service_id = dt::CHARGE_SERVICE_ID;
         ctx.evse_info.payment_options = {dt::PaymentOption::Contract};
         const ErrorLog errors;
-        const auto state = ev::d2::state::to_payment_service_selection(ctx);
-        REQUIRE(state->get_id() == ev::d2::StateID::SessionStop);
+        const auto result = ev::d2::state::to_payment_service_selection(ctx);
+        REQUIRE(result.output == ev::d2::Disposition::Stopping);
+        REQUIRE(ctx.is_session_stopped());
         REQUIRE(errors.contains("No common usable payment option"));
-        REQUIRE(take_all_requests(helper.get_message_exchange()).types() ==
-                std::vector<message_2::Type>{message_2::Type::SessionStopReq});
+        REQUIRE(take_all_requests(helper.get_message_exchange()).empty());
     }
 
     GIVEN("Contract enforced without contract material on a secure session") {

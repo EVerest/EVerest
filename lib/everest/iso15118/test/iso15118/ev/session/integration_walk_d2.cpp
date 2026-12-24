@@ -48,6 +48,12 @@
 #include <iso15118/ev/params/iso2_ac.hpp>
 #include <iso15118/ev/session/sap_offer.hpp>
 
+#include <iso15118/d20/control_event.hpp>
+#include <iso15118/session/config.hpp>
+#include <iso15118/session/feedback.hpp>
+#include <iso15118/session/iso.hpp>
+
+#include "../../session/mock_connection.hpp"
 #include "test_support.hpp"
 
 using namespace iso15118;
@@ -108,6 +114,16 @@ ExpectedReq step(SessionFixture& fx, const char* label, const ResponseMsg& respo
     const auto* request = variant.get_if<ExpectedReq>();
     REQUIRE(request != nullptr);
     return *request;
+}
+
+// Inject a -2 response the EV answers with an error stop: the session finishes and sends nothing [V2G2-728].
+template <typename ResponseMsg> void closes(SessionFixture& fx, const char* label, const ResponseMsg& response) {
+    INFO("walk step: " << label);
+    const auto before = fx.captured.size();
+    fx.session.on_bytes_received(frame_payload(PT::SAP, serialize_2(response)));
+    REQUIRE(run_reactor_until(
+        fx.reactor, [&]() { return fx.session.is_finished(); }, 1s));
+    REQUIRE(fx.captured.size() == before);
 }
 
 template <typename Res> Res ok2(dt::ResponseCode code = dt::ResponseCode::OK) {
@@ -820,9 +836,9 @@ SCENARIO("EV Session keeps a stop or pause latched before the handover to the IS
             fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
             hand_over_to_d2();
 
-            THEN("the -2 engine goes from SessionSetup straight to SessionStop(Terminate)") {
-                const auto req = step<message_2::SessionStopRequest>(*fx, "latched stop", session_setup_res());
-                REQUIRE(req.charging_session == dt::ChargingSession::Terminate);
+            THEN("the -2 engine closes after SessionSetup") {
+                closes(*fx, "latched stop", session_setup_res());
+                REQUIRE_FALSE(fx->session.paused_session(v2gtp::Security::NO_TRANSPORT_SECURITY));
             }
         }
 
@@ -830,10 +846,8 @@ SCENARIO("EV Session keeps a stop or pause latched before the handover to the IS
             fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::PauseCharging{true}});
             hand_over_to_d2();
 
-            THEN("the -2 engine goes from SessionSetup straight to SessionStop") {
-                step<message_2::SessionStopRequest>(*fx, "latched pause", session_setup_res());
-                fx->session.on_bytes_received(
-                    frame_payload(PT::SAP, serialize_2(ok2<message_2::SessionStopResponse>())));
+            THEN("the -2 engine closes after SessionSetup and keeps the pause") {
+                closes(*fx, "latched pause", session_setup_res());
                 const auto paused = fx->session.paused_session(v2gtp::Security::NO_TRANSPORT_SECURITY);
                 REQUIRE(paused);
                 REQUIRE_FALSE(paused->selection);
@@ -935,8 +949,7 @@ TEST_CASE("d2_no_service_stops_before_payment_selection") {
     auto fx = make_fixture({ProtocolId::ISO15118_2}, params, ev::config::Service::AC);
     walk_sap(*fx, 1, 1);
     step<message_2::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
-    step<message_2::SessionStopRequest>(*fx, "no common service",
-                                        service_discovery_res(dt::EnergyTransferMode::DC_extended));
+    closes(*fx, "no common service", service_discovery_res(dt::EnergyTransferMode::DC_extended));
     REQUIRE(fx->mismatches.size() == 1);
     REQUIRE(fx->mismatches.front().reason == ev::config::Mismatch::NoCommonService);
     REQUIRE(fx->mismatches.front().negotiated_protocol == ProtocolId::ISO15118_2);
@@ -972,8 +985,7 @@ TEST_CASE("d2_contract_only_never_invents_eim") {
     auto fx = make_fixture({ProtocolId::ISO15118_2}, params, ev::config::Service::DC);
     walk_sap(*fx, 1, 1);
     step<message_2::ServiceDiscoveryRequest>(*fx, "setup", session_setup_res());
-    step<message_2::SessionStopRequest>(*fx, "no usable payment",
-                                        service_discovery_res(dt::EnergyTransferMode::DC_extended, true));
+    closes(*fx, "no usable payment", service_discovery_res(dt::EnergyTransferMode::DC_extended, true));
     REQUIRE(fx->mismatches.size() == 1);
     REQUIRE(fx->mismatches.front().reason == ev::config::Mismatch::NoCommonPayment);
     REQUIRE(fx->mismatches.front().negotiated_protocol == ProtocolId::ISO15118_2);
@@ -1087,13 +1099,15 @@ TEST_CASE("d2_lock_fault_report") {
     if (not cable_check_waits_for_cp) {
         fx->session.on_bytes_received(frame_payload(PT::SAP, serialize_2(dc_cpd_res())));
     }
+    if (not in_cable_check) {
+        REQUIRE(run_reactor_until(
+            fx->reactor, [&]() { return fx->session.is_finished(); }, 1s));
+        CHECK(fx->captured.size() == before);
+        return;
+    }
     REQUIRE(run_reactor_until(
         fx->reactor, [&]() { return fx->captured.size() > before; }, 1s));
     const auto first = decode_2(fx->captured.back());
-    if (not in_cable_check) {
-        CHECK(first.get_if<message_2::SessionStopRequest>() != nullptr);
-        return;
-    }
     const auto* req = first.get_if<message_2::CableCheckRequest>();
     REQUIRE(req != nullptr);
     CHECK_FALSE(req->dc_ev_status.ev_ready);
@@ -1107,7 +1121,7 @@ TEST_CASE("d2_lock_fault_report") {
         CHECK(fx->captured.size() == before + 1);
     }
     SECTION("the SECC answers OK") {
-        step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop", res);
+        closes(*fx, "CableCheck closes", res);
     }
 }
 
@@ -1127,16 +1141,14 @@ TEST_CASE("d2_lock_fault_after_an_answered_cable_check") {
         ev::d20::ControlEvent{ev::d20::ConnectorLockFault{"FAILED_ChargerConnectorLockFault", {}}});
     fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
     SECTION("the answer is Finished") {
-        step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
-                                            cable_check_res(dt::EVSEProcessing::Finished));
+        closes(*fx, "CableCheck closes", cable_check_res(dt::EVSEProcessing::Finished));
     }
     SECTION("the answer is Ongoing") {
         const auto req = step<message_2::CableCheckRequest>(*fx, "answer to the request sent before the fault",
                                                             cable_check_res(dt::EVSEProcessing::Ongoing));
         CHECK_FALSE(req.dc_ev_status.ev_ready);
         CHECK(req.dc_ev_status.ev_error_code == dt::DC_EVErrorCode::FAILED_ChargerConnectorLockFault);
-        step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop",
-                                            cable_check_res(dt::EVSEProcessing::Finished));
+        closes(*fx, "CableCheck closes", cable_check_res(dt::EVSEProcessing::Finished));
     }
 }
 
@@ -1180,8 +1192,8 @@ TEST_CASE("d2_charger_stop_ends_a_held_lock_fault") {
     fx->session.deliver_control_event(ev::d20::ControlEvent{ev::d20::StopCharging{true}});
     auto res = cable_check_res(dt::EVSEProcessing::Ongoing);
     res.dc_evse_status.notification = dt::EVSENotification::StopCharging;
-    const auto req = step<message_2::SessionStopRequest>(*fx, "CableCheck -> SessionStop", res);
-    CHECK(req.charging_session == dt::ChargingSession::Terminate);
+    closes(*fx, "CableCheck closes", res);
+    CHECK(fx->stop_from_charger);
 }
 
 TEST_CASE("d2_lock_fault_in_pre_charge_is_not_held") {
@@ -1223,4 +1235,74 @@ TEST_CASE("d2_charger_stop_in_pre_charge_stops_through_power_delivery") {
     const auto end = step<message_2::SessionStopRequest>(*fx, "PowerDelivery(Stop) -> SessionStop",
                                                          ok2<message_2::PowerDeliveryResponse>());
     CHECK(end.charging_session == dt::ChargingSession::Terminate);
+}
+
+// [V2G2-538]: the in-tree SECC answers a SessionStopReq before PowerDeliveryReq(Start) with
+// FAILED_SequenceError, so a charger stop in CableCheck ends the EV session without one and the SECC
+// sees the connection end [V2G2-728] [V2G2-025].
+TEST_CASE("d2_charger_stop_in_cable_check_against_the_secc_closes") {
+    namespace dt20 = message_20::datatypes;
+    iso15118::session::EvseSetupConfig setup{};
+    setup.evse_id = EVSE_ID;
+    setup.supported_protocols = {ProtocolId::ISO15118_2};
+    setup.authorization_services = {dt20::Authorization::EIM};
+    setup.supported_energy_services = {dt20::ServiceCategory::DC};
+    setup.pre20_energy_transfer_modes = {dt::EnergyTransferMode::DC_extended};
+    setup.dc_limits.voltage.max = dt20::from_float(EVSE_MAX_VOLTAGE);
+    setup.dc_limits.charge_limits.current.max = dt20::from_float(EVSE_MAX_CURRENT);
+    setup.dc_limits.charge_limits.power.max = dt20::from_float(EVSE_MAX_POWER);
+
+    int out_of_sequence = 0;
+    iso15118::session::feedback::Callbacks secc_callbacks{};
+    secc_callbacks.signal = [](auto) {};
+    secc_callbacks.request_out_of_sequence = [&out_of_sequence] { ++out_of_sequence; };
+    std::optional<d20::PauseContext> pause_ctx;
+    std::optional<d2::PauseContext> d2_pause_ctx;
+    auto connection = std::make_unique<test::MockConnection>();
+    auto* conn = connection.get();
+    iso15118::Session secc{std::move(connection), iso15118::session::SessionConfig{setup}, secc_callbacks, pause_ctx,
+                           d2_pause_ctx};
+    conn->fire(io::ConnectionEvent::ACCEPTED);
+
+    auto fx = make_fixture({ProtocolId::ISO15118_2}, walk_params(), message_20::datatypes::ServiceCategory::DC);
+    std::vector<message_2::Type> sent;
+    std::size_t delivered = 0;
+    std::size_t answered = 0;
+    fx->session.start();
+    const auto pump = [&]() {
+        for (; delivered < fx->captured.size(); ++delivered) {
+            const auto& frame = fx->captured[delivered];
+            if (delivered > 0) {
+                sent.push_back(decode_2(frame).get_type());
+                if (sent.back() == message_2::Type::AuthorizationReq) {
+                    secc.push_control_event(d20::AuthorizationResponse{true});
+                } else if (sent.back() == message_2::Type::CableCheckReq) {
+                    secc.push_control_event(d20::CpStateChanged{d20::CpState::C});
+                    secc.push_control_event(d20::StopCharging{true});
+                }
+            }
+            conn->queue_raw(frame.data(), frame.size());
+            conn->fire(io::ConnectionEvent::NEW_DATA);
+        }
+        secc.poll();
+        if (answered < conn->written.size()) {
+            fx->session.on_bytes_received({conn->written.begin() + answered, conn->written.end()});
+            answered = conn->written.size();
+        }
+        return fx->session.is_finished();
+    };
+    REQUIRE(run_reactor_until(fx->reactor, pump, 5s));
+
+    CHECK(fx->ev_power_ready);
+    CHECK(fx->stop_from_charger);
+    CHECK(sent.back() == message_2::Type::CableCheckReq);
+    CHECK(std::find(sent.begin(), sent.end(), message_2::Type::SessionStopReq) == sent.end());
+    CHECK(out_of_sequence == 0);
+    REQUIRE_FALSE(secc.is_finished());
+
+    conn->next_read_result = {false, 0, true};
+    conn->fire(io::ConnectionEvent::NEW_DATA);
+    secc.poll();
+    CHECK(secc.is_finished());
+    CHECK(out_of_sequence == 0);
 }

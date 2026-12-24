@@ -142,7 +142,8 @@ Configuration
     failure that latches before or during CableCheck. The default is
     ``session_stop``, and a behaviors object without the key means
     ``session_stop``, so no shipped car lists it. ``session_stop`` sends
-    SessionStopReq, which has no DC_EVStatus, so the charger never sees
+    SessionStopReq on DIN and closes the connection on ISO 15118-2
+    [V2G2-728]. Neither carries DC_EVStatus, so the charger never sees
     EVErrorCode FAILED_ChargerConnectorLockFault. That departs from IEC
     61851-23 Table CC.8 t3-t4, which requires the code in the next message.
     IEC 61851-23 CC.11 NOTE 1, which is informative and names DIN SPEC
