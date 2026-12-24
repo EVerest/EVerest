@@ -101,7 +101,11 @@ have a flag to configure whether it uses the `default` provider or the `custom` 
 
 By default a garbage collect function will run and delete all expired leaf certificates and their respective keys, only if the certificate storage is full. A minimum count of leaf certificates will be kept even if they are expired. 
 
-Certificate signing requests have an expiry time. If the CSMS does not respond to them within that timeframe, CSRs will be deleted.
+Certificate signing requests have an expiry time. If the CSMS does not respond to them within that timeframe, the keys of the CSRs are deleted on construction and by the garbage collect function, whether the certificate storage is full or not. Only key files with a name generated for a CSR key (`<type>M<month>_D<day>_Y<year>_H<hour>_M<minute>_S<second>_i<count>_r<random>`) that no leaf certificate file carries are deleted.
+
+An installed leaf certificate takes the file name of its key (`<name>.key` or `<name>.tkey`, `<name>.pem` and `CPO_CERT_<type>CHAIN_<id>.pem` for the chain file), which is how its key is found without loading every key. On construction, the key of a leaf certificate that has no key by name is renamed to the name of the certificate if it has a generated name. A key that a symbolic link in the key directory or `secc_leaf_key_link` points to keeps its name. A key that cannot be loaded during that search is never deleted. If a leaf certificate directory did not exist on construction, no CSR keys are deleted in its key directory.
+
+A leaf certificate that is installed again is not written again, and a new file is written through a temporary file (`<name>$`).
 
 Defaults:
 - Garbage collect time: 20 minutes
