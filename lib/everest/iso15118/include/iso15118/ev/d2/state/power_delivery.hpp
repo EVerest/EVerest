@@ -11,7 +11,8 @@
 namespace iso15118::ev::d2::state {
 
 // Shared AC + DC state. Start -> DC CurrentDemand / AC ChargingStatus; Stop -> DC WeldingDetection /
-// AC SessionStop; Renegotiate -> ChargeParameterDiscovery, which keeps the session alive.
+// AC SessionStop; StopBeforeStart -> SessionStop; Renegotiate -> ChargeParameterDiscovery, which keeps the session
+// alive.
 struct PowerDelivery : public StateBase {
     struct Start {};
     // A Stop always says why, for SessionStop to answer; there is no default reason.
@@ -20,8 +21,15 @@ struct PowerDelivery : public StateBase {
         }
         session::StopReason reason;
     };
+    // A Stop from PreCharge: no power flowed and dc_power_on is not out, so SessionStop follows without welding
+    // detection.
+    struct StopBeforeStart {
+        explicit StopBeforeStart(session::StopReason stop_reason) : reason(stop_reason) {
+        }
+        session::StopReason reason;
+    };
     struct Renegotiate {};
-    using Phase = std::variant<Start, Stop, Renegotiate>;
+    using Phase = std::variant<Start, Stop, StopBeforeStart, Renegotiate>;
 
     PowerDelivery(Context& ctx, Phase phase) : StateBase(ctx, StateID::PowerDelivery), m_phase(phase) {
     }

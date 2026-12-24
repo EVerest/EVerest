@@ -108,6 +108,10 @@ Result CableCheck::feed(Event ev) {
         return Result::stopping();
     }
 
+    if (auto stop = charger_stop_before_start(m_ctx, res->dc_evse_status.notification)) {
+        return std::move(*stop);
+    }
+
     if (not result.finished) {
         lock_fault_sent = send(m_ctx);
         return Result::awaiting();

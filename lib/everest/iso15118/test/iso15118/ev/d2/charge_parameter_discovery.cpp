@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <limits>
 #include <string>
@@ -11,6 +12,7 @@
 #include <iso15118/ev/d2/state/charge_parameter_discovery.hpp>
 #include <iso15118/io/logging.hpp>
 #include <iso15118/message_2/authorization.hpp>
+#include <iso15118/message_2/cable_check.hpp>
 #include <iso15118/message_2/charge_parameter_discovery.hpp>
 #include <iso15118/message_2/session_stop.hpp>
 
@@ -381,4 +383,66 @@ SCENARIO("ISO 15118-2 sends a reported lock failure in DC_EVStatus") {
     REQUIRE(req->dc_ev_charge_parameter);
     CHECK(req->dc_ev_charge_parameter->dc_ev_status.ev_error_code ==
           shared_datatypes::DcEvErrorCode::FAILED_ChargerConnectorLockFault);
+}
+
+SCENARIO("ISO15118-2 EV ChargeParameterDiscovery honors charger StopCharging before another request") {
+    const auto processing = GENERATE(dt::EVSEProcessing::Ongoing, dt::EVSEProcessing::Finished);
+    const auto dc = GENERATE(false, true);
+    const auto ev_stop = GENERATE(false, true);
+    const auto ev_pause = GENERATE(false, true);
+    int stops = 0;
+    bool power_ready = false;
+    ev::feedback::Callbacks callbacks{};
+    callbacks.stop_from_charger = [&stops]() { ++stops; };
+    callbacks.ev_power_ready = [&power_ready]() { power_ready = true; };
+    PrimedState<ev::d2::state::ChargeParameterDiscovery> primed{
+        callbacks, dc ? ev::params::EvSessionParams{} : ac_params(), false, d2_no_seed};
+    primed.ctx.set_stop_charging_requested(ev_stop);
+    primed.ctx.set_pause_charging_requested(ev_pause);
+    auto res = make_response(d2_header(), dt::ResponseCode::OK, processing, true, dc);
+    if (dc) {
+        res.dc_evse_charge_parameter->dc_evse_status.notification = dt::EVSENotification::StopCharging;
+    } else {
+        res.ac_evse_charge_parameter->ac_evse_status.notification = dt::EVSENotification::StopCharging;
+    }
+
+    primed.handle_response(res);
+    const auto result = primed.feed(ev::d2::Event::V2GTP_MESSAGE);
+
+    CHECK(result.output == ev::d2::Disposition::Transitioning);
+    CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
+    CHECK(stops == 1);
+    CHECK_FALSE(power_ready);
+    const auto request = primed.take_requests().get<message_2::SessionStopRequest>();
+    REQUIRE(request.has_value());
+    CHECK(request->charging_session == dt::ChargingSession::Terminate);
+}
+
+SCENARIO("ISO15118-2 EV ChargeParameterDiscovery reads StopCharging from its own mode's block") {
+    ev::feedback::Callbacks callbacks{};
+    PrimedState<ev::d2::state::ChargeParameterDiscovery> primed{callbacks, ac_params(), false, d2_no_seed};
+    auto res = make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Finished, true, false);
+    res.ac_evse_charge_parameter->ac_evse_status.notification = dt::EVSENotification::StopCharging;
+    res.dc_evse_charge_parameter.emplace();
+
+    primed.handle_response(res);
+    primed.feed(ev::d2::Event::V2GTP_MESSAGE);
+
+    CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
+    const auto request = primed.take_requests().get<message_2::SessionStopRequest>();
+    REQUIRE(request.has_value());
+    CHECK(request->charging_session == dt::ChargingSession::Terminate);
+}
+
+SCENARIO("ISO15118-2 EV ChargeParameterDiscovery ignores StopCharging in a DC session's stray AC block") {
+    ev::feedback::Callbacks callbacks{};
+    PrimedState<ev::d2::state::ChargeParameterDiscovery> primed{callbacks, d2_no_seed};
+    auto res = make_response(d2_header(), dt::ResponseCode::OK, dt::EVSEProcessing::Finished);
+    res.ac_evse_charge_parameter.emplace().ac_evse_status.notification = dt::EVSENotification::StopCharging;
+
+    primed.handle_response(res);
+    primed.feed(ev::d2::Event::V2GTP_MESSAGE);
+
+    CHECK(primed.fsm.get_current_state_id() == ev::d2::StateID::CableCheck);
+    CHECK(primed.take_requests().get<message_2::CableCheckRequest>().has_value());
 }
