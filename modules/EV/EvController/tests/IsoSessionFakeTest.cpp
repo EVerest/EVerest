@@ -341,6 +341,27 @@ TEST_CASE("stop, pause and resume", "[evctl][iso_session_fake]") {
         CHECK(fake_controller::pause_requests() == 1);
     }
 
+    SECTION("an emergency shutdown reaches the running Controller and drops its pause") {
+        fake_controller::set_paused_session(paused_session(7));
+        bool emergency_seen = false;
+        fake_controller::set_loop_body([&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (not emergency_seen and std::chrono::steady_clock::now() < deadline) {
+                emergency_seen = fake_controller::emergency_shutdowns() > 0;
+            }
+        });
+        REQUIRE(start(f.iso, start_of(CM::DcIso2)));
+        f.iso.emergency_shutdown();
+        f.finish();
+        CHECK(emergency_seen);
+        fake_controller::set_paused_session(std::nullopt);
+
+        f.run(start_of(CM::DcIso2));
+        const auto built = fake_controller::constructions();
+        REQUIRE(built.size() == 2);
+        CHECK_FALSE(built[1].resume.has_value());
+    }
+
     SECTION("a session that ended paused is resumed by the next start") {
         fake_controller::set_paused_session(paused_session(7));
         f.run(start_of(CM::DcIsoD20));

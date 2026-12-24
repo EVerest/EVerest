@@ -67,6 +67,7 @@ public:
     void permit_ac_start();
     void set_connector_lock_fault(std::string code, std::string explanation);
     void stop_charging();
+    void emergency_shutdown();
     void pause_charging();
     // Ends the session without SessionStop.
     void abort_charging();

@@ -982,10 +982,15 @@ paused session and is ignored.
        every 50 ms.
        The session then ends through ``Stopping`` and the car waits for the charger to restart it.
        A failed inlet lock while a DC car holds C or D also commands B and withdraws power, in
-       every state, outside MCS. The session then ends with the fault. Known limit: the ISO 15118
-       stack is not told the stop is an emergency, so a queued CurrentDemandReq can still carry
-       EVReady true, where IEC 61851-23 CC.13 t401-t405 requires false, and the DC stop still runs
-       welding detection (IEC 61851-23 CC.3.4.3 NOTE).
+       every state, outside MCS. The session then ends with the fault. Both shutdowns then tell
+       the ISO 15118 stack it is an emergency, after any lock fault code. On DIN SPEC 70121 and
+       ISO 15118-2, a CurrentDemandReq not yet sent becomes PowerDeliveryReq(Stop), which carries
+       EVReady false as IEC 61851-23 Table CC.13 t401-t405 requires, and the stop skips welding
+       detection, which the car cannot perform after an emergency shutdown (IEC 61851-23 CC.3.4.3
+       NOTE) and which [V2G2-619] and [V2G-DC-428] make optional. ISO 15118-20 stops as on
+       ``stop_session``: DC_ChargeLoopReq has no EVReady, and [V2G20-1448] requires
+       DC_WeldingDetectionReq after PowerDeliveryRes(Stop). Known limit: a PreChargeReq not yet
+       sent still carries EVReady true.
    * - ``ChargingPwmPaused``
      - none
      - none

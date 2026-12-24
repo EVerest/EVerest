@@ -49,6 +49,13 @@ A live EV controller accepts an inlet lock diagnostic through
 `Controller::set_connector_lock_fault`. DIN and ISO 15118-2 DC requests that
 carry DC_EVStatus report `FAILED_ChargerConnectorLockFault`. ISO 15118-20
 carries the diagnostic code and explanation in SessionStopReq.
+`Controller::emergency_shutdown` reports an EV emergency shutdown, the EV's
+change from CP C or D to B (IEC 61851-23 CC.3.4.3), and stops the session.
+On DIN and ISO 15118-2 DC, a CurrentDemandReq not yet sent becomes
+PowerDeliveryReq(Stop) with EVReady false (IEC 61851-23 Table CC.13
+t401-t405), and the EV skips welding detection ([V2G2-619], [V2G-DC-428]).
+ISO 15118-20 stops as on `request_stop`.
+
 With `EvSessionParams::test_lock_fault_in_cable_check`, a DIN or ISO 15118-2
 DC EV stop before or during CableCheck waits while that fault is latched: the
 EV walks to CableCheck and sends CableCheckReq with EVReady false and the code

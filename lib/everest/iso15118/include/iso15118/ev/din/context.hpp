@@ -111,6 +111,9 @@ public:
     bool has_cp_state_feedback() const {
         return has_cp_state_feedback_;
     }
+    bool is_emergency_shutdown() const {
+        return latches.emergency_shutdown;
+    }
     bool cp_state_c_or_d() const {
         return latches.cp_c_or_d;
     }

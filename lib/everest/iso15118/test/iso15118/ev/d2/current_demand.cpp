@@ -281,6 +281,28 @@ SCENARIO("ISO15118-2 EV CurrentDemand signs a due receipt before an EVSE StopCha
     REQUIRE(walk_stop(primed).charging_session == dt::ChargingSession::Terminate);
 }
 
+// IEC 61851-23 Table CC.13 t401-t405: a request after an EV emergency shutdown carries EVReady false.
+// [V2G2-619]: an EV that skips welding detection sends SessionStopReq after PowerDeliveryRes(Stop).
+SCENARIO("ISO15118-2 EV CurrentDemand ends the session at once on an emergency shutdown") {
+    const ev::feedback::Callbacks callbacks{};
+    PrimedState<ev::d2::state::CurrentDemand> primed{callbacks, d2_no_seed, by_power_delivery};
+
+    primed.helper.latch(ev::d20::EmergencyShutdown{});
+    primed.feed(ev::d2::Event::CONTROL_MESSAGE);
+
+    const auto requests = primed.take_requests();
+    REQUIRE(requests.types() == std::vector<message_2::Type>{message_2::Type::PowerDeliveryReq});
+    const auto stop = requests.get<message_2::PowerDeliveryRequest>();
+    REQUIRE(stop->charge_progress == dt::ChargeProgress::Stop);
+    REQUIRE(stop->dc_ev_power_delivery_parameter->dc_ev_status.ev_ready == false);
+
+    primed.handle_response(d2_ok<message_2::PowerDeliveryResponse>());
+    primed.feed(ev::d2::Event::V2GTP_MESSAGE);
+    REQUIRE(primed.fsm.get_current_state_id() == ev::d2::StateID::SessionStop);
+    const auto session_stop = primed.take_requests().get<message_2::SessionStopRequest>();
+    REQUIRE(session_stop->charging_session == dt::ChargingSession::Terminate);
+}
+
 SCENARIO("ISO15118-2 EV CurrentDemand rejects malformed responses") {
     const ev::feedback::Callbacks callbacks{};
     const auto make_fsm = [](D2StateHelper& helper) {
