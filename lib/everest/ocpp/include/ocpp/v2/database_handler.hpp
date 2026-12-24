@@ -276,6 +276,14 @@ public:
     /// \brief R04.FR.20/21: flag a row as having had its start notification emitted.
     virtual void mark_der_control_started_notified(const std::string& control_id) = 0;
 
+    /// \brief Store the time since the charging station is offline.
+    /// \param offline_since the time the station went offline, or std::nullopt when it is online
+    virtual void set_offline_since(const std::optional<DateTime>& offline_since) = 0;
+
+    /// \brief Get the stored time since the charging station is offline.
+    /// \return the time the station went offline, or std::nullopt if none is stored
+    virtual std::optional<DateTime> get_offline_since() = 0;
+
     virtual std::unique_ptr<everest::db::sqlite::StatementInterface> new_statement(const std::string& sql) = 0;
 
     /// \brief Begin a database transaction. Destructor rolls back unless commit() is called.
@@ -390,6 +398,9 @@ public:
     std::vector<PendingSupersedeActivation> get_der_control_pending_supersede_activations(const DateTime& now) override;
     std::vector<std::string> get_der_controls_needing_start_notify(const DateTime& now) override;
     void mark_der_control_started_notified(const std::string& control_id) override;
+
+    void set_offline_since(const std::optional<DateTime>& offline_since) override;
+    std::optional<DateTime> get_offline_since() override;
 
     [[nodiscard]] std::unique_ptr<everest::db::sqlite::TransactionInterface> begin_transaction() override;
 };

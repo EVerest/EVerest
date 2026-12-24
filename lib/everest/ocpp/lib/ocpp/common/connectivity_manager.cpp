@@ -193,6 +193,15 @@ std::chrono::time_point<std::chrono::steady_clock> ConnectivityManager::get_time
     return this->time_disconnected;
 }
 
+void ConnectivityManager::restore_time_disconnected(
+    std::chrono::time_point<std::chrono::steady_clock> time_disconnected) {
+    if (this->is_websocket_connected() || time_disconnected.time_since_epoch() == std::chrono::seconds(0)) {
+        return;
+    }
+    auto expected = std::chrono::time_point<std::chrono::steady_clock>{};
+    this->time_disconnected.compare_exchange_strong(expected, time_disconnected);
+}
+
 void ConnectivityManager::connect(std::optional<std::int32_t> network_profile_slot) {
     std::int32_t configuration_slot{};
     {

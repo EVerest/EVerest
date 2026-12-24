@@ -61,6 +61,7 @@ class DatabaseHandler;
 class DeviceModelAbstract;
 class DeviceModelStorageInterface;
 class EvseManager;
+class OfflineTracker;
 
 struct FunctionalBlockContext;
 
@@ -437,6 +438,7 @@ private:
     // utility
     std::shared_ptr<MessageQueue<v2::MessageType>> message_queue;
     std::shared_ptr<DatabaseHandler> database_handler;
+    std::unique_ptr<OfflineTracker> offline_tracker;
     fs::path share_path;
 
     // states

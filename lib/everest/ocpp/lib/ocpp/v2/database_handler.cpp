@@ -1339,6 +1339,38 @@ void DatabaseHandler::mark_der_control_started_notified(const std::string& contr
     }
 }
 
+void DatabaseHandler::set_offline_since(const std::optional<DateTime>& offline_since) {
+    const std::string sql = "INSERT OR REPLACE INTO OFFLINE_SINCE (ID, TIMESTAMP) VALUES (0, @timestamp)";
+    auto stmt = this->database->new_statement(sql);
+
+    if (offline_since.has_value()) {
+        stmt->bind_int64("@timestamp", to_unix_milliseconds(offline_since.value()));
+    } else {
+        stmt->bind_null("@timestamp");
+    }
+
+    if (stmt->step() != SQLITE_DONE) {
+        throw QueryExecutionException(this->database->get_error_message());
+    }
+}
+
+std::optional<DateTime> DatabaseHandler::get_offline_since() {
+    const std::string sql = "SELECT TIMESTAMP FROM OFFLINE_SINCE WHERE ID = 0";
+    auto stmt = this->database->new_statement(sql);
+
+    const auto status = stmt->step();
+    if (status == SQLITE_DONE) {
+        return std::nullopt;
+    }
+    if (status != SQLITE_ROW) {
+        throw QueryExecutionException(this->database->get_error_message());
+    }
+    if (stmt->column_type(0) == SQLITE_NULL) {
+        return std::nullopt;
+    }
+    return from_unix_milliseconds(stmt->column_int64(0));
+}
+
 std::vector<DatabaseHandlerInterface::PendingSupersedeActivation>
 DatabaseHandler::get_der_control_pending_supersede_activations(const DateTime& now) {
     // Defensive: a row already superseded must not activate its own deferred target.
