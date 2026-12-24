@@ -49,7 +49,6 @@ namespace fs = std::filesystem;
 
 using ::testing::_;
 using ::testing::AtLeast;
-using ::testing::Invoke;
 using ::testing::NiceMock;
 using ::testing::Return;
 
@@ -112,15 +111,15 @@ protected:
     nlohmann::json start_with_call_in_flight(ChargePointImpl& charge_point) {
         ON_CALL(*this->connectivity_manager, is_websocket_connected()).WillByDefault(Return(true));
         ON_CALL(*this->connectivity_manager, set_message_callback(_))
-            .WillByDefault(Invoke([this](const std::function<void(const std::string&)>& callback) {
+            .WillByDefault([this](const std::function<void(const std::string&)>& callback) {
                 this->csms_to_charge_point = callback;
-            }));
-        ON_CALL(*this->connectivity_manager, send_to_websocket(_)).WillByDefault(Invoke([this](const std::string& m) {
+            });
+        ON_CALL(*this->connectivity_manager, send_to_websocket(_)).WillByDefault([this](const std::string& m) {
             std::lock_guard<std::mutex> lock(this->sent_mutex);
             this->sent.push_back(nlohmann::json::parse(m));
             this->sent_cv.notify_all();
             return true;
-        }));
+        });
 
         charge_point.start({}, BootReasonEnum::PowerUp, {});
         charge_point.on_websocket_connected(0, ocpp::v2::NetworkConnectionProfile{}, ocpp::OcppProtocolVersion::v16);
@@ -303,12 +302,12 @@ TEST_F(ChargePointConnectivityTest, OutgoingMessageGoesToSendToWebsocket) {
     // can deterministically wait for the transmission instead of racing a fixed sleep.
     EXPECT_CALL(*this->connectivity_manager, send_to_websocket(_))
         .Times(AtLeast(1))
-        .WillRepeatedly(Invoke([&](const std::string&) {
+        .WillRepeatedly([&](const std::string&) {
             std::lock_guard<std::mutex> lock(mtx);
             sent = true;
             cv.notify_all();
             return true;
-        }));
+        });
 
     auto charge_point = make_charge_point();
     charge_point->start({}, BootReasonEnum::PowerUp, {});
@@ -448,7 +447,7 @@ TEST_F(ChargePointConnectivityTest, AuthorizationKeyChangeAwaitsAnswerToCallInFl
     std::promise<std::string> key_set;
     auto key_set_future = key_set.get_future();
     EXPECT_CALL(*this->connectivity_manager, set_websocket_authorization_key(_))
-        .WillOnce(Invoke([&key_set](const std::string& key) { key_set.set_value(key); }));
+        .WillOnce([&key_set](const std::string& key) { key_set.set_value(key); });
 
     const auto in_flight = start_with_call_in_flight(*charge_point);
 
@@ -504,19 +503,19 @@ TEST_F(ChargePointSecuritySwitchTest, AcceptedSwitchKeptOnSuccessfulConnect) {
     std::promise<std::chrono::steady_clock::time_point> timer_armed;
     auto timer_armed_future = timer_armed.get_future();
     EXPECT_CALL(*this->connectivity_manager, reload_network_profiles()).Times(1);
-    EXPECT_CALL(*this->connectivity_manager, connect(_)).WillOnce(Invoke([&](std::optional<std::int32_t>) {
+    EXPECT_CALL(*this->connectivity_manager, connect(_)).WillOnce([&](std::optional<std::int32_t>) {
         std::lock_guard<std::mutex> lock(mtx);
         connect_thread = std::this_thread::get_id();
-    }));
+    });
     // The switch action asks for the connection state on its own thread right after it arms the revert timer.
-    ON_CALL(*this->connectivity_manager, is_websocket_connected()).WillByDefault(Invoke([&]() {
+    ON_CALL(*this->connectivity_manager, is_websocket_connected()).WillByDefault([&]() {
         std::lock_guard<std::mutex> lock(mtx);
         if (connect_thread == std::this_thread::get_id()) {
             connect_thread.reset();
             timer_armed.set_value(std::chrono::steady_clock::now());
         }
         return false;
-    }));
+    });
 
     const auto status = charge_point->set_configuration_key("SecurityProfile", "1");
     EXPECT_EQ(status, ConfigurationStatus::Accepted);
@@ -549,17 +548,17 @@ TEST_F(ChargePointSecuritySwitchTest, AcceptedSwitchRevertedOnTimeout) {
     std::vector<std::chrono::steady_clock::time_point> connect_times;
 
     // Count the switch's reload+connect and the revert's reload+connect; signal when the revert (2nd) has happened.
-    ON_CALL(*this->connectivity_manager, connect(_)).WillByDefault(Invoke([&](std::optional<std::int32_t>) {
+    ON_CALL(*this->connectivity_manager, connect(_)).WillByDefault([&](std::optional<std::int32_t>) {
         std::lock_guard<std::mutex> lock(mtx);
         ++connect_count;
         connect_times.push_back(std::chrono::steady_clock::now());
         cv.notify_all();
-    }));
-    ON_CALL(*this->connectivity_manager, reload_network_profiles()).WillByDefault(Invoke([&]() {
+    });
+    ON_CALL(*this->connectivity_manager, reload_network_profiles()).WillByDefault([&]() {
         std::lock_guard<std::mutex> lock(mtx);
         ++reload_count;
         cv.notify_all();
-    }));
+    });
 
     const auto status = charge_point->set_configuration_key("SecurityProfile", "1");
     EXPECT_EQ(status, ConfigurationStatus::Accepted);
@@ -602,9 +601,9 @@ TEST_F(ChargePointSecuritySwitchTest, AcceptedSwitchConnectsAfterCallInFlightIsA
 
     std::promise<void> connected;
     auto connected_future = connected.get_future();
-    EXPECT_CALL(*this->connectivity_manager, connect(_)).WillOnce(Invoke([&connected](std::optional<std::int32_t>) {
+    EXPECT_CALL(*this->connectivity_manager, connect(_)).WillOnce([&connected](std::optional<std::int32_t>) {
         connected.set_value();
-    }));
+    });
 
     const auto in_flight = start_with_call_in_flight(*charge_point);
 
@@ -631,32 +630,32 @@ TEST_F(ChargePointSecuritySwitchTest, OverlappingKeyChangeKeepsProfileSwitchReve
     const auto in_flight = start_with_call_in_flight(*charge_point);
 
     std::atomic<bool> connected{true};
-    ON_CALL(*this->connectivity_manager, is_websocket_connected()).WillByDefault(Invoke([&connected]() {
+    ON_CALL(*this->connectivity_manager, is_websocket_connected()).WillByDefault([&connected]() {
         return connected.load();
-    }));
+    });
 
     std::atomic<int> action_order{0};
     std::promise<void> reverted;
     auto reverted_future = reverted.get_future();
     EXPECT_CALL(*this->connectivity_manager, reload_network_profiles()).Times(2);
     EXPECT_CALL(*this->connectivity_manager, connect(_))
-        .WillOnce(Invoke([&](std::optional<std::int32_t>) {
+        .WillOnce([&](std::optional<std::int32_t>) {
             EXPECT_EQ(action_order.fetch_add(1), 0);
             connected = false;
-        }))
-        .WillOnce(Invoke([&](std::optional<std::int32_t>) {
+        })
+        .WillOnce([&](std::optional<std::int32_t>) {
             EXPECT_EQ(action_order.fetch_add(1), 2);
             reverted.set_value();
-        }));
+        });
 
     const std::string new_key = "0123456789ABCDEF0123456789ABCDEF";
     std::promise<void> key_applied;
     auto key_future = key_applied.get_future();
     EXPECT_CALL(*this->connectivity_manager, set_websocket_authorization_key(new_key))
-        .WillOnce(Invoke([&](const std::string&) {
+        .WillOnce([&](const std::string&) {
             EXPECT_EQ(action_order.fetch_add(1), 1);
             key_applied.set_value();
-        }));
+        });
 
     this->csms_to_charge_point(
         nlohmann::json{2, "switch", "ChangeConfiguration", {{"key", "SecurityProfile"}, {"value", "1"}}}.dump());
@@ -686,9 +685,9 @@ TEST_F(ChargePointSecuritySwitchTest, ConnectWithoutCloseReleasesQueuedCalls) {
 
     std::promise<void> connect_called;
     auto connect_future = connect_called.get_future();
-    EXPECT_CALL(*this->connectivity_manager, connect(_)).WillOnce(Invoke([&](std::optional<std::int32_t>) {
+    EXPECT_CALL(*this->connectivity_manager, connect(_)).WillOnce([&](std::optional<std::int32_t>) {
         connect_called.set_value();
-    }));
+    });
 
     this->csms_to_charge_point(
         nlohmann::json{2, "switch", "ChangeConfiguration", {{"key", "SecurityProfile"}, {"value", "1"}}}.dump());
