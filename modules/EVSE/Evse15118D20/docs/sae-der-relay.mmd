@@ -10,7 +10,7 @@ sequenceDiagram
     OCPP->>Module: grid_support set_active_directives
     Module->>Module: apply_active_der_directives
     opt AC_DER_SAE not advertised or its limits not derived yet
-        Note over Module: info log, revision untouched, stop here
+        Note over Module: info log, revision untouched, stop here;<br/>re-applied on the next energy transfer modes, AC parameters<br/>or AC maximum limits update
     end
     Module->>Module: relay_sae_grid_code
     Module->>Module: sae_relay_input<br/>sorted (id, received_at) plus nominal voltage and frequency
