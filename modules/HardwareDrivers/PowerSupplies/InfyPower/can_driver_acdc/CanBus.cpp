@@ -36,7 +36,7 @@ std::vector<everest::lib::io::can::can_recv_filter> infy_kernel_recv_filters() {
 }
 } // namespace
 
-CanBus::CanBus() : rx_thread_online{true}, can_bus(nullptr) {
+CanBus::CanBus() : can_bus(nullptr), rx_thread_online{true} {
 }
 
 CanBus::~CanBus() {

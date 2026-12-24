@@ -70,8 +70,8 @@ void AdAcEvse22KwzKitBSP::ready() {
         EVLOG_error << "AD-ACEVSE22KWZ-KIT reset not successful.";
     }
 
-    serial.signalSpuriousReset.connect([this]() { EVLOG_error << "AD-ACEVSE22KWZ-KIT spurious reset!"; });
-    serial.signalConnectionTimeout.connect([this]() { EVLOG_error << "AD-ACEVSE22KWZ-KIT UART timeout!"; });
+    serial.signalSpuriousReset.connect([]() { EVLOG_error << "AD-ACEVSE22KWZ-KIT spurious reset!"; });
+    serial.signalConnectionTimeout.connect([]() { EVLOG_error << "AD-ACEVSE22KWZ-KIT UART timeout!"; });
 
     invoke_ready(*p_powermeter);
     invoke_ready(*p_board_support);

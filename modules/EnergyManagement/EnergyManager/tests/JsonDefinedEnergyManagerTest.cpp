@@ -64,7 +64,7 @@ void JsonDefinedEnergyManagerTest::run_test(std::vector<date::utc_clock::time_po
 
     assert(_start_times.size() == expected_results.size());
 
-    for (int i = 0; i < _start_times.size(); i++) {
+    for (std::size_t i = 0; i < _start_times.size(); i++) {
 
         const auto enforced_limits = this->impl->run_optimizer(request, _start_times[i]);
 

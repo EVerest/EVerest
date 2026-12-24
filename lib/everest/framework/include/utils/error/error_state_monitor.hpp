@@ -11,7 +11,7 @@
 namespace Everest {
 namespace error {
 
-struct ErrorDatabase;
+class ErrorDatabase;
 
 ///
 /// \brief The StateMonitor class is used to monitor the state of multiple error types

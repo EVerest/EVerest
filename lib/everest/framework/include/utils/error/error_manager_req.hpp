@@ -13,8 +13,8 @@
 namespace Everest {
 namespace error {
 
-struct ErrorDatabase;
-struct ErrorTypeMap;
+class ErrorDatabase;
+class ErrorTypeMap;
 
 class ErrorManagerReq {
 public:

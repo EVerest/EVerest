@@ -104,7 +104,7 @@ WpaCliSetup::WifiScanList WpaCliSetup::do_scan_results(const std::string& interf
                     info.ssid = columns[4];
                     info.frequency = std::stoi(columns[1]);
                     info.signal_level = std::stoi(columns[2]);
-                    info.flags = std::move(parse_flags(columns[3]));
+                    info.flags = parse_flags(columns[3]);
                     result.push_back(std::move(info));
                 }
             }
@@ -345,7 +345,7 @@ WpaCliSetup::WifiScanList WpaCliSetup::scan_wifi(const std::string& interface) {
     if (do_scan(interface)) {
         // FIXME: is there a proper signal to check if the scan is ready? Maybe in the socket based interface
         std::this_thread::sleep_for(std::chrono::seconds(3));
-        result = std::move(do_scan_results(interface));
+        result = do_scan_results(interface);
     }
 
     return result;

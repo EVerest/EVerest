@@ -184,7 +184,7 @@ struct QuietModuleAdapterStub : public ModuleAdapterStub {
     std::optional<ModuleTierMappings> get_mapping_fn() override {
         return {};
     }
-    virtual std::shared_ptr<Everest::config::ConfigServiceClient> get_config_service_client_fn() {
+    std::shared_ptr<Everest::config::ConfigServiceClient> get_config_service_client_fn() override {
         return {};
     }
 };

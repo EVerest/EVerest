@@ -215,8 +215,9 @@ void ReservationHandler::on_connector_state_changed(const ConnectorState connect
     }
 
     auto& connectors = this->evses[evse_id]->connectors;
-    auto connector_it = std::find_if(connectors.begin(), connectors.end(),
-                                     [connector_id](const auto& connector) { return connector_id == connector.id; });
+    auto connector_it = std::find_if(connectors.begin(), connectors.end(), [connector_id](const auto& connector) {
+        return connector_id == static_cast<uint32_t>(connector.id);
+    });
 
     if (connector_it == connectors.end()) {
         // Connector with specific connector id not found

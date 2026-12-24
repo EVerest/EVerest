@@ -1905,7 +1905,6 @@ TEST_F(ChargerMinX1Test, RepeatedX1DoesNotRestartTheTimer) {
 
 TEST_F(ChargerMinX1Test, PrepareChargingPowerToggleWaitsInX1) {
     // EV in state B waiting in PrepareCharging, PWM on with 16 A
-    auto& ctx = charger->get_shared_context();
     charger->current_state(Charger::EvseState::PrepareCharging);
     charger->run_state_machine();
     ASSERT_TRUE(pwm_on());
@@ -2762,6 +2761,7 @@ SessionLog session_log;
 // PersistentStore stub
 PersistentStore::PersistentStore(const std::vector<std::unique_ptr<kvsIntf>>& r_store, const std::string module_id) :
     r_store(r_store) {
+    active = not this->r_store.empty();
 }
 
 void PersistentStore::store_session(const std::string& session_uuid) {

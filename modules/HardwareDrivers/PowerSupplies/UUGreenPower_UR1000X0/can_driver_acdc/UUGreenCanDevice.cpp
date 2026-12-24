@@ -179,6 +179,9 @@ void UUGreenCanDevice::rx_handler(uint32_t can_id, const std::vector<uint8_t>& p
             signal_serial_number(source_address, to_serial_number(packet.bytes23, packet.data));
 
         } break;
+
+        default:
+            break;
         }
     }
 

@@ -62,23 +62,23 @@ types::display_message::DisplayMessage inputs2dspmsg_types(const MessageContentP
 
     types::text_message::MessageContent msg_content{
         params.content,
-        params.format == MessageFormatValues.size()
+        static_cast<std::size_t>(params.format) == MessageFormatValues.size()
             ? std::nullopt
             : std::optional<types::text_message::MessageFormat>(MessageFormatValues[params.format]),
         params.language.empty() ? std::nullopt : std::optional<std::string>{params.language}};
     types::display_message::DisplayMessage msg{
         msg_content,
         params.msg_id.empty() ? std::nullopt : std::optional<int>(set_msg_id),
-        params.priority == MessagePriorityEnumValues.size()
+        static_cast<std::size_t>(params.priority) == MessagePriorityEnumValues.size()
             ? std::nullopt
             : std::optional<types::display_message::MessagePriorityEnum>(MessagePriorityEnumValues[params.priority]),
-        params.state == MessageStateEnumValues.size()
+        static_cast<std::size_t>(params.state) == MessageStateEnumValues.size()
             ? std::nullopt
             : std::optional<types::display_message::MessageStateEnum>(MessageStateEnumValues[params.state]),
         params.timestamp_from.empty() ? std::nullopt : std::optional<std::string>(params.timestamp_from),
         params.timestamp_to.empty() ? std::nullopt : std::optional<std::string>(params.timestamp_to),
         params.identifier_id.empty() ? std::nullopt : std::optional<std::string>(params.identifier_id),
-        params.id_type == Identifier_typeValues.size()
+        static_cast<std::size_t>(params.id_type) == Identifier_typeValues.size()
             ? std::nullopt
             : std::optional<types::display_message::IdentifierType>(Identifier_typeValues[params.id_type]),
         params.qr_code.empty() ? std::nullopt : std::optional<std::string>(params.qr_code)};
@@ -101,7 +101,6 @@ auto input_parameters_to_display_messages(
 auto comma_separated_ids_to_vector(const std::string& get_msg_id_str) {
     std::optional<std::vector<int32_t>> get_msg_ids = std::vector<int32_t>{};
 
-    int get_msg_id;
     std::stringstream msg_ids_ss(get_msg_id_str);
 
     while (msg_ids_ss.good()) {
@@ -121,14 +120,14 @@ auto comma_separated_ids_to_vector(const std::string& get_msg_id_str) {
 }
 
 auto msg_priority_int_to_optional_enum(int get_msg_priority_selected) {
-    return (get_msg_priority_selected < MessagePriorityEnumValues.size())
+    return (static_cast<std::size_t>(get_msg_priority_selected) < MessagePriorityEnumValues.size())
                ? std::optional<
                      types::display_message::MessagePriorityEnum>{MessagePriorityEnumValues[get_msg_priority_selected]}
                : std::nullopt;
 }
 
 auto msg_state_int_to_optional_enum(int get_msg_state_selected) {
-    return (get_msg_state_selected < MessageStateEnumValues.size())
+    return (static_cast<std::size_t>(get_msg_state_selected) < MessageStateEnumValues.size())
                ? std::optional<types::display_message::MessageStateEnum>{MessageStateEnumValues[get_msg_state_selected]}
                : std::nullopt;
 }

@@ -114,7 +114,7 @@ public:
     void unregister_handler(const std::string& topic, const Token& token) override {
         std::printf("unregister(%s)\n", topic.c_str());
     }
-    void stop_message_handling() {
+    void stop_message_handling() override {
     }
 
     // ========================================================================

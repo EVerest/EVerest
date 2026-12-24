@@ -49,7 +49,7 @@ void ReadHoldingRegistersResponse::from_generic(const GenericPDU& generic) {
 
     register_count = generic.data[0] / 2;
 
-    if (generic.data.size() != register_count * 2 + 1) {
+    if (generic.data.size() != register_count * 2U + 1U) {
         throw DecodingError(generic, "ReadHoldingRegisterResponse", "Invalid data size");
     }
 
@@ -79,7 +79,7 @@ GenericPDU ReadHoldingRegistersResponse::to_generic() const {
 
 std::vector<std::uint16_t> ReadHoldingRegistersResponse::get_register_data() const {
     std::vector<std::uint16_t> ret;
-    for (int i = 0; i < register_data.size(); i += 2) {
+    for (std::size_t i = 0; i < register_data.size(); i += 2) {
         ret.push_back((register_data[i] << 8) | register_data[i + 1]);
     }
     return ret;

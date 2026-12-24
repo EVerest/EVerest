@@ -757,7 +757,6 @@ TEST_F(AuthTest, test_two_plugins) {
 /// \brief Test if a connector receives authorization after subsequent plug-in and plug-out events
 TEST_F(AuthTest, test_authorization_after_plug_in_and_plug_out) {
     TokenHandlingResult result1;
-    TokenHandlingResult result2;
     std::vector<int32_t> connectors{1, 2};
     ProvidedIdToken provided_token_1 = get_provided_token(VALID_TOKEN_1, connectors);
 
@@ -2608,7 +2607,7 @@ TEST_F(AuthTest, test_rejected_token_with_unknown_evse) {
     EXPECT_CALL(mock_publish_token_validation_status_callback,
                 Call(Field(&ProvidedIdToken::id_token, provided_token.id_token), TokenValidationStatus::Rejected));
 
-    TokenHandlingResult result;
+    TokenHandlingResult result{};
     ASSERT_NO_THROW(result = this->auth_handler->on_token(provided_token));
     ASSERT_TRUE(result == TokenHandlingResult::REJECTED);
     ASSERT_FALSE(this->auth_receiver->get_authorization(0));
@@ -3685,7 +3684,6 @@ TEST_F(AuthTest, test_token_swipe_race_with_timeout) {
     std::shared_future<void> token_entered_future = token_entered_promise->get_future();
     std::shared_future<void> timeout_entered_future = timeout_entered_promise->get_future();
 
-    std::atomic<bool> token_validation_started{false};
     std::atomic<bool> timeout_triggered{false};
 
     std::vector<int32_t> connectors{1};

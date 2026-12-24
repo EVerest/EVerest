@@ -48,7 +48,8 @@ std::optional<std::pair<ocpp::v2::RegistrationRejectionReason, std::string>>
 V16KeyBinder::find_refusal(const std::string& key, const Target& target, const ocpp::v2::RegisteredVariable& registered,
                            const bool of_the_file) const {
     using ocpp::v2::RegistrationRejectionReason;
-    const auto& [component, variable] = target;
+    const auto& component = target.first;
+    const auto& variable = target.second;
 
     if (const auto it = this->file_key_by_target.find(target);
         not of_the_file and it != this->file_key_by_target.end()) {

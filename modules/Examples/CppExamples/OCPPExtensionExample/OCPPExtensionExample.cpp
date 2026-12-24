@@ -89,7 +89,7 @@ void OCPPExtensionExample::event_keys_to_monitor() {
     std::string key;
     while (std::getline(ss, key, ',')) {
         // Push each token into the vector
-        component_variables.push_back({"", key}); // For OCPP1.6 we only need to specify the variable.name
+        component_variables.push_back({{""}, {key}}); // For OCPP1.6 we only need to specify the variable.name
         monitored_keys.insert(std::move(key));
     }
 

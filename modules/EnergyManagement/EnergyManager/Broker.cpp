@@ -9,11 +9,11 @@ namespace module {
 
 Broker::Broker(Market& _market, BrokerContext& _context, EnergyManagerConfig _config) :
     local_market(_market),
-    context(_context),
-    config(_config),
     first_trade(globals.schedule_length, true),
     slot_type(globals.schedule_length, SlotType::Undecided),
-    num_phases(globals.schedule_length, {0, "empty"}) {
+    num_phases(globals.schedule_length, {0, "empty"}),
+    context(_context),
+    config(_config) {
 }
 
 Market& Broker::get_local_market() {
@@ -89,7 +89,6 @@ date::utc_clock::time_point Broker::to_timestamp(const types::energy::ScheduleRe
 
 bool Broker::time_slot_active(const int i, const ScheduleReq& offer) {
     const auto& now = globals.start_time;
-    const auto t_i = to_timestamp(offer[i]);
 
     int active_slot = 0;
     // Get active slot:
@@ -101,7 +100,7 @@ bool Broker::time_slot_active(const int i, const ScheduleReq& offer) {
         active_slot = offer.size() - 1;
     } else {
         // Somewhere in between
-        for (int n = 0; n < offer.size() - 1; n++) {
+        for (int n = 0; n < static_cast<int>(offer.size()) - 1; n++) {
             if (now > to_timestamp(offer[n]) and now < to_timestamp(offer[n + 1])) {
                 active_slot = n;
                 break;

@@ -101,14 +101,12 @@ private:
     std::mutex unsolicited_report_mutex;
     std::condition_variable unsolicited_report_cv;
 
-    const int MAX_NUMBER_OF_CONNECTORS = 4;
+    const std::size_t MAX_NUMBER_OF_CONNECTORS = 4;
 
     static const std::string DISPENSER_TELEMETRY_ALARMS_SUBTOPIC;
 
     // true if the psu wrote its mac address via modbus
     bool psu_mac_received = false;
-    // true if the psu wrote the connectors hmac key via modbus
-    bool connector_hmac_received = false;
 
     void init();
 
@@ -155,7 +153,7 @@ public:
         if (local_connector_number == 0) {
             throw std::runtime_error("Connector number must be greater than 0");
         }
-        if (local_connector_number > connectors.size()) {
+        if (static_cast<std::size_t>(local_connector_number) > connectors.size()) {
             throw std::runtime_error("Connector number too high. Max local connector number: " +
                                      std::to_string(connectors.size()));
         }

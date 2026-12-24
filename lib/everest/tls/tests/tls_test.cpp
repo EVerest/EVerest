@@ -22,7 +22,7 @@ std::string to_string(const std::uint8_t* const ptr, const std::size_t len) {
     std::stringstream string_stream;
     string_stream << std::hex;
 
-    for (int idx = 0; idx < len; ++idx)
+    for (std::size_t idx = 0; idx < len; ++idx)
         string_stream << std::setw(2) << std::setfill('0') << (int)ptr[idx];
 
     return string_stream.str();

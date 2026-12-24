@@ -71,8 +71,8 @@ void YetiDriver::ready() {
         EVLOG_error << "Yeti reset not successful.";
     }
 
-    serial.signalSpuriousReset.connect([this]() { EVLOG_error << "Yeti uC spurious reset!"; });
-    serial.signalConnectionTimeout.connect([this]() { EVLOG_error << "Yeti UART timeout!"; });
+    serial.signalSpuriousReset.connect([]() { EVLOG_error << "Yeti uC spurious reset!"; });
+    serial.signalConnectionTimeout.connect([]() { EVLOG_error << "Yeti UART timeout!"; });
 
     invoke_ready(*p_powermeter);
     invoke_ready(*p_board_support);
