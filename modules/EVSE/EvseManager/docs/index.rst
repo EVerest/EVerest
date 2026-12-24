@@ -347,7 +347,8 @@ State Transitions
 
 **Basic Flow**
 
-* ``Idle`` -> ``WaitingForAuthentication``: EV plugged in.
+* ``Idle`` -> ``WaitingForAuthentication``: EV plugged in. While a fatal error is active, ``Idle`` signals CP
+  state F and no session starts. An EV that is still plugged in when the error clears starts its session then.
 * ``WaitingForAuthentication`` -> ``PrepareCharging``: Authorized by EIM or PnC.
 * ``WaitingForAuthentication`` -> ``Finished``: Fatal error, stop requested (e.g. via
   ``request_stop_transaction`` or ``disable``), or EV unplugged.
