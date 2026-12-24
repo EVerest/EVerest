@@ -522,6 +522,47 @@ TEST_F(CompositeScheduleTestFixtureV21, V21TwoPhasesNoL3) {
     EXPECT_EQ(actual, expected);
 }
 
+TEST_F(CompositeScheduleTestFixtureV21, V21PeriodChangingOnlyL2AndL3IsKept) {
+    // the second period lowers phases L2 and L3 and leaves L1 as it was
+    this->load_charging_profiles_for_evse(BASE_JSON_PATH_V21 + "/phase_l2_l3_change/1/", DEFAULT_EVSE_ID);
+
+    const DateTime start_time("2024-01-17T18:00:00.000Z");
+    const DateTime end_time("2024-01-17T18:50:00.000Z");
+
+    EnhancedChargingSchedulePeriod period1;
+    period1.startPeriod = 0;
+    period1.limit = 16.0;
+    period1.limit_L2 = 16.0;
+    period1.limit_L3 = 16.0;
+    period1.numberPhases = 3;
+    period1.stackLevel = 0;
+    EnhancedChargingSchedulePeriod period2;
+    period2.startPeriod = 1800;
+    period2.limit = 16.0;
+    period2.limit_L2 = 8.0;
+    period2.limit_L3 = 8.0;
+    period2.numberPhases = 3;
+    period2.stackLevel = 0;
+    EnhancedCompositeSchedule expected;
+    expected.chargingSchedulePeriod = {period1, period2};
+    expected.evseId = DEFAULT_EVSE_ID;
+    expected.duration = 3000;
+    expected.scheduleStart = start_time;
+    expected.chargingRateUnit = ChargingRateUnitEnum::A;
+
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, "f1522902-1170-416f-8e43-9e3bce28fde7");
+    auto actual = handler->calculate_composite_schedule(start_time, end_time, DEFAULT_EVSE_ID, ChargingRateUnitEnum::A,
+                                                        false, false);
+    EXPECT_EQ(actual, expected);
+    ASSERT_EQ(actual.chargingSchedulePeriod.size(), 2);
+    const auto& periods = actual.chargingSchedulePeriod;
+    EXPECT_EQ(periods[0].limit_L2, 16.0F);
+    EXPECT_EQ(periods[0].limit_L3, 16.0F);
+    EXPECT_EQ(periods[1].startPeriod, 1800);
+    EXPECT_EQ(periods[1].limit_L2, 8.0F);
+    EXPECT_EQ(periods[1].limit_L3, 8.0F);
+}
+
 TEST_F(CompositeScheduleTestFixtureV21, ZeroDuration) {
     load_charging_profiles_for_evse(BASE_JSON_PATH_V21 + "/station_wide_three_phases/", STATION_WIDE_ID);
     const DateTime start_time("2024-01-17T18:00:00.000Z");
