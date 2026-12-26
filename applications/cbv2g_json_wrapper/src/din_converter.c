@@ -842,9 +842,9 @@ static int json_to_din_sa_schedule_tuple(cJSON* json, struct din_SAScheduleTuple
 
     cJSON* entries = cJSON_GetObjectItemCaseSensitive(pmax_schedule, "PMaxScheduleEntry");
     int count = cJSON_IsArray(entries) ? cJSON_GetArraySize(entries) : 0;
-    if (count < 1 || count > din_PMaxScheduleEntryType_5_ARRAY_SIZE) {
-        set_error("PMaxSchedule.PMaxScheduleEntry needs 1 to %d entries, got %d", din_PMaxScheduleEntryType_5_ARRAY_SIZE,
-                  count);
+    if (count < 1 || count > din_PMaxScheduleEntryType_12_ARRAY_SIZE) {
+        set_error("PMaxSchedule.PMaxScheduleEntry needs 1 to %d entries, got %d",
+                  din_PMaxScheduleEntryType_12_ARRAY_SIZE, count);
         return CBV2G_ERROR_JSON_PARSE;
     }
     tuple->PMaxSchedule.PMaxScheduleEntry.arrayLen = (uint16_t)count;

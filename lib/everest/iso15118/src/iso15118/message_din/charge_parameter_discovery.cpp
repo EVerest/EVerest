@@ -114,7 +114,8 @@ static void convert(const struct din_SAScheduleListType& in, datatypes::SASchedu
         out_tuple.sa_schedule_tuple_id = in_tuple.SAScheduleTupleID;
         out_tuple.pmax_schedule_id = in_tuple.PMaxSchedule.PMaxScheduleID;
         for (uint16_t e = 0;
-             e < in_tuple.PMaxSchedule.PMaxScheduleEntry.arrayLen and e < din_PMaxScheduleEntryType_5_ARRAY_SIZE; ++e) {
+             e < in_tuple.PMaxSchedule.PMaxScheduleEntry.arrayLen and e < din_PMaxScheduleEntryType_12_ARRAY_SIZE;
+             ++e) {
             const auto& in_entry = in_tuple.PMaxSchedule.PMaxScheduleEntry.array[e];
             // PMaxScheduleEntry carries a choice, and RelativeTimeInterval is the only member DIN
             // defines: TimeInterval's type is abstract and empty, so the other branch holds no
@@ -150,7 +151,7 @@ static void convert(const datatypes::SAScheduleList& in, struct din_SAScheduleLi
 
         uint16_t entry_count = 0;
         for (const auto& in_entry : in_tuple.pmax_schedule) {
-            if (entry_count >= din_PMaxScheduleEntryType_5_ARRAY_SIZE) {
+            if (entry_count >= din_PMaxScheduleEntryType_12_ARRAY_SIZE) {
                 break;
             }
             auto& out_entry = out_tuple.PMaxSchedule.PMaxScheduleEntry.array[entry_count];

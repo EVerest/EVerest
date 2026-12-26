@@ -1515,7 +1515,7 @@ static int encode_din_RSAKeyValueType(exi_bitstream_t* stream, const struct din_
 
 // Element: definition=complex; name={urn:din:70121:2012:MsgDataTypes}PMaxSchedule; type={urn:din:70121:2012:MsgDataTypes}PMaxScheduleType; base type=; content type=ELEMENT-ONLY;
 //          abstract=False; final=False;
-// Particle: PMaxScheduleID, SAIDType (1, 1); PMaxScheduleEntry, PMaxScheduleEntryType (1, 5) (original max unbounded);
+// Particle: PMaxScheduleID, SAIDType (1, 1); PMaxScheduleEntry, PMaxScheduleEntryType (1, 12) (original max unbounded);
 static int encode_din_PMaxScheduleType(exi_bitstream_t* stream, const struct din_PMaxScheduleType* PMaxScheduleType) {
     int grammar_id = 33;
     int done = 0;
@@ -5777,13 +5777,13 @@ static int encode_din_PaymentOptionsType(exi_bitstream_t* stream, const struct d
             }
             break;
         case 130:
-            // Grammar: ID=130; read/write bits=2; START (PaymentOption), END Element
+            // Grammar: ID=130; read/write bits=2; LOOP (PaymentOption), END Element
             if (PaymentOption_currentIndex < PaymentOptionsType->PaymentOption.arrayLen)
             {
                 error = exi_basetypes_encoder_nbit_uint(stream, 2, 0);
                 if (error == EXI_ERROR__NO_ERROR)
                 {
-                    // Event: START (string); next=3
+                    // Event: LOOP (string); next=130
                     error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                     if (error == EXI_ERROR__NO_ERROR)
                     {
@@ -5794,7 +5794,7 @@ static int encode_din_PaymentOptionsType(exi_bitstream_t* stream, const struct d
                             error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                             if (error == EXI_ERROR__NO_ERROR)
                             {
-                                grammar_id = 3;
+                                grammar_id = 130;
                             }
                         }
                     }

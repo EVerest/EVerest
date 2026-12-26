@@ -3274,7 +3274,15 @@ static int encode_iso2_SubCertificatesType(exi_bitstream_t* stream, const struct
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 65;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (Certificate_currentIndex < 4)
+                                    {
+                                        grammar_id = 65;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 3;
+                                    }
                                 }
                             }
                         }
@@ -3704,7 +3712,7 @@ static int encode_iso2_SalesTariffEntryType(exi_bitstream_t* stream, const struc
                         }
                         else
                         {
-                            grammar_id = 77;
+                            grammar_id = 3;
                         }
                     }
                 }
@@ -4246,7 +4254,7 @@ static int encode_iso2_SalesTariffType(exi_bitstream_t* stream, const struct iso
                         }
                         else
                         {
-                            grammar_id = 87;
+                            grammar_id = 3;
                         }
                     }
                 }
@@ -4321,7 +4329,7 @@ static int encode_iso2_SalesTariffType(exi_bitstream_t* stream, const struct iso
                         }
                         else
                         {
-                            grammar_id = 89;
+                            grammar_id = 3;
                         }
                     }
                 }
@@ -5466,7 +5474,15 @@ static int encode_iso2_SupportedEnergyTransferModeType(exi_bitstream_t* stream, 
                             error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                             if (error == EXI_ERROR__NO_ERROR)
                             {
-                                grammar_id = 107;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (EnergyTransferMode_currentIndex < 6)
+                                {
+                                    grammar_id = 107;
+                                }
+                                else
+                                {
+                                    grammar_id = 3;
+                                }
                             }
                         }
                     }

@@ -1681,7 +1681,7 @@ static int decode_din_RSAKeyValueType(exi_bitstream_t* stream, struct din_RSAKey
 
 // Element: definition=complex; name={urn:din:70121:2012:MsgDataTypes}PMaxSchedule; type={urn:din:70121:2012:MsgDataTypes}PMaxScheduleType; base type=; content type=ELEMENT-ONLY;
 //          abstract=False; final=False;
-// Particle: PMaxScheduleID, SAIDType (1, 1); PMaxScheduleEntry, PMaxScheduleEntryType (1, 5) (original max unbounded);
+// Particle: PMaxScheduleID, SAIDType (1, 1); PMaxScheduleEntry, PMaxScheduleEntryType (1, 12) (original max unbounded);
 static int decode_din_PMaxScheduleType(exi_bitstream_t* stream, struct din_PMaxScheduleType* PMaxScheduleType) {
     int grammar_id = 33;
     int done = 0;
@@ -1726,13 +1726,13 @@ static int decode_din_PMaxScheduleType(exi_bitstream_t* stream, struct din_PMaxS
                 case 0:
                     // Event: START (PMaxScheduleEntry, PMaxScheduleEntryType (EntryType)); next=35
                     // decode: element array
-                    if (PMaxScheduleType->PMaxScheduleEntry.arrayLen < din_PMaxScheduleEntryType_5_ARRAY_SIZE)
+                    if (PMaxScheduleType->PMaxScheduleEntry.arrayLen < din_PMaxScheduleEntryType_12_ARRAY_SIZE)
                     {
                         error = decode_din_PMaxScheduleEntryType(stream, &PMaxScheduleType->PMaxScheduleEntry.array[PMaxScheduleType->PMaxScheduleEntry.arrayLen++]);
                     }
                     else
                     {
-                        // static array not large enough, only din_PMaxScheduleEntryType_5_ARRAY_SIZE elements
+                        // static array not large enough, only din_PMaxScheduleEntryType_12_ARRAY_SIZE elements
                         error = EXI_ERROR__ARRAY_OUT_OF_BOUNDS;
                     }
                     grammar_id = 35;
@@ -1753,13 +1753,13 @@ static int decode_din_PMaxScheduleType(exi_bitstream_t* stream, struct din_PMaxS
                 case 0:
                     // Event: LOOP (PMaxScheduleEntry, PMaxScheduleEntryType (EntryType)); next=35
                     // decode: element array
-                    if (PMaxScheduleType->PMaxScheduleEntry.arrayLen < din_PMaxScheduleEntryType_5_ARRAY_SIZE)
+                    if (PMaxScheduleType->PMaxScheduleEntry.arrayLen < din_PMaxScheduleEntryType_12_ARRAY_SIZE)
                     {
                         error = decode_din_PMaxScheduleEntryType(stream, &PMaxScheduleType->PMaxScheduleEntry.array[PMaxScheduleType->PMaxScheduleEntry.arrayLen++]);
                     }
                     else
                     {
-                        // static array not large enough, only din_PMaxScheduleEntryType_5_ARRAY_SIZE elements
+                        // static array not large enough, only din_PMaxScheduleEntryType_12_ARRAY_SIZE elements
                         error = EXI_ERROR__ARRAY_OUT_OF_BOUNDS;
                     }
                     grammar_id = 35;
@@ -7336,14 +7336,14 @@ static int decode_din_PaymentOptionsType(exi_bitstream_t* stream, struct din_Pay
             }
             break;
         case 130:
-            // Grammar: ID=130; read/write bits=2; START (PaymentOption), END Element
+            // Grammar: ID=130; read/write bits=2; LOOP (PaymentOption), END Element
             error = exi_basetypes_decoder_nbit_uint(stream, 2, &eventCode);
             if (error == 0)
             {
                 switch (eventCode)
                 {
                 case 0:
-                    // Event: START (PaymentOption, paymentOptionType (string)); next=3
+                    // Event: LOOP (PaymentOption, paymentOptionType (string)); next=130
                     // decode: enum array
                     if (PaymentOptionsType->PaymentOption.arrayLen < din_paymentOptionType_2_ARRAY_SIZE)
                     {
@@ -7380,7 +7380,7 @@ static int decode_din_PaymentOptionsType(exi_bitstream_t* stream, struct din_Pay
                         {
                             if (eventCode == 0)
                             {
-                                grammar_id = 3;
+                                grammar_id = 130;
                             }
                             else
                             {

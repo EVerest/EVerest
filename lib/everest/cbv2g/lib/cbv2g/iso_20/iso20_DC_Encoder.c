@@ -6941,7 +6941,7 @@ static int encode_iso20_dc_ReceiptType(exi_bitstream_t* stream, const struct iso
                         }
                         else
                         {
-                            grammar_id = 130;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -7040,7 +7040,7 @@ static int encode_iso20_dc_ReceiptType(exi_bitstream_t* stream, const struct iso
                         }
                         else
                         {
-                            grammar_id = 132;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -7126,7 +7126,7 @@ static int encode_iso20_dc_ReceiptType(exi_bitstream_t* stream, const struct iso
                         }
                         else
                         {
-                            grammar_id = 134;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -7199,7 +7199,7 @@ static int encode_iso20_dc_ReceiptType(exi_bitstream_t* stream, const struct iso
                         }
                         else
                         {
-                            grammar_id = 136;
+                            grammar_id = 2;
                         }
                     }
                 }

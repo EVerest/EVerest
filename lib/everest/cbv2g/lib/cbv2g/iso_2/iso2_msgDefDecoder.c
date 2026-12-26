@@ -3671,7 +3671,15 @@ static int decode_iso2_SubCertificatesType(exi_bitstream_t* stream, struct iso2_
                         if (error == 0)
                         {
                             SubCertificatesType->Certificate.arrayLen++;
-                            grammar_id = 65;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (SubCertificatesType->Certificate.arrayLen < 4)
+                            {
+                                grammar_id = 65;
+                            }
+                            else
+                            {
+                                grammar_id = 3;
+                            }
                         }
                     }
                     else
@@ -4279,7 +4287,7 @@ static int decode_iso2_SalesTariffEntryType(exi_bitstream_t* stream, struct iso2
                     }
                     else
                     {
-                        grammar_id = 77;
+                        grammar_id = 3;
                     }
                     break;
                 case 1:
@@ -5052,7 +5060,7 @@ static int decode_iso2_SalesTariffType(exi_bitstream_t* stream, struct iso2_Sale
                     }
                     else
                     {
-                        grammar_id = 87;
+                        grammar_id = 3;
                     }
                     break;
                 case 1:
@@ -5160,7 +5168,7 @@ static int decode_iso2_SalesTariffType(exi_bitstream_t* stream, struct iso2_Sale
                     }
                     else
                     {
-                        grammar_id = 89;
+                        grammar_id = 3;
                     }
                     break;
                 case 1:
@@ -6544,7 +6552,15 @@ static int decode_iso2_SupportedEnergyTransferModeType(exi_bitstream_t* stream, 
                         {
                             if (eventCode == 0)
                             {
-                                grammar_id = 107;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (SupportedEnergyTransferModeType->EnergyTransferMode.arrayLen < 6)
+                                {
+                                    grammar_id = 107;
+                                }
+                                else
+                                {
+                                    grammar_id = 3;
+                                }
                             }
                             else
                             {
