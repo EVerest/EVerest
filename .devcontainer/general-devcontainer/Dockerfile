@@ -69,6 +69,14 @@ RUN ls -al /tmp/everest_dev_tool \
         /tmp/everest_dev_tool/ \
     && rm -rf /tmp/everest_dev_tool
 
+# EVerest Dependency Manager
+
+COPY --from=everest_dependency_manager_src . /tmp/dependency_manager
+RUN python3 -m pip install \
+        --break-system-packages \
+        /tmp/dependency_manager/ \
+    && rm -rf /tmp/dependency_manager
+
 ##################################################################
 
 # Modify the existing docker user and group to match the host's USER_UID and USER_GID
