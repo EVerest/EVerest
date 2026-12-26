@@ -371,10 +371,12 @@ bool within_limits(const VariableCharacteristics& characteristics, const std::st
         if (allow_zero and i == 0) {
             return true;
         }
-        if (characteristics.minLimit.has_value() and i < convert_to_positive_size_t(characteristics.minLimit.value())) {
+        if (characteristics.minLimit.has_value() and
+            static_cast<double>(i) < static_cast<double>(characteristics.minLimit.value())) {
             return false;
         }
-        if (characteristics.maxLimit.has_value() and i > convert_to_positive_size_t(characteristics.maxLimit.value())) {
+        if (characteristics.maxLimit.has_value() and
+            static_cast<double>(i) > static_cast<double>(characteristics.maxLimit.value())) {
             return false;
         }
         return true;
