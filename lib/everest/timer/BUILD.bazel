@@ -2,7 +2,8 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 
 cc_library(
     name = "libtimer",
-    hdrs = ["include/everest/timer.hpp"],
+    srcs = ["lib/timer.cpp"],
+    hdrs = glob(["include/**/*.hpp"]),
     deps = [
         "@boost.asio",
         "@com_github_HowardHinnant_date//:date",
