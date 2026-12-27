@@ -6,7 +6,6 @@ project(everest-timer
 
 # options
 option(BUILD_EXAMPLES "Build examples" OFF)
-option(CMAKE_RUN_CLANG_TIDY "Run clang-tidy" OFF)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)

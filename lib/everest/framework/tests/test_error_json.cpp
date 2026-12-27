@@ -88,3 +88,45 @@ SCENARIO("Serialize the trigger value of an error") {
         }
     }
 }
+
+SCENARIO("Serialize the causes of an error") {
+    GIVEN("An error without causes") {
+        const auto error = make_error();
+
+        THEN("The key is left out entirely") {
+            const nlohmann::json j(error);
+            CHECK_FALSE(j.contains("caused_by"));
+        }
+
+        THEN("It survives a round trip") {
+            const auto result = nlohmann::json(error).get<Everest::error::Error>();
+            CHECK(result.caused_by.empty());
+        }
+    }
+
+    GIVEN("An error with causes") {
+        auto error = make_error();
+        error.caused_by = {Everest::error::UUID("first-cause"), Everest::error::UUID("second-cause")};
+
+        THEN("The uuids are listed in order") {
+            const nlohmann::json j(error);
+            CHECK(j.at("caused_by") == nlohmann::json::array({"first-cause", "second-cause"}));
+        }
+
+        THEN("It survives a round trip") {
+            const auto result = nlohmann::json(error).get<Everest::error::Error>();
+            CHECK(result.caused_by == error.caused_by);
+        }
+    }
+
+    GIVEN("An error object written before the attribute existed") {
+        nlohmann::json j(make_error());
+        j.erase("caused_by");
+
+        THEN("It is read without causes") {
+            const auto result = j.get<Everest::error::Error>();
+            CHECK(result.caused_by.empty());
+            CHECK(result.type == "evse_board_support/MREC3HighTemperature");
+        }
+    }
+}

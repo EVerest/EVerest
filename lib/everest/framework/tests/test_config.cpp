@@ -501,6 +501,49 @@ SCENARIO("Check ManagerConfig Constructor", "[!throws]") {
             CHECK(source_of("valid_bool_config_entry") == everest::config::ConfigurationSource::Default);
         }
     }
+    GIVEN("A config with module ID placeholders") {
+        auto ms =
+            Everest::ManagerSettings(bin_dir + "module_id_expansion/", bin_dir + "module_id_expansion/config.yaml");
+        auto mc = Everest::ManagerConfig(ms);
+
+        const auto& module_configs = mc.get_module_configurations();
+        const auto get_value =
+            [&module_configs](const std::string& module_id, const std::string& implementation_id,
+                              const std::string& parameter_name) -> const everest::config::ConfigEntry& {
+            const auto& parameters = module_configs.at(module_id).configuration_parameters.at(implementation_id);
+            const auto parameter = std::find_if(parameters.begin(), parameters.end(),
+                                                [&parameter_name](const auto& p) { return p.name == parameter_name; });
+            REQUIRE(parameter != parameters.end());
+            return parameter->value;
+        };
+
+        THEN("known placeholders are expanded for module and implementation configuration") {
+            CHECK(std::get<std::string>(get_value("connector_1", "!module", "valid_config_entry")) ==
+                  "prefix-connector_1-${unknown}-connector_1");
+            CHECK(std::get<std::string>(get_value("connector_1", "main", "valid_config_entry")) == "impl-connector_1");
+            CHECK(std::get<std::string>(get_value("connector-2", "!module", "valid_config_entry")) ==
+                  "/srv/everest/connector-2");
+            CHECK(std::get<std::string>(get_value("connector-2", "main", "valid_config_entry")) == "unchanged");
+        }
+
+        THEN("manifest defaults are expanded before schema validation") {
+            CHECK(std::get<std::string>(get_value("connector_1", "!module", "module_id_default")) ==
+                  "/logs/connector_1");
+            CHECK(std::get<std::string>(get_value("connector-2", "!module", "module_id_default")) ==
+                  "/logs/connector-2");
+            CHECK(std::get<double>(get_value("connector_1", "!module", "valid_config_entry_with_default")) == 42.0);
+        }
+
+        THEN("serialized module configuration contains expanded values") {
+            const auto serialized = Everest::get_serialized_module_config("connector_1", module_configs);
+            const auto serialized_module = serialized.at("module_config").get<everest::config::ModuleConfig>();
+            const auto& parameters = serialized_module.configuration_parameters.at("!module");
+            const auto parameter = std::find_if(parameters.begin(), parameters.end(),
+                                                [](const auto& p) { return p.name == "valid_config_entry"; });
+            REQUIRE(parameter != parameters.end());
+            CHECK(std::get<std::string>(parameter->value) == "prefix-connector_1-${unknown}-connector_1");
+        }
+    }
     GIVEN("A valid config with a valid module and a user-config applied") {
         auto ms = Everest::ManagerSettings(bin_dir + "valid_module_config_userconfig/",
                                            bin_dir + "valid_module_config_userconfig/config.yaml");
@@ -514,7 +557,7 @@ SCENARIO("Check ManagerConfig Constructor", "[!throws]") {
                 for (const auto& param : config_params.at("!module")) {
                     if (param.name == "valid_config_entry") {
                         found = true;
-                        CHECK(std::get<std::string>(param.value) == "hi");
+                        CHECK(std::get<std::string>(param.value) == "hi-valid_module");
                     }
                 }
 
@@ -550,7 +593,7 @@ SCENARIO("Check ManagerConfig Constructor", "[!throws]") {
         THEN("Without --user-config the default location next to the config is used") {
             const Everest::ManagerSettings ms(dir, Everest::resolve_boot_source(dir + "config.yaml", "", false, false));
             CHECK(ms.user_config_file == fs::canonical(dir + "config.yaml").parent_path() / "user-config/config.yaml");
-            CHECK(valid_config_entry(ms) == "hi");
+            CHECK(valid_config_entry(ms) == "hi-valid_module");
         }
         THEN("The explicit user-config is merged instead of the default one") {
             const auto ms = boot_with_user_config(explicit_user_config);
@@ -1098,4 +1141,57 @@ TEST_CASE("Preloaded values that originated from a manifest default follow the m
         CHECK(std::get<std::string>(param.value) == "hello there");
         CHECK(param.source == ConfigurationSource::User);
     }
+}
+
+TEST_CASE("Preloaded module-id placeholders preserve configuration origins", "[config]") {
+    using everest::config::ConfigurationSource;
+
+    const auto dir = Everest::tests::get_bin_dir().string() + "/module_id_expansion/";
+    const Everest::ManagerSettings ms(dir, dir + "config.yaml");
+    auto module_configs = Everest::ManagerConfig(ms).get_module_configurations();
+    const auto find_param = [](auto& configs) -> auto& {
+        auto& params = configs.at("connector_1").configuration_parameters.at("!module");
+        const auto it = std::find_if(params.begin(), params.end(),
+                                     [](const auto& param) { return param.name == "module_id_default"; });
+        REQUIRE(it != params.end());
+        return *it;
+    };
+    auto& stored = find_param(module_configs);
+    auto expected_source = ConfigurationSource::Default;
+    std::string expected_value = "/logs/connector_1";
+
+    SECTION("A stale default follows the expanded manifest default") {
+        stored.value = "/logs/old_instance";
+    }
+    SECTION("A user placeholder is expanded before validating the schema") {
+        stored.value = "/logs/custom_${module_id}";
+        stored.source = ConfigurationSource::User;
+        expected_source = ConfigurationSource::User;
+        expected_value = "/logs/custom_connector_1";
+    }
+    SECTION("An unknown placeholder equal to the expanded default becomes a default") {
+        stored.value = "/logs/${module_id}";
+        stored.source = ConfigurationSource::Unknown;
+    }
+    SECTION("An unknown placeholder different from the expanded default becomes a user value") {
+        stored.value = "/logs/custom_${module_id}";
+        stored.source = ConfigurationSource::Unknown;
+        expected_source = ConfigurationSource::User;
+        expected_value = "/logs/custom_connector_1";
+    }
+    SECTION("An invalid user value is rejected after expansion") {
+        stored.value = "/invalid/${module_id}";
+        stored.source = ConfigurationSource::User;
+        CHECK_THROWS_AS(Everest::validate_preloaded_module_configs(ms, module_configs), Everest::EverestConfigError);
+        return;
+    }
+    SECTION("An invalid value of unknown origin falls back to the expanded default") {
+        stored.value = "/invalid/${module_id}";
+        stored.source = ConfigurationSource::Unknown;
+    }
+
+    auto validated = Everest::validate_preloaded_module_configs(ms, module_configs);
+    const auto& param = find_param(validated.module_configs);
+    CHECK(std::get<std::string>(param.value) == expected_value);
+    CHECK(param.source == expected_source);
 }

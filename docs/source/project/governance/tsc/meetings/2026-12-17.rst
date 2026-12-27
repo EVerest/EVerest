@@ -1,0 +1,80 @@
+EVerest TSC Meeting - 17 December 2026
+======================================
+ 
+ 
+Attendance
+----------
+ 
+ 
+Voting Members
+~~~~~~~~~~~~~~
+ 
+- [x] (Chair) Marco Möller [Pionix]
+- [ ] Cornelius Claussen [Pionix] -> delegated vote to Marco
+- [ ] Kai-Uwe Hermann [Pionix]
+- [ ] Piet Gömpel [Pionix] -> deligated vote to Marco
+- [x] Moritz Barsnick [chargebyte]
+- [x] Holger Rapp [Qwello]
+ 
+Other Attendees
+~~~~~~~~~~~~~~~
+- S. Shankari
+- Craig Rodine [Independent]
+- Robert de Leeuw [Pionix]
+ 
+ 
+Agenda
+------
+ 
+- Highlights of the month
+- EVerest Development Update
+    - Core Updates
+    - Cloud Communication WG
+    - Car Communication WG
+- Vulnerability Management Team Update
+- EVerest stable release 2026.10.1
+- EVerest Roadmap 2027
+    - How we build the roadmap and alignment timeline
+    - Review of the 2026 roadmap
+    - What is still open, what are we missing?
+ 
+- Events Recap
+    - EVerest CPO Forum (online, Dec 1)
+    - Eclipse SDV blueprint call: open-source EVCC idea (online, Dec 3)
+    - MW+ megawatt charging meeting, Argonne (online, Dec 3)
+    - KEBS TC 199 e-mobility, Kenya (online, Dec 9)
+- Upcoming Events
+    - EVerest CPO Forum (online, Jan 26, 17:00 CET)
+    - EU Open Source Week 2027 (Brussels, Jan 25 - Feb 1)
+    - FOSDEM 2027 (Brussels, Jan 30-31)
+    - More 2027 events in the slides
+ 
+- Next TSC on January 28th 2027 at 5pm CET
+
+- voting:
+    - Election of a new TSC member: Craig Rodine [Independent]
+  
+Action Items
+------------
+- Send out recording and slides to EVerest mailing list
+- All: add your wishes to the 2027 roadmap: https://docs.google.com/presentation/d/1KrVlUl1H4UeXegqFaQZ8NrMchHNTS71pXhK7A8-8oio/edit
+- Tell everest@lists.lfenergy.org where you will show EVerest
+ 
+ 
+Recording:
+----------
+- `https://youtu.be/dWxcWhKizh4 <https://youtu.be/dWxcWhKizh4>`_
+ 
+ 
+Notes
+-----
+Decisions:
+- Vote: elect Craig Rodine [Independent] as new TSC voting member. Result: accepted
+ 
+Other:
+- 2026.10.1 released on 4 December: first maintenance release of 2026.10, no breaking changes, no action needed when upgrading from 2026.10.0, see the release notes: https://github.com/EVerest/EVerest/releases/tag/2026.10.1
+- Security fixes now target 2026.10; 2026.02 is out of security support
+- Public API compatibility is checked automatically on every PR, backed by a registry of deprecations and experimental components
+- Removed on main after their deprecation period: EvseV2G, IsoMux, API and EvAPI modules; Evse15118D20 is the ISO 15118 stack
+- Roadmap 2027: working groups reviewed input in December; TSC consolidates on 17 Dec and 28 Jan, final adjustments on 25 Feb, then published on everest.github.io; presented at the Edge Interoperability and Flexibility SIG on 24 Feb
+ 

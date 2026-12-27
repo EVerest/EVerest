@@ -115,9 +115,9 @@ protected:
 // handling and persistence are OCPP 2.x behaviour.
 TEST_F(ChargePointProfileSwitchTest, AcceptedBootNotificationRecordsSuccessfulConnection) {
     std::atomic<int> recorded{0};
-    ON_CALL(*this->connectivity_manager, record_successful_connection()).WillByDefault(::testing::Invoke([&recorded]() {
+    ON_CALL(*this->connectivity_manager, record_successful_connection()).WillByDefault([&recorded]() {
         recorded += 1;
-    }));
+    });
     EXPECT_CALL(*this->connectivity_manager, confirm_successful_connection()).Times(0);
 
     auto charge_point = start_registered_on(SLOT_1);
@@ -332,9 +332,9 @@ TEST_F(ChargePointProfileSwitchTest, SwitchWhilePendingWhenDisabledSendsNoBootNo
 // B10.FR.07 fallback target follows plain reconnects too.
 TEST_F(ChargePointProfileSwitchTest, ReconnectOnSameSlotRecordsSuccessfulConnection) {
     std::atomic<int> recorded{0};
-    ON_CALL(*this->connectivity_manager, record_successful_connection()).WillByDefault(::testing::Invoke([&recorded]() {
+    ON_CALL(*this->connectivity_manager, record_successful_connection()).WillByDefault([&recorded]() {
         recorded += 1;
-    }));
+    });
     auto charge_point = start_registered_on(SLOT_1);
     const auto recorded_after_boot = recorded.load();
 

@@ -48,7 +48,6 @@
 
 using ::testing::_;
 using ::testing::ByMove;
-using ::testing::Invoke;
 using ::testing::MockFunction;
 using ::testing::Return;
 using ::testing::ReturnRef;

@@ -80,8 +80,8 @@ struct Finding {
 /// every other field. Without an entry, or without a section for the protocol version, the built-in result is reported
 /// unchanged.
 ///
-/// evse_manager/Inoperative is never overridden: OCPP 1.6 reports a connector as Faulted only through the
-/// built-in mapping of that error.
+/// evse_manager/Inoperative is never overridden: it stands for the errors that caused it, which have entries of their
+/// own.
 ///
 /// \code
 /// const auto info = custom_mapping.overlay(error, built_in_mapping.try_convert(error).value());

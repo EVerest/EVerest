@@ -4,6 +4,9 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include <generic_ocpp.hpp>
@@ -19,13 +22,32 @@
 namespace {
 using namespace stubs;
 
-TEST(GenericOcppTester, init) {
+class GenericOcppLoggingTest : public testing::TestWithParam<bool> {
+protected:
+    std::filesystem::path work_dir;
+
+    void SetUp() override {
+        work_dir = std::filesystem::temp_directory_path() /
+                   ("ocppmulti_logging_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(work_dir);
+        if (GetParam()) {
+            std::ofstream(work_dir / "parent") << "Blocks directory creation";
+        }
+    }
+
+    void TearDown() override {
+        std::filesystem::remove_all(work_dir);
+    }
+};
+
+TEST_P(GenericOcppLoggingTest, init) {
     using ::testing::_;
     using ::testing::InSequence;
     using ::testing::Return;
 
     stubs::ChargePointStub chargepoint;
     stubs::ConfigStub config;
+    config.MessageLogPath = (work_dir / "parent" / "nested" / "logs").string();
     stubs::ModuleInterfaces interfaces;
 
     std::vector<json> received;
@@ -60,7 +82,10 @@ TEST(GenericOcppTester, init) {
         [&ocpp](const Everest::error::Error& arg) { ocpp.cb_error_handler(arg); },
         [&ocpp](const Everest::error::Error& arg) { ocpp.cb_error_cleared_handler(arg); });
 
-    ocpp.init();
+    ASSERT_NO_THROW(ocpp.init());
+    if (!GetParam()) {
+        EXPECT_TRUE(std::filesystem::is_directory(config.MessageLogPath));
+    }
 
     // ocpp.ready() waits for the EVSE managers to be ready
     interfaces.publish_ready(0, true);
@@ -72,6 +97,8 @@ TEST(GenericOcppTester, init) {
     EXPECT_EQ(received[0], json{});
     EXPECT_EQ(received[1], json{});
 }
+
+INSTANTIATE_TEST_SUITE_P(MessageLogPath, GenericOcppLoggingTest, testing::Bool());
 
 TEST(GenericOcppTester, queuedInoperativeFaultKeepsEvseId) {
     // An evse_manager/Inoperative raised before OCPP has started is queued and replayed in ready().

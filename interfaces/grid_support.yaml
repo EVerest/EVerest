@@ -31,8 +31,8 @@ vars:
     $ref: /grid_support#/EVSECapability
   alarm:
     description: >-
-      Grid event alarm raised by the device. alarm_ended=false marks the
-      condition turning on, alarm_ended=true marks it clearing/turning off.
-      Forwarded upstream by the protocol backend.
+      Grid event alarm raised by the device. alarm_ended=false marks a
+      condition taking over from the active alarm, alarm_ended=true marks
+      the active alarm clearing. Forwarded upstream by the protocol backend.
     type: object
     $ref: /grid_support#/GridAlarm

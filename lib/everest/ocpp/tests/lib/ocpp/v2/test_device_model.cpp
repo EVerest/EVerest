@@ -927,6 +927,96 @@ TEST_F(DeviceModelTest, test_set_monitor_with_id_of_hardwired_monitor_is_rejecte
     EXPECT_EQ(meta->monitors.at(monitor_id).monitor.value, 1000.0F);
 }
 
+/// N04.FR.10: an update that gives a monitor the type and severity of another monitor on the same variable is
+/// answered with Duplicate and leaves the stored monitors unchanged
+TEST_F(DeviceModelTest, test_set_monitor_with_id_reports_duplicate) {
+    const auto& interval = ControllerComponentVariables::AlignedDataInterval;
+    const auto& variable = interval.variable.value();
+
+    clear_all_monitors(*dm, interval.component, variable);
+
+    const auto update_status = [&](const std::int32_t id, const MonitorEnum type, const float value,
+                                   const std::int32_t severity) -> std::optional<SetMonitoringStatusEnum> {
+        auto request = make_monitor_request(interval.component, variable, type, value, severity);
+        request.id = id;
+        const auto results = dm->set_monitors({request});
+        if (results.size() != 1) {
+            return std::nullopt;
+        }
+        return results[0].status;
+    };
+
+    const auto get_meta = [&]() -> std::optional<VariableMetaData> {
+        return dm->get_variable_meta_data(interval.component, variable);
+    };
+
+    const auto set_results =
+        dm->set_monitors({make_monitor_request(interval.component, variable, MonitorEnum::UpperThreshold, 1000.0F, 3),
+                          make_monitor_request(interval.component, variable, MonitorEnum::UpperThreshold, 1100.0F, 5),
+                          make_monitor_request(interval.component, variable, MonitorEnum::Delta, 50.0F, 3)});
+
+    ASSERT_EQ(set_results.size(), 3);
+    for (const auto& result : set_results) {
+        ASSERT_EQ(result.status, SetMonitoringStatusEnum::Accepted);
+        ASSERT_TRUE(result.id.has_value());
+    }
+
+    const auto upper5_id = set_results[1].id.value();
+    const auto delta3_id = set_results[2].id.value();
+
+    EXPECT_EQ(update_status(upper5_id, MonitorEnum::UpperThreshold, 1200.0F, 3), SetMonitoringStatusEnum::Duplicate);
+    EXPECT_EQ(update_status(delta3_id, MonitorEnum::UpperThreshold, 60.0F, 3), SetMonitoringStatusEnum::Duplicate);
+
+    auto meta = get_meta();
+    ASSERT_TRUE(meta.has_value());
+    ASSERT_EQ(meta->monitors.size(), 3);
+    EXPECT_EQ(meta->monitors.at(upper5_id).monitor.severity, 5);
+    EXPECT_EQ(meta->monitors.at(upper5_id).monitor.value, 1100.0F);
+    EXPECT_EQ(meta->monitors.at(delta3_id).monitor.severity, 3);
+    EXPECT_EQ(meta->monitors.at(delta3_id).monitor.type, MonitorEnum::Delta);
+    EXPECT_EQ(meta->monitors.at(delta3_id).monitor.value, 50.0F);
+
+    EXPECT_EQ(update_status(upper5_id, MonitorEnum::UpperThreshold, 1000.0F, 5), SetMonitoringStatusEnum::Accepted);
+    meta = get_meta();
+    ASSERT_TRUE(meta.has_value());
+    ASSERT_EQ(meta->monitors.size(), 3);
+    EXPECT_EQ(meta->monitors.at(upper5_id).monitor.severity, 5);
+    EXPECT_EQ(meta->monitors.at(upper5_id).monitor.value, 1000.0F);
+
+    EXPECT_EQ(update_status(upper5_id, MonitorEnum::UpperThreshold, 1000.0F, 6), SetMonitoringStatusEnum::Accepted);
+    meta = get_meta();
+    ASSERT_TRUE(meta.has_value());
+    ASSERT_EQ(meta->monitors.size(), 3);
+    EXPECT_EQ(meta->monitors.at(upper5_id).monitor.severity, 6);
+    EXPECT_EQ(meta->monitors.at(upper5_id).monitor.value, 1000.0F);
+}
+
+/// N04.FR.10: a new monitor with the type and severity of an existing monitor on the same variable is answered with
+/// Duplicate and is not stored
+TEST_F(DeviceModelTest, test_set_monitor_without_id_reports_duplicate) {
+    const auto& interval = ControllerComponentVariables::AlignedDataInterval;
+    const auto& variable = interval.variable.value();
+    clear_all_monitors(*dm, interval.component, variable);
+
+    const auto created =
+        dm->set_monitors({make_monitor_request(interval.component, variable, MonitorEnum::UpperThreshold, 1000.0F, 3)});
+    ASSERT_EQ(created.size(), 1);
+    ASSERT_EQ(created[0].status, SetMonitoringStatusEnum::Accepted);
+    ASSERT_TRUE(created[0].id.has_value());
+    const auto existing_id = created[0].id.value();
+
+    const auto duplicate =
+        dm->set_monitors({make_monitor_request(interval.component, variable, MonitorEnum::UpperThreshold, 1200.0F, 3)});
+    ASSERT_EQ(duplicate.size(), 1);
+    EXPECT_EQ(duplicate[0].status, SetMonitoringStatusEnum::Duplicate);
+
+    const auto meta = dm->get_variable_meta_data(interval.component, variable);
+    ASSERT_TRUE(meta.has_value());
+    ASSERT_EQ(meta->monitors.size(), 1);
+    ASSERT_EQ(meta->monitors.count(existing_id), 1);
+    EXPECT_EQ(meta->monitors.at(existing_id).monitor.value, 1000.0F);
+}
+
 /// N07.FR.18: a numeric Delta monitor measures from the value of its last trigger
 TEST_F(DeviceModelTest, test_numeric_delta_monitor_reference_follows_trigger) {
     const auto& interval = ControllerComponentVariables::AlignedDataInterval;

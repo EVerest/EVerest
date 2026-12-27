@@ -111,17 +111,17 @@ public:
     void clear_voltage_plausibility_fault();
 
 protected:
-    // Orders errors by (type, sub_type) only, so inoperative_causes tracks the identity of the active fatal set
-    // regardless of detection order.
+    // Orders errors by (type, sub_type, uuid), so inoperative_causes tracks the identity of the active fatal set
+    // regardless of detection order. The uuid tells errors of the same type from different requirements apart.
     struct ErrorCauseLess {
         bool operator()(const Everest::error::Error& a, const Everest::error::Error& b) const {
-            return std::tie(a.type, a.sub_type) < std::tie(b.type, b.sub_type);
+            return std::tie(a.type, a.sub_type, a.uuid) < std::tie(b.type, b.sub_type, b.uuid);
         }
     };
     using InoperativeCauses = std::set<Everest::error::Error, ErrorCauseLess>;
 
-    void raise_inoperative_error(const std::vector<Everest::error::Error>& causes,
-                                 InoperativeCauses& inoperative_causes);
+    /// \brief Raises evse_manager/Inoperative for \p causes, the earliest of them first
+    void raise_inoperative_error(std::vector<Everest::error::Error> causes, InoperativeCauses& inoperative_causes);
 
 private:
     void process_error();

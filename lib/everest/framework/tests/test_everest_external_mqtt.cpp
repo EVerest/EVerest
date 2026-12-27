@@ -2,6 +2,7 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <framework/everest.hpp>
 #include <tests/mock_mqtt_abstraction.hpp>
@@ -91,6 +92,25 @@ TEST_CASE("External MQTT string handler ignores non-string data", "[everest][ext
     fixture.deliver(json("payload"));
     REQUIRE(received.has_value());
     CHECK(received.value() == "payload");
+}
+
+TEST_CASE("External MQTT publish does not record retained topics", "[everest][external_mqtt]") {
+    // Only the manager calls clear_retained_topics(), so recording a retained topic in a module process would
+    // grow without bound when the topic is republished (see issue #3572)
+    EverestFixture fixture;
+    const auto retain = GENERATE(true, false);
+    fixture.mqtt->clear_published();
+
+    fixture.everest.external_mqtt_publish(EXTERNAL_TOPIC, "payload", retain);
+
+    const auto& records = fixture.mqtt->publish_records();
+    REQUIRE(records.size() == 1);
+    const auto& record = records.front();
+    CHECK(record.topic == EXTERNAL_TOPIC);
+    CHECK(record.payload == json("payload"));
+    CHECK(record.qos == Everest::QOS::QOS2);
+    CHECK(record.retain == retain);
+    CHECK(record.record_retained == false);
 }
 
 TEST_CASE("External MQTT string pair handler receives non-string data serialized", "[everest][external_mqtt]") {

@@ -48,7 +48,6 @@
 
 using ::testing::_;
 using ::testing::ByMove;
-using ::testing::Invoke;
 using ::testing::MockFunction;
 using ::testing::Return;
 using ::testing::ReturnRef;
@@ -232,10 +231,10 @@ TEST_F(SmartChargingTestV21, K28FR06_UpdateDynamicSchedule_AppliesUpdateAndRespo
     auto enhanced =
         request_to_enhanced_message<v21::UpdateDynamicScheduleRequest, MessageType::UpdateDynamicSchedule>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<v21::UpdateDynamicScheduleResponse>();
         EXPECT_EQ(response.status, ChargingProfileStatusEnum::Accepted);
-    }));
+    });
 
     smart_charging.handle_message(enhanced);
 
@@ -317,7 +316,7 @@ TEST_F(SmartChargingTestV21, K28FR11_UpdateDynamicSchedule_NonDynamicProfile_Rej
     auto enhanced =
         request_to_enhanced_message<v21::UpdateDynamicScheduleRequest, MessageType::UpdateDynamicSchedule>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<v21::UpdateDynamicScheduleResponse>();
         EXPECT_EQ(response.status, ChargingProfileStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
@@ -325,7 +324,7 @@ TEST_F(SmartChargingTestV21, K28FR11_UpdateDynamicSchedule_NonDynamicProfile_Rej
         // K28.FR.11: discriminate from "missing profile" via additionalInfo.
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "ProfileNotDynamic");
-    }));
+    });
 
     smart_charging.handle_message(enhanced);
 }
@@ -339,7 +338,7 @@ TEST_F(SmartChargingTestV21, K28FR11_UpdateDynamicSchedule_MissingProfile_Reject
     auto enhanced =
         request_to_enhanced_message<v21::UpdateDynamicScheduleRequest, MessageType::UpdateDynamicSchedule>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<v21::UpdateDynamicScheduleResponse>();
         EXPECT_EQ(response.status, ChargingProfileStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
@@ -347,7 +346,7 @@ TEST_F(SmartChargingTestV21, K28FR11_UpdateDynamicSchedule_MissingProfile_Reject
         // K28.FR.11: discriminate from "wrong kind" via additionalInfo.
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "ProfileNotFound");
-    }));
+    });
 
     smart_charging.handle_message(enhanced);
 }
@@ -372,10 +371,10 @@ TEST_F(SmartChargingTestV21, K28_UpdateDynamicSchedule_AllFieldsUnset_SkipsCallb
     auto enhanced =
         request_to_enhanced_message<v21::UpdateDynamicScheduleRequest, MessageType::UpdateDynamicSchedule>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<v21::UpdateDynamicScheduleResponse>();
         EXPECT_EQ(response.status, ChargingProfileStatusEnum::Accepted);
-    }));
+    });
     // Set path already invoked the callback once during add. The empty-update apply path must not.
     EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
 
@@ -427,14 +426,14 @@ TEST_F(SmartChargingTestV21, K28_UpdateDynamicSchedule_PersistFailure_RejectedWi
     auto enhanced =
         request_to_enhanced_message<v21::UpdateDynamicScheduleRequest, MessageType::UpdateDynamicSchedule>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<v21::UpdateDynamicScheduleResponse>();
         EXPECT_EQ(response.status, ChargingProfileStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().reasonCode.get(), "InternalError");
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value().get(), "ProfilePersistFailed");
-    }));
+    });
     // No callback on persist failure.
     EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
 
@@ -489,18 +488,17 @@ TEST_F(SmartChargingTestV21, K28FR10_PullTimer_FiresAfterInterval) {
     auto dispatched_call_future = dispatched_call_promise.get_future();
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(
-            Invoke([&dispatch_count, p = std::make_shared<std::promise<json>>(std::move(dispatched_call_promise))](
-                       const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-                if (dispatch_count.fetch_add(1) == 0) {
-                    p->set_value(call);
-                }
-                std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-                ocpp::EnhancedMessage<MessageType> enhanced;
-                enhanced.offline = true;
-                resp.set_value(enhanced);
-                return resp.get_future();
-            }));
+        .WillRepeatedly([&dispatch_count, p = std::make_shared<std::promise<json>>(std::move(dispatched_call_promise))](
+                            const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            if (dispatch_count.fetch_add(1) == 0) {
+                p->set_value(call);
+            }
+            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
+            ocpp::EnhancedMessage<MessageType> enhanced;
+            enhanced.offline = true;
+            resp.set_value(enhanced);
+            return resp.get_future();
+        });
 
     auto profile = make_dynamic_profile_with_interval(DEFAULT_PROFILE_ID, /*interval=*/1, ocpp::DateTime());
     auto add_response = smart_charging.conform_validate_and_add_profile(profile, DEFAULT_EVSE_ID);
@@ -551,18 +549,17 @@ TEST_F(SmartChargingTestV21, K28FR10_PullTimer_RebuildsAfterRestart) {
     auto dispatched_call_future = dispatched_call_promise.get_future();
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(
-            Invoke([&dispatch_count, p = std::make_shared<std::promise<json>>(std::move(dispatched_call_promise))](
-                       const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-                if (dispatch_count.fetch_add(1) == 0) {
-                    p->set_value(call);
-                }
-                std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-                ocpp::EnhancedMessage<MessageType> enhanced;
-                enhanced.offline = true;
-                resp.set_value(enhanced);
-                return resp.get_future();
-            }));
+        .WillRepeatedly([&dispatch_count, p = std::make_shared<std::promise<json>>(std::move(dispatched_call_promise))](
+                            const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            if (dispatch_count.fetch_add(1) == 0) {
+                p->set_value(call);
+            }
+            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
+            ocpp::EnhancedMessage<MessageType> enhanced;
+            enhanced.offline = true;
+            resp.set_value(enhanced);
+            return resp.get_future();
+        });
 
     // Re-run the rebuild path with a Dynamic profile already persisted.
     smart_charging.dynamic_schedule_manager->rebuild_from_db();
@@ -596,18 +593,17 @@ TEST_F(SmartChargingTestV21, K28FR10_PullTimer_BootstrapOnMissingDynUpdateTime) 
     auto dispatched_call_future = dispatched_call_promise.get_future();
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(
-            Invoke([&dispatch_count, p = std::make_shared<std::promise<json>>(std::move(dispatched_call_promise))](
-                       const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-                if (dispatch_count.fetch_add(1) == 0) {
-                    p->set_value(call);
-                }
-                std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-                ocpp::EnhancedMessage<MessageType> enhanced;
-                enhanced.offline = true;
-                resp.set_value(enhanced);
-                return resp.get_future();
-            }));
+        .WillRepeatedly([&dispatch_count, p = std::make_shared<std::promise<json>>(std::move(dispatched_call_promise))](
+                            const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            if (dispatch_count.fetch_add(1) == 0) {
+                p->set_value(call);
+            }
+            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
+            ocpp::EnhancedMessage<MessageType> enhanced;
+            enhanced.offline = true;
+            resp.set_value(enhanced);
+            return resp.get_future();
+        });
 
     smart_charging.dynamic_schedule_manager->rebuild_from_db();
 
@@ -680,8 +676,8 @@ TEST_F(SmartChargingTestV21, K28FR08_PullResponse_AppliesUpdate) {
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
         .WillRepeatedly(
-            Invoke([&dispatch_count, p = std::make_shared<std::promise<std::string>>(std::move(message_id_promise))](
-                       const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            [&dispatch_count, p = std::make_shared<std::promise<std::string>>(std::move(message_id_promise))](
+                const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
                 std::promise<ocpp::EnhancedMessage<MessageType>> resp;
                 if (dispatch_count.fetch_add(1) == 0) {
                     const auto message_id = call.at(MESSAGE_ID).get<std::string>();
@@ -698,7 +694,7 @@ TEST_F(SmartChargingTestV21, K28FR08_PullResponse_AppliesUpdate) {
                     resp.set_value(offline);
                 }
                 return resp.get_future();
-            }));
+            });
 
     // Signal completion when the pull-response apply path invokes the set-charging-profiles
     // callback — that runs on the worker thread AFTER the database write, so the test can read
@@ -706,7 +702,7 @@ TEST_F(SmartChargingTestV21, K28FR08_PullResponse_AppliesUpdate) {
     std::promise<void> apply_done_promise;
     auto apply_done_future = apply_done_promise.get_future();
     EXPECT_CALL(set_charging_profiles_callback_mock, Call)
-        .WillOnce(Invoke([&apply_done_promise]() { apply_done_promise.set_value(); }))
+        .WillOnce([&apply_done_promise]() { apply_done_promise.set_value(); })
         .WillRepeatedly(Return());
 
     auto profile = make_dynamic_profile_with_interval(DEFAULT_PROFILE_ID, /*interval=*/1, ocpp::DateTime());
@@ -738,28 +734,28 @@ TEST_F(SmartChargingTestV21, K28FR08_PullResponse_RejectedStatus_NoOp) {
     std::atomic<int> dispatch_count{0};
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(
-            Invoke([&dispatch_count, mid_p = std::make_shared<std::promise<std::string>>(std::move(message_id_promise)),
-                    snd_p = std::make_shared<std::promise<void>>(std::move(second_dispatch_promise))](
-                       const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-                std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-                const int n = dispatch_count.fetch_add(1);
-                if (n == 0) {
-                    const auto message_id = call.at(MESSAGE_ID).get<std::string>();
-                    mid_p->set_value(message_id);
-                    auto enhanced =
-                        make_pull_response_enhanced(message_id, ChargingProfileStatusEnum::Rejected, std::nullopt);
-                    resp.set_value(enhanced);
-                } else {
-                    if (n == 1) {
-                        snd_p->set_value();
-                    }
-                    ocpp::EnhancedMessage<MessageType> offline;
-                    offline.offline = true;
-                    resp.set_value(offline);
+        .WillRepeatedly([&dispatch_count,
+                         mid_p = std::make_shared<std::promise<std::string>>(std::move(message_id_promise)),
+                         snd_p = std::make_shared<std::promise<void>>(std::move(second_dispatch_promise))](
+                            const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
+            const int n = dispatch_count.fetch_add(1);
+            if (n == 0) {
+                const auto message_id = call.at(MESSAGE_ID).get<std::string>();
+                mid_p->set_value(message_id);
+                auto enhanced =
+                    make_pull_response_enhanced(message_id, ChargingProfileStatusEnum::Rejected, std::nullopt);
+                resp.set_value(enhanced);
+            } else {
+                if (n == 1) {
+                    snd_p->set_value();
                 }
-                return resp.get_future();
-            }));
+                ocpp::EnhancedMessage<MessageType> offline;
+                offline.offline = true;
+                resp.set_value(offline);
+            }
+            return resp.get_future();
+        });
 
     auto profile = make_dynamic_profile_with_interval(DEFAULT_PROFILE_ID, /*interval=*/1, ocpp::DateTime());
     auto add_response = smart_charging.conform_validate_and_add_profile(profile, DEFAULT_EVSE_ID);
@@ -787,20 +783,19 @@ TEST_F(SmartChargingTestV21, K28FR08_PullResponse_ProfileClearedDuringFlight_NoO
     std::atomic<int> dispatch_count{0};
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(
-            Invoke([&dispatch_count,
-                    p = std::make_shared<std::promise<std::pair<std::string, json>>>(std::move(dispatched_promise))](
-                       const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-                std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-                ocpp::EnhancedMessage<MessageType> offline;
-                offline.offline = true;
-                if (dispatch_count.fetch_add(1) == 0) {
-                    const auto message_id = call.at(MESSAGE_ID).get<std::string>();
-                    p->set_value({message_id, call});
-                }
-                resp.set_value(offline);
-                return resp.get_future();
-            }));
+        .WillRepeatedly([&dispatch_count, p = std::make_shared<std::promise<std::pair<std::string, json>>>(
+                                              std::move(dispatched_promise))](
+                            const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
+            ocpp::EnhancedMessage<MessageType> offline;
+            offline.offline = true;
+            if (dispatch_count.fetch_add(1) == 0) {
+                const auto message_id = call.at(MESSAGE_ID).get<std::string>();
+                p->set_value({message_id, call});
+            }
+            resp.set_value(offline);
+            return resp.get_future();
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     auto profile = make_dynamic_profile_with_interval(DEFAULT_PROFILE_ID, /*interval=*/1, ocpp::DateTime());
@@ -850,14 +845,14 @@ TEST_F(SmartChargingTestV21, K28_Shutdown_DestructorReturnsCleanlyWithInFlightPu
 
     std::atomic<int> dispatch_count{0};
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+        .WillRepeatedly([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
             dispatch_count.fetch_add(1, std::memory_order_relaxed);
             std::promise<ocpp::EnhancedMessage<MessageType>> p;
             ocpp::EnhancedMessage<MessageType> offline;
             offline.offline = true;
             p.set_value(offline);
             return p.get_future();
-        }));
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     auto local_sc = std::make_unique<TestSmartCharging>(*functional_block_context,
@@ -888,7 +883,7 @@ TEST_F(SmartChargingTestV21, K28_Shutdown_DestructorDoesNotBlockOnStuckPullWorke
     std::atomic<int> dispatch_count{0};
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke([&](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+        .WillRepeatedly([&](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
             auto p = std::make_shared<std::promise<ocpp::EnhancedMessage<MessageType>>>();
             auto fut = p->get_future();
             {
@@ -897,7 +892,7 @@ TEST_F(SmartChargingTestV21, K28_Shutdown_DestructorDoesNotBlockOnStuckPullWorke
             }
             dispatch_count.fetch_add(1, std::memory_order_relaxed);
             return fut;
-        }));
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     auto local_sc = std::make_unique<TestSmartCharging>(*functional_block_context,
@@ -1075,13 +1070,13 @@ TEST_F(SmartChargingTestV21, K28FR13_ExpiryBoundary_TimerFiresComposite) {
 
     // Suppress timer-driven pulls (interval=3600 long enough); ignore any unexpected calls.
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke([](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+        .WillRepeatedly([](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
             std::promise<ocpp::EnhancedMessage<MessageType>> resp;
             ocpp::EnhancedMessage<MessageType> offline;
             offline.offline = true;
             resp.set_value(offline);
             return resp.get_future();
-        }));
+        });
 
     // conform_validate_and_add_profile does not itself fire the composite-recompute callback —
     // that's done by handle_set_charging_profile_req on the message-handler path. So the FIRST
@@ -1089,11 +1084,11 @@ TEST_F(SmartChargingTestV21, K28FR13_ExpiryBoundary_TimerFiresComposite) {
     std::promise<void> fired_promise;
     auto fired_future = fired_promise.get_future();
     std::atomic<bool> already_fired{false};
-    EXPECT_CALL(set_charging_profiles_callback_mock, Call).WillRepeatedly(Invoke([&fired_promise, &already_fired]() {
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call).WillRepeatedly([&fired_promise, &already_fired]() {
         if (!already_fired.exchange(true)) {
             fired_promise.set_value();
         }
-    }));
+    });
 
     // duration=1s, dynUpdateTime=now → boundary at now + 1s; the timer must fire the composite
     // recompute callback within ~2s.
@@ -1186,23 +1181,23 @@ TEST_F(SmartChargingTestV21, K28_OnTimerFire_SwallowsExceptionInCallback) {
     // for a retry on the next tick rather than being cleared committed-but-unpublished).
     std::atomic<bool> callback_threw{false};
     EXPECT_CALL(set_charging_profiles_callback_mock, Call)
-        .WillOnce(Invoke([&callback_threw]() {
+        .WillOnce([&callback_threw]() {
             callback_threw.store(true);
             throw std::runtime_error("simulated callback failure");
-        }))
+        })
         .WillRepeatedly(Return());
 
     // Count timer-driven dispatches; the second-and-later ones prove the timer thread survived.
     std::atomic<int> dispatch_count{0};
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+        .WillRepeatedly([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
             dispatch_count.fetch_add(1);
             std::promise<ocpp::EnhancedMessage<MessageType>> resp;
             ocpp::EnhancedMessage<MessageType> enhanced;
             enhanced.offline = true;
             resp.set_value(enhanced);
             return resp.get_future();
-        }));
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     // Build a Dynamic profile with both an expiry boundary at now+1s AND a pull interval of 1s.
@@ -1248,7 +1243,7 @@ TEST_F(SmartChargingTestV21, K28_DispatchPull_SwallowsSyncThrow) {
 
     std::atomic<int> dispatch_count{0};
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+        .WillRepeatedly([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
             const int n = dispatch_count.fetch_add(1);
             if (n == 0) {
                 throw std::runtime_error("simulated dispatch sync-throw");
@@ -1258,7 +1253,7 @@ TEST_F(SmartChargingTestV21, K28_DispatchPull_SwallowsSyncThrow) {
             enhanced.offline = true;
             resp.set_value(enhanced);
             return resp.get_future();
-        }));
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     // 1s interval; dynUpdateTime = now → first pull fires almost immediately and throws.
@@ -1297,14 +1292,14 @@ TEST_F(SmartChargingTestV21, K28_DispatchPull_DbErrorPreservesTracking) {
 
     std::atomic<int> dispatch_count{0};
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+        .WillRepeatedly([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
             dispatch_count.fetch_add(1);
             std::promise<ocpp::EnhancedMessage<MessageType>> resp;
             ocpp::EnhancedMessage<MessageType> enhanced;
             enhanced.offline = true;
             resp.set_value(enhanced);
             return resp.get_future();
-        }));
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     // ALTER TABLE retried on QueryExecutionException: the timer thread runs SELECTs concurrently, so a
@@ -1415,7 +1410,7 @@ TEST_F(SmartChargingTestV21, K28FR11_UpdateDynamicSchedule_DbLookupThrows_Respon
     auto enhanced =
         request_to_enhanced_message<v21::UpdateDynamicScheduleRequest, MessageType::UpdateDynamicSchedule>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<v21::UpdateDynamicScheduleResponse>();
         EXPECT_EQ(response.status, ChargingProfileStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
@@ -1426,7 +1421,7 @@ TEST_F(SmartChargingTestV21, K28FR11_UpdateDynamicSchedule_DbLookupThrows_Respon
                     testing::HasSubstr("Could not look up profile"));
         EXPECT_THAT(response.statusInfo.value().additionalInfo.value().get(),
                     testing::HasSubstr("for UpdateDynamicSchedule:"));
-    }));
+    });
     // No callback on DB lookup failure.
     EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
 
@@ -1461,12 +1456,12 @@ TEST_F(SmartChargingTestV21, K28_ApplyUpdate_MalformedShape_RejectsWithoutMutati
     auto enhanced =
         request_to_enhanced_message<v21::UpdateDynamicScheduleRequest, MessageType::UpdateDynamicSchedule>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<v21::UpdateDynamicScheduleResponse>();
         EXPECT_EQ(response.status, ChargingProfileStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().reasonCode.get(), "InternalError");
-    }));
+    });
     // Must not fire the composite-recompute callback on malformed-shape rejection.
     EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
 
@@ -1518,24 +1513,23 @@ TEST_F(SmartChargingTestV21, K28FR10_ClearChargingProfile_StackLevelFilter_Erase
     auto first_ems_dispatch_future = first_ems_dispatch_promise.get_future();
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(
-            Invoke([&dispatch_count_cso, &dispatch_count_ems,
-                    ems_p = std::make_shared<std::promise<void>>(std::move(first_ems_dispatch_promise))](
-                       const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-                const auto profile_id = call.at(CALL_PAYLOAD).at("chargingProfileId").get<std::int32_t>();
-                if (profile_id == profile_id_cso) {
-                    dispatch_count_cso.fetch_add(1);
-                } else if (profile_id == profile_id_ems) {
-                    if (dispatch_count_ems.fetch_add(1) == 0) {
-                        ems_p->set_value();
-                    }
+        .WillRepeatedly([&dispatch_count_cso, &dispatch_count_ems,
+                         ems_p = std::make_shared<std::promise<void>>(std::move(first_ems_dispatch_promise))](
+                            const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            const auto profile_id = call.at(CALL_PAYLOAD).at("chargingProfileId").get<std::int32_t>();
+            if (profile_id == profile_id_cso) {
+                dispatch_count_cso.fetch_add(1);
+            } else if (profile_id == profile_id_ems) {
+                if (dispatch_count_ems.fetch_add(1) == 0) {
+                    ems_p->set_value();
                 }
-                std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-                ocpp::EnhancedMessage<MessageType> offline;
-                offline.offline = true;
-                resp.set_value(offline);
-                return resp.get_future();
-            }));
+            }
+            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
+            ocpp::EnhancedMessage<MessageType> offline;
+            offline.offline = true;
+            resp.set_value(offline);
+            return resp.get_future();
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     auto profile_cso = make_dynamic_profile_with_interval(profile_id_cso, /*interval=*/1, ocpp::DateTime());
@@ -1601,7 +1595,7 @@ TEST_F(SmartChargingTestV21, K28FR08_PullResponse_FutureThrows_NoOp) {
     std::atomic<int> dispatch_count{0};
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke(
+        .WillRepeatedly(
             [&dispatch_count, first_p = std::make_shared<std::promise<void>>(std::move(first_dispatched_promise)),
              second_p = std::make_shared<std::promise<void>>(std::move(second_dispatched_promise))](
                 const json& /*call*/, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
@@ -1619,7 +1613,7 @@ TEST_F(SmartChargingTestV21, K28FR08_PullResponse_FutureThrows_NoOp) {
                     resp.set_value(offline);
                 }
                 return resp.get_future();
-            }));
+            });
 
     // The throw branch must not invoke the composite-recompute callback.
     EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
@@ -1658,30 +1652,30 @@ TEST_F(SmartChargingTestV21, K28FR08_PullResponse_UnexpectedMessageType_NoOp) {
     std::atomic<int> dispatch_count{0};
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke(
-            [&dispatch_count, first_p = std::make_shared<std::promise<void>>(std::move(first_dispatched_promise)),
-             second_p = std::make_shared<std::promise<void>>(std::move(second_dispatched_promise))](
-                const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-                std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-                const int n = dispatch_count.fetch_add(1);
-                if (n == 0) {
-                    const auto message_id = call.at(MESSAGE_ID).get<std::string>();
-                    ocpp::EnhancedMessage<MessageType> wrong_type;
-                    wrong_type.messageType = MessageType::Heartbeat;
-                    wrong_type.uniqueId = message_id;
-                    wrong_type.message = json::array({ocpp::MessageTypeId::CALLRESULT, message_id, json::object()});
-                    resp.set_value(wrong_type);
-                    first_p->set_value();
-                } else {
-                    if (n == 1) {
-                        second_p->set_value();
-                    }
-                    ocpp::EnhancedMessage<MessageType> offline;
-                    offline.offline = true;
-                    resp.set_value(offline);
+        .WillRepeatedly([&dispatch_count,
+                         first_p = std::make_shared<std::promise<void>>(std::move(first_dispatched_promise)),
+                         second_p = std::make_shared<std::promise<void>>(std::move(second_dispatched_promise))](
+                            const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
+            const int n = dispatch_count.fetch_add(1);
+            if (n == 0) {
+                const auto message_id = call.at(MESSAGE_ID).get<std::string>();
+                ocpp::EnhancedMessage<MessageType> wrong_type;
+                wrong_type.messageType = MessageType::Heartbeat;
+                wrong_type.uniqueId = message_id;
+                wrong_type.message = json::array({ocpp::MessageTypeId::CALLRESULT, message_id, json::object()});
+                resp.set_value(wrong_type);
+                first_p->set_value();
+            } else {
+                if (n == 1) {
+                    second_p->set_value();
                 }
-                return resp.get_future();
-            }));
+                ocpp::EnhancedMessage<MessageType> offline;
+                offline.offline = true;
+                resp.set_value(offline);
+            }
+            return resp.get_future();
+        });
 
     EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
 
@@ -1716,32 +1710,32 @@ TEST_F(SmartChargingTestV21, K28FR08_PullResponse_MalformedPayload_NoOp) {
     std::atomic<int> dispatch_count{0};
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke(
-            [&dispatch_count, first_p = std::make_shared<std::promise<void>>(std::move(first_dispatched_promise)),
-             second_p = std::make_shared<std::promise<void>>(std::move(second_dispatched_promise))](
-                const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-                std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-                const int n = dispatch_count.fetch_add(1);
-                if (n == 0) {
-                    const auto message_id = call.at(MESSAGE_ID).get<std::string>();
-                    ocpp::EnhancedMessage<MessageType> malformed;
-                    malformed.messageType = MessageType::PullDynamicScheduleUpdateResponse;
-                    malformed.uniqueId = message_id;
-                    // Required `status` field absent → from_json throws inside the worker's
-                    // CallResult conversion.
-                    malformed.message = json::array({ocpp::MessageTypeId::CALLRESULT, message_id, json::object()});
-                    resp.set_value(malformed);
-                    first_p->set_value();
-                } else {
-                    if (n == 1) {
-                        second_p->set_value();
-                    }
-                    ocpp::EnhancedMessage<MessageType> offline;
-                    offline.offline = true;
-                    resp.set_value(offline);
+        .WillRepeatedly([&dispatch_count,
+                         first_p = std::make_shared<std::promise<void>>(std::move(first_dispatched_promise)),
+                         second_p = std::make_shared<std::promise<void>>(std::move(second_dispatched_promise))](
+                            const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
+            const int n = dispatch_count.fetch_add(1);
+            if (n == 0) {
+                const auto message_id = call.at(MESSAGE_ID).get<std::string>();
+                ocpp::EnhancedMessage<MessageType> malformed;
+                malformed.messageType = MessageType::PullDynamicScheduleUpdateResponse;
+                malformed.uniqueId = message_id;
+                // Required `status` field absent → from_json throws inside the worker's
+                // CallResult conversion.
+                malformed.message = json::array({ocpp::MessageTypeId::CALLRESULT, message_id, json::object()});
+                resp.set_value(malformed);
+                first_p->set_value();
+            } else {
+                if (n == 1) {
+                    second_p->set_value();
                 }
-                return resp.get_future();
-            }));
+                ocpp::EnhancedMessage<MessageType> offline;
+                offline.offline = true;
+                resp.set_value(offline);
+            }
+            return resp.get_future();
+        });
 
     EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
 
@@ -1776,8 +1770,8 @@ TEST_F(SmartChargingTestV21, K28_PullResponseWorker_SwallowsCallbackThrow_Proces
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
         .WillRepeatedly(
-            Invoke([&dispatch_count, snd_p = std::make_shared<std::promise<void>>(std::move(second_dispatch_promise))](
-                       const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            [&dispatch_count, snd_p = std::make_shared<std::promise<void>>(std::move(second_dispatch_promise))](
+                const json& call, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
                 std::promise<ocpp::EnhancedMessage<MessageType>> resp;
                 const int n = dispatch_count.fetch_add(1);
                 if (n == 0) {
@@ -1796,17 +1790,17 @@ TEST_F(SmartChargingTestV21, K28_PullResponseWorker_SwallowsCallbackThrow_Proces
                     resp.set_value(offline);
                 }
                 return resp.get_future();
-            }));
+            });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     // First callback (fired by the AppliedFieldsCallbackPending branch on the worker thread) throws;
     // later invocations no-op.
     std::atomic<bool> callback_threw{false};
     EXPECT_CALL(set_charging_profiles_callback_mock, Call)
-        .WillOnce(Invoke([&callback_threw]() {
+        .WillOnce([&callback_threw]() {
             callback_threw.store(true);
             throw std::runtime_error("simulated callback failure in pull-response worker");
-        }))
+        })
         .WillRepeatedly(Return());
 
     auto profile = make_dynamic_profile_with_interval(DEFAULT_PROFILE_ID, /*interval=*/1, ocpp::DateTime());
@@ -1832,23 +1826,23 @@ TEST_F(SmartChargingTestV21, K28_OnTimerFire_ExpiryCallbackThrows_KeepsEntryAndR
     // First expiry callback throws; subsequent ones succeed. Count invocations: a retry (>=2)
     // proves the expire entry was kept across the throwing tick.
     std::atomic<int> callback_count{0};
-    EXPECT_CALL(set_charging_profiles_callback_mock, Call).WillRepeatedly(Invoke([&callback_count]() {
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call).WillRepeatedly([&callback_count]() {
         if (callback_count.fetch_add(1) == 0) {
             throw std::runtime_error("simulated expiry recompute callback failure");
         }
-    }));
+    });
 
     // Keep the timer alive across ticks via a 1s pull interval; offline responses so no apply runs.
     std::atomic<int> dispatch_count{0};
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+        .WillRepeatedly([&dispatch_count](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
             dispatch_count.fetch_add(1);
             std::promise<ocpp::EnhancedMessage<MessageType>> resp;
             ocpp::EnhancedMessage<MessageType> offline;
             offline.offline = true;
             resp.set_value(offline);
             return resp.get_future();
-        }));
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     // Dynamic profile: expiry boundary at now+1s AND a 1s pull interval. The first fire (~1s)
@@ -1898,9 +1892,9 @@ TEST_F(SmartChargingTestV21, K28_PullResponseWorker_FutureThrowAndOffline_Retrie
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
         .WillRepeatedly(
-            Invoke([&dispatch_count, ft_p = std::make_shared<std::promise<void>>(std::move(future_throw_dispatched)),
-                    off_p = std::make_shared<std::promise<void>>(std::move(offline_dispatched))](
-                       const json& /*call*/, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            [&dispatch_count, ft_p = std::make_shared<std::promise<void>>(std::move(future_throw_dispatched)),
+             off_p = std::make_shared<std::promise<void>>(std::move(offline_dispatched))](
+                const json& /*call*/, bool /*triggered*/) -> std::future<ocpp::EnhancedMessage<MessageType>> {
                 std::promise<ocpp::EnhancedMessage<MessageType>> resp;
                 const int n = dispatch_count.fetch_add(1);
                 if (n == 0) {
@@ -1917,7 +1911,7 @@ TEST_F(SmartChargingTestV21, K28_PullResponseWorker_FutureThrowAndOffline_Retrie
                     }
                 }
                 return resp.get_future();
-            }));
+            });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
     EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
 
@@ -1955,10 +1949,9 @@ TEST_F(SmartChargingTestV21, K28_ClearChargingProfile_ErasesDeadlineTrackingForD
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _)).Times(0);
 
     std::optional<ClearChargingProfileResponse> clear_response;
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_))
-        .WillRepeatedly(Invoke([&clear_response](const json& call_result) {
-            clear_response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearChargingProfileResponse>();
-        }));
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillRepeatedly([&clear_response](const json& call_result) {
+        clear_response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ClearChargingProfileResponse>();
+    });
 
     // Pull-tracked Dynamic profile (deadline entry created), but the next pull is ~1h out so the
     // timer cannot fire during the test.
@@ -1994,17 +1987,16 @@ TEST_F(SmartChargingTestV21, Reaper_SingleThread_HandlesManyDuePulls) {
     constexpr float applied_setpoint = 6543.0f;
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(
-            Invoke([applied_setpoint](const json& call, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-                const auto message_id = call.at(MESSAGE_ID).get<std::string>();
-                ChargingScheduleUpdate schedule_update;
-                schedule_update.setpoint = applied_setpoint;
-                auto enhanced =
-                    make_pull_response_enhanced(message_id, ChargingProfileStatusEnum::Accepted, schedule_update);
-                std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-                resp.set_value(enhanced);
-                return resp.get_future();
-            }));
+        .WillRepeatedly([applied_setpoint](const json& call, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            const auto message_id = call.at(MESSAGE_ID).get<std::string>();
+            ChargingScheduleUpdate schedule_update;
+            schedule_update.setpoint = applied_setpoint;
+            auto enhanced =
+                make_pull_response_enhanced(message_id, ChargingProfileStatusEnum::Accepted, schedule_update);
+            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
+            resp.set_value(enhanced);
+            return resp.get_future();
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     // Each profile's apply path fires the callback once it persists. Count distinct applies via the
@@ -2054,7 +2046,7 @@ TEST_F(SmartChargingTestV21, Reaper_SingleFlight_NoDuplicateDispatch) {
     std::atomic<int> dispatch_count{0};
 
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(Invoke([&](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+        .WillRepeatedly([&](const json&, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
             auto p = std::make_shared<std::promise<ocpp::EnhancedMessage<MessageType>>>();
             auto fut = p->get_future();
             {
@@ -2063,7 +2055,7 @@ TEST_F(SmartChargingTestV21, Reaper_SingleFlight_NoDuplicateDispatch) {
             }
             dispatch_count.fetch_add(1, std::memory_order_relaxed);
             return fut;
-        }));
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     auto profile = make_dynamic_profile_with_interval(DEFAULT_PROFILE_ID, /*interval=*/1, ocpp::DateTime());
@@ -2099,29 +2091,28 @@ TEST_F(SmartChargingTestV21, Reaper_AppliesPullResponse_AsBefore) {
 
     std::atomic<int> dispatch_count{0};
     EXPECT_CALL(mock_dispatcher, dispatch_call_async(_, _))
-        .WillRepeatedly(
-            Invoke([&dispatch_count](const json& call, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
-                std::promise<ocpp::EnhancedMessage<MessageType>> resp;
-                if (dispatch_count.fetch_add(1) == 0) {
-                    const auto message_id = call.at(MESSAGE_ID).get<std::string>();
-                    ChargingScheduleUpdate schedule_update;
-                    schedule_update.setpoint = 8888.0f;
-                    auto enhanced =
-                        make_pull_response_enhanced(message_id, ChargingProfileStatusEnum::Accepted, schedule_update);
-                    resp.set_value(enhanced);
-                } else {
-                    ocpp::EnhancedMessage<MessageType> offline;
-                    offline.offline = true;
-                    resp.set_value(offline);
-                }
-                return resp.get_future();
-            }));
+        .WillRepeatedly([&dispatch_count](const json& call, bool) -> std::future<ocpp::EnhancedMessage<MessageType>> {
+            std::promise<ocpp::EnhancedMessage<MessageType>> resp;
+            if (dispatch_count.fetch_add(1) == 0) {
+                const auto message_id = call.at(MESSAGE_ID).get<std::string>();
+                ChargingScheduleUpdate schedule_update;
+                schedule_update.setpoint = 8888.0f;
+                auto enhanced =
+                    make_pull_response_enhanced(message_id, ChargingProfileStatusEnum::Accepted, schedule_update);
+                resp.set_value(enhanced);
+            } else {
+                ocpp::EnhancedMessage<MessageType> offline;
+                offline.offline = true;
+                resp.set_value(offline);
+            }
+            return resp.get_future();
+        });
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(testing::AnyNumber());
 
     std::promise<void> apply_done_promise;
     auto apply_done_future = apply_done_promise.get_future();
     EXPECT_CALL(set_charging_profiles_callback_mock, Call)
-        .WillOnce(Invoke([&apply_done_promise]() { apply_done_promise.set_value(); }))
+        .WillOnce([&apply_done_promise]() { apply_done_promise.set_value(); })
         .WillRepeatedly(Return());
 
     auto profile = make_dynamic_profile_with_interval(DEFAULT_PROFILE_ID, /*interval=*/1, ocpp::DateTime());

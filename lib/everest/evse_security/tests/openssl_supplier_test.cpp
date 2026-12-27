@@ -302,4 +302,18 @@ TEST(OpenSSLSupplierValidityTest, future_leaf_with_future_intermediate_accepted)
     EXPECT_EQ(verify_chain(leaf, intermediate, root, true), CertificateValidationResult::Valid);
 }
 
+TEST(OpenSSLSupplierResponderUrlTest, returns_ocsp_uri_of_authority_info_access) {
+    const auto certificate = make_certificate("Leaf", nullptr, -1, 30, false);
+    add_extension(certificate.cert.get(), certificate.cert.get(), NID_info_access,
+                  "OCSP;URI:http://ocsp.example.com/,caIssuers;URI:http://example.com/ca.pem");
+
+    EXPECT_EQ(OpenSSLSupplier::x509_get_responder_url(to_handle(certificate).get()), "http://ocsp.example.com/");
+}
+
+TEST(OpenSSLSupplierResponderUrlTest, empty_without_authority_info_access) {
+    const auto certificate = make_certificate("Leaf", nullptr, -1, 30, false);
+
+    EXPECT_EQ(OpenSSLSupplier::x509_get_responder_url(to_handle(certificate).get()), "");
+}
+
 } // namespace

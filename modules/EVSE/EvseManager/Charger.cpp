@@ -280,6 +280,12 @@ void Charger::run_state_machine() {
                 internal_context.dc_statistics_printed = false;
                 internal_context.slac_retries = 0;
                 internal_context.slac_retries_exhausted = false;
+                internal_context.over_current = false;
+                internal_context.over_current_retry_pending = false;
+                internal_context.over_current_retry_uncounted = false;
+                internal_context.over_current_retries = 0;
+                internal_context.over_current_retries_exhausted_logged = false;
+                internal_context.over_current_retry_deadline.reset();
                 internal_context.wakeup_link_deadline.reset();
                 hlc_failed = false;
             }
@@ -1166,6 +1172,8 @@ void Charger::run_state_machine() {
             // This allows us to retry a session after a fault in cable check
             error_handling->clear_cable_check_fault();
 
+            retry_after_over_current();
+
             {
                 types::evse_manager::ChargingPausedEVSEReasons r;
                 if (stop_charging_on_fatal_error_internal()) {
@@ -1203,6 +1211,9 @@ void Charger::run_state_machine() {
                         break;
                     }
                     // resume charging
+                    if (std::exchange(internal_context.over_current_retry_uncounted, false)) {
+                        internal_context.over_current_retries++;
+                    }
                     if (shared_context.hlc_charging_terminate_pause != HlcTerminatePause::Pause) {
                         signal_slac_start(); // wake up SLAC as well
                     }
@@ -1222,7 +1233,7 @@ void Charger::run_state_machine() {
             - switch to this state to stop charging gracefully
             - DC/AC ISO: Sends a stop request via ISO first.
             - DC/AC ISO: Sends a pause request via ISO first if the user paused the session.
-            - BC: Disables PWM
+            - BC: Disables PWM, except when the EV paused (state B) and the session continues in ChargingPausedEV
             - After that trigger to stop the charging, it waits for the EV to go to state B (it tracks if the relays
             open up).
             - If they don't after a timeout, it performs a hard stop (open relays, stop DC power supplies)
@@ -1265,9 +1276,14 @@ void Charger::run_state_machine() {
                         // Request stop via ISO protocol, EV is expected to shut down session
                         signal_hlc_stop_charging();
                     }
-                } else {
-                    cp_state_X1();
                 }
+            }
+
+            // Basic charging: a pause by the EV keeps the nominal PWM so the EV can resume from ChargingPausedEV.
+            // Switching to X1 and back would wake up an EV that went to state B because it is full.
+            if (not shared_context.hlc_charging_active and (initialize_state or shared_context.pwm_running) and
+                (stop_ends_session() or stop_is_evse_pause())) {
+                cp_state_X1();
             }
 
             if (internal_context.d20_pause_ramp_start.has_value() and not internal_context.d20_pause_notified and
@@ -1294,16 +1310,13 @@ void Charger::run_state_machine() {
             }
 
             // Those are fatal, so we can not recover without replugging.
-            if (not shared_context.flag_transaction_active or not shared_context.flag_ev_plugged_in or
-                not shared_context.flag_authorized or shared_context.flag_disable_requested) {
+            if (stop_ends_session()) {
                 set_state(EvseState::Finished);
                 break;
             }
 
-            // Charging is stopped now, move on to paused state. A pause the user lifted while it was still being
-            // stopped is still an EVSE pause: ChargingPausedEVSE resumes it, ChargingPausedEV would wait for the EV.
-            if (not power_available() or shared_context.flag_paused_by_evse or
-                internal_context.stopping_for_evse_pause or stop_charging_on_fatal_error_internal()) {
+            // Charging is stopped now, move on to paused state.
+            if (stop_is_evse_pause()) {
                 // Paused was initiated by EVSE, continue to PausedEVSE
                 shared_context.hlc_session_paused_by_evse = shared_context.hlc_charging_active;
                 set_state(EvseState::ChargingPausedEVSE);
@@ -1574,6 +1587,18 @@ bool Charger::must_wait_in_x1_before_pwm() {
                                             IEC_MIN_X1_BEFORE_PWM_MS - in_x1_ms));
     }
     return true;
+}
+
+bool Charger::stop_ends_session() const {
+    return not shared_context.flag_transaction_active or not shared_context.flag_ev_plugged_in or
+           not shared_context.flag_authorized or shared_context.flag_disable_requested;
+}
+
+// A pause the user lifted while it was still being stopped is still an EVSE pause: ChargingPausedEVSE resumes it,
+// ChargingPausedEV would wait for the EV.
+bool Charger::stop_is_evse_pause() {
+    return not power_available() or shared_context.flag_paused_by_evse or internal_context.stopping_for_evse_pause or
+           stop_charging_on_fatal_error_internal();
 }
 
 void Charger::cp_state_X1() {
@@ -1995,6 +2020,8 @@ void Charger::setup(const SetupConfig& config) {
     config_context.ac_limit_slac_init_retries = config.ac_limit_slac_init_retries;
     config_context.soft_over_current_timeout_ms = config.soft_over_current_timeout_ms;
     config_context.soft_over_current_stale_data_warning_ms = config.soft_over_current_stale_data_warning_ms;
+    config_context.soft_over_current_max_retries = config.soft_over_current_max_retries;
+    config_context.soft_over_current_retry_timeout_s = config.soft_over_current_retry_timeout_s;
     shared_context.ac_with_soc_timeout = config.ac_with_soc_timeout;
     shared_context.ac_with_soc_timer = 3600000;
     soft_over_current_tolerance_percent = config.soft_over_current_tolerance_percent;
@@ -2489,7 +2516,53 @@ void Charger::check_soft_over_current() {
         session_log.evse(false, errstr);
         // raise the OC error
         error_handling->raise_overcurrent_error(errstr);
+        // In an HLC session the error is not retried and stays active until unplug
+        if (not shared_context.hlc_charging_active) {
+            internal_context.over_current_retry_pending = true;
+        }
     }
+}
+
+void Charger::retry_after_over_current() {
+    if (not internal_context.over_current_retry_pending) {
+        return;
+    }
+
+    if (internal_context.over_current_retries >= config_context.soft_over_current_max_retries) {
+        if (config_context.soft_over_current_max_retries > 0 and
+            not internal_context.over_current_retries_exhausted_logged) {
+            internal_context.over_current_retries_exhausted_logged = true;
+            session_log.evse(false, fmt::format("Soft overcurrent: {} retries used up, charging stays suspended "
+                                                "until the EV is unplugged",
+                                                config_context.soft_over_current_max_retries));
+        }
+        return;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (not internal_context.over_current_retry_deadline.has_value()) {
+        internal_context.over_current_retry_deadline =
+            now + std::chrono::seconds(config_context.soft_over_current_retry_timeout_s);
+        session_log.evse(
+            false, fmt::format("Soft overcurrent: retrying in {} s", config_context.soft_over_current_retry_timeout_s));
+        return;
+    }
+
+    if (now < internal_context.over_current_retry_deadline.value()) {
+        return;
+    }
+
+    // The error is cleared once per raise: the next clear needs a new error and gets its own timeout. The retry
+    // counts once ChargingPausedEVSE resumes charging.
+    internal_context.over_current_retry_deadline.reset();
+    internal_context.over_current_retry_pending = false;
+    internal_context.over_current_retry_uncounted = true;
+    // A stale detection would raise the error again without the tolerated soft_over_current_timeout_ms
+    internal_context.over_current = false;
+    session_log.evse(false, fmt::format("Soft overcurrent: clearing the error for retry {} of {}",
+                                        internal_context.over_current_retries + 1,
+                                        config_context.soft_over_current_max_retries));
+    error_handling->clear_overcurrent_error();
 }
 
 // returns whether power is actually available from EnergyManager

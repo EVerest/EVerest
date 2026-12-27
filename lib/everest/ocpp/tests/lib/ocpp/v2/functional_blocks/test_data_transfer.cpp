@@ -20,7 +20,6 @@
 
 using namespace ocpp::v2;
 using ::testing::_;
-using ::testing::Invoke;
 using ::testing::Return;
 
 DataTransferRequest create_example_request() {
@@ -80,10 +79,10 @@ TEST_F(DataTransferTest, HandleDataTransferReq_NoCallback) {
     enhanced_message.messageType = MessageType::DataTransfer;
     enhanced_message.message = call;
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<DataTransferResponse>();
         EXPECT_EQ(response.status, DataTransferStatusEnum::UnknownVendorId);
-    }));
+    });
 
     data_transfer.handle_message(enhanced_message);
 }
@@ -103,10 +102,10 @@ TEST_F(DataTransferTest, HandleDataTransferReq_WithCallback) {
     enhanced_message.messageType = MessageType::DataTransfer;
     enhanced_message.message = call;
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<DataTransferResponse>();
         EXPECT_EQ(response.status, DataTransferStatusEnum::Accepted);
-    }));
+    });
 
     data_transfer.handle_message(enhanced_message);
 }

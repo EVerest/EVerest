@@ -109,6 +109,20 @@ protected:
     }
 };
 
+TEST_F(CustomErrorMappingOverlayV2, CauseIsTheEventTheErrorIsAConsequenceOf) {
+    GenericChargePointInterface::EventInfo event{};
+    event.event_id = 7;
+    event.evse_id = 1;
+    event.error = make_error("evse_manager/Inoperative", "evse_board_support/MREC3HighTemperature");
+    event.event_cleared = false;
+    ON_CALL(m_callbacks, custom_error_mapping()).WillByDefault(Return(custom_mapping()));
+
+    EXPECT_FALSE(m_chargepoint.convert_error(event).cause.has_value());
+
+    event.cause_event_id = 3;
+    EXPECT_EQ(m_chargepoint.convert_error(event).cause, 3);
+}
+
 TEST_F(CustomErrorMappingOverlayV2, MrecErrorKeepsTheFieldsTheEntryLeavesOut) {
     const auto [built_in, overlaid] = convert(make_error("evse_board_support/MREC3HighTemperature", "sensor fault"));
 

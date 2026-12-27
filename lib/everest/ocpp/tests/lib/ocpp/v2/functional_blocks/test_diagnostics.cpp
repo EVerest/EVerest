@@ -23,7 +23,6 @@
 
 using namespace ocpp::v2;
 using ::testing::_;
-using ::testing::Invoke;
 
 namespace {
 
@@ -81,9 +80,9 @@ protected:
     /// \returns the eventData of the NotifyEvent.req the diagnostics block dispatches for \p events
     json dispatched_event_data(const std::vector<EventData>& events) {
         json event_data;
-        EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([&event_data](const json& call, bool) {
+        EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([&event_data](const json& call, bool) {
             event_data = call[ocpp::CALL_PAYLOAD].at("eventData");
-        }));
+        });
         diagnostics.notify_event_req(events);
         return event_data;
     }

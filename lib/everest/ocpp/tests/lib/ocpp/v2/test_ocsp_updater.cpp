@@ -126,10 +126,10 @@ protected:
 TEST_F(OcspUpdaterTest, test_start_twice) {
     auto ocsp_updater = std::make_unique<v2::OcspUpdater>(this->evse_security, this->status_update);
 
-    EXPECT_CALL(*this->evse_security, get_v2g_ocsp_request_data()).Times(1).WillOnce(testing::Invoke([this]() {
+    EXPECT_CALL(*this->evse_security, get_v2g_ocsp_request_data()).Times(1).WillOnce([this]() {
         this->calls_complete.post();
         return std::vector<OCSPRequestData>{};
-    }));
+    });
 
     ocsp_updater->start();
     ocsp_updater->start();
@@ -373,11 +373,11 @@ TEST_F(OcspUpdaterTest, test_trigger_during_update_does_not_block) {
     EXPECT_CALL(*this->charge_point, get_certificate_status(testing::_))
         .Times(1)
         .InSequence(seq)
-        .WillOnce(testing::Invoke([&](const v2::GetCertificateStatusRequest&) {
+        .WillOnce([&](const v2::GetCertificateStatusRequest&) {
             csms_reached.post();
             csms_release.wait();
             return response_success;
-        }));
+        });
     EXPECT_CALL(*this->charge_point, get_certificate_status(testing::_))
         .Times(2)
         .InSequence(seq)
@@ -461,7 +461,7 @@ TEST_P(OcspUpdaterMalformedResponseTest, test_malformed_response_does_not_termin
             EXPECT_CALL(*this->charge_point, get_certificate_status(this->example_status_requests[0]))
                 .Times(1)
                 .InSequence(seq)
-                .WillOnce(testing::Invoke([raw_frame](auto) { return deserialize_call_result(raw_frame); }));
+                .WillOnce([raw_frame](auto) { return deserialize_call_result(raw_frame); });
 
             EXPECT_CALL(*this->evse_security, get_v2g_ocsp_request_data())
                 .Times(1)

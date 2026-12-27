@@ -32,7 +32,6 @@
 using namespace ocpp;
 using namespace ocpp::v2;
 using ::testing::_;
-using ::testing::Invoke;
 using ::testing::MockFunction;
 using ::testing::Return;
 
@@ -208,10 +207,10 @@ TEST_F(SecurityTest, handle_message_certificate_signed_v2gcertificate) {
     // For V2G certificates, a symlink update should be triggered when that is set in the device model
     EXPECT_CALL(evse_security, update_certificate_links(ocpp::CertificateSigningUseEnum::V2GCertificate)).Times(1);
     // As updating the leaf certificate is accepted, the call result will be 'Accepted'.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Accepted);
-    }));
+    });
 
     security.handle_message(
         create_example_certificate_signed_request("", ocpp::v2::CertificateSigningUseEnum::V2GCertificate));
@@ -227,10 +226,10 @@ TEST_F(SecurityTest, handle_message_certificate_signed_v2g20certificate) {
     EXPECT_CALL(ocsp_updater, trigger_ocsp_cache_update()).Times(1);
     // ... but the legacy -2 symlinks are never repointed at it, even with symlink updates enabled
     EXPECT_CALL(evse_security, update_certificate_links(_)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Accepted);
-    }));
+    });
 
     security.handle_message(
         create_example_certificate_signed_request("", ocpp::v2::CertificateSigningUseEnum::V2G20Certificate));
@@ -247,10 +246,10 @@ TEST_F(SecurityTest, handle_message_certificate_signed_v2gcertificate_symlinks_d
     // For V2G certificates, a symlink update should not be triggered when it is not set in the device model
     EXPECT_CALL(evse_security, update_certificate_links(ocpp::CertificateSigningUseEnum::V2GCertificate)).Times(0);
     // As updating the leaf certificate is accepted, the call result will be 'Accepted'.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Accepted);
-    }));
+    });
 
     security.handle_message(
         create_example_certificate_signed_request("", ocpp::v2::CertificateSigningUseEnum::V2GCertificate));
@@ -267,10 +266,10 @@ TEST_F(SecurityTest, handle_message_certificate_signed_v2gcertificate_update_lea
     // For V2G certificates, a symlink update should be triggered when that is set in the device model
     EXPECT_CALL(evse_security, update_certificate_links(ocpp::CertificateSigningUseEnum::V2GCertificate)).Times(1);
     // As updating the leaf certificate is accepted, the call result will be 'Accepted'.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Rejected);
-    }));
+    });
     // Install certificate is not accepted, this should trigger a security event notification.
     EXPECT_CALL(security_event_callback_mock,
                 Call(CiString<50>("InvalidChargingStationCertificate"),
@@ -293,15 +292,16 @@ TEST_F(SecurityTest, handle_message_certificate_signed_chargingstationcertificat
     // For V2G certificates, a symlink update should NOT be triggered, also not when it is set in the device model.
     EXPECT_CALL(evse_security, update_certificate_links(ocpp::CertificateSigningUseEnum::V2GCertificate)).Times(0);
     // As updating the leaf certificate is accepted, the call result will be 'Accepted'.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Accepted);
-    }));
+    });
     // The connectivity manager should be informed of the changed certificate (because of security profile 3)
     std::promise<void> certificate_changed;
     auto certificate_changed_future = certificate_changed.get_future();
-    EXPECT_CALL(connectivity_manager, on_charging_station_certificate_changed())
-        .WillOnce(Invoke([&certificate_changed]() { certificate_changed.set_value(); }));
+    EXPECT_CALL(connectivity_manager, on_charging_station_certificate_changed()).WillOnce([&certificate_changed]() {
+        certificate_changed.set_value();
+    });
     // A security event notification should be sent (because of security profile 3)
     EXPECT_CALL(security_event_callback_mock,
                 Call(CiString<50>("ReconfigurationOfSecurityParameters"),
@@ -334,8 +334,9 @@ TEST_F(SecurityTest,
     EXPECT_CALL(security_event_callback_mock, Call(_, _));
     std::promise<void> certificate_changed;
     auto certificate_changed_future = certificate_changed.get_future();
-    EXPECT_CALL(connectivity_manager, on_charging_station_certificate_changed())
-        .WillOnce(Invoke([&certificate_changed]() { certificate_changed.set_value(); }));
+    EXPECT_CALL(connectivity_manager, on_charging_station_certificate_changed()).WillOnce([&certificate_changed]() {
+        certificate_changed.set_value();
+    });
 
     security.handle_message(
         create_example_certificate_signed_request("", ocpp::v2::CertificateSigningUseEnum::ChargingStationCertificate));
@@ -359,10 +360,10 @@ TEST_F(SecurityTest, handle_message_certificate_signed_chargingstationcertificat
     // For V2G certificates, a symlink update should NOT be triggered, also not when it is set in the device model.
     EXPECT_CALL(evse_security, update_certificate_links(ocpp::CertificateSigningUseEnum::V2GCertificate)).Times(0);
     // As updating the leaf certificate is accepted, the call result will be 'Accepted'.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Accepted);
-    }));
+    });
     // The connectivity manager should NOT be informed of the changed certificate (because of security profile < 3)
     EXPECT_CALL(connectivity_manager, on_charging_station_certificate_changed()).Times(0);
     // A security event notification should NOT be sent (because of security profile < 3)
@@ -379,7 +380,7 @@ TEST_F(SecurityTest, handle_message_install_certificate_csms_root_not_allowed_on
 
     // The certificate is never looked at.
     EXPECT_CALL(evse_security, install_ca_certificate(_, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<InstallCertificateResponse>();
         EXPECT_EQ(response.status, InstallCertificateStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
@@ -387,7 +388,7 @@ TEST_F(SecurityTest, handle_message_install_certificate_csms_root_not_allowed_on
         ASSERT_TRUE(response.statusInfo->additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo->additionalInfo->get(),
                   "CSMSRootCertificateInstallationNotAllowedWithUnsecureConnection");
-    }));
+    });
 
     security.handle_message(create_example_install_certificate_request(InstallCertificateUseEnum::CSMSRootCertificate));
 }
@@ -398,7 +399,7 @@ TEST_F(SecurityTest, handle_message_install_certificate_manufacturer_root_not_al
                       false);
 
     EXPECT_CALL(evse_security, install_ca_certificate(_, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<InstallCertificateResponse>();
         EXPECT_EQ(response.status, InstallCertificateStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
@@ -406,7 +407,7 @@ TEST_F(SecurityTest, handle_message_install_certificate_manufacturer_root_not_al
         ASSERT_TRUE(response.statusInfo->additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo->additionalInfo->get(),
                   "ManufacturerRootCertificateInstallationNotAllowedWithUnsecureConnection");
-    }));
+    });
 
     security.handle_message(
         create_example_install_certificate_request(InstallCertificateUseEnum::ManufacturerRootCertificate));
@@ -419,11 +420,11 @@ TEST_F(SecurityTest, handle_message_install_certificate_csms_root_allowed_on_uns
 
     EXPECT_CALL(evse_security, install_ca_certificate("", ocpp::CaCertificateType::CSMS))
         .WillOnce(Return(ocpp::InstallCertificateResult::Accepted));
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<InstallCertificateResponse>();
         EXPECT_EQ(response.status, InstallCertificateStatusEnum::Accepted);
         EXPECT_FALSE(response.statusInfo.has_value());
-    }));
+    });
     EXPECT_CALL(security_event_callback_mock, Call(CiString<50>("ReconfigurationOfSecurityParameters"), _));
 
     security.handle_message(create_example_install_certificate_request(InstallCertificateUseEnum::CSMSRootCertificate));
@@ -434,14 +435,14 @@ TEST_F(SecurityTest, handle_message_install_certificate_oem_root_not_supported_u
 
     // Installing an OEM root certificate is not implemented, the refusal has nothing to do with the connection.
     EXPECT_CALL(evse_security, install_ca_certificate(_, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<InstallCertificateResponse>();
         EXPECT_EQ(response.status, InstallCertificateStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         EXPECT_EQ(response.statusInfo->reasonCode.get(), "UnsupportedRequest");
         ASSERT_TRUE(response.statusInfo->additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo->additionalInfo->get(), "OEMRootCertificateInstallationNotSupported");
-    }));
+    });
 
     security.handle_message(create_example_install_certificate_request(InstallCertificateUseEnum::OEMRootCertificate));
 }
@@ -452,12 +453,12 @@ TEST_F(SecurityTest, handle_message_install_certificate_oem_root_not_supported_s
     // On a secure connection the request used to reach evse_security, where the conversion of the OEM certificate
     // type throws. It has to be rejected before that.
     EXPECT_CALL(evse_security, install_ca_certificate(_, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<InstallCertificateResponse>();
         EXPECT_EQ(response.status, InstallCertificateStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         EXPECT_EQ(response.statusInfo->reasonCode.get(), "UnsupportedRequest");
-    }));
+    });
 
     security.handle_message(create_example_install_certificate_request(InstallCertificateUseEnum::OEMRootCertificate));
 }
@@ -487,13 +488,13 @@ TEST_F(SecurityTest, sign_certificate_request_accepted) {
         .WillOnce(Return(sign_request_result));
 
     // This will send a 'sign certificate request' to the CSMS.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.certificateType.has_value());
         EXPECT_EQ(request.certificateType.value(), ocpp::v2::CertificateSigningUseEnum::ChargingStationCertificate);
         EXPECT_EQ(request.csr, "csr");
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate, false);
 }
@@ -561,13 +562,13 @@ TEST_F(SecurityTest, sign_certificate_request_twice) {
                                                      "testCountry", "testOrganization", "testserialnumber", false))
         .WillOnce(Return(sign_request_result));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.certificateType.has_value());
         EXPECT_EQ(request.certificateType.value(), ocpp::v2::CertificateSigningUseEnum::ChargingStationCertificate);
         EXPECT_EQ(request.csr, "csr");
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate, false);
 
@@ -702,12 +703,12 @@ TEST_F(SecurityTest, sign_certificate_request_accepted_no_csr) {
         .WillOnce(Return(sign_request_result));
 
     // A security event notification will be sent to inform the CSMS that the generation of the CSR has failed.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SecurityEventNotificationRequest>();
         EXPECT_EQ(request.get_type(), "SecurityEventNotification");
         EXPECT_EQ(request.type.get(), ocpp::security_events::CSRGENERATIONFAILED);
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     // And a security event is sent as well.
     EXPECT_CALL(security_event_callback_mock, Call(CiString<50>(ocpp::security_events::CSRGENERATIONFAILED), _));
@@ -740,12 +741,12 @@ TEST_F(SecurityTest, sign_certificate_request_not_accepted) {
         .WillOnce(Return(sign_request_result));
 
     // A security event notification is sent to the CSMS to let it know that the CSR generation has failed.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SecurityEventNotificationRequest>();
         EXPECT_EQ(request.get_type(), "SecurityEventNotification");
         EXPECT_EQ(request.type.get(), ocpp::security_events::CSRGENERATIONFAILED);
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     // And a security event is sent.
     EXPECT_CALL(security_event_callback_mock, Call(CiString<50>(ocpp::security_events::CSRGENERATIONFAILED), _));
@@ -864,13 +865,13 @@ TEST_F(SecurityTest, sign_certificate_request_v2g_accepted) {
         .WillOnce(Return(sign_request_result));
 
     // This will send a 'SignCertificateRequest' to the CSMS.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.certificateType.has_value());
         EXPECT_EQ(request.certificateType.value(), ocpp::v2::CertificateSigningUseEnum::V2GCertificate);
         EXPECT_EQ(request.csr, "csr");
         EXPECT_TRUE(triggered);
-    }));
+    });
 
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2GCertificate, true);
 }
@@ -901,13 +902,13 @@ TEST_F(SecurityTest, sign_certificate_request_v2g20_accepted) {
                                          "iso_testOrganization", "iso_testcommonname", true))
         .WillOnce(Return(sign_request_result));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.certificateType.has_value());
         EXPECT_EQ(request.certificateType.value(), ocpp::v2::CertificateSigningUseEnum::V2G20Certificate);
         EXPECT_EQ(request.csr, "csr20");
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2G20Certificate);
 }
@@ -922,10 +923,10 @@ TEST_F(SecurityTest, sign_certificate_request_carries_request_id_on_ocpp21_only)
         .WillRepeatedly(Return(sign_request_result));
 
     this->ocpp_version = ocpp::OcppProtocolVersion::v201;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         EXPECT_FALSE(request.requestId.has_value());
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
     // the CSMS answers without requestId, as a 2.0.1 CSMS does
     EXPECT_CALL(evse_security, update_leaf_certificate(_, _))
@@ -936,11 +937,11 @@ TEST_F(SecurityTest, sign_certificate_request_carries_request_id_on_ocpp21_only)
 
     this->ocpp_version = ocpp::OcppProtocolVersion::v21;
     std::vector<std::int32_t> request_ids;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).Times(2).WillRepeatedly(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).Times(2).WillRepeatedly([&](const json& call, bool) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.requestId.has_value());
         request_ids.push_back(request.requestId.value());
-    }));
+    });
     EXPECT_CALL(evse_security, update_leaf_certificate(_, _))
         .WillOnce(Return(ocpp::InstallCertificateResult::Accepted));
     EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).Times(1);
@@ -967,21 +968,21 @@ TEST_F(SecurityTest, certificate_signed_unknown_request_id_rejected_and_keeps_aw
         .WillOnce(Return(sign_request_result));
 
     std::int32_t request_id = -1;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([&](const json& call, bool) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.requestId.has_value());
         request_id = request.requestId.value();
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2G20Certificate);
 
     EXPECT_CALL(evse_security, update_leaf_certificate(_, _)).Times(0);
     EXPECT_CALL(ocsp_updater, trigger_ocsp_cache_update()).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         EXPECT_EQ(response.statusInfo->additionalInfo.value().get(), "Unknown requestId");
-    }));
+    });
     security.handle_message(create_example_certificate_signed_request(
         "", ocpp::v2::CertificateSigningUseEnum::V2G20Certificate, request_id + 1));
 
@@ -992,10 +993,10 @@ TEST_F(SecurityTest, certificate_signed_unknown_request_id_rejected_and_keeps_aw
     EXPECT_CALL(evse_security, update_leaf_certificate("", ocpp::CertificateSigningUseEnum::V2G20Certificate))
         .WillOnce(Return(ocpp::InstallCertificateResult::Accepted));
     EXPECT_CALL(ocsp_updater, trigger_ocsp_cache_update()).Times(1);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Accepted);
-    }));
+    });
     security.handle_message(create_example_certificate_signed_request(
         "", ocpp::v2::CertificateSigningUseEnum::V2G20Certificate, request_id));
     EXPECT_FALSE(security.is_sign_certificate_possible(ocpp::CertificateSigningUseEnum::V2GCertificate).has_value());
@@ -1004,10 +1005,10 @@ TEST_F(SecurityTest, certificate_signed_unknown_request_id_rejected_and_keeps_aw
 TEST_F(SecurityTest, certificate_signed_with_request_id_while_nothing_outstanding_rejected) {
     // A02.FR.26 also applies when no SignCertificate.req is outstanding at all
     EXPECT_CALL(evse_security, update_leaf_certificate(_, _)).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Rejected);
-    }));
+    });
     security.handle_message(
         create_example_certificate_signed_request("", ocpp::v2::CertificateSigningUseEnum::V2GCertificate, 42));
 }
@@ -1068,13 +1069,13 @@ TEST_F(SecurityTest, sign_certificate_request_v2g20_hash_root_certificate_from_i
     EXPECT_CALL(this->evse_security, get_leaf_certificate_info(ocpp::CertificateSigningUseEnum::V2G20Certificate, true))
         .WillOnce(Return(make_leaf_under("root_b_name", "root_b_key")));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.hashRootCertificate.has_value());
         EXPECT_EQ(request.hashRootCertificate->issuerNameHash.get(), "root_b_name");
         EXPECT_EQ(request.hashRootCertificate->issuerKeyHash.get(), "root_b_key");
         EXPECT_EQ(request.hashRootCertificate->serialNumber.get(), "0b");
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2G20Certificate);
 }
 
@@ -1092,11 +1093,11 @@ TEST_F(SecurityTest, sign_certificate_request_v2g_hash_root_certificate_single_r
     EXPECT_CALL(this->evse_security, get_leaf_certificate_info(ocpp::CertificateSigningUseEnum::V2GCertificate, true))
         .WillOnce(Return(ocpp::GetCertificateInfoResult{}));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.hashRootCertificate.has_value());
         EXPECT_EQ(request.hashRootCertificate->serialNumber.get(), "0a");
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2GCertificate);
 }
 
@@ -1107,10 +1108,10 @@ TEST_F(SecurityTest, sign_certificate_request_no_hash_root_certificate_when_ambi
     sign_request_result.csr = "csr";
     EXPECT_CALL(this->evse_security, generate_certificate_signing_request(_, _, _, _, _))
         .WillRepeatedly(Return(sign_request_result));
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).Times(2).WillRepeatedly(Invoke([](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).Times(2).WillRepeatedly([](const json& call, bool) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         EXPECT_FALSE(request.hashRootCertificate.has_value());
-    }));
+    });
 
     // two roots, no leaf -> the PKI choice is left to the CSMS
     this->ocpp_version = ocpp::OcppProtocolVersion::v21;
@@ -1147,11 +1148,11 @@ TEST_F(SecurityTest, sign_certificate_request_v2g20_hash_root_certificate_is_the
     EXPECT_CALL(this->evse_security, get_leaf_certificate_info(ocpp::CertificateSigningUseEnum::V2G20Certificate, true))
         .WillOnce(Return(ocpp::GetCertificateInfoResult{}));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.hashRootCertificate.has_value());
         EXPECT_EQ(request.hashRootCertificate->serialNumber.get(), "0b");
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2G20Certificate);
 }
 
@@ -1170,11 +1171,11 @@ TEST_F(SecurityTest, sign_certificate_request_v2g20_hash_root_certificate_skips_
     EXPECT_CALL(this->evse_security, get_leaf_certificate_info(ocpp::CertificateSigningUseEnum::V2G20Certificate, true))
         .WillOnce(Return(make_leaf_under("root_a_name", "root_a_key")));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.hashRootCertificate.has_value());
         EXPECT_EQ(request.hashRootCertificate->serialNumber.get(), "0b");
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2G20Certificate);
 }
 
@@ -1193,11 +1194,11 @@ TEST_F(SecurityTest, sign_certificate_request_v2g_hash_root_certificate_excludes
     EXPECT_CALL(this->evse_security, get_installed_certificates(_))
         .WillOnce(Return(std::vector<ocpp::CertificateHashDataChain>{make_root(root_a, "prime256v1"),
                                                                      make_root(root_b, "secp521r1")}));
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.hashRootCertificate.has_value());
         EXPECT_EQ(request.hashRootCertificate->serialNumber.get(), "0a");
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2GCertificate);
     EXPECT_CALL(evse_security, update_leaf_certificate(_, _))
         .WillOnce(Return(ocpp::InstallCertificateResult::Accepted));
@@ -1209,10 +1210,10 @@ TEST_F(SecurityTest, sign_certificate_request_v2g_hash_root_certificate_excludes
     EXPECT_CALL(this->evse_security, get_installed_certificates(_))
         .WillOnce(Return(std::vector<ocpp::CertificateHashDataChain>{
             make_root(root_a, "prime256v1"), make_root(root_b, "secp521r1"), make_root(root_c, "prime256v1")}));
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         EXPECT_FALSE(request.hashRootCertificate.has_value());
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2GCertificate);
 }
 
@@ -1232,10 +1233,10 @@ TEST_F(SecurityTest, certificate_signed_without_type_installs_as_awaited_secc_le
     EXPECT_CALL(evse_security, update_leaf_certificate("", ocpp::CertificateSigningUseEnum::V2G20Certificate))
         .WillOnce(Return(ocpp::InstallCertificateResult::Accepted));
     EXPECT_CALL(ocsp_updater, trigger_ocsp_cache_update()).Times(1);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Accepted);
-    }));
+    });
     security.handle_message(create_example_certificate_signed_request("", std::nullopt));
 }
 
@@ -1256,19 +1257,19 @@ TEST_F(SecurityTest, certificate_signed_matching_request_id_with_contradicting_t
     EXPECT_CALL(this->evse_security, generate_certificate_signing_request(_, _, _, _, _))
         .WillOnce(Return(sign_request_result));
     std::int32_t request_id = -1;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([&](const json& call, bool) {
         request_id = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>().requestId.value();
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2G20Certificate);
 
     EXPECT_CALL(evse_security, update_leaf_certificate(_, _)).Times(0);
     EXPECT_CALL(ocsp_updater, trigger_ocsp_cache_update()).Times(0);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         EXPECT_EQ(response.statusInfo->additionalInfo.value().get(), "certificateType does not match requestId");
-    }));
+    });
     security.handle_message(create_example_certificate_signed_request(
         "", ocpp::v2::CertificateSigningUseEnum::ChargingStationCertificate, request_id));
     EXPECT_TRUE(security.is_sign_certificate_possible(ocpp::CertificateSigningUseEnum::V2GCertificate).has_value());
@@ -1276,10 +1277,10 @@ TEST_F(SecurityTest, certificate_signed_matching_request_id_with_contradicting_t
     EXPECT_CALL(evse_security, update_leaf_certificate("", ocpp::CertificateSigningUseEnum::V2G20Certificate))
         .WillOnce(Return(ocpp::InstallCertificateResult::Accepted));
     EXPECT_CALL(ocsp_updater, trigger_ocsp_cache_update()).Times(1);
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>();
         EXPECT_EQ(response.status, CertificateSignedStatusEnum::Accepted);
-    }));
+    });
     security.handle_message(create_example_certificate_signed_request(
         "", ocpp::v2::CertificateSigningUseEnum::V2G20Certificate, request_id));
 }
@@ -1317,11 +1318,11 @@ TEST_F(SecurityTest, secc_leaf_expiry_check_requests_the_second_leaf_once_the_fi
         .WillRepeatedly(Return(sign_request_result));
     std::vector<ocpp::v2::CertificateSigningUseEnum> requested;
     std::optional<std::int32_t> request_id;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&](const json& call, bool) {
         const auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         requested.push_back(request.certificateType.value());
         request_id = request.requestId;
-    }));
+    });
 
     security.check_secc_certificates_expiration();
     EXPECT_THAT(requested, ::testing::ElementsAre(ocpp::v2::CertificateSigningUseEnum::V2GCertificate));
@@ -1350,11 +1351,11 @@ TEST_F(SecurityTest, secc_leaf_expiry_check_requests_the_second_leaf_once_at_mos
         .WillRepeatedly(Return(sign_request_result));
     std::vector<ocpp::v2::CertificateSigningUseEnum> requested;
     std::optional<std::int32_t> request_id;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&](const json& call, bool) {
         const auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         requested.push_back(request.certificateType.value());
         request_id = request.requestId;
-    }));
+    });
 
     security.check_secc_certificates_expiration();
     security.handle_message(create_example_sign_certificate_response(GenericStatusEnum::Rejected));
@@ -1378,12 +1379,12 @@ TEST_F(SecurityTest, secc_leaf_expiry_check_queues_the_second_leaf_before_the_fi
     EXPECT_CALL(this->evse_security, generate_certificate_signing_request(_, _, _, _, _))
         .WillRepeatedly(Return(sign_request_result));
     std::vector<ocpp::v2::CertificateSigningUseEnum> requested;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&](const json& call, bool) {
         requested.push_back(call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>().certificateType.value());
         if (requested.size() == 1) {
             security.handle_message(create_example_sign_certificate_response(GenericStatusEnum::Rejected));
         }
-    }));
+    });
 
     security.check_secc_certificates_expiration();
     EXPECT_THAT(requested, ::testing::ElementsAre(ocpp::v2::CertificateSigningUseEnum::V2GCertificate,
@@ -1406,11 +1407,11 @@ TEST_F(SecurityTest, secc_leaf_expiry_check_skips_the_queued_leaf_when_it_is_not
         .WillRepeatedly(Return(sign_request_result));
     std::vector<ocpp::v2::CertificateSigningUseEnum> requested;
     std::optional<std::int32_t> request_id;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&](const json& call, bool) {
         const auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         requested.push_back(request.certificateType.value());
         request_id = request.requestId;
-    }));
+    });
 
     security.check_secc_certificates_expiration();
     ASSERT_THAT(requested, ::testing::ElementsAre(ocpp::v2::CertificateSigningUseEnum::V2GCertificate));
@@ -1433,9 +1434,9 @@ TEST_F(SecurityTest, secc_leaf_expiry_check_requests_the_v2g20_leaf_when_the_v2g
     EXPECT_CALL(this->evse_security, generate_certificate_signing_request(_, _, _, _, _))
         .WillRepeatedly(Return(sign_request_result));
     std::vector<ocpp::v2::CertificateSigningUseEnum> requested;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&requested](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&requested](const json& call, bool) {
         requested.push_back(call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>().certificateType.value());
-    }));
+    });
 
     security.check_secc_certificates_expiration();
     EXPECT_THAT(requested, ::testing::ElementsAre(ocpp::v2::CertificateSigningUseEnum::V2G20Certificate));
@@ -1461,12 +1462,12 @@ TEST_F(SecurityTest, secc_leaf_expiry_check_moves_on_when_the_first_request_cann
         .WillRepeatedly(Return(csr_ok));
     EXPECT_CALL(security_event_callback_mock, Call(CiString<50>(ocpp::security_events::CSRGENERATIONFAILED), _));
     std::vector<ocpp::v2::CertificateSigningUseEnum> requested;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&requested](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&requested](const json& call, bool) {
         // the failed CSR also raises a SecurityEventNotification.req
         if (call[ocpp::CALL_ACTION] == "SignCertificate") {
             requested.push_back(call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>().certificateType.value());
         }
-    }));
+    });
 
     security.check_secc_certificates_expiration();
     EXPECT_THAT(requested, ::testing::ElementsAre(ocpp::v2::CertificateSigningUseEnum::V2G20Certificate));
@@ -1498,13 +1499,13 @@ TEST_F(SecurityTest, sign_certificate_request_manufacturer_cert_accepted) {
         .WillOnce(Return(sign_request_result));
 
     // This will send a 'SignCertificateRequest' to the CSMS.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.certificateType.has_value());
         EXPECT_EQ(request.certificateType.value(), ocpp::v2::CertificateSigningUseEnum::V2GCertificate);
         EXPECT_EQ(request.csr, "csr");
         EXPECT_TRUE(triggered);
-    }));
+    });
 
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::ManufacturerCertificate, true);
 }
@@ -1600,7 +1601,7 @@ TEST_F(SecurityTest, security_event_notification_no_timestamp) {
 
     // The security event notification request will be sent to the CSMS.
     EXPECT_CALL(mock_dispatcher, dispatch_call(_, _))
-        .WillOnce(Invoke([&timestamp_test_start](const json& call, bool triggered) {
+        .WillOnce([&timestamp_test_start](const json& call, bool triggered) {
             auto request = call[ocpp::CALL_PAYLOAD].get<SecurityEventNotificationRequest>();
             EXPECT_EQ(request.get_type(), "SecurityEventNotification");
             EXPECT_EQ(request.type.get(), "test");
@@ -1617,7 +1618,7 @@ TEST_F(SecurityTest, security_event_notification_no_timestamp) {
             start_time.from_rfc3339(timestamp_test_start.to_rfc3339());
             EXPECT_GE(request.timestamp.to_time_point(), start_time.to_time_point());
             EXPECT_FALSE(triggered);
-        }));
+        });
 
     // And the security event callback is called.
     EXPECT_CALL(security_event_callback_mock, Call(CiString<50>("test"), _));
@@ -1630,14 +1631,14 @@ TEST_F(SecurityTest, security_event_notification_with_timestamp) {
     const auto timestamp = DateTime(date::utc_clock::now() - std::chrono::minutes(15));
 
     // The security event notification request will be sent to the CSMS.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([&timestamp](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([&timestamp](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SecurityEventNotificationRequest>();
         EXPECT_EQ(request.get_type(), "SecurityEventNotification");
         EXPECT_EQ(request.type.get(), "test_with_given_timestamp");
         // Timestamp must be the exact timestamp we have given.
         EXPECT_EQ(request.timestamp.to_rfc3339(), timestamp.to_rfc3339());
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     // And the security event callback is called.
     EXPECT_CALL(security_event_callback_mock, Call(CiString<50>("test_with_given_timestamp"), _));
@@ -1670,12 +1671,12 @@ TEST_F(SecurityTest, security_event_notification_not_critital_not_triggered_inte
 TEST_F(SecurityTest, security_event_notification_not_triggered_internally) {
     // Trigger a critical security event.
     // Which will send a security event notification to the CSMS.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([&](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([&](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SecurityEventNotificationRequest>();
         EXPECT_EQ(request.get_type(), "SecurityEventNotification");
         EXPECT_EQ(request.type.get(), "not_triggered_internally");
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     // But when not triggered internally, the callback is not called.
     EXPECT_CALL(security_event_callback_mock, Call(_, _)).Times(0);
@@ -1691,12 +1692,12 @@ TEST_F(SecurityTest, security_event_notification_no_callback) {
     Security s(b, message_queue, logging, ocsp_updater, nullptr);
 
     // This will send a security event notification to the CSMS.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([&](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([&](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SecurityEventNotificationRequest>();
         EXPECT_EQ(request.get_type(), "SecurityEventNotification");
         EXPECT_EQ(request.type.get(), "no_callback");
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     // But the mock is not called, since it is not given in the constructor.
     EXPECT_CALL(security_event_callback_mock, Call(_, _)).Times(0);
@@ -1729,13 +1730,13 @@ TEST_F(SecurityTest, handle_sign_certificate_response_successful) {
                                   AttributeEnum::Actual, "2", "test", true);
 
     // The 'sign_certificate_req' will send a 'sign certificate request' to the CSMS.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.certificateType.has_value());
         EXPECT_EQ(request.certificateType.value(), ocpp::v2::CertificateSigningUseEnum::ChargingStationCertificate);
         EXPECT_EQ(request.csr, "csr");
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     // First do a request.
     ocpp::GetCertificateSignRequestResult sign_request_result;
@@ -1792,13 +1793,13 @@ TEST_F(SecurityTest, handle_sign_certificate_response_no_response) {
                                   AttributeEnum::Actual, "2", "test", true);
 
     // The 'sign_certificate_req' will send a 'sign certificate request' to the CSMS.
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([](const json& call, bool triggered) {
         auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         ASSERT_TRUE(request.certificateType.has_value());
         EXPECT_EQ(request.certificateType.value(), ocpp::v2::CertificateSigningUseEnum::ChargingStationCertificate);
         EXPECT_EQ(request.csr, "csr");
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     // First do a request.
     ocpp::GetCertificateSignRequestResult sign_request_result;
@@ -1863,9 +1864,9 @@ TEST_F(SecurityTest, handle_sign_certificate_response_backoff_values) {
     sign_request_result.status = GetCertificateSignRequestStatus::Accepted;
     sign_request_result.csr = "csr";
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([](const json& call, bool triggered) {
         // Accept all SignCertificate.req dispatches
-    }));
+    });
     EXPECT_CALL(this->evse_security,
                 generate_certificate_signing_request(ocpp::CertificateSigningUseEnum::ChargingStationCertificate,
                                                      "testCountry", "testOrganization", "testserialnumber", false))
@@ -1927,9 +1928,9 @@ TEST_F(SecurityTest, handle_sign_certificate_response_backoff_floor) {
     sign_request_result.status = GetCertificateSignRequestStatus::Accepted;
     sign_request_result.csr = "csr";
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([](const json& call, bool triggered) {
         // Accept all SignCertificate.req dispatches
-    }));
+    });
     EXPECT_CALL(this->evse_security,
                 generate_certificate_signing_request(ocpp::CertificateSigningUseEnum::ChargingStationCertificate,
                                                      "testCountry", "testOrganization", "testserialnumber", false))
@@ -1965,9 +1966,9 @@ std::int32_t capture_request_id(const json& call) {
 }
 
 void expect_certificate_signed_status(MockMessageDispatcher& dispatcher, const CertificateSignedStatusEnum status) {
-    EXPECT_CALL(dispatcher, dispatch_call_result(_)).WillOnce(Invoke([status](const json& call_result) {
+    EXPECT_CALL(dispatcher, dispatch_call_result(_)).WillOnce([status](const json& call_result) {
         EXPECT_EQ(call_result[ocpp::CALLRESULT_PAYLOAD].get<CertificateSignedResponse>().status, status);
-    }));
+    });
 }
 } // namespace
 
@@ -1983,9 +1984,9 @@ TEST_F(SecurityWithoutCertSigningWaitMinimumTest, late_certificate_signed_answer
     EXPECT_CALL(this->evse_security, generate_certificate_signing_request(_, _, _, _, _))
         .WillOnce(Return(sign_request_result));
     std::int32_t request_id = -1;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([&](const json& call, bool) {
         request_id = capture_request_id(call);
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
     security.handle_message(create_example_sign_certificate_response(GenericStatusEnum::Accepted));
     EXPECT_FALSE(
@@ -2013,9 +2014,9 @@ TEST_F(SecurityWithoutCertSigningWaitMinimumTest, request_given_up_on_is_superse
     EXPECT_CALL(this->evse_security, generate_certificate_signing_request(_, _, _, _, _))
         .WillRepeatedly(Return(sign_request_result));
     std::vector<std::int32_t> request_ids;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&](const json& call, bool) {
         request_ids.push_back(capture_request_id(call));
-    }));
+    });
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
     security.handle_message(create_example_sign_certificate_response(GenericStatusEnum::Accepted));
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
@@ -2071,11 +2072,11 @@ TEST_F(SecurityTest, retry_that_cannot_be_sent_keeps_the_previous_request_answer
         .WillOnce(Return(csr_failed));
     EXPECT_CALL(security_event_callback_mock, Call(CiString<50>(ocpp::security_events::CSRGENERATIONFAILED), _));
     std::vector<std::int32_t> request_ids;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&](const json& call, bool) {
         if (call[ocpp::CALL_ACTION] == "SignCertificate") {
             request_ids.push_back(capture_request_id(call));
         }
-    }));
+    });
 
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2GCertificate);
     security.handle_message(create_example_sign_certificate_response(GenericStatusEnum::Accepted));
@@ -2114,11 +2115,11 @@ TEST_F(SecurityTest, retry_that_cannot_be_sent_restarts_the_attempt_count) {
         .WillOnce(Return(csr_ok));
     EXPECT_CALL(security_event_callback_mock, Call(CiString<50>(ocpp::security_events::CSRGENERATIONFAILED), _));
     std::vector<std::int32_t> request_ids;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&](const json& call, bool) {
         if (call[ocpp::CALL_ACTION] == "SignCertificate") {
             request_ids.push_back(capture_request_id(call));
         }
-    }));
+    });
 
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::V2GCertificate);
     security.handle_message(create_example_sign_certificate_response(GenericStatusEnum::Accepted));
@@ -2176,9 +2177,9 @@ TEST_F(SecurityTest, late_certificate_signed_after_the_last_retry_is_installed) 
     EXPECT_CALL(this->evse_security, generate_certificate_signing_request(_, _, _, _, _))
         .WillRepeatedly(Return(sign_request_result));
     std::vector<std::int32_t> request_ids;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&](const json& call, bool) {
         request_ids.push_back(capture_request_id(call));
-    }));
+    });
 
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
     security.handle_message(create_example_sign_certificate_response(GenericStatusEnum::Accepted));
@@ -2210,11 +2211,11 @@ TEST_F(SecurityWithoutCertSigningWaitMinimumTest, secc_leaf_expiry_check_alterna
         .WillRepeatedly(Return(sign_request_result));
     std::vector<ocpp::v2::CertificateSigningUseEnum> requested;
     std::optional<std::int32_t> request_id;
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly(Invoke([&](const json& call, bool) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillRepeatedly([&](const json& call, bool) {
         const auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
         requested.push_back(request.certificateType.value());
         request_id = request.requestId;
-    }));
+    });
 
     security.check_secc_certificates_expiration();
     security.handle_message(create_example_sign_certificate_response(GenericStatusEnum::Accepted));

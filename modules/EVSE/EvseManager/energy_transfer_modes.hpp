@@ -33,4 +33,11 @@ std::vector<types::iso15118::EnergyTransferMode>
 filter_allowed_energy_transfers(const std::vector<types::iso15118::EnergyTransferMode>& allowed,
                                 const std::optional<types::evse_manager::ConnectorTypeEnum>& connector_type);
 
+/// True for the ISO 15118-20 AC services that can discharge: AC_BPT, AC_DER_IEC and AC_DER_SAE.
+bool is_iso_d20_ac_bidirectional(const std::optional<types::iso15118::ServiceCategory>& service);
+
+/// Whether the active session can discharge, so the local export limit is not forced to 0.
+bool discharge_allowed(bool hack_allow_bpt_with_iso2, bool sae_bidi_active,
+                       const std::optional<types::iso15118::ServiceCategory>& d20_service);
+
 } // namespace module

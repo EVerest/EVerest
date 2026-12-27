@@ -191,6 +191,18 @@ def second_csms_central_system_uri() -> OCPPConfigAdjustmentStrategyWrapper:
     return OCPPConfigAdjustmentStrategyWrapper(adjust)
 
 
+def secure_websocket_central_system_uri() -> OCPPConfigAdjustmentStrategyWrapper:
+    """OCPP 1.6: makes Internal.CentralSystemURI a wss:// URI, keeping the host and port of the central_system
+    fixture."""
+
+    def adjust(config: dict) -> dict:
+        address = config["Internal"]["CentralSystemURI"].rpartition("://")[2]
+        config["Internal"]["CentralSystemURI"] = f"wss://{address}"
+        return config
+
+    return OCPPConfigAdjustmentStrategyWrapper(adjust)
+
+
 async def stop_csms(csms):
     """Closes the CSMS server and its open connections, so the charging station loses the connection to it."""
     csms.ws_server.close()

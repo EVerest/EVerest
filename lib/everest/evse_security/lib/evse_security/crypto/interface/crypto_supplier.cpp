@@ -117,17 +117,28 @@ bool AbstractCryptoSupplier::base64_decode_to_bytes(const std::string& /*base64_
     default_crypto_supplier_usage_error() return false;
 }
 
+bool AbstractCryptoSupplier::base64_decode_to_bytes(const char* /*base64*/, std::size_t /*length*/,
+                                                    std::vector<std::uint8_t>& /*out_decoded*/) {
+    default_crypto_supplier_usage_error() return false;
+}
+
 bool AbstractCryptoSupplier::base64_decode_to_string(const std::string& /*base64_string*/,
                                                      std::string& /*out_decoded*/) {
     default_crypto_supplier_usage_error() return false;
 }
 
 bool AbstractCryptoSupplier::base64_encode_from_bytes(const std::vector<std::uint8_t>& /*bytes*/,
-                                                      std::string& /*out_encoded*/) {
+                                                      std::string& /*out_encoded*/, Base64LineBreaks /*line_breaks*/) {
     default_crypto_supplier_usage_error() return false;
 }
 
-bool AbstractCryptoSupplier::base64_encode_from_string(const std::string& /*string*/, std::string& /*out_encoded*/) {
+bool AbstractCryptoSupplier::base64_encode_from_bytes(const std::uint8_t* /*bytes*/, std::size_t /*length*/,
+                                                      std::string& /*out_encoded*/, Base64LineBreaks /*line_breaks*/) {
+    default_crypto_supplier_usage_error() return false;
+}
+
+bool AbstractCryptoSupplier::base64_encode_from_string(const std::string& /*string*/, std::string& /*out_encoded*/,
+                                                       Base64LineBreaks /*line_breaks*/) {
     default_crypto_supplier_usage_error() return false;
 }
 

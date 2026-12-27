@@ -82,17 +82,25 @@ struct SlacFSM_def : state_machine_def<SlacFSM_def> {
         //  +-------------------+-----------+-------------+-----------------+-------------------+
         //  | Source            | Event     | Target      | Action          | Guard             |
         //  +-------------------+-----------+-------------+-----------------+-------------------+
+        Row < Init              , enter_bcd , none        , remember_bcd    , none              >,
+        Row < Init              , leave_bcd , none        , forget_bcd      , none              >,
+        Row < Init              , reset     , none        , forget_bcd      , none              >,
         Row < Init_Done         , update    , Reset       , none            , none              >,
         //  +-------------------+-----------+-------------+-----------------+-------------------+
-        Row < Reset             , reset     , Reset       , none            , none              >,
-        Row < Reset             , update    , Failed      , none            , reset_timeout     >,
+        Row < Reset             , enter_bcd , none        , remember_bcd    , none              >,
+        Row < Reset             , leave_bcd , none        , forget_bcd      , none              >,
+        Row < Reset             , reset     , Reset       , forget_bcd      , none              >,
+        Row < Reset             , update    , Failed      , forget_bcd      , reset_timeout     >,
         Row < Reset_ResetChip   , update    , ResetChip   , none            , none              >,
         Row < Reset_Idle        , update    , Idle        , none            , none              >,
         //  +-------------------+-----------+-------------+-----------------+-------------------+
-        Row < ResetChip         , reset     , Reset       , none            , none              >,
+        Row < ResetChip         , enter_bcd , none        , remember_bcd    , none              >,
+        Row < ResetChip         , leave_bcd , none        , forget_bcd      , none              >,
+        Row < ResetChip         , reset     , Reset       , forget_bcd      , none              >,
         Row < ResetChip_Done    , update    , Idle        , none            , none              >,
         //  +-------------------+-----------+-------------+-----------------+-------------------+
         Row < Idle              , enter_bcd , Matching    , none            , none              >,
+        Row < Idle              , none      , Matching    , forget_bcd      , is_bcd_pending    >,
         Row < Idle              , reset     , Reset       , none            , none              >,
         //  +-------------------+-----------+-------------+-----------------+-------------------+
         Row < Matching          , reset     , Reset       , none            , none              >,
@@ -137,6 +145,8 @@ struct SlacFSM_def : state_machine_def<SlacFSM_def> {
 
     // Members
     fsm::evse::Context* ctx;
+    // enter_bcd arrived before Idle was reached and was not withdrawn since; Idle then starts matching.
+    bool bcd_pending{false};
 
     SlacFSM_def(fsm::evse::Context& ctx_) : ctx(&ctx_) {
     }

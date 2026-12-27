@@ -365,10 +365,12 @@ bool within_limits(const VariableCharacteristics& characteristics, const std::st
         if (allow_zero and i == 0) {
             return true;
         }
-        if (characteristics.minLimit.has_value() and i < convert_to_positive_size_t(characteristics.minLimit.value())) {
+        if (characteristics.minLimit.has_value() and
+            static_cast<double>(i) < static_cast<double>(characteristics.minLimit.value())) {
             return false;
         }
-        if (characteristics.maxLimit.has_value() and i > convert_to_positive_size_t(characteristics.maxLimit.value())) {
+        if (characteristics.maxLimit.has_value() and
+            static_cast<double>(i) > static_cast<double>(characteristics.maxLimit.value())) {
             return false;
         }
         return true;
@@ -1269,6 +1271,7 @@ std::vector<SetMonitoringResult> DeviceModel::set_monitors(const std::vector<Set
         // N04.FR.13 - If we receive an ID but we can't find a monitor with this ID send a rejected result
         // N04.FR.18 - If the ID belongs to a hardwired monitor send a rejected result, it cannot be replaced
         const bool request_has_id = request.id.has_value();
+        bool type_or_severity_changed = false;
         if (request_has_id) {
             const auto* existing = this->monitors.find(request.id.value());
             const bool id_found =
@@ -1279,6 +1282,8 @@ std::vector<SetMonitoringResult> DeviceModel::set_monitors(const std::vector<Set
                 set_monitors_res.push_back(result);
                 continue;
             }
+            type_or_severity_changed = existing->monitor.monitor.type != request.type or
+                                       existing->monitor.monitor.severity != request.severity;
         }
 
         const auto component_it = this->view.find(request.component);
@@ -1306,8 +1311,8 @@ std::vector<SetMonitoringResult> DeviceModel::set_monitors(const std::vector<Set
         }
 
         // 3.77 Duplicate - A monitor already exists for the given type/severity combination.
-        // Only test for duplicates if we do not receive an explicit monitor ID
-        if (!request_has_id) {
+        // An update that keeps its type and severity cannot add a duplicate; checking it would match the monitor itself
+        if (!request_has_id or type_or_severity_changed) {
             const auto existing = this->monitors.of(request.component, request.variable);
             const bool duplicate = std::any_of(existing.begin(), existing.end(), [&request](const auto& entry) {
                 return entry.second.monitor.type == request.type and entry.second.monitor.severity == request.severity;

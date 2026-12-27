@@ -35,7 +35,6 @@
 
 using namespace ocpp::v2;
 using testing::_;
-using testing::Invoke;
 using testing::MockFunction;
 using testing::NiceMock;
 using testing::Return;
@@ -235,10 +234,10 @@ protected: // Functions
     }
 
     void expect_response_status(const RequestStartStopStatusEnum status) {
-        EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([status](const json& call_result) {
+        EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([status](const json& call_result) {
             const auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<RequestStartTransactionResponse>();
             EXPECT_EQ(response.status, status);
-        }));
+        });
     }
 
     ocpp::EnhancedMessage<MessageType> create_trigger_message_request(const MessageTriggerEnum requested_message) {
@@ -253,20 +252,20 @@ protected: // Functions
     }
 
     void expect_trigger_message_status(const TriggerMessageStatusEnum status) {
-        EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([status](const json& call_result) {
+        EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([status](const json& call_result) {
             const auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<TriggerMessageResponse>();
             EXPECT_EQ(response.status, status);
-        }));
+        });
     }
 
     /// \brief Expects a TriggerMessageResponse with \p status and \p reason_code reported in statusInfo.
     void expect_trigger_message_rejection(const std::string& reason_code) {
-        EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([reason_code](const json& call_result) {
+        EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([reason_code](const json& call_result) {
             const auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<TriggerMessageResponse>();
             EXPECT_EQ(response.status, TriggerMessageStatusEnum::Rejected);
             ASSERT_TRUE(response.statusInfo.has_value());
             EXPECT_EQ(response.statusInfo->reasonCode.get(), reason_code);
-        }));
+        });
     }
 
     void use_validate_remote_start_callback() {
@@ -280,25 +279,25 @@ protected: // Functions
     void expect_remote_start_callback(RequestStartStopStatusEnum status,
                                       const std::optional<std::string>& reason_code = std::nullopt) {
         EXPECT_CALL(remote_start_transaction_callback, Call(_, _, _))
-            .WillOnce(Invoke([status, reason_code](const RequestStartTransactionRequest& request,
-                                                   bool /*authorize_remote_start*/,
-                                                   const RequestStartTransactionResponse& response) {
+            .WillOnce([status, reason_code](const RequestStartTransactionRequest& request,
+                                            bool /*authorize_remote_start*/,
+                                            const RequestStartTransactionResponse& response) {
                 EXPECT_EQ(request.remoteStartId, 123);
                 EXPECT_EQ(response.status, status);
                 EXPECT_EQ(response.statusInfo.has_value(), reason_code.has_value());
                 if (response.statusInfo.has_value() and reason_code.has_value()) {
                     EXPECT_EQ(response.statusInfo.value().reasonCode.get(), reason_code.value());
                 }
-            }));
+            });
     }
 
     void expect_rejection_with_reason(const std::string& reason_code) {
-        EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([reason_code](const json& call_result) {
+        EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([reason_code](const json& call_result) {
             const auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<RequestStartTransactionResponse>();
             EXPECT_EQ(response.status, RequestStartStopStatusEnum::Rejected);
             ASSERT_TRUE(response.statusInfo.has_value());
             EXPECT_EQ(response.statusInfo.value().reasonCode.get(), reason_code);
-        }));
+        });
     }
 
     static StatusInfo make_rejection(const std::string& reason_code) {
@@ -321,12 +320,12 @@ TEST_F(RemoteTransactionControlTest, RemoteStartWithoutEvseIdAcceptedWhenEvseAva
 
     EXPECT_CALL(transaction, set_remote_start_id_for_evse(0, _, 123));
     EXPECT_CALL(remote_start_transaction_callback, Call(_, _, _))
-        .WillOnce(Invoke([](const RequestStartTransactionRequest& request, bool /*authorize_remote_start*/,
-                            const RequestStartTransactionResponse& response) {
+        .WillOnce([](const RequestStartTransactionRequest& request, bool /*authorize_remote_start*/,
+                     const RequestStartTransactionResponse& response) {
             EXPECT_FALSE(request.evseId.has_value());
             EXPECT_EQ(request.idToken.idToken.get(), "REMOTE_TOKEN");
             EXPECT_EQ(response.status, RequestStartStopStatusEnum::Accepted);
-        }));
+        });
     expect_response_status(RequestStartStopStatusEnum::Accepted);
 
     remote_transaction_control->handle_message(create_remote_start_request(std::nullopt));
@@ -397,11 +396,11 @@ TEST_F(RemoteTransactionControlTest, RemoteStartWithEvseIdAcceptedForSpecificEvs
     // that specific evse.
     EXPECT_CALL(transaction, set_remote_start_id_for_evse(2, _, 123));
     EXPECT_CALL(remote_start_transaction_callback, Call(_, _, _))
-        .WillOnce(Invoke([](const RequestStartTransactionRequest& request, bool /*authorize_remote_start*/,
-                            const RequestStartTransactionResponse& response) {
+        .WillOnce([](const RequestStartTransactionRequest& request, bool /*authorize_remote_start*/,
+                     const RequestStartTransactionResponse& response) {
             EXPECT_EQ(request.evseId, 2);
             EXPECT_EQ(response.status, RequestStartStopStatusEnum::Accepted);
-        }));
+        });
     expect_response_status(RequestStartStopStatusEnum::Accepted);
 
     remote_transaction_control->handle_message(create_remote_start_request(2));
@@ -476,12 +475,11 @@ TEST_F(RemoteTransactionControlTest, RemoteStartValidationAcceptsInOrder) {
     testing::InSequence sequence;
     EXPECT_CALL(smart_charging, conform_and_validate_profile_for_add(_, 1, _))
         .WillOnce(Return(ProfileValidationResultEnum::Valid));
-    EXPECT_CALL(validate_remote_start_callback, Call(_))
-        .WillOnce(Invoke([](const RequestStartTransactionRequest& request) {
-            EXPECT_EQ(request.evseId, 1);
-            EXPECT_EQ(request.remoteStartId, 123);
-            return RemoteStartValidationResult{RequestStartStopStatusEnum::Accepted, std::nullopt};
-        }));
+    EXPECT_CALL(validate_remote_start_callback, Call(_)).WillOnce([](const RequestStartTransactionRequest& request) {
+        EXPECT_EQ(request.evseId, 1);
+        EXPECT_EQ(request.remoteStartId, 123);
+        return RemoteStartValidationResult{RequestStartStopStatusEnum::Accepted, std::nullopt};
+    });
     EXPECT_CALL(smart_charging, add_profile(_, 1, _));
     EXPECT_CALL(transaction, set_remote_start_id_for_evse(1, _, 123));
     expect_response_status(RequestStartStopStatusEnum::Accepted);
@@ -507,11 +505,10 @@ TEST_F(RemoteTransactionControlTest, RemoteStartValidationRejectsWithEvseId) {
 TEST_F(RemoteTransactionControlTest, RemoteStartValidationRejectsWithoutEvseId) {
     use_validate_remote_start_callback();
 
-    EXPECT_CALL(validate_remote_start_callback, Call(_))
-        .WillOnce(Invoke([](const RequestStartTransactionRequest& request) {
-            EXPECT_FALSE(request.evseId.has_value());
-            return RemoteStartValidationResult{RequestStartStopStatusEnum::Rejected, make_rejection("Busy")};
-        }));
+    EXPECT_CALL(validate_remote_start_callback, Call(_)).WillOnce([](const RequestStartTransactionRequest& request) {
+        EXPECT_FALSE(request.evseId.has_value());
+        return RemoteStartValidationResult{RequestStartStopStatusEnum::Rejected, make_rejection("Busy")};
+    });
     EXPECT_CALL(transaction, set_remote_start_id_for_evse(_, _, _)).Times(0);
     expect_rejection_with_reason("Busy");
     expect_remote_start_callback(RequestStartStopStatusEnum::Rejected, "Busy");

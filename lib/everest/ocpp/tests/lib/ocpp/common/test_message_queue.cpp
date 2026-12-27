@@ -179,7 +179,7 @@ protected:
     }
 
     /// \brief Increments call_count and notifies the condition variable.
-    /// Use this from custom Invoke lambdas instead of accessing call_count directly.
+    /// Use this from custom action lambdas instead of accessing call_count directly.
     void mark_call_sent() {
         std::lock_guard<std::mutex> lock(call_marker_mutex);
         this->call_count++;
@@ -206,7 +206,7 @@ protected:
     }
 
     template <typename R> auto MarkAndReturn(R value, bool respond = false) {
-        return testing::Invoke([this, value, respond](const json::array_t& s) -> R {
+        return [this, value, respond](const json::array_t& s) -> R {
             if (respond) {
                 {
                     std::lock_guard<std::mutex> lock(call_marker_mutex);
@@ -225,7 +225,7 @@ protected:
             this->call_count++;
             this->call_marker_cond_var.notify_all();
             return value;
-        });
+        };
     }
 
     void wait_for_calls(int expected_calls = 1, std::chrono::seconds timeout = std::chrono::seconds(3)) {
@@ -350,13 +350,13 @@ protected:
         EXPECT_CALL(*db, insert_message_queue_message(testing::_, testing::_)).Times(testing::AnyNumber());
         EXPECT_CALL(*db, remove_message_queue_message(testing::_, testing::_)).Times(testing::AnyNumber());
         mark_and_answer = MarkAndReturn(true, true);
-        EXPECT_CALL(send_callback_mock, Call(testing::_)).WillRepeatedly(testing::Invoke([this](const json& message) {
+        EXPECT_CALL(send_callback_mock, Call(testing::_)).WillRepeatedly([this](const json& message) {
             {
                 const std::lock_guard<std::mutex> lock(sent_ids_mutex);
                 sent_ids.push_back(message.at(1).get<std::string>());
             }
             return mark_and_answer.Perform(std::make_tuple(message));
-        }));
+        });
     }
 
     testing::Action<bool(json)> mark_and_answer;
@@ -480,14 +480,14 @@ TEST_F(MessageQueueTest, test_boot_notification_in_flight_when_paused_is_resent_
     std::vector<std::string> sent_ids;
     EXPECT_CALL(send_callback_mock, Call(testing::_))
         .Times(2)
-        .WillRepeatedly(testing::Invoke([this, &ids_mutex, &sent_ids](const json& message) {
+        .WillRepeatedly([this, &ids_mutex, &sent_ids](const json& message) {
             {
                 const std::lock_guard<std::mutex> lock(ids_mutex);
                 sent_ids.push_back(message.at(1));
             }
             mark_call_sent();
             return true;
-        }));
+        });
 
     push_message_call(TestMessageType::BootNotification, "boot");
     wait_for_calls(1);
@@ -506,13 +506,13 @@ TEST_F(MessageQueueTest, test_boot_notification_replaces_queued_boot_notificatio
     std::mutex ids_mutex;
     std::vector<std::string> sent_ids;
     EXPECT_CALL(send_callback_mock, Call(testing::_))
-        .WillRepeatedly(testing::Invoke([this, &ids_mutex, &sent_ids](const json& message) {
+        .WillRepeatedly([this, &ids_mutex, &sent_ids](const json& message) {
             {
                 const std::lock_guard<std::mutex> lock(ids_mutex);
                 sent_ids.push_back(message.at(1));
             }
             return answer_and_mark(message);
-        }));
+        });
 
     message_queue->pause();
     push_message_call(TestMessageType::BootNotification, "first");
@@ -531,7 +531,7 @@ TEST_F(MessageQueueTest, test_boot_notification_replaces_boot_notification_lost_
     std::mutex ids_mutex;
     std::vector<std::string> sent_ids;
     EXPECT_CALL(send_callback_mock, Call(testing::_))
-        .WillRepeatedly(testing::Invoke([this, &ids_mutex, &sent_ids](const json& message) {
+        .WillRepeatedly([this, &ids_mutex, &sent_ids](const json& message) {
             {
                 const std::lock_guard<std::mutex> lock(ids_mutex);
                 sent_ids.push_back(message.at(1));
@@ -541,7 +541,7 @@ TEST_F(MessageQueueTest, test_boot_notification_replaces_boot_notification_lost_
                 }
             }
             return answer_and_mark(message);
-        }));
+        });
 
     push_message_call(TestMessageType::BootNotification, "lost");
     wait_for_calls(1);
@@ -594,14 +594,14 @@ TEST_F(MessageQueueTest, test_persisted_boot_notification_answered_with_callerro
     std::vector<std::string> sent_ids;
     EXPECT_CALL(send_callback_mock, Call(testing::_))
         .Times(2)
-        .WillRepeatedly(testing::Invoke([this, &ids_mutex, &sent_ids](const json& message) {
+        .WillRepeatedly([this, &ids_mutex, &sent_ids](const json& message) {
             {
                 const std::lock_guard<std::mutex> lock(ids_mutex);
                 sent_ids.push_back(message.at(1));
             }
             mark_call_sent();
             return true;
-        }));
+        });
     EXPECT_CALL(*db, remove_message_queue_message(testing::_, testing::_)).Times(0);
 
     push_message_call(TestMessageType::BootNotification, "boot");
@@ -650,7 +650,7 @@ TEST_F(MessageQueueTest, test_boot_notification_in_flight_is_not_retried_when_a_
     std::mutex ids_mutex;
     std::vector<std::string> sent_ids;
     EXPECT_CALL(send_callback_mock, Call(testing::_))
-        .WillRepeatedly(testing::Invoke([this, &ids_mutex, &sent_ids](const json& message) {
+        .WillRepeatedly([this, &ids_mutex, &sent_ids](const json& message) {
             {
                 const std::lock_guard<std::mutex> lock(ids_mutex);
                 sent_ids.push_back(message.at(1));
@@ -660,7 +660,7 @@ TEST_F(MessageQueueTest, test_boot_notification_in_flight_is_not_retried_when_a_
                 }
             }
             return answer_and_mark(message);
-        }));
+        });
 
     push_message_call(TestMessageType::BootNotification, "first");
     wait_for_calls(1);
@@ -679,7 +679,7 @@ TEST_F(MessageQueueTest, test_boot_notification_in_flight_is_not_resent_on_recon
     std::mutex ids_mutex;
     std::vector<std::string> sent_ids;
     EXPECT_CALL(send_callback_mock, Call(testing::_))
-        .WillRepeatedly(testing::Invoke([this, &ids_mutex, &sent_ids](const json& message) {
+        .WillRepeatedly([this, &ids_mutex, &sent_ids](const json& message) {
             {
                 const std::lock_guard<std::mutex> lock(ids_mutex);
                 sent_ids.push_back(message.at(1));
@@ -689,7 +689,7 @@ TEST_F(MessageQueueTest, test_boot_notification_in_flight_is_not_resent_on_recon
                 }
             }
             return answer_and_mark(message);
-        }));
+        });
 
     push_message_call(TestMessageType::BootNotification, "first");
     wait_for_calls(1);
@@ -731,15 +731,14 @@ TEST_F(MessageQueueTest, test_boot_notification_retries_keep_their_message_timeo
     restart_message_queue();
     std::mutex times_mutex;
     std::vector<std::chrono::steady_clock::time_point> sent_at;
-    EXPECT_CALL(send_callback_mock, Call(testing::_))
-        .WillRepeatedly(testing::Invoke([this, &times_mutex, &sent_at](const json&) {
-            {
-                const std::lock_guard<std::mutex> lock(times_mutex);
-                sent_at.push_back(std::chrono::steady_clock::now());
-            }
-            mark_call_sent();
-            return true;
-        }));
+    EXPECT_CALL(send_callback_mock, Call(testing::_)).WillRepeatedly([this, &times_mutex, &sent_at](const json&) {
+        {
+            const std::lock_guard<std::mutex> lock(times_mutex);
+            sent_at.push_back(std::chrono::steady_clock::now());
+        }
+        mark_call_sent();
+        return true;
+    });
 
     push_message_call(TestMessageType::BootNotification, "boot");
     // Each attempt times out after message_timeout_seconds + transaction_message_retry_interval * 1 = 4 s. A timeout
@@ -763,15 +762,14 @@ TEST_F(MessageQueueTest, test_boot_notification_retry_interval_counts_from_timeo
     restart_message_queue();
     std::mutex times_mutex;
     std::vector<std::chrono::steady_clock::time_point> sent_at;
-    EXPECT_CALL(send_callback_mock, Call(testing::_))
-        .WillRepeatedly(testing::Invoke([this, &times_mutex, &sent_at](const json&) {
-            {
-                const std::lock_guard<std::mutex> lock(times_mutex);
-                sent_at.push_back(std::chrono::steady_clock::now());
-            }
-            mark_call_sent();
-            return true;
-        }));
+    EXPECT_CALL(send_callback_mock, Call(testing::_)).WillRepeatedly([this, &times_mutex, &sent_at](const json&) {
+        {
+            const std::lock_guard<std::mutex> lock(times_mutex);
+            sent_at.push_back(std::chrono::steady_clock::now());
+        }
+        mark_call_sent();
+        return true;
+    });
 
     message_queue->pause();
     push_message_call(TestMessageType::BootNotification, "boot");
@@ -1091,29 +1089,28 @@ TEST_F(MessageQueueTest, test_transactional_order_strictness) {
     std::vector<std::string> call_order;
     std::mutex order_mutex;
 
-    EXPECT_CALL(send_callback_mock, Call(testing::_))
-        .WillRepeatedly(testing::Invoke([&, this](const json::array_t& msg) -> bool {
-            // Identify by payload data since UUID changes on retry
-            std::string data = msg.at(3).at("data").get<std::string>();
+    EXPECT_CALL(send_callback_mock, Call(testing::_)).WillRepeatedly([&, this](const json::array_t& msg) -> bool {
+        // Identify by payload data since UUID changes on retry
+        std::string data = msg.at(3).at("data").get<std::string>();
 
-            {
-                std::lock_guard<std::mutex> lock(order_mutex);
-                call_order.push_back(data);
-            }
+        {
+            std::lock_guard<std::mutex> lock(order_mutex);
+            call_order.push_back(data);
+        }
 
-            this->mark_call_sent();
+        this->mark_call_sent();
 
-            if (data == "TX1") {
-                return false; // Trigger retry logic
-            }
+        if (data == "TX1") {
+            return false; // Trigger retry logic
+        }
 
-            reception_timer.timeout(
-                [this, msg]() {
-                    this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-                },
-                std::chrono::milliseconds(0));
-            return true;
-        }));
+        reception_timer.timeout(
+            [this, msg]() {
+                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
+            },
+            std::chrono::milliseconds(0));
+        return true;
+    });
 
     // 1. Push TX1 (blocks TX2)
     // 2. Push TX2 (queued behind TX1)
@@ -1155,26 +1152,25 @@ TEST_F(MessageQueueTest, test_message_dropped_after_max_retries_then_next_messag
     std::mutex actions_mutex;
     std::atomic<int> local_count{0};
 
-    EXPECT_CALL(send_callback_mock, Call(testing::_))
-        .WillRepeatedly(testing::Invoke([&, this](const json::array_t& msg) -> bool {
-            std::string action = msg.at(2).get<std::string>();
-            int current = ++local_count;
-            {
-                std::lock_guard<std::mutex> lk(actions_mutex);
-                observed_actions.push_back(action);
-            }
-            this->mark_call_sent();
-            if (action == "transactional" && current <= 2) {
-                return false; // fail the first transactional message both times
-            }
-            // Succeed and respond to everything else
-            reception_timer.timeout(
-                [this, msg]() {
-                    this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-                },
-                std::chrono::milliseconds(0));
-            return true;
-        }));
+    EXPECT_CALL(send_callback_mock, Call(testing::_)).WillRepeatedly([&, this](const json::array_t& msg) -> bool {
+        std::string action = msg.at(2).get<std::string>();
+        int current = ++local_count;
+        {
+            std::lock_guard<std::mutex> lk(actions_mutex);
+            observed_actions.push_back(action);
+        }
+        this->mark_call_sent();
+        if (action == "transactional" && current <= 2) {
+            return false; // fail the first transactional message both times
+        }
+        // Succeed and respond to everything else
+        reception_timer.timeout(
+            [this, msg]() {
+                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
+            },
+            std::chrono::milliseconds(0));
+        return true;
+    });
 
     EXPECT_CALL(*db, insert_message_queue_message(testing::_, testing::_)).Times(2);
     EXPECT_CALL(*db, remove_message_queue_message(testing::_, testing::_)).Times(2).WillRepeatedly(testing::Return());
@@ -1213,11 +1209,11 @@ TEST_F(MessageQueueTest, test_timeout_triggers_retry_after_successful_send) {
     EXPECT_CALL(*db, insert_message_queue_message(testing::_, QueueType::Transaction)).Times(1);
     EXPECT_CALL(*db, remove_message_queue_message(testing::_, QueueType::Transaction))
         .Times(1)
-        .WillOnce(testing::Invoke([&](const std::string&, const QueueType) {
+        .WillOnce([&](const std::string&, const QueueType) {
             std::lock_guard<std::mutex> lk(removal_mutex);
             message_removed = true;
             removal_cv.notify_one();
-        }));
+        });
 
     push_message_call(TestMessageType::TRANSACTIONAL);
 
@@ -1331,20 +1327,19 @@ TEST_F(MessageQueueTest, test_boot_notification_not_dropped_on_queue_overflow) {
 
     // Set up expectations: BootNotification must be sent
     std::atomic<bool> boot_sent{false};
-    EXPECT_CALL(send_callback_mock, Call(testing::_))
-        .WillRepeatedly(testing::Invoke([&, this](const json::array_t& msg) -> bool {
-            std::string data = msg.at(3).at("data").get<std::string>();
-            if (data == boot_id) {
-                boot_sent = true;
-            }
-            this->mark_call_sent();
-            reception_timer.timeout(
-                [this, msg]() {
-                    this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-                },
-                std::chrono::milliseconds(0));
-            return true;
-        }));
+    EXPECT_CALL(send_callback_mock, Call(testing::_)).WillRepeatedly([&, this](const json::array_t& msg) -> bool {
+        std::string data = msg.at(3).at("data").get<std::string>();
+        if (data == boot_id) {
+            boot_sent = true;
+        }
+        this->mark_call_sent();
+        reception_timer.timeout(
+            [this, msg]() {
+                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
+            },
+            std::chrono::milliseconds(0));
+        return true;
+    });
 
     // go online again
     message_queue->resume(std::chrono::seconds(0));
@@ -1384,20 +1379,19 @@ TEST_F(MessageQueueTest, test_boot_notification_survives_when_only_message_in_no
 
     // Set up expectations: BootNotification must be sent
     std::atomic<bool> boot_sent{false};
-    EXPECT_CALL(send_callback_mock, Call(testing::_))
-        .WillRepeatedly(testing::Invoke([&, this](const json::array_t& msg) -> bool {
-            std::string data = msg.at(3).at("data").get<std::string>();
-            if (data == boot_id) {
-                boot_sent = true;
-            }
-            this->mark_call_sent();
-            reception_timer.timeout(
-                [this, msg]() {
-                    this->message_queue->receive(json{3, msg[1], json::object()}.dump());
-                },
-                std::chrono::milliseconds(0));
-            return true;
-        }));
+    EXPECT_CALL(send_callback_mock, Call(testing::_)).WillRepeatedly([&, this](const json::array_t& msg) -> bool {
+        std::string data = msg.at(3).at("data").get<std::string>();
+        if (data == boot_id) {
+            boot_sent = true;
+        }
+        this->mark_call_sent();
+        reception_timer.timeout(
+            [this, msg]() {
+                this->message_queue->receive(json{3, msg[1], json::object()}.dump());
+            },
+            std::chrono::milliseconds(0));
+        return true;
+    });
 
     // go online - this must not hang (the break guard prevents infinite loop)
     message_queue->resume(std::chrono::seconds(0));
@@ -1421,14 +1415,14 @@ TEST_F(MessageQueueTest, test_transactional_in_flight_at_pause_is_retried_after_
     std::mutex sent_mutex;
     EXPECT_CALL(send_callback_mock, Call(testing::_))
         .Times(2)
-        .WillRepeatedly(testing::Invoke([&, this](const json::array_t& msg) -> bool {
+        .WillRepeatedly([&, this](const json::array_t& msg) -> bool {
             {
                 std::lock_guard<std::mutex> lk(sent_mutex);
                 sent.push_back(msg);
             }
             this->mark_call_sent();
             return true;
-        }));
+        });
     EXPECT_CALL(*db, insert_message_queue_message(testing::_, QueueType::Transaction)).Times(1);
     EXPECT_CALL(*db, remove_message_queue_message(testing::_, testing::_)).Times(0);
 
@@ -1477,14 +1471,14 @@ TEST_F(MessageQueueTest, test_boot_notification_in_flight_at_pause_is_reschedule
     std::mutex sent_mutex;
     EXPECT_CALL(send_callback_mock, Call(testing::_))
         .Times(2)
-        .WillRepeatedly(testing::Invoke([&, this](const json::array_t& msg) -> bool {
+        .WillRepeatedly([&, this](const json::array_t& msg) -> bool {
             {
                 std::lock_guard<std::mutex> lk(sent_mutex);
                 sent.push_back(msg);
             }
             this->mark_call_sent();
             return true;
-        }));
+        });
 
     Call<TestRequest> call;
     call.msg.type = TestMessageType::BootNotification;

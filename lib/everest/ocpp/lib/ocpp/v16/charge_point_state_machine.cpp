@@ -234,6 +234,20 @@ bool ChargePointFSM::handle_error(const ErrorInfo& error_info) {
     return true;
 }
 
+bool ChargePointFSM::handle_error_updated(const ErrorInfo& error_info) {
+    const auto active = this->active_errors.find(error_info.uuid);
+    if (active == this->active_errors.end()) {
+        EVLOG_warning << "Attempt to update error with unknown id: " << error_info.uuid;
+        return false;
+    }
+    active->second = error_info;
+
+    const auto reported_state = this->is_faulted() ? FSMState::Faulted : this->state;
+    this->emit_status_notification(reported_state, error_info.error_code, error_info.timestamp, error_info.info,
+                                   error_info.vendor_id, error_info.vendor_error_code);
+    return true;
+}
+
 bool ChargePointFSM::handle_error_cleared(const std::string uuid) {
     // dont do anything if the error is unknown
     if (this->active_errors.find(uuid) == this->active_errors.end()) {
@@ -363,6 +377,15 @@ void ChargePointStates::submit_error(const int connector_id, const ErrorInfo& er
         this->state_machine_connector_zero->handle_error(error_info);
     } else if (connector_id > 0 && static_cast<size_t>(connector_id) <= state_machines.size()) {
         state_machines.at(connector_id - 1).handle_error(error_info);
+    }
+}
+
+void ChargePointStates::submit_error_updated(const int connector_id, const ErrorInfo& error_info) {
+    const std::lock_guard<std::mutex> lck(state_machines_mutex);
+    if (connector_id == 0) {
+        this->state_machine_connector_zero->handle_error_updated(error_info);
+    } else if (connector_id > 0 && static_cast<size_t>(connector_id) <= state_machines.size()) {
+        state_machines.at(connector_id - 1).handle_error_updated(error_info);
     }
 }
 

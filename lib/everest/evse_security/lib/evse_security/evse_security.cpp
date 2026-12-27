@@ -2043,20 +2043,21 @@ std::string EvseSecurity::base64_decode_to_string(const std::string& base64_stri
     return decoded_string;
 }
 
-std::string EvseSecurity::base64_encode_from_bytes(const std::vector<std::uint8_t>& bytes) {
+std::string EvseSecurity::base64_encode_from_bytes(const std::vector<std::uint8_t>& bytes,
+                                                   Base64LineBreaks line_breaks) {
     std::string encoded_string;
 
-    if (false == CryptoSupplier::base64_encode_from_bytes(bytes, encoded_string)) {
+    if (not CryptoSupplier::base64_encode_from_bytes(bytes, encoded_string, line_breaks)) {
         return {};
     }
 
     return encoded_string;
 }
 
-std::string EvseSecurity::base64_encode_from_string(const std::string& string) {
+std::string EvseSecurity::base64_encode_from_string(const std::string& string, Base64LineBreaks line_breaks) {
     std::string encoded_string;
 
-    if (false == CryptoSupplier::base64_encode_from_string(string, encoded_string)) {
+    if (not CryptoSupplier::base64_encode_from_string(string, encoded_string, line_breaks)) {
         return {};
     }
 

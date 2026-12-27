@@ -568,6 +568,53 @@ TEST_F(ChargePointV2Test, offeredPowerFallsBackToLowVoltage) {
     EXPECT_FLOAT_EQ(power->value, 2300.0F);
 }
 
+GenericChargePointInterface::EventInfo inoperative_event(const std::vector<std::string>& caused_by,
+                                                         bool cleared = false) {
+    GenericChargePointInterface::EventInfo event{};
+    event.event_id = 2;
+    event.evse_id = EVSE_ID;
+    event.event_cleared = cleared;
+    Everest::error::Error error;
+    error.type = "evse_manager/Inoperative";
+    for (const auto& cause : caused_by) {
+        error.caused_by.emplace_back(cause);
+    }
+    event.error = error;
+    return event;
+}
+
+TEST_F(ChargePointV2Test, inoperativeIsReportedAsAnEventByDefault) {
+    EXPECT_CALL(*m_libocpp, on_event(testing::SizeIs(1))).Times(2);
+
+    m_chargepoint.on_event(inoperative_event({"cause"}));
+    m_chargepoint.on_event(inoperative_event({"cause"}, true));
+}
+
+TEST_F(ChargePointV2Test, inoperativeIsNotReportedAsAnEventWhenItsCausesAreReportedInItsPlace) {
+    ON_CALL(m_callbacks, report_causes_of_inoperative()).WillByDefault(Return(true));
+    EXPECT_CALL(*m_libocpp, on_event(_)).Times(0);
+
+    m_chargepoint.on_event(inoperative_event({"cause"}));
+    m_chargepoint.on_event(inoperative_event({"cause"}, true));
+}
+
+TEST_F(ChargePointV2Test, inoperativeWithoutCausesIsReportedAsAnEventEvenWhenItsCausesAreReportedInItsPlace) {
+    ON_CALL(m_callbacks, report_causes_of_inoperative()).WillByDefault(Return(true));
+    EXPECT_CALL(*m_libocpp, on_event(testing::SizeIs(1))).Times(2);
+
+    m_chargepoint.on_event(inoperative_event({}));
+    m_chargepoint.on_event(inoperative_event({}, true));
+}
+
+TEST_F(ChargePointV2Test, otherErrorsAreReportedAsEventsWhenTheCausesOfInoperativeAreReportedInItsPlace) {
+    ON_CALL(m_callbacks, report_causes_of_inoperative()).WillByDefault(Return(true));
+    EXPECT_CALL(*m_libocpp, on_event(testing::SizeIs(1)));
+
+    auto event = inoperative_event({});
+    event.error->type = "evse_board_support/MREC2GroundFailure";
+    m_chargepoint.on_event(event);
+}
+
 // key-only (empty component) get request is passed through unchanged; rejection comes from libocpp
 TEST_F(ChargePointV2Test, getVariablesEmptyComponentIsPassedThrough) {
     ocpp::v2::GetVariableData data;

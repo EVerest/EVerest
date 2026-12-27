@@ -109,6 +109,12 @@ void evse_manager_consumer_API::ready() {
     helper.publish_ready_beacon();
 }
 
+void evse_manager_consumer_API::shutdown() {
+    // nothing that is still queued may be executed once the framework is shutting down
+    helper.stop_requests();
+    invoke_shutdown(*p_main);
+}
+
 auto evse_manager_consumer_API::forward_and_cache_api_var(std::string const& var,
                                                           std::optional<std::string> deprecation_notice) {
     return helper.forward_and_cache_api_var(
@@ -129,83 +135,43 @@ auto evse_manager_consumer_API::forward_and_cache_api_var(std::string const& var
 }
 
 void evse_manager_consumer_API::generate_api_cmd_get_evse() {
-    helper.subscribe_api_topic("get_evse", [this](std::string const& data) {
-        std::optional<std::string> reply_to;
-        if (deserialize_request(data, reply_to)) {
-            auto reply = API_types_ext::to_external_api(r_evse_manager->call_get_evse());
-            mqtt_v.publish_reply(reply_to, serialize(reply));
-            return true;
-        }
-        return false;
+    helper.subscribe_api_request("get_evse", [this] {
+        auto reply = API_types_ext::to_external_api(r_evse_manager->call_get_evse());
+        return serialize(reply);
     });
 }
 
 void evse_manager_consumer_API::generate_api_cmd_enable_disable() {
-    helper.subscribe_api_topic("enable_disable", [this](std::string const& data) {
-        std::optional<std::string> reply_to;
-        API_types_ext::EnableDisableRequest payload;
-        if (deserialize_request(data, reply_to, payload)) {
+    helper.subscribe_api_request<API_types_ext::EnableDisableRequest>(
+        "enable_disable", [this](API_types_ext::EnableDisableRequest const& payload) {
             auto reply = r_evse_manager->call_enable_disable(payload.connector_id, to_internal_api(payload.source));
-            mqtt_v.publish_reply(reply_to, API_generic::serialize(reply));
-            return true;
-        }
-        return false;
-    });
+            return API_generic::serialize(reply);
+        });
 }
 
 void evse_manager_consumer_API::generate_api_cmd_pause_charging() {
-    helper.subscribe_api_topic("pause_charging", [this](std::string const& data) {
-        std::optional<std::string> reply_to;
-        if (deserialize_request(data, reply_to)) {
-            auto result = r_evse_manager->call_pause_charging();
-            mqtt_v.publish_reply(reply_to, result);
-            return true;
-        }
-        return false;
-    });
+    helper.subscribe_api_request("pause_charging", [this] { return r_evse_manager->call_pause_charging(); });
 }
 
 void evse_manager_consumer_API::generate_api_cmd_resume_charging() {
-    helper.subscribe_api_topic("resume_charging", [this](std::string const& data) {
-        std::optional<std::string> reply_to;
-        if (deserialize_request(data, reply_to)) {
-            auto result = r_evse_manager->call_resume_charging();
-            mqtt_v.publish_reply(reply_to, result);
-            return true;
-        }
-        return false;
-    });
+    helper.subscribe_api_request("resume_charging", [this] { return r_evse_manager->call_resume_charging(); });
 }
 
 void evse_manager_consumer_API::generate_api_cmd_stop_transaction() {
-    helper.subscribe_api_topic("stop_transaction", [this](std::string const& data) {
-        std::optional<std::string> reply_to;
-        API_types_ext::StopTransactionRequest_External payload;
-        if (deserialize_request(data, reply_to, payload)) {
-            auto result = r_evse_manager->call_stop_transaction(API_types_ext::to_internal_api(payload));
-            mqtt_v.publish_reply(reply_to, result);
-            return true;
-        }
-        return false;
-    });
+    helper.subscribe_api_request<API_types_ext::StopTransactionRequest_External>(
+        "stop_transaction", [this](API_types_ext::StopTransactionRequest_External const& payload) {
+            return r_evse_manager->call_stop_transaction(API_types_ext::to_internal_api(payload));
+        });
 }
 
 void evse_manager_consumer_API::generate_api_cmd_force_unlock() {
-    helper.subscribe_api_topic("force_unlock", [this](std::string const& data) {
-        std::optional<std::string> reply_to;
-        int payload{};
-        if (deserialize_request(data, reply_to, payload)) {
-            auto result = r_evse_manager->call_force_unlock(payload);
-            mqtt_v.publish_reply(reply_to, result);
-            return true;
-        }
-        return false;
-    });
+    helper.subscribe_api_request<int>(
+        "force_unlock", [this](int connector_id) { return r_evse_manager->call_force_unlock(connector_id); });
 }
 
 void evse_manager_consumer_API::generate_api_cmd_random_delay_enable() {
     if (not r_random_delay.empty()) {
-        helper.subscribe_api_topic("random_delay_enable", [this](std::string const&) {
+        helper.subscribe_api_request_topic("random_delay_enable", [this](std::string const&) {
             r_random_delay[0]->call_enable();
             return true;
         });
@@ -214,7 +180,7 @@ void evse_manager_consumer_API::generate_api_cmd_random_delay_enable() {
 
 void evse_manager_consumer_API::generate_api_cmd_random_delay_disable() {
     if (not r_random_delay.empty()) {
-        helper.subscribe_api_topic("random_delay_disable", [=](std::string const&) {
+        helper.subscribe_api_request_topic("random_delay_disable", [=](std::string const&) {
             r_random_delay[0]->call_disable();
             return true;
         });
@@ -223,7 +189,7 @@ void evse_manager_consumer_API::generate_api_cmd_random_delay_disable() {
 
 void evse_manager_consumer_API::generate_api_cmd_random_delay_cancel() {
     if (not r_random_delay.empty()) {
-        helper.subscribe_api_topic("random_delay_cancel", [=](std::string const&) {
+        helper.subscribe_api_request_topic("random_delay_cancel", [=](std::string const&) {
             r_random_delay[0]->call_cancel();
             return true;
         });
@@ -232,7 +198,7 @@ void evse_manager_consumer_API::generate_api_cmd_random_delay_cancel() {
 
 void evse_manager_consumer_API::generate_api_cmd_random_delay_set_duration_s() {
     if (not r_random_delay.empty())
-        helper.subscribe_api_topic("random_delay_set_duration_s", [=](std::string const& data) {
+        helper.subscribe_api_request_topic("random_delay_set_duration_s", [=](std::string const& data) {
             int32_t duration;
             if (deserialize(data, duration)) {
                 r_random_delay[0]->call_set_duration_s(duration);

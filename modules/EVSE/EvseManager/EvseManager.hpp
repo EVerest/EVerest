@@ -151,6 +151,8 @@ struct Conf {
     std::string switch_3ph1ph_cp_state;
     int soft_over_current_timeout_ms;
     int soft_over_current_stale_data_warning_ms;
+    int soft_over_current_max_retries;
+    int soft_over_current_retry_timeout_s;
     bool lock_connector_in_state_b;
     bool unlock_when_deauthorized;
     int keep_cable_locked_lock_delay_ms;
@@ -333,7 +335,7 @@ public:
     std::atomic<std::chrono::seconds> random_delay_max_duration;
     std::atomic<std::chrono::time_point<std::chrono::steady_clock>> timepoint_ready_for_charging;
 
-    bool session_is_iso_d20_ac_bpt();
+    bool session_is_iso_d20_ac_bidirectional();
     bool session_is_iso_d20_dc_bpt();
 
     /// \brief Capabilities of the DC power supply (including external derating) for internal

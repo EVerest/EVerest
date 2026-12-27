@@ -138,12 +138,7 @@ to_variable_characteristics(const everest::config::ConfigurationParameterCharact
     if (characteristics.unit.has_value()) {
         result.unit = characteristics.unit.value();
     }
-    // Integer limits are compared as unsigned values by the device model, so negative limits are not represented
-    const bool limits_representable =
-        result.dataType == ocpp::v2::DataEnum::decimal or
-        (result.dataType == ocpp::v2::DataEnum::integer and characteristics.min_value.value_or(0) >= 0 and
-         characteristics.max_value.value_or(0) >= 0);
-    if (limits_representable) {
+    if (result.dataType == ocpp::v2::DataEnum::integer or result.dataType == ocpp::v2::DataEnum::decimal) {
         result.minLimit = characteristics.min_value;
         result.maxLimit = characteristics.max_value;
     }

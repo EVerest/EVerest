@@ -39,9 +39,10 @@ static ModuleInfo module_info;
 
 void subscribe_global_all_errors(
     const Everest::error::ErrorCallback& callback,
-    const Everest::error::ErrorCallback& clear_callback
+    const Everest::error::ErrorCallback& clear_callback,
+    const Everest::error::ErrorCallback& update_callback
 ) {
-    adapter.get_global_error_manager()->subscribe_global_all_errors(callback, clear_callback);
+    adapter.get_global_error_manager()->subscribe_global_all_errors(callback, clear_callback, update_callback);
 }
 
 std::shared_ptr<Everest::error::ErrorStateMonitor> get_global_error_state_monitor() {

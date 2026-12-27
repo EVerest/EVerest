@@ -44,7 +44,9 @@ The following stay outside the file:
   :ref:`3-tier module mapping <tier_module_mapping>` of the module that raised the error, see
   `Choose where the error is reported`_.
 * **The Faulted status.** An entry never makes a connector Faulted, see `Make a connector Faulted`_.
-* **evse_manager/Inoperative.** This error drives the Faulted status and cannot be mapped.
+* **evse_manager/Inoperative.** This error drives the Faulted status and cannot be mapped. Over OCPP 1.6 the errors
+  that caused it can be reported with status **Faulted** and the fields of their own entries instead, see
+  `Make a connector Faulted`_.
 * ``actualValue`` and ``cleared`` of the OCPP 2.x event. ``actualValue`` is ``"true"`` while the error is active
   and ``"false"`` once it is cleared.
 
@@ -155,6 +157,14 @@ requires, such as the board support, the connector lock or the RCD, raises an er
 connector for a condition of your own, raise an error EvseManager treats as fatal from such a module, for example a
 ``VendorError``; a ``VendorWarning`` is reported but leaves the connector available. The custom file then only
 controls how the causing error is described to the CSMS.
+
+Over OCPP 1.6 the **StatusNotification.req** that reports the **Faulted** status describes
+**evse_manager/Inoperative** by default, so the entry of the causing error only applies to the separate message that
+reports that error. To have the **Faulted** message carry the fields of the entry, set
+``ReportInoperativeError`` to ``false`` in the OCPPmulti configuration. The causing error is then reported
+once, with status **Faulted** and the ``errorCode``, ``vendorId``, ``vendorErrorCode`` and ``info`` of its entry.
+Without an ``info`` in the entry, ``info`` is ``caused_by:`` followed by the type of the error. See
+:ref:`the error reporting section <handwritten_ocppmulti_error-reporting>` for what this involves, including the hold time ``ErrorReportHoldTimeMs``.
 
 Configure the module
 ====================

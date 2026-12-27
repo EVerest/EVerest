@@ -815,6 +815,11 @@ TEST(NetworkConfigurationPriority, ProfileContentMatchesUrlSchemeAndSecurityProf
     EXPECT_EQ(NC::validate_profile_content(1, make_basic_profile(1, "wss://csms.example.com")), "InvalidNetworkConf");
 }
 
+TEST(NetworkConfigurationPriority, ProfileContentAllowsAnyUrlSchemeWithSecurityProfileZero) {
+    EXPECT_FALSE(NC::validate_profile_content(1, make_basic_profile(0, "ws://csms.example.com")).has_value());
+    EXPECT_FALSE(NC::validate_profile_content(1, make_basic_profile(0, "wss://csms.example.com")).has_value());
+}
+
 TEST_F(NetworkConfigurationPriorityTest, RejectsInvalidToken) {
     write_slot(1, "wss://one.example.com", 2);
     set_priority("1");
@@ -829,6 +834,13 @@ TEST_F(NetworkConfigurationPriorityTest, ChecksContentOnlyOfAddedSlots) {
 
     write_slot(2, "ws://added.example.com", 2);
     EXPECT_EQ(NC::validate_priority_write(*dm, "2,1", false), "InvalidNetworkConf");
+}
+
+TEST_F(NetworkConfigurationPriorityTest, AcceptsAddedSecurityProfileZeroSlotWithSecureUrl) {
+    write_slot(1, "ws://retained.example.com", 0);
+    write_slot(2, "wss://added.example.com", 0);
+    set_priority("1");
+    EXPECT_FALSE(NC::validate_priority_write(*dm, "1,2", false).has_value());
 }
 
 TEST_F(NetworkConfigurationPriorityTest, RejectsUnreadableAddedSlotAndSkipsUnreadableRetainedSlot) {
@@ -2074,10 +2086,9 @@ protected:
 
     // Capture the dispatched response payload from the mock dispatcher into the provided slot.
     void expect_response(SetNetworkProfileResponse& out) {
-        EXPECT_CALL(mock_dispatcher, dispatch_call_result(::testing::_))
-            .WillOnce(::testing::Invoke([&out](const json& call_result) {
-                out = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetNetworkProfileResponse>();
-            }));
+        EXPECT_CALL(mock_dispatcher, dispatch_call_result(::testing::_)).WillOnce([&out](const json& call_result) {
+            out = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetNetworkProfileResponse>();
+        });
     }
 };
 
@@ -2185,9 +2196,9 @@ TEST_F(ProvisioningSetNetworkProfileTest, SecurityProfile3WithoutLeafCertRejects
     ON_CALL(evse_security, is_ca_certificate_installed(testing::_)).WillByDefault(testing::Return(true));
     make_provisioning([](auto, auto) { return SetNetworkProfileStatusEnum::Accepted; });
     EXPECT_CALL(connectivity_manager, set_network_profile(testing::_, testing::_, testing::_))
-        .WillOnce(testing::Invoke([this](int32_t slot, const NetworkConnectionProfile& profile, const std::string&) {
+        .WillOnce([this](int32_t slot, const NetworkConnectionProfile& profile, const std::string&) {
             return NetworkConfigurationComponentVariables::write_profile_to_device_model(*dm, slot, profile, "test");
-        }));
+        });
 
     SetNetworkProfileResponse response;
     expect_response(response);

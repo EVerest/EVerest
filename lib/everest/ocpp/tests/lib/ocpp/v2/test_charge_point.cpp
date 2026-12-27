@@ -1324,37 +1324,34 @@ TEST_F(ChargePointConstructorTestFixtureV2, ConnectThenDisconnectAwaitCallInFlig
     ON_CALL(*connectivity_manager, is_websocket_connected()).WillByDefault(::testing::Return(false));
     std::function<void(const std::string&)> csms_to_charge_point;
     ON_CALL(*connectivity_manager, set_message_callback(::testing::_))
-        .WillByDefault(
-            ::testing::Invoke([&csms_to_charge_point](const std::function<void(const std::string&)>& callback) {
-                csms_to_charge_point = callback;
-            }));
+        .WillByDefault([&csms_to_charge_point](const std::function<void(const std::string&)>& callback) {
+            csms_to_charge_point = callback;
+        });
 
     std::mutex mtx;
     std::condition_variable cv;
     std::optional<std::string> boot_notification_id;
     std::vector<std::string> transport_calls;
-    ON_CALL(*connectivity_manager, send_to_websocket(::testing::_))
-        .WillByDefault(::testing::Invoke([&](const std::string& message) {
-            const auto call = json::parse(message);
-            std::lock_guard<std::mutex> lock(mtx);
-            if (call.at(MESSAGE_TYPE_ID) == MessageTypeId::CALL && call.at(CALL_ACTION) == "BootNotification" &&
-                !boot_notification_id.has_value()) {
-                boot_notification_id = call.at(MESSAGE_ID).get<std::string>();
-                cv.notify_all();
-            }
-            return true;
-        }));
-    ON_CALL(*connectivity_manager, connect(::testing::_))
-        .WillByDefault(::testing::Invoke([&](std::optional<std::int32_t>) {
-            std::lock_guard<std::mutex> lock(mtx);
-            transport_calls.push_back("connect");
+    ON_CALL(*connectivity_manager, send_to_websocket(::testing::_)).WillByDefault([&](const std::string& message) {
+        const auto call = json::parse(message);
+        std::lock_guard<std::mutex> lock(mtx);
+        if (call.at(MESSAGE_TYPE_ID) == MessageTypeId::CALL && call.at(CALL_ACTION) == "BootNotification" &&
+            !boot_notification_id.has_value()) {
+            boot_notification_id = call.at(MESSAGE_ID).get<std::string>();
             cv.notify_all();
-        }));
-    ON_CALL(*connectivity_manager, disconnect()).WillByDefault(::testing::Invoke([&]() {
+        }
+        return true;
+    });
+    ON_CALL(*connectivity_manager, connect(::testing::_)).WillByDefault([&](std::optional<std::int32_t>) {
+        std::lock_guard<std::mutex> lock(mtx);
+        transport_calls.push_back("connect");
+        cv.notify_all();
+    });
+    ON_CALL(*connectivity_manager, disconnect()).WillByDefault([&]() {
         std::lock_guard<std::mutex> lock(mtx);
         transport_calls.push_back("disconnect");
         cv.notify_all();
-    }));
+    });
 
     ocpp::v2::ChargePoint charge_point(evse_connector_structure, device_model, database_handler, evse_security,
                                        connectivity_manager, "/tmp", callbacks);
@@ -1398,29 +1395,27 @@ TEST_F(ChargePointConstructorTestFixtureV2, OutOfRangeIntegerInCallIsAnsweredWit
     ON_CALL(*connectivity_manager, is_websocket_connected()).WillByDefault(::testing::Return(false));
     std::function<void(const std::string&)> csms_to_charge_point;
     ON_CALL(*connectivity_manager, set_message_callback(::testing::_))
-        .WillByDefault(
-            ::testing::Invoke([&csms_to_charge_point](const std::function<void(const std::string&)>& callback) {
-                csms_to_charge_point = callback;
-            }));
+        .WillByDefault([&csms_to_charge_point](const std::function<void(const std::string&)>& callback) {
+            csms_to_charge_point = callback;
+        });
 
     std::mutex mtx;
     std::condition_variable cv;
     std::optional<std::string> boot_notification_id;
     std::map<std::string, json> answers;
-    ON_CALL(*connectivity_manager, send_to_websocket(::testing::_))
-        .WillByDefault(::testing::Invoke([&](const std::string& message) {
-            const auto frame = json::parse(message);
-            std::lock_guard<std::mutex> lock(mtx);
-            if (frame.at(MESSAGE_TYPE_ID) == MessageTypeId::CALL && frame.at(CALL_ACTION) == "BootNotification" &&
-                !boot_notification_id.has_value()) {
-                boot_notification_id = frame.at(MESSAGE_ID).get<std::string>();
-            } else if (frame.at(MESSAGE_TYPE_ID) == MessageTypeId::CALLRESULT ||
-                       frame.at(MESSAGE_TYPE_ID) == MessageTypeId::CALLERROR) {
-                answers[frame.at(MESSAGE_ID).get<std::string>()] = frame;
-            }
-            cv.notify_all();
-            return true;
-        }));
+    ON_CALL(*connectivity_manager, send_to_websocket(::testing::_)).WillByDefault([&](const std::string& message) {
+        const auto frame = json::parse(message);
+        std::lock_guard<std::mutex> lock(mtx);
+        if (frame.at(MESSAGE_TYPE_ID) == MessageTypeId::CALL && frame.at(CALL_ACTION) == "BootNotification" &&
+            !boot_notification_id.has_value()) {
+            boot_notification_id = frame.at(MESSAGE_ID).get<std::string>();
+        } else if (frame.at(MESSAGE_TYPE_ID) == MessageTypeId::CALLRESULT ||
+                   frame.at(MESSAGE_TYPE_ID) == MessageTypeId::CALLERROR) {
+            answers[frame.at(MESSAGE_ID).get<std::string>()] = frame;
+        }
+        cv.notify_all();
+        return true;
+    });
     const auto wait_for_answer = [&](const std::string& message_id) -> std::optional<json> {
         std::unique_lock<std::mutex> lock(mtx);
         if (!cv.wait_for(lock, std::chrono::seconds(5), [&] { return answers.count(message_id) > 0; })) {
@@ -1626,13 +1621,11 @@ protected:
         configure_callbacks_with_mocks();
         ON_CALL(*connectivity_manager, is_websocket_connected()).WillByDefault(::testing::Return(false));
         ON_CALL(*connectivity_manager, set_message_callback(::testing::_))
-            .WillByDefault(::testing::Invoke(
-                [this](const std::function<void(const std::string&)>& callback) { csms_to_charge_point = callback; }));
+            .WillByDefault(
+                [this](const std::function<void(const std::string&)>& callback) { csms_to_charge_point = callback; });
         ON_CALL(*connectivity_manager, send_to_websocket(::testing::_))
-            .WillByDefault(::testing::Invoke([this](const std::string& message) { return record(message); }));
-        ON_CALL(*connectivity_manager, confirm_successful_connection()).WillByDefault(::testing::Invoke([this]() {
-            confirmations += 1;
-        }));
+            .WillByDefault([this](const std::string& message) { return record(message); });
+        ON_CALL(*connectivity_manager, confirm_successful_connection()).WillByDefault([this]() { confirmations += 1; });
         responder = std::thread([this]() { run_responder(); });
     }
 

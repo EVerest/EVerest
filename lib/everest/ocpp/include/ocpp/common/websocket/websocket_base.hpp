@@ -19,24 +19,24 @@ namespace ocpp {
 struct WebsocketConnectionOptions {
     std::vector<OcppProtocolVersion> ocpp_versions; // List of allowed protocols ordered by preference
     Uri csms_uri;                                   // the URI of the CSMS
-    int security_profile;                           // FIXME: change type to `SecurityProfile`
+    int security_profile = 0;                       // FIXME: change type to `SecurityProfile`
     std::optional<std::string> authorization_key;
-    std::chrono::milliseconds message_timeout;
-    int retry_backoff_random_range_s;
-    int retry_backoff_repeat_times;
-    int retry_backoff_wait_minimum_s;
-    int max_connection_attempts;
+    std::chrono::milliseconds message_timeout{};
+    int retry_backoff_random_range_s = 0;
+    int retry_backoff_repeat_times = 0;
+    int retry_backoff_wait_minimum_s = 0;
+    int max_connection_attempts = 0;
     std::string supported_ciphers_12;
     std::string supported_ciphers_13;
-    int ping_interval_s;
+    int ping_interval_s = 0;
     std::string ping_payload;
-    int pong_timeout_s;
-    bool use_ssl_default_verify_paths;
+    int pong_timeout_s = 0;
+    bool use_ssl_default_verify_paths = false;
     std::optional<bool> additional_root_certificate_check;
     std::optional<std::string> hostName;
-    bool verify_csms_common_name;
-    bool use_tpm_tls;
-    bool verify_csms_allow_wildcards;
+    bool verify_csms_common_name = false;
+    bool use_tpm_tls = false;
+    bool verify_csms_allow_wildcards = false;
     std::optional<std::string> iface; // Optional interface where the socket is created. Only usable for libwebsocket
     bool enable_tls_keylog = false;   ///< If set to true enables logging of TLS secrets to the keylog_file
     std::optional<std::filesystem::path> keylog_file; ///< Optional path to a keylog file

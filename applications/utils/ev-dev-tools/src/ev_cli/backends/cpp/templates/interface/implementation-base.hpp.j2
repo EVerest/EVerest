@@ -61,6 +61,10 @@ public:
         error_manager->raise_error(error);
     }
 
+    bool update_error(const Everest::error::Error& error) {
+        return error_manager->update_error(error);
+    }
+
     void clear_error(const Everest::error::ErrorType& type) {
         error_manager->clear_error(type);
     }

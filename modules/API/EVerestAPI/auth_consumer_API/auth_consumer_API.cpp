@@ -42,6 +42,12 @@ void auth_consumer_API::ready() {
     helper.publish_ready_beacon();
 }
 
+void auth_consumer_API::shutdown() {
+    // nothing that is still queued may be executed once the framework is shutting down
+    helper.stop_requests();
+    invoke_shutdown(*p_main);
+}
+
 auto auth_consumer_API::forward_and_cache_api_var(std::string const& var) {
     return helper.forward_and_cache_api_var(var, config.latch_variable_values, [](auto const& val) {
         using namespace API_types_ext;
@@ -50,17 +56,12 @@ auto auth_consumer_API::forward_and_cache_api_var(std::string const& var) {
 }
 
 void auth_consumer_API::generate_api_cmd_withdraw_authorization() {
-    helper.subscribe_api_topic("withdraw_authorization", [this](std::string const& data) {
-        std::optional<std::string> reply_to;
-        API_types_ext::WithdrawAuthorizationRequest payload;
-        if (deserialize_request(data, reply_to, payload)) {
+    helper.subscribe_api_request<API_types_ext::WithdrawAuthorizationRequest>(
+        "withdraw_authorization", [this](API_types_ext::WithdrawAuthorizationRequest const& payload) {
             auto int_res = r_auth->call_withdraw_authorization(to_internal_api(payload));
             auto ext_res = API_types_ext::to_external_api(int_res);
-            mqtt_v.publish_reply(reply_to, serialize(ext_res));
-            return true;
-        }
-        return false;
-    });
+            return serialize(ext_res);
+        });
 }
 
 void auth_consumer_API::generate_api_var_token_validation_status() {

@@ -179,7 +179,7 @@ void MQTTAbstractionImpl::publish(const std::string& topic, const std::string& d
             // do not save the topic when the payload is empty and QOS is set to 0 which means a retained topic is to be
             // cleared
             auto handle = this->managed_topics.handle();
-            handle->retained_topics.push_back(topic);
+            handle->retained_topics.insert(topic);
         }
     }
 

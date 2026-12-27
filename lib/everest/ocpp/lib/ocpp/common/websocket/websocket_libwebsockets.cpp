@@ -284,6 +284,9 @@ private:
     // thread keeps it alive through its shared ConnectionData
     everest::lib::util::thread_safe_queue<std::string> m_recv_message_queue;
 
+    // Fragments of a message being received. Only the websocket client thread may access it
+    std::string recv_buffered_message;
+
     /// \brief Websocket client and received message thread IDs. Each thread binds its own ID while it runs
     /// and resets it on exit, since the IDs of exited threads are reused
     std::thread::id websocket_client_thread_id;
@@ -373,6 +376,11 @@ bool verify_csms_cn(const std::string& hostname, bool preverified, const X509_ST
     }
 
     return preverified;
+}
+
+bool is_secure_websocket_configured(const WebsocketConnectionOptions& connection_options) {
+    return (connection_options.security_profile == 0 && connection_options.csms_uri.get_secure()) ||
+           connection_options.security_profile == 2 || connection_options.security_profile == 3;
 }
 } // namespace
 
@@ -671,7 +679,7 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
     // ConnectionData only on the success path below.
     std::unique_ptr<SSL_CTX> ssl_ctx;
 
-    if (this->connection_options.security_profile == 2 || this->connection_options.security_profile == 3) {
+    if (is_secure_websocket_configured(this->connection_options)) {
         // Setup context - need to know the key type first
         std::string path_key;
         std::string path_chain;
@@ -764,7 +772,7 @@ void WebsocketLibwebsockets::thread_websocket_client_loop(std::shared_ptr<Connec
             // No SSL
             int ssl_connection = 0;
 
-            if (this->connection_options.security_profile == 2 || this->connection_options.security_profile == 3) {
+            if (is_secure_websocket_configured(this->connection_options)) {
                 ssl_connection = LCCSCF_USE_SSL;
 
                 // Skip server hostname check
@@ -930,8 +938,6 @@ void WebsocketLibwebsockets::clear_all_queues(ConnectionData* data) {
         }
     }
     this->m_send_message_queue.notify_all();
-
-    this->recv_buffered_message.clear();
 
     if (data != nullptr) {
         while (data->m_recv_message_queue.try_pop()) {
@@ -1469,6 +1475,7 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
     case LWS_CALLBACK_CLIENT_RECEIVE: {
         const auto remaining = lws_remaining_packet_payload(wsi);
         const auto max_size = this->connection_options.max_incoming_message_size;
+        auto& recv_buffered_message = data->recv_buffered_message;
         if (exceeds_max_size(recv_buffered_message.size(), len, remaining, max_size)) {
             EVLOG_error << "Incoming message exceeds the maximum size of " << max_size
                         << " bytes, closing the connection";
@@ -1644,6 +1651,7 @@ void WebsocketLibwebsockets::on_conn_connected(ConnectionData* conn_data) {
 
     // Clear any irrelevant data after a DC
     clear_all_queues(conn_data);
+    conn_data->recv_buffered_message.clear();
 
     this->push_deferred_callback([this]() {
         if (connected_callback) {
@@ -1672,6 +1680,7 @@ void WebsocketLibwebsockets::on_conn_close(ConnectionData* conn_data) {
 
     // Clear any irrelevant data after a DC
     clear_all_queues(conn_data);
+    conn_data->recv_buffered_message.clear();
 
     this->push_deferred_callback([this]() {
         if (this->stopped_connecting_callback) {
@@ -1738,6 +1747,7 @@ void WebsocketLibwebsockets::on_conn_fail(ConnectionData* conn_data) {
 
     // Clear any irrelevant data after a DC
     clear_all_queues(conn_data);
+    conn_data->recv_buffered_message.clear();
 
     // TODO: See if this is required for a faster fail
     // lws_set_timeout(conn_data->get_conn(), (enum pending_timeout)1, LWS_TO_KILL_ASYNC);
