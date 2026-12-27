@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstddef>
+#include <future>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <sstream>
 #include <string>
 
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
 #include <boost/core/null_deleter.hpp>
 #include <boost/log/core.hpp>
 #include <boost/log/expressions.hpp>
@@ -17,6 +23,9 @@
 #include <boost/make_shared.hpp>
 
 #include <ocpp/common/websocket/websocket_base.hpp>
+#include <ocpp/common/websocket/websocket_libwebsockets.hpp>
+
+#include "evse_security_mock.hpp"
 
 namespace ocpp {
 namespace {
@@ -142,6 +151,32 @@ TEST(WebsocketAuthorizationKeyWarning, WarnsWhenSecurityProfileStartsUsingTheKey
     AuthorizationHeaderWebsocket websocket(make_options("short", 3));
     websocket.set_connection_options(make_options("short", 2));
     EXPECT_EQ(warnings.count(), 1);
+}
+
+// The listener completes the TCP connection, so that the client gets to assembling the handshake request.
+TEST(WebsocketAuthorizationHeader, HandshakeWithoutAuthorizationKeyFailsTheConnectionAttempt) {
+    using boost::asio::ip::tcp;
+    boost::asio::io_context io_context;
+    const tcp::acceptor acceptor(io_context, tcp::endpoint(boost::asio::ip::address_v4::loopback(), 0));
+
+    auto options = make_options(std::nullopt);
+    options.csms_uri = Uri::parse_and_validate("ws://127.0.0.1:" + std::to_string(acceptor.local_endpoint().port()),
+                                               "cp001", options.security_profile);
+    options.ocpp_versions = {OcppProtocolVersion::v201};
+    options.max_connection_attempts = 1;
+
+    std::promise<void> stopped_connecting;
+    WebsocketLibwebsockets websocket(options, std::make_shared<testing::NiceMock<EvseSecurityMock>>());
+    websocket.register_connected_callback([](OcppProtocolVersion) {});
+    websocket.register_disconnected_callback([]() {});
+    websocket.register_message_callback([](const std::string&) {});
+    websocket.register_stopped_connecting_callback(
+        [&stopped_connecting](WebsocketCloseReason) { stopped_connecting.set_value(); });
+
+    ASSERT_TRUE(websocket.start_connecting());
+    EXPECT_EQ(stopped_connecting.get_future().wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    EXPECT_FALSE(websocket.is_connected());
+    websocket.disconnect(WebsocketCloseReason::Normal);
 }
 
 } // namespace ocpp

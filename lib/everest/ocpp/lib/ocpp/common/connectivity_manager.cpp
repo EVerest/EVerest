@@ -14,6 +14,13 @@ const std::string VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL = "internal";
 /// \brief Default timeout for the return value (future) of the `configure_network_connection_profile_callback`
 ///        function.
 constexpr std::int32_t default_network_config_timeout_seconds = 60;
+
+bool is_authorization_key_missing(const ocpp::WebsocketConnectionOptions& options) {
+    const bool uses_basic_authentication =
+        options.security_profile == ocpp::security::UNSECURED_TRANSPORT_WITH_BASIC_AUTHENTICATION or
+        options.security_profile == ocpp::security::TLS_WITH_BASIC_AUTHENTICATION;
+    return uses_basic_authentication and not options.authorization_key.has_value();
+}
 } // namespace
 
 namespace ocpp {
@@ -326,6 +333,11 @@ void ConnectivityManager::try_connect_websocket() {
         can_use_connection_profile = false;
     } else if (!connection_options.has_value()) {
         EVLOG_warning << "Connection profile configured for " << configuration_slot_to_set << " failed: not valid URL";
+        can_use_connection_profile = false;
+    } else if (is_authorization_key_missing(connection_options.value())) {
+        EVLOG_warning << "Connection profile configured for " << configuration_slot_to_set
+                      << " failed: security profile " << connection_options->security_profile
+                      << " requires an authorization key, but none is configured";
         can_use_connection_profile = false;
     } else if (this->configure_network_connection_profile_callback.has_value()) {
         std::optional<ConfigNetworkResult> config = handle_configure_network_connection_profile_callback(

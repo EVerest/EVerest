@@ -6,10 +6,23 @@
 // NetworkProfileConnectionAttempts off-by-one fix. The connect loop itself creates a real
 // Websocket, so the pure decision helpers are exercised in isolation here.
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
+
+#include <chrono>
+#include <future>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <everest/util/async/monitor.hpp>
 
 #include <ocpp/common/connectivity_manager.hpp>
 #include <ocpp/common/websocket/websocket_base.hpp>
+
+#include "evse_security_mock.hpp"
 
 namespace ocpp {
 namespace {
@@ -248,6 +261,136 @@ TEST(WebsocketReconnectSuppression, ExhaustedBudgetStopsRegardlessOfFlag) {
     ws.configure(/*max_connection_attempts=*/1); // exactly one attempt allowed
     // connection_attempts starts at 1 -> after the first attempt the budget is spent.
     EXPECT_FALSE(ws.should_reconnect());
+}
+
+// ---------------------------------------------------------------------------
+// Slots with basic authentication but without an authorization key
+// ---------------------------------------------------------------------------
+
+/// \brief Serves network slots that use security profile 1, each with an optional authorization key.
+class FakeConfiguration : public ConnectivityManagerConfiguration {
+public:
+    using AuthorizationKeys = std::map<std::int32_t, std::optional<std::string>>;
+
+    FakeConfiguration(std::string priority, AuthorizationKeys keys) : m_priority(std::move(priority)) {
+        *m_keys.handle() = std::move(keys);
+    }
+
+    void set_authorization_key(std::int32_t slot, const std::string& key) {
+        (*m_keys.handle())[slot] = key;
+    }
+
+    std::string get_network_configuration_priority() override {
+        return m_priority;
+    }
+    void set_network_configuration_priority(const std::string& /*priority*/, const std::string& /*source*/) override {
+    }
+    std::optional<v2::NetworkConnectionProfile> read_network_connection_profile(std::int32_t /*slot*/) override {
+        v2::NetworkConnectionProfile profile;
+        profile.ocppInterface = v2::OCPPInterfaceEnum::Any;
+        profile.ocppTransport = v2::OCPPTransportEnum::JSON;
+        profile.ocppCsmsUrl = "ws://localhost:9000";
+        profile.messageTimeout = 30;
+        profile.securityProfile = 1;
+        return profile;
+    }
+    bool write_network_connection_profile(std::int32_t /*slot*/, const v2::NetworkConnectionProfile& /*profile*/,
+                                          const std::string& /*source*/) override {
+        return true;
+    }
+    void clear_network_connection_profile(std::int32_t /*slot*/) override {
+    }
+    bool get_allow_security_level_zero_connections() override {
+        return false;
+    }
+    std::int32_t get_security_profile() override {
+        return 1;
+    }
+    std::optional<std::int32_t> get_network_config_timeout() override {
+        return std::nullopt;
+    }
+    std::optional<WebsocketConnectionOptions> get_websocket_connection_options(std::int32_t slot) override {
+        WebsocketConnectionOptions options{};
+        options.csms_uri = Uri::parse_and_validate("ws://localhost:9000", "cp001", 1);
+        options.security_profile = 1;
+        options.ocpp_versions = {OcppProtocolVersion::v201};
+        options.authorization_key = m_keys.handle()->at(slot);
+        return options;
+    }
+    void set_active_security_profile(std::int32_t /*security_profile*/, const std::string& /*source*/) override {
+    }
+    void set_active_network_profile_slot(std::int32_t /*slot*/, const std::string& /*source*/) override {
+    }
+    std::optional<std::int32_t> get_active_network_profile_slot() override {
+        return std::nullopt;
+    }
+    void set_per_slot_ocpp_version(std::int32_t /*slot*/, const std::string& /*version*/,
+                                   const std::string& /*source*/) override {
+    }
+    void set_security_ctrl_security_profile(std::int32_t /*security_profile*/, const std::string& /*source*/) override {
+    }
+    void set_security_ctrl_identity(const std::string& /*identity*/, const std::string& /*source*/) override {
+    }
+    void set_active_message_timeout(std::int32_t /*message_timeout_s*/, const std::string& /*source*/) override {
+    }
+
+private:
+    std::string m_priority;
+    everest::lib::util::monitor<AuthorizationKeys> m_keys;
+};
+
+/// \brief Records the slots the ConnectivityManager considers usable. Every slot is answered with a failure, so that
+/// no websocket is opened.
+class MissingAuthorizationKeyTest : public ::testing::Test {
+protected:
+    using Slots = std::vector<int>;
+
+    std::unique_ptr<ConnectivityManager> make_connectivity_manager(FakeConfiguration& configuration) {
+        auto evse_security = std::make_shared<testing::NiceMock<EvseSecurityMock>>();
+        auto manager = std::make_unique<ConnectivityManager>(configuration, evse_security, "");
+        manager->set_configure_network_connection_profile_callback(
+            [this](std::int32_t slot, const v2::NetworkConnectionProfile& /*profile*/) {
+                {
+                    auto slots = m_configured_slots.handle();
+                    slots->push_back(slot);
+                }
+                m_configured_slots.notify_all();
+                std::promise<ConfigNetworkResult> result;
+                result.set_value(ConfigNetworkResult{});
+                return result.get_future();
+            });
+        return manager;
+    }
+
+    Slots wait_for_configured_slot() {
+        auto slots = m_configured_slots.handle();
+        slots.wait_for([&slots] { return not slots->empty(); }, std::chrono::seconds(10));
+        return *slots;
+    }
+
+    everest::lib::util::monitor<Slots> m_configured_slots;
+};
+
+TEST_F(MissingAuthorizationKeyTest, SlotIsSkippedInFavourOfTheNextOne) {
+    FakeConfiguration configuration("1,2", {{1, std::nullopt}, {2, "DummyAuthorizationKey123"}});
+    auto manager = make_connectivity_manager(configuration);
+
+    manager->connect();
+
+    EXPECT_EQ(wait_for_configured_slot(), Slots{2});
+    manager->disconnect();
+}
+
+TEST_F(MissingAuthorizationKeyTest, OnlySlotIsUsedOnceTheKeyIsConfigured) {
+    FakeConfiguration configuration("1", {{1, std::nullopt}});
+    auto manager = make_connectivity_manager(configuration);
+
+    manager->connect();
+    EXPECT_TRUE(m_configured_slots.handle()->empty());
+
+    configuration.set_authorization_key(1, "DummyAuthorizationKey123");
+    EXPECT_EQ(wait_for_configured_slot(), Slots{1});
+    manager->disconnect();
 }
 
 } // namespace
