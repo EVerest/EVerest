@@ -58,7 +58,7 @@ Use `apt` to get your needed libraries installed:
   sudo apt update
   sudo apt install -y python3-pip python3-venv git rsync wget cmake doxygen \
     graphviz build-essential clang-tidy cppcheck npm docker.io \
-    docker-compose libboost-all-dev nodejs libssl-dev libsqlite3-dev \
+    docker-compose-v2 libboost-all-dev nodejs libssl-dev libsqlite3-dev \
     clang-format curl rfkill libpcap-dev libevent-dev pkg-config libcap-dev \
     libsystemd-dev
 
