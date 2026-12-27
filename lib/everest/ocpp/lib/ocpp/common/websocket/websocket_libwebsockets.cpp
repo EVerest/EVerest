@@ -1306,6 +1306,15 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
     case LWS_CALLBACK_CLIENT_APPEND_HANDSHAKE_HEADER: {
         EVLOG_debug << "Handshake with security profile: " << this->connection_options.security_profile;
 
+        // Exceptions must not propagate through libwebsockets, which also closes the connection without a
+        // LWS_CALLBACK_CLIENT_CONNECTION_ERROR when this callback returns nonzero.
+        const auto fail_handshake = [this, data](const std::string& failure) {
+            report_connection_failure(failure);
+            data->update_state(EConnectionState::ERROR);
+            on_conn_fail(data);
+            return -1;
+        };
+
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed for appropriate type
         auto ptr = reinterpret_cast<unsigned char**>(in);
         unsigned char* end_header = (*ptr) + len;
@@ -1321,7 +1330,7 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
                          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed for appropriate type
                          reinterpret_cast<const unsigned char*>(str.c_str()), clamp_to<int>(str.length()), ptr,
                          end_header)) {
-                EVLOG_AND_THROW(std::runtime_error("Could not append User-Host header."));
+                return fail_handshake("Could not append User-Host header");
             }
         }
 
@@ -1336,7 +1345,7 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
                              // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed for appropriate type
                              reinterpret_cast<const unsigned char*>(str.c_str()), clamp_to<int>(str.length()), ptr,
                              end_header)) {
-                    EVLOG_AND_THROW(std::runtime_error("Could not append authorization header."));
+                    return fail_handshake("Could not append authorization header");
                 }
 
                 /*
@@ -1348,8 +1357,7 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
                 }
                 */
             } else {
-                EVLOG_AND_THROW(
-                    std::runtime_error("No authorization key provided when connecting with security profile 1 or 2."));
+                return fail_handshake("No authorization key provided when connecting with security profile 1 or 2");
             }
         }
 
