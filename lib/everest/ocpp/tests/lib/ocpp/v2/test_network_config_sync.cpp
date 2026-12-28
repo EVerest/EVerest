@@ -1373,6 +1373,73 @@ TEST_F(ConnectivityManagerDialTest, ConfirmsTheDialedProfileNotTheStoredOne) {
     EXPECT_EQ(stored_security_profile(), 2);
 }
 
+TEST_F(ConnectivityManagerDialTest, SkipsAnUnreadableFirstSlot) {
+    dm->clear_network_connection_profile(1);
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("1,2");
+
+    cm->connect();
+
+    EXPECT_EQ(dialed_slots(), (std::vector<std::int32_t>{2}));
+}
+
+TEST_F(ConnectivityManagerDialTest, DialsASlotThatBecomesReadableLater) {
+    dm->clear_network_connection_profile(1);
+    write_priority("1");
+    cm->connect();
+    ASSERT_TRUE(dialed.empty());
+
+    write_slot(1, 1, "ws://slot1.example.com");
+    std::this_thread::sleep_for(std::chrono::milliseconds(5500));
+
+    cm->disconnect();
+    EXPECT_EQ(dialed_slots(), (std::vector<std::int32_t>{1}));
+}
+
+// An owner reports the variables of a slot one at a time
+TEST_F(ConnectivityManagerDialTest, KeepsTheSecurityProfileWhileTheHigherSlotIsUnreadable) {
+    write_slot(1, 3, "wss://slot1.example.com");
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("1,2");
+    report_security_profile(3);
+    dm->clear_value(NetworkConfigurationComponentVariables::get_component_variable(
+                        1, NetworkConfigurationComponentVariables::OcppCsmsUrl)
+                        .component,
+                    NetworkConfigurationComponentVariables::OcppCsmsUrl, AttributeEnum::Actual, "test");
+
+    cm->connect(2);
+
+    EXPECT_TRUE(dialed.empty());
+}
+
+TEST_F(ConnectivityManagerDialTest, StartsWithTheFirstSlotOfAPriorityChangedBeforeTheFirstDial) {
+    write_slot(1, 1, "ws://slot1.example.com");
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("1,2");
+    cm->reload_network_profiles();
+    write_priority("2,1");
+
+    cm->connect();
+
+    EXPECT_EQ(dialed_slots(), (std::vector<std::int32_t>{2}));
+}
+
+// An owner may report any Identity at runtime or drop the variable
+TEST_F(ConnectivityManagerDialTest, AnInvalidIdentityGivesNoConnectionOptions) {
+    write_slot(1, 1, "ws://slot1.example.com");
+    const auto& identity = ControllerComponentVariables::SecurityCtrlrIdentity;
+    ASSERT_TRUE(dm->get_websocket_connection_options(1).has_value());
+
+    ASSERT_EQ(
+        dm->set_value(identity.component, identity.variable.value(), AttributeEnum::Actual, "CP:01", "test", true),
+        SetVariableStatusEnum::Accepted);
+    EXPECT_FALSE(dm->get_websocket_connection_options(1).has_value());
+
+    ASSERT_EQ(dm->clear_value(identity.component, identity.variable.value(), AttributeEnum::Actual, "test"),
+              SetVariableStatusEnum::Accepted);
+    EXPECT_FALSE(dm->get_websocket_connection_options(1).has_value());
+}
+
 static void set_stored_message_timeout(DeviceModel& dm, const std::string& value) {
     ASSERT_EQ(dm.set_read_only_value(ControllerComponentVariables::MessageTimeout.component,
                                      ControllerComponentVariables::MessageTimeout.variable.value(),

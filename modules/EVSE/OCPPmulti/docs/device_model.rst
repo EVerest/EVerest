@@ -353,8 +353,11 @@ usable profile. Owning them changes what libocpp does:
   the slots below the confirmed security profile from its own list only: the removal is forwarded to the owner of a
   ``ReadWrite`` priority, who may reject it, and a ``ReadOnly`` priority is left as it is.
 - libocpp skips a slot whose security profile is below ``SecurityCtrlr`` / ``SecurityProfile`` as long as another listed
-  slot reaches it. The owner goes back to a lower profile by changing its slots or its priority, see
+  slot reaches it or is incomplete. The owner goes back to a lower profile by changing its slots or its priority, see
   :ref:`Lowering the security profile <handwritten_ocppmulti_lowering-the-security-profile>`.
+- A slot that the device model database already contains, from an earlier component configuration or migration, stays
+  there when its component config file is removed. The registration of its variables is then rejected with
+  ``AlreadyDefined``, so an owner can take over such a slot only with a new database.
 - ``InternalCtrlr`` / ``NetworkConnectionProfiles`` should be empty in the component configuration. When no slot of the
   priority has an ``OcppCsmsUrl`` at the start, libocpp writes the profiles it holds into the slots, which reaches the
   owner as writes.

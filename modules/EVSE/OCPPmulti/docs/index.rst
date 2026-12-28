@@ -1241,8 +1241,8 @@ provider (and, for ``system_API``, an external client) that answers promptly.
 A failed connection never leads to a lower security profile. The *confirmed*
 security profile, the ``SecurityCtrlr``/``SecurityProfile`` value, reports the
 profile of the last successful connect. As long as a slot of
-``NetworkConfigurationPriority`` reaches it, the failover skips every slot below
-it, also after a restart. Failed attempts on a slot with a higher security
+``NetworkConfigurationPriority`` reaches it, or is incomplete so that its profile is
+unknown, the failover skips every slot below it, also after a restart. Failed attempts on a slot with a higher security
 profile do not exclude any slot. See :ref:`Lowering the security profile
 <handwritten_ocppmulti_lowering-the-security-profile>`.
 
@@ -1307,7 +1307,10 @@ Committed writes persist immediately and an already-established connection is no
 interrupted. The priority and the slots are read again whenever a slot is
 dialled, in both protocol versions, and a change makes the selection start with
 the first slot of the priority. A lost connection is first retried with the
-settings it was dialled with, ``NetworkProfileConnectionAttempts`` times.
+settings it was dialled with, ``NetworkProfileConnectionAttempts`` times. A
+reconnect that the station itself triggers, for example after a password or
+certificate change, stays on the slot in use. When no slot can be dialled, the
+configuration is read again every few seconds.
 The status returned for a connection-config write differs between the protocol
 versions (see below), but in neither case is a reboot actually required.
 

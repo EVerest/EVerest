@@ -13,6 +13,8 @@
 
 namespace {
 const auto WEBSOCKET_INIT_DELAY = std::chrono::seconds(2);
+/// \brief Delay until the network configuration is read again when no slot of it can be dialed
+const auto NO_USABLE_SLOT_DELAY = std::chrono::seconds(5);
 const std::string VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL = "internal";
 /// \brief Default timeout for the return value (future) of the `configure_network_connection_profile_callback`
 ///        function.
@@ -20,6 +22,12 @@ constexpr std::int32_t default_network_config_timeout_seconds = 60;
 } // namespace
 
 namespace ocpp {
+
+namespace {
+bool is_same_csms(const std::optional<v2::NetworkConnectionProfile>& lhs, const v2::NetworkConnectionProfile& rhs) {
+    return lhs.has_value() && lhs->ocppCsmsUrl == rhs.ocppCsmsUrl && lhs->securityProfile == rhs.securityProfile;
+}
+} // namespace
 
 using NetworkConnectionProfile = ocpp::v2::NetworkConnectionProfile;
 using OCPPInterfaceEnum = ocpp::v2::OCPPInterfaceEnum;
@@ -107,8 +115,7 @@ void ConnectivityManager::set_websocket_connection_options_without_reconnect() {
     }
     const auto slot = dialed->configurationSlot;
     const auto configured = this->configuration.read_network_connection_profile(slot);
-    if (!configured.has_value() || configured->ocppCsmsUrl != dialed->connectionData.ocppCsmsUrl ||
-        configured->securityProfile != dialed->connectionData.securityProfile) {
+    if (!is_same_csms(configured, dialed->connectionData)) {
         EVLOG_debug << "NetworkConfiguration slot " << slot << " changed, its options apply with the next dial";
         return;
     }
@@ -215,26 +222,30 @@ std::chrono::time_point<std::chrono::steady_clock> ConnectivityManager::get_time
 void ConnectivityManager::connect(std::optional<std::int32_t> network_profile_slot) {
     this->refresh_network_profiles();
 
-    std::int32_t configuration_slot{};
-    {
-        auto state = this->m_state.handle();
-        const auto active_slot = this->get_active_network_configuration_slot();
-        if (!active_slot.has_value()) {
-            EVLOG_warning << "No network connection profiles configured, aborting websocket connection.";
-            return;
-        }
-        configuration_slot = network_profile_slot.value_or(active_slot.value());
-        state->pending_configuration_slot = configuration_slot;
+    if (network_profile_slot.has_value() &&
+        !this->get_network_connection_profile(network_profile_slot.value()).has_value()) {
+        EVLOG_warning << "Could not find network connection profile belonging to configuration slot "
+                      << network_profile_slot.value();
+        return;
     }
 
-    if (!this->get_network_connection_profile(configuration_slot).has_value()) {
-        EVLOG_warning << "Could not find network connection profile belonging to configuration slot "
-                      << configuration_slot;
-        return;
+    this->check_cache_for_invalid_security_profiles();
+    std::optional<std::int32_t> configuration_slot = network_profile_slot;
+    {
+        auto state = this->m_state.handle();
+        if (!configuration_slot.has_value()) {
+            configuration_slot = state->dialed_profile.has_value() ? this->get_active_network_configuration_slot()
+                                                                   : this->get_configuration_slot_from_priority(0);
+        }
+        state->pending_configuration_slot = configuration_slot;
     }
 
     this->wants_to_be_connected = true;
     if (this->websocket != nullptr && this->is_websocket_connected()) {
+        if (!configuration_slot.has_value()) {
+            EVLOG_warning << "No network connection slot can be dialed, keeping the current connection";
+            return;
+        }
         // After the websocket gets closed a reconnect will be triggered
         this->websocket->disconnect(WebsocketCloseReason::ServiceRestart);
     } else {
@@ -307,18 +318,20 @@ void ConnectivityManager::try_connect_websocket() {
     // Check the cache runtime since security profile might change async
     this->check_cache_for_invalid_security_profiles();
 
-    std::int32_t configuration_slot_to_set{};
+    std::optional<std::int32_t> selected_slot;
     {
         auto state = this->m_state.handle();
         state->restart_slot_selection = false;
-        const auto slot = state->pending_configuration_slot.has_value() ? state->pending_configuration_slot
-                                                                        : this->get_active_network_configuration_slot();
-        if (!slot.has_value()) {
-            EVLOG_warning << "try_connect_websocket: no configuration slots available";
-            return;
-        }
-        configuration_slot_to_set = slot.value();
+        selected_slot = state->pending_configuration_slot.has_value() ? state->pending_configuration_slot
+                                                                      : this->get_active_network_configuration_slot();
     }
+    if (!selected_slot.has_value()) {
+        EVLOG_warning << "No network connection slot can be dialed, reading the network configuration again in "
+                      << NO_USABLE_SLOT_DELAY.count() << " s";
+        this->retry_with_next_slot(std::nullopt, NO_USABLE_SLOT_DELAY);
+        return;
+    }
+    const auto configuration_slot_to_set = selected_slot.value();
 
     const std::optional<int> priority_to_set = this->get_priority_from_configuration_slot(configuration_slot_to_set);
     const auto network_connection_profile = this->get_network_connection_profile(configuration_slot_to_set);
@@ -332,7 +345,9 @@ void ConnectivityManager::try_connect_websocket() {
     } else if (!connection_options.has_value()) {
         EVLOG_warning << "Connection profile configured for " << configuration_slot_to_set << " failed: not valid URL";
         can_use_connection_profile = false;
-    } else if (connection_options->security_profile != network_connection_profile->securityProfile) {
+    } else if (connection_options->security_profile != network_connection_profile->securityProfile ||
+               !is_same_csms(this->configuration.read_network_connection_profile(configuration_slot_to_set),
+                             network_connection_profile.value())) {
         // The options are read after the profile that was checked against the minimum security profile
         EVLOG_warning << "NetworkConfiguration slot " << configuration_slot_to_set << " changed while it was selected";
         can_use_connection_profile = false;
@@ -348,23 +363,7 @@ void ConnectivityManager::try_connect_websocket() {
     }
 
     if (!can_use_connection_profile) {
-        if (this->wants_to_be_connected) {
-            this->websocket_timer.timeout(
-                [this, configuration_slot_to_set] {
-                    this->refresh_network_profiles();
-                    {
-                        auto state = this->m_state.handle();
-                        const auto next_slot = state->restart_slot_selection
-                                                   ? this->get_configuration_slot_from_priority(0)
-                                                   : this->get_next_configuration_slot(configuration_slot_to_set);
-                        if (next_slot.has_value()) {
-                            state->pending_configuration_slot = next_slot.value();
-                        }
-                    }
-                    this->try_connect_websocket();
-                },
-                WEBSOCKET_INIT_DELAY);
-        }
+        this->retry_with_next_slot(configuration_slot_to_set, WEBSOCKET_INIT_DELAY);
         return;
     }
 
@@ -408,6 +407,28 @@ void ConnectivityManager::try_connect_websocket() {
     this->websocket->register_message_callback([this](const std::string& message) { this->message_callback(message); });
 
     this->websocket->start_connecting();
+}
+
+void ConnectivityManager::retry_with_next_slot(std::optional<std::int32_t> failed_slot,
+                                               std::chrono::milliseconds delay) {
+    if (!this->wants_to_be_connected) {
+        return;
+    }
+    this->websocket_timer.timeout(
+        [this, failed_slot] {
+            this->refresh_network_profiles();
+            {
+                auto state = this->m_state.handle();
+                const auto next_slot = state->restart_slot_selection || !failed_slot.has_value()
+                                           ? this->get_configuration_slot_from_priority(0)
+                                           : this->get_next_configuration_slot(failed_slot.value());
+                if (next_slot.has_value()) {
+                    state->pending_configuration_slot = next_slot.value();
+                }
+            }
+            this->try_connect_websocket();
+        },
+        delay);
 }
 
 std::optional<ConfigNetworkResult>
@@ -749,9 +770,11 @@ std::int32_t ConnectivityManager::get_minimum_security_profile() const {
     auto state = this->m_state.handle();
     std::optional<std::int32_t> highest;
     for (const auto& network_slot : state->network_slots) {
-        if (network_slot.profile.has_value()) {
-            highest = std::max(highest.value_or(0), network_slot.profile->securityProfile);
+        if (!network_slot.profile.has_value()) {
+            // Its security profile is unknown, for example while its owner changes it
+            return reported;
         }
+        highest = std::max(highest.value_or(0), network_slot.profile->securityProfile);
     }
     return std::min(reported, highest.value_or(reported));
 }
@@ -846,9 +869,6 @@ void ConnectivityManager::check_cache_for_invalid_security_profiles() {
     const auto before_slot = state->pending_configuration_slot.has_value()
                                  ? state->pending_configuration_slot
                                  : this->get_active_network_configuration_slot();
-    if (!before_slot.has_value()) {
-        return;
-    }
 
     const auto exclude_if_invalid = [this, minimum](NetworkSlot& network_slot) {
         const auto profile = this->get_network_connection_profile(network_slot.slot);
@@ -864,7 +884,7 @@ void ConnectivityManager::check_cache_for_invalid_security_profiles() {
         EVLOG_warning << "No network connection slot is usable with security profile " << minimum << " or higher";
         return;
     }
-    if (!this->get_priority_from_configuration_slot(before_slot.value()).has_value()) {
+    if (before_slot.has_value() && !this->get_priority_from_configuration_slot(before_slot.value()).has_value()) {
         state->pending_configuration_slot = this->get_next_configuration_slot(before_slot.value());
     }
 }

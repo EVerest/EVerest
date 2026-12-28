@@ -191,9 +191,6 @@ config_factory_result_t create_device_model_charge_point_configuration(
         everest_device_model_database_path, context.database_path, *device_model_storage);
     auto device_model = std::make_unique<ocpp::v2::DeviceModel>(std::move(device_model_storage));
 
-    // One-time migration, mirroring the v2 path (ocpp::v2::ChargePoint::initialize)
-    ocpp::v2::NetworkConfigurationComponentVariables::migrate_from_blob_if_needed(*device_model);
-
     // Register only once the configuration owns the device model, so the registrations end before it is destroyed
     auto& registry = *device_model;
     // Loading is deferred so that the key mapping, the supported feature profiles and the measurands include the
@@ -219,6 +216,9 @@ config_factory_result_t create_device_model_charge_point_configuration(
     registry.remove_monitors_and_values_of_absent_variables();
     ocpp_module_common::device_model::check_device_model_conflicts(registrations.results(),
                                                                    fail_on_device_model_conflicts);
+    // One-time migration, mirroring the v2 path (ocpp::v2::ChargePoint::initialize). It creates missing slots, so it
+    // runs after their owners registered them.
+    ocpp::v2::NetworkConfigurationComponentVariables::migrate_from_blob_if_needed(configuration->get_device_model());
     configuration->load();
     key_binder->on_file_mappings_loaded();
     configuration->check_integrity(n_evse);

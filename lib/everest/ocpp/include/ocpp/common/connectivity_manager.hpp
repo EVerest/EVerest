@@ -357,8 +357,9 @@ private:
     void refresh_network_profiles();
 
     /// \brief The lowest security profile a slot may have to be dialed: the profile reported in
-    /// SecurityCtrlr.SecurityProfile as long as a slot of the stored priority reaches it, else the highest profile of
-    /// these slots. A failed connection therefore never leads to a lower profile, a changed configuration can.
+    /// SecurityCtrlr.SecurityProfile as long as a slot of the stored priority reaches it or is not readable, else the
+    /// highest profile of these slots. A failed connection therefore never leads to a lower profile, a changed
+    /// configuration can.
     std::int32_t get_minimum_security_profile() const;
 
     /// \brief The slot and profile of the last dial, or of the active slot if nothing was dialed yet
@@ -367,6 +368,10 @@ private:
     /// \brief Initializes the websocket and tries to connect
     ///
     void try_connect_websocket();
+
+    /// \brief Reads the network configuration again after \p delay and dials the slot after \p failed_slot, or the
+    /// first one if it is not set or the configuration changed. Does nothing after \ref disconnect
+    void retry_with_next_slot(std::optional<std::int32_t> failed_slot, std::chrono::milliseconds delay);
 
     /// \brief Get the current websocket connection options for the given slot.
     /// Delegates to configuration and appends the local everest version string.

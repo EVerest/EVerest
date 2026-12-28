@@ -334,6 +334,47 @@ TEST_F(ChargePointConfigFactoryV16Test, ExternalOwnersAreRegistered) {
 }
 
 // Unlike a module configuration view, a variable of an external owner can be given an OCPP 1.6 key
+// The shipped InternalCtrlr.NetworkConnectionProfiles holds a profile for slot 1
+TEST_F(ChargePointConfigFactoryV16Test, MigratedNetworkProfilesLeaveASlotToItsOwner) {
+    auto params = make_params();
+    const auto component_config = work_dir / "component_config";
+    fs::copy(params.DeviceModelConfigPath, component_config, fs::copy_options::recursive);
+    ASSERT_TRUE(fs::remove(component_config / "standardized" / "NetworkConfiguration_1.json"));
+    params.DeviceModelConfigPath = component_config.string();
+
+    const auto connection = std::make_shared<OwnerConnection>();
+    ocpp_module_common::device_model::ExternalOwners owners({connection});
+    connection->owners = &owners;
+    const auto variable = [](const std::string& name, dm_types::DataEnum data_type, const std::string& value) {
+        types::ocpp::Variable slot_variable;
+        slot_variable.name = name;
+        return make_registrations("NetworkConfiguration", slot_variable, data_type, value)
+            .registrations.front()
+            .components.front()
+            .variables.front();
+    };
+    dm_types::RegisteredComponent slot;
+    slot.component.name = "NetworkConfiguration";
+    slot.component.instance = "1";
+    slot.variables = {variable("OcppCsmsUrl", dm_types::DataEnum::string, "ws://owner.example.com"),
+                      variable("SecurityProfile", dm_types::DataEnum::integer, "1"),
+                      variable("OcppInterface", dm_types::DataEnum::string, "Any"),
+                      variable("OcppTransport", dm_types::DataEnum::string, "JSON"),
+                      variable("MessageTimeout", dm_types::DataEnum::integer, "30")};
+    dm_types::Registration registration;
+    registration.components.push_back(slot);
+    dm_types::Registrations registrations;
+    registrations.registrations.push_back(registration);
+    owners.set_startup_registrations(0, registrations);
+
+    auto result = module::config_factory_v16::create_charge_point_configuration(work_dir, params, n_evse, {}, nullptr,
+                                                                                nullptr, &owners);
+
+    ASSERT_EQ(connection->results.size(), 1u);
+    EXPECT_TRUE(connection->results.front().rejected.empty());
+    EXPECT_EQ(result.configuration->getCentralSystemURI(), "ws://owner.example.com");
+}
+
 TEST_F(ChargePointConfigFactoryV16Test, MappingToExternalOwnerApplies) {
     const auto mapping_file = work_dir / "mappings.yaml";
     std::ofstream(mapping_file) << R"yaml(

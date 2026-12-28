@@ -541,6 +541,21 @@ TEST_F(DeviceModelRegistryTest, network_profile_write_rejected_midway_restores_t
     EXPECT_EQ(get(slot, make_variable("SecurityProfile")), "1");
 }
 
+TEST_F(DeviceModelRegistryTest, network_profile_write_rejected_midway_empties_a_field_without_a_previous_value) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    auto component = make_registered_slot(slot);
+    component.variables.front().attributes.front().value.reset();
+    ASSERT_TRUE(dm->register_components(OWNER, {component}, provider).rejected.empty());
+    provider->rejected_variables = {"SecurityProfile"};
+
+    EXPECT_FALSE(dm->write_network_connection_profile(7, make_csms_profile(), "internal"));
+
+    EXPECT_EQ(provider->received(), (std::vector<std::string>{"ws://csms.example/ocpp", "2", ""}));
+    EXPECT_FALSE(dm->read_network_connection_profile(7).has_value());
+}
+
 TEST_F(DeviceModelRegistryTest, clearing_a_registered_slot_leaves_it_to_the_owner) {
     Component slot;
     slot.name = "NetworkConfiguration";

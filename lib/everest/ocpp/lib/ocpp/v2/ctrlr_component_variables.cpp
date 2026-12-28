@@ -1870,10 +1870,15 @@ bool write_profile_to_device_model(DeviceModelVariablesInterface& dm, int32_t sl
     const auto restore_written = [&]() {
         for (auto it = written.rbegin(); it != written.rend(); ++it) {
             const auto cv = get_component_variable(slot, it->first);
-            const auto result = it->second.has_value()
-                                    ? dm.set_value(cv.component, cv.variable.value(), AttributeEnum::Actual,
-                                                   it->second.value(), source, true)
-                                    : dm.clear_value(cv.component, cv.variable.value(), AttributeEnum::Actual, source);
+            auto result = SetVariableStatusEnum::Rejected;
+            if (!it->second.has_value()) {
+                result = dm.clear_value(cv.component, cv.variable.value(), AttributeEnum::Actual, source);
+            }
+            if (result != SetVariableStatusEnum::Accepted) {
+                // The value of a runtime owner cannot be cleared, only written
+                result = dm.set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, it->second.value_or(""),
+                                      source, true);
+            }
             if (result != SetVariableStatusEnum::Accepted) {
                 EVLOG_error << "Could not restore " << it->first.name.get() << " of NetworkConfiguration slot " << slot;
             }
