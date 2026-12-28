@@ -919,8 +919,13 @@ convert_intermediate_into_schedule(const IntermediateProfile& profile, ChargingR
         period_out.operationMode = period.operationMode;
 
         if (output.empty() || (period_out.limit != output.back().limit) ||
+            period_out.limit_L2 != output.back().limit_L2 || period_out.limit_L3 != output.back().limit_L3 ||
             (period_out.numberPhases != output.back().numberPhases) || period_out.setpoint != output.back().setpoint ||
+            period_out.setpoint_L2 != output.back().setpoint_L2 ||
+            period_out.setpoint_L3 != output.back().setpoint_L3 ||
             period_out.dischargeLimit != output.back().dischargeLimit ||
+            period_out.dischargeLimit_L2 != output.back().dischargeLimit_L2 ||
+            period_out.dischargeLimit_L3 != output.back().dischargeLimit_L3 ||
             period_out.operationMode != output.back().operationMode) {
             output.push_back(period_out);
         }

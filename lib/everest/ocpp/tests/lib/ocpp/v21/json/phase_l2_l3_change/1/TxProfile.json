@@ -1,0 +1,31 @@
+{
+    "id": 5,
+    "chargingProfileKind": "Absolute",
+    "chargingProfilePurpose": "TxProfile",
+    "chargingSchedule": [
+        {
+            "id": 0,
+            "chargingRateUnit": "A",
+            "chargingSchedulePeriod": [
+                {
+                    "limit": 16.0,
+                    "limit_L2": 16.0,
+                    "limit_L3": 16.0,
+                    "numberPhases": 3,
+                    "startPeriod": 0
+                },
+                {
+                    "limit": 16.0,
+                    "limit_L2": 8.0,
+                    "limit_L3": 8.0,
+                    "numberPhases": 3,
+                    "startPeriod": 1800
+                }
+            ],
+            "duration": 3000,
+            "startSchedule": "2024-01-17T18:00:00.000Z"
+        }
+    ],
+    "stackLevel": 0,
+    "transactionId": "f1522902-1170-416f-8e43-9e3bce28fde7"
+}
