@@ -42,6 +42,7 @@ services:
       context: ./general-devcontainer
       additional_contexts:
         everest_dev_tool_src: ../applications/everest_dev_tool
+        everest_dependency_manager_src: ../applications/dependency_manager
       args:
         USER_UID: ${UID:-1000}
         USER_GID: ${GID:-1000}
