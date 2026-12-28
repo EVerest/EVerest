@@ -8724,7 +8724,7 @@ static int decode_iso20_ac_ReceiptType(exi_bitstream_t* stream, struct iso20_ac_
                     }
                     else
                     {
-                        grammar_id = 146;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -8826,7 +8826,7 @@ static int decode_iso20_ac_ReceiptType(exi_bitstream_t* stream, struct iso20_ac_
                     }
                     else
                     {
-                        grammar_id = 148;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -8918,7 +8918,7 @@ static int decode_iso20_ac_ReceiptType(exi_bitstream_t* stream, struct iso20_ac_
                     }
                     else
                     {
-                        grammar_id = 150;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -9000,7 +9000,7 @@ static int decode_iso20_ac_ReceiptType(exi_bitstream_t* stream, struct iso20_ac_
                     }
                     else
                     {
-                        grammar_id = 152;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:

@@ -7967,7 +7967,15 @@ static int decode_iso20_wpt_WPT_FinePositioningMethodListType(exi_bitstream_t* s
                         {
                             if (eventCode == 0)
                             {
-                                grammar_id = 124;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (WPT_FinePositioningMethodListType->WPT_FinePositioningMethod.arrayLen < 8)
+                                {
+                                    grammar_id = 124;
+                                }
+                                else
+                                {
+                                    grammar_id = 2;
+                                }
                             }
                             else
                             {
@@ -8259,7 +8267,15 @@ static int decode_iso20_wpt_WPT_PairingMethodListType(exi_bitstream_t* stream, s
                         {
                             if (eventCode == 0)
                             {
-                                grammar_id = 128;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (WPT_PairingMethodListType->WPT_PairingMethod.arrayLen < 8)
+                                {
+                                    grammar_id = 128;
+                                }
+                                else
+                                {
+                                    grammar_id = 2;
+                                }
                             }
                             else
                             {
@@ -8878,7 +8894,15 @@ static int decode_iso20_wpt_WPT_AlignmentCheckMethodListType(exi_bitstream_t* st
                         {
                             if (eventCode == 0)
                             {
-                                grammar_id = 138;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (WPT_AlignmentCheckMethodListType->WPT_AlignmentCheckMethod.arrayLen < 8)
+                                {
+                                    grammar_id = 138;
+                                }
+                                else
+                                {
+                                    grammar_id = 2;
+                                }
                             }
                             else
                             {
@@ -9298,7 +9322,7 @@ static int decode_iso20_wpt_ReceiptType(exi_bitstream_t* stream, struct iso20_wp
                     }
                     else
                     {
-                        grammar_id = 146;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -9400,7 +9424,7 @@ static int decode_iso20_wpt_ReceiptType(exi_bitstream_t* stream, struct iso20_wp
                     }
                     else
                     {
-                        grammar_id = 148;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -9492,7 +9516,7 @@ static int decode_iso20_wpt_ReceiptType(exi_bitstream_t* stream, struct iso20_wp
                     }
                     else
                     {
-                        grammar_id = 150;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -9574,7 +9598,7 @@ static int decode_iso20_wpt_ReceiptType(exi_bitstream_t* stream, struct iso20_wp
                     }
                     else
                     {
-                        grammar_id = 152;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -10203,7 +10227,15 @@ static int decode_iso20_wpt_WPT_FinePositioningSetupReqType(exi_bitstream_t* str
                         {
                             WPT_FinePositioningSetupReqType->VendorSpecificDataContainer.arrayLen++;
                             WPT_FinePositioningSetupReqType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 167;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_FinePositioningSetupReqType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 167;
+                            }
+                            else
+                            {
+                                grammar_id = 168;
+                            }
                         }
                     }
                     else
@@ -10522,7 +10554,15 @@ static int decode_iso20_wpt_WPT_FinePositioningSetupResType(exi_bitstream_t* str
                         {
                             WPT_FinePositioningSetupResType->VendorSpecificDataContainer.arrayLen++;
                             WPT_FinePositioningSetupResType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 176;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_FinePositioningSetupResType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 176;
+                            }
+                            else
+                            {
+                                grammar_id = 177;
+                            }
                         }
                     }
                     else
@@ -10806,7 +10846,15 @@ static int decode_iso20_wpt_WPT_FinePositioningReqType(exi_bitstream_t* stream, 
                         {
                             WPT_FinePositioningReqType->VendorSpecificDataContainer.arrayLen++;
                             WPT_FinePositioningReqType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 182;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_FinePositioningReqType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 182;
+                            }
+                            else
+                            {
+                                grammar_id = 183;
+                            }
                         }
                     }
                     else
@@ -11090,7 +11138,15 @@ static int decode_iso20_wpt_WPT_FinePositioningResType(exi_bitstream_t* stream, 
                         {
                             WPT_FinePositioningResType->VendorSpecificDataContainer.arrayLen++;
                             WPT_FinePositioningResType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 188;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_FinePositioningResType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 188;
+                            }
+                            else
+                            {
+                                grammar_id = 189;
+                            }
                         }
                     }
                     else
@@ -11437,7 +11493,15 @@ static int decode_iso20_wpt_WPT_PairingReqType(exi_bitstream_t* stream, struct i
                         {
                             WPT_PairingReqType->VendorSpecificDataContainer.arrayLen++;
                             WPT_PairingReqType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 195;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_PairingReqType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 195;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -11703,7 +11767,15 @@ static int decode_iso20_wpt_WPT_PairingResType(exi_bitstream_t* stream, struct i
                         {
                             WPT_PairingResType->VendorSpecificDataContainer.arrayLen++;
                             WPT_PairingResType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 200;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_PairingResType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 200;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -11785,7 +11857,15 @@ static int decode_iso20_wpt_WPT_PairingResType(exi_bitstream_t* stream, struct i
                         {
                             WPT_PairingResType->VendorSpecificDataContainer.arrayLen++;
                             WPT_PairingResType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 202;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_PairingResType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 202;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -11857,7 +11937,15 @@ static int decode_iso20_wpt_WPT_PairingResType(exi_bitstream_t* stream, struct i
                         {
                             WPT_PairingResType->VendorSpecificDataContainer.arrayLen++;
                             WPT_PairingResType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 204;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_PairingResType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 204;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -12138,7 +12226,15 @@ static int decode_iso20_wpt_WPT_ChargeParameterDiscoveryReqType(exi_bitstream_t*
                         {
                             WPT_ChargeParameterDiscoveryReqType->VendorSpecificDataContainer.arrayLen++;
                             WPT_ChargeParameterDiscoveryReqType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 212;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_ChargeParameterDiscoveryReqType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 212;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -12516,7 +12612,15 @@ static int decode_iso20_wpt_WPT_ChargeParameterDiscoveryResType(exi_bitstream_t*
                         {
                             WPT_ChargeParameterDiscoveryResType->SDManufacturerSpecificDataContainer.arrayLen++;
                             WPT_ChargeParameterDiscoveryResType->SDManufacturerSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 223;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_ChargeParameterDiscoveryResType->SDManufacturerSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 223;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -12825,7 +12929,15 @@ static int decode_iso20_wpt_WPT_AlignmentCheckReqType(exi_bitstream_t* stream, s
                         {
                             WPT_AlignmentCheckReqType->VendorSpecificDataContainer.arrayLen++;
                             WPT_AlignmentCheckReqType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 229;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_AlignmentCheckReqType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 229;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -13091,7 +13203,15 @@ static int decode_iso20_wpt_WPT_AlignmentCheckResType(exi_bitstream_t* stream, s
                         {
                             WPT_AlignmentCheckResType->VendorSpecificDataContainer.arrayLen++;
                             WPT_AlignmentCheckResType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 234;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_AlignmentCheckResType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 234;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -13173,7 +13293,15 @@ static int decode_iso20_wpt_WPT_AlignmentCheckResType(exi_bitstream_t* stream, s
                         {
                             WPT_AlignmentCheckResType->VendorSpecificDataContainer.arrayLen++;
                             WPT_AlignmentCheckResType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 236;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_AlignmentCheckResType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 236;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -13245,7 +13373,15 @@ static int decode_iso20_wpt_WPT_AlignmentCheckResType(exi_bitstream_t* stream, s
                         {
                             WPT_AlignmentCheckResType->VendorSpecificDataContainer.arrayLen++;
                             WPT_AlignmentCheckResType->VendorSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 238;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_AlignmentCheckResType->VendorSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 238;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -13618,7 +13754,15 @@ static int decode_iso20_wpt_WPT_ChargeLoopReqType(exi_bitstream_t* stream, struc
                         {
                             WPT_ChargeLoopReqType->ManufacturerSpecificDataContainer.arrayLen++;
                             WPT_ChargeLoopReqType->ManufacturerSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 246;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_ChargeLoopReqType->ManufacturerSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 246;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -13700,7 +13844,15 @@ static int decode_iso20_wpt_WPT_ChargeLoopReqType(exi_bitstream_t* stream, struc
                         {
                             WPT_ChargeLoopReqType->ManufacturerSpecificDataContainer.arrayLen++;
                             WPT_ChargeLoopReqType->ManufacturerSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 248;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_ChargeLoopReqType->ManufacturerSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 248;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -13772,7 +13924,15 @@ static int decode_iso20_wpt_WPT_ChargeLoopReqType(exi_bitstream_t* stream, struc
                         {
                             WPT_ChargeLoopReqType->ManufacturerSpecificDataContainer.arrayLen++;
                             WPT_ChargeLoopReqType->ManufacturerSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 250;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_ChargeLoopReqType->ManufacturerSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 250;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -14262,7 +14422,15 @@ static int decode_iso20_wpt_WPT_ChargeLoopResType(exi_bitstream_t* stream, struc
                         {
                             WPT_ChargeLoopResType->ManufacturerSpecificDataContainer.arrayLen++;
                             WPT_ChargeLoopResType->ManufacturerSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 262;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_ChargeLoopResType->ManufacturerSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 262;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -14344,7 +14512,15 @@ static int decode_iso20_wpt_WPT_ChargeLoopResType(exi_bitstream_t* stream, struc
                         {
                             WPT_ChargeLoopResType->ManufacturerSpecificDataContainer.arrayLen++;
                             WPT_ChargeLoopResType->ManufacturerSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 264;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_ChargeLoopResType->ManufacturerSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 264;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -14416,7 +14592,15 @@ static int decode_iso20_wpt_WPT_ChargeLoopResType(exi_bitstream_t* stream, struc
                         {
                             WPT_ChargeLoopResType->ManufacturerSpecificDataContainer.arrayLen++;
                             WPT_ChargeLoopResType->ManufacturerSpecificDataContainer_isUsed = 1u;
-                            grammar_id = 266;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (WPT_ChargeLoopResType->ManufacturerSpecificDataContainer.arrayLen < 16)
+                            {
+                                grammar_id = 266;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else

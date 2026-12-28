@@ -5364,7 +5364,15 @@ static int decode_iso20_SubCertificatesType(exi_bitstream_t* stream, struct iso2
                         if (error == 0)
                         {
                             SubCertificatesType->Certificate.arrayLen++;
-                            grammar_id = 100;
+                            // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                            if (SubCertificatesType->Certificate.arrayLen < 3)
+                            {
+                                grammar_id = 100;
+                            }
+                            else
+                            {
+                                grammar_id = 2;
+                            }
                         }
                     }
                     else
@@ -7207,7 +7215,7 @@ static int decode_iso20_OverstayRuleListType(exi_bitstream_t* stream, struct iso
                     }
                     else
                     {
-                        grammar_id = 125;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -7284,7 +7292,7 @@ static int decode_iso20_OverstayRuleListType(exi_bitstream_t* stream, struct iso
                     }
                     else
                     {
-                        grammar_id = 127;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -7911,7 +7919,15 @@ static int decode_iso20_SupportedProvidersListType(exi_bitstream_t* stream, stru
                         {
                             if (eventCode == 0)
                             {
-                                grammar_id = 137;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (SupportedProvidersListType->ProviderID.arrayLen < 128)
+                                {
+                                    grammar_id = 137;
+                                }
+                                else
+                                {
+                                    grammar_id = 2;
+                                }
                             }
                             else
                             {
@@ -9028,7 +9044,7 @@ static int decode_iso20_ReceiptType(exi_bitstream_t* stream, struct iso20_Receip
                     }
                     else
                     {
-                        grammar_id = 160;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -9130,7 +9146,7 @@ static int decode_iso20_ReceiptType(exi_bitstream_t* stream, struct iso20_Receip
                     }
                     else
                     {
-                        grammar_id = 162;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -9222,7 +9238,7 @@ static int decode_iso20_ReceiptType(exi_bitstream_t* stream, struct iso20_Receip
                     }
                     else
                     {
-                        grammar_id = 164;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -9304,7 +9320,7 @@ static int decode_iso20_ReceiptType(exi_bitstream_t* stream, struct iso20_Receip
                     }
                     else
                     {
-                        grammar_id = 166;
+                        grammar_id = 2;
                     }
                     break;
                 case 1:
@@ -11226,7 +11242,15 @@ static int decode_iso20_ServiceIDListType(exi_bitstream_t* stream, struct iso20_
                         // static array not large enough, only iso20_serviceIDType_16_ARRAY_SIZE elements
                         error = EXI_ERROR__ARRAY_OUT_OF_BOUNDS;
                     }
-                    grammar_id = 204;
+                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                    if (ServiceIDListType->ServiceID.arrayLen < 16)
+                    {
+                        grammar_id = 204;
+                    }
+                    else
+                    {
+                        grammar_id = 2;
+                    }
                     break;
                 case 1:
                     // Event: END Element; next=3
@@ -13853,7 +13877,15 @@ static int decode_iso20_EMAIDListType(exi_bitstream_t* stream, struct iso20_EMAI
                         {
                             if (eventCode == 0)
                             {
-                                grammar_id = 251;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (EMAIDListType->EMAID.arrayLen < 8)
+                                {
+                                    grammar_id = 251;
+                                }
+                                else
+                                {
+                                    grammar_id = 2;
+                                }
                             }
                             else
                             {

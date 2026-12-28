@@ -6790,7 +6790,15 @@ static int encode_iso20_wpt_WPT_FinePositioningMethodListType(exi_bitstream_t* s
                             error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                             if (error == EXI_ERROR__NO_ERROR)
                             {
-                                grammar_id = 124;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (WPT_FinePositioningMethod_currentIndex < 8)
+                                {
+                                    grammar_id = 124;
+                                }
+                                else
+                                {
+                                    grammar_id = 2;
+                                }
                             }
                         }
                     }
@@ -6969,7 +6977,15 @@ static int encode_iso20_wpt_WPT_PairingMethodListType(exi_bitstream_t* stream, c
                             error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                             if (error == EXI_ERROR__NO_ERROR)
                             {
-                                grammar_id = 128;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (WPT_PairingMethod_currentIndex < 8)
+                                {
+                                    grammar_id = 128;
+                                }
+                                else
+                                {
+                                    grammar_id = 2;
+                                }
                             }
                         }
                     }
@@ -7710,7 +7726,15 @@ static int encode_iso20_wpt_WPT_AlignmentCheckMethodListType(exi_bitstream_t* st
                             error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                             if (error == EXI_ERROR__NO_ERROR)
                             {
-                                grammar_id = 138;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (WPT_AlignmentCheckMethod_currentIndex < 8)
+                                {
+                                    grammar_id = 138;
+                                }
+                                else
+                                {
+                                    grammar_id = 2;
+                                }
                             }
                         }
                     }
@@ -8041,7 +8065,7 @@ static int encode_iso20_wpt_ReceiptType(exi_bitstream_t* stream, const struct is
                         }
                         else
                         {
-                            grammar_id = 146;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -8140,7 +8164,7 @@ static int encode_iso20_wpt_ReceiptType(exi_bitstream_t* stream, const struct is
                         }
                         else
                         {
-                            grammar_id = 148;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -8226,7 +8250,7 @@ static int encode_iso20_wpt_ReceiptType(exi_bitstream_t* stream, const struct is
                         }
                         else
                         {
-                            grammar_id = 150;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -8299,7 +8323,7 @@ static int encode_iso20_wpt_ReceiptType(exi_bitstream_t* stream, const struct is
                         }
                         else
                         {
-                            grammar_id = 152;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -8768,7 +8792,15 @@ static int encode_iso20_wpt_WPT_FinePositioningSetupReqType(exi_bitstream_t* str
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 167;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 167;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 168;
+                                    }
                                 }
                             }
                         }
@@ -9019,7 +9051,15 @@ static int encode_iso20_wpt_WPT_FinePositioningSetupResType(exi_bitstream_t* str
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 176;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 176;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 177;
+                                    }
                                 }
                             }
                         }
@@ -9231,7 +9271,15 @@ static int encode_iso20_wpt_WPT_FinePositioningReqType(exi_bitstream_t* stream, 
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 182;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 182;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 183;
+                                    }
                                 }
                             }
                         }
@@ -9443,7 +9491,15 @@ static int encode_iso20_wpt_WPT_FinePositioningResType(exi_bitstream_t* stream, 
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 188;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 188;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 189;
+                                    }
                                 }
                             }
                         }
@@ -9702,7 +9758,15 @@ static int encode_iso20_wpt_WPT_PairingReqType(exi_bitstream_t* stream, const st
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 195;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 195;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -9910,7 +9974,15 @@ static int encode_iso20_wpt_WPT_PairingResType(exi_bitstream_t* stream, const st
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 200;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 200;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -10003,7 +10075,15 @@ static int encode_iso20_wpt_WPT_PairingResType(exi_bitstream_t* stream, const st
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 202;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 202;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -10083,7 +10163,15 @@ static int encode_iso20_wpt_WPT_PairingResType(exi_bitstream_t* stream, const st
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 204;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 204;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -10304,7 +10392,15 @@ static int encode_iso20_wpt_WPT_ChargeParameterDiscoveryReqType(exi_bitstream_t*
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 212;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 212;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -10573,7 +10669,15 @@ static int encode_iso20_wpt_WPT_ChargeParameterDiscoveryResType(exi_bitstream_t*
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 223;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (SDManufacturerSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 223;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -10784,7 +10888,15 @@ static int encode_iso20_wpt_WPT_AlignmentCheckReqType(exi_bitstream_t* stream, c
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 229;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 229;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -10983,7 +11095,15 @@ static int encode_iso20_wpt_WPT_AlignmentCheckResType(exi_bitstream_t* stream, c
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 234;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 234;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -11076,7 +11196,15 @@ static int encode_iso20_wpt_WPT_AlignmentCheckResType(exi_bitstream_t* stream, c
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 236;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 236;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -11156,7 +11284,15 @@ static int encode_iso20_wpt_WPT_AlignmentCheckResType(exi_bitstream_t* stream, c
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 238;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (VendorSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 238;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -11419,7 +11555,15 @@ static int encode_iso20_wpt_WPT_ChargeLoopReqType(exi_bitstream_t* stream, const
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 246;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (ManufacturerSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 246;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -11512,7 +11656,15 @@ static int encode_iso20_wpt_WPT_ChargeLoopReqType(exi_bitstream_t* stream, const
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 248;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (ManufacturerSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 248;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -11592,7 +11744,15 @@ static int encode_iso20_wpt_WPT_ChargeLoopReqType(exi_bitstream_t* stream, const
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 250;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (ManufacturerSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 250;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -11985,7 +12145,15 @@ static int encode_iso20_wpt_WPT_ChargeLoopResType(exi_bitstream_t* stream, const
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 262;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (ManufacturerSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 262;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -12078,7 +12246,15 @@ static int encode_iso20_wpt_WPT_ChargeLoopResType(exi_bitstream_t* stream, const
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 264;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (ManufacturerSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 264;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -12158,7 +12334,15 @@ static int encode_iso20_wpt_WPT_ChargeLoopResType(exi_bitstream_t* stream, const
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 266;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (ManufacturerSpecificDataContainer_currentIndex < 16)
+                                    {
+                                        grammar_id = 266;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }

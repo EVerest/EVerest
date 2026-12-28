@@ -37,7 +37,7 @@ extern "C" {
 #define din_XPath_CHARACTER_SIZE (EXI_STRING_MAX_LEN + ASCII_EXTRA_CHAR)
 #define din_CryptoBinary_BYTES_SIZE (EXI_BYTE_ARRAY_MAX_LEN)
 #define din_X509IssuerName_CHARACTER_SIZE (EXI_STRING_MAX_LEN + ASCII_EXTRA_CHAR)
-#define din_PMaxScheduleEntryType_5_ARRAY_SIZE (5)
+#define din_PMaxScheduleEntryType_12_ARRAY_SIZE (12)
 #define din_Id_CHARACTER_SIZE (EXI_STRING_MAX_LEN + ASCII_EXTRA_CHAR)
 #define din_SalesTariffDescription_CHARACTER_SIZE (32 + ASCII_EXTRA_CHAR)
 #define din_SalesTariffEntryType_5_ARRAY_SIZE (5)
@@ -551,13 +551,13 @@ struct din_RSAKeyValueType {
 
 // Element: definition=complex; name={urn:din:70121:2012:MsgDataTypes}PMaxSchedule; type={urn:din:70121:2012:MsgDataTypes}PMaxScheduleType; base type=; content type=ELEMENT-ONLY;
 //          abstract=False; final=False;
-// Particle: PMaxScheduleID, SAIDType (1, 1); PMaxScheduleEntry, PMaxScheduleEntryType (1, 5) (original max unbounded);
+// Particle: PMaxScheduleID, SAIDType (1, 1); PMaxScheduleEntry, PMaxScheduleEntryType (1, 12) (original max unbounded);
 struct din_PMaxScheduleType {
     // PMaxScheduleID, SAIDType (base: short)
     int16_t PMaxScheduleID;
     // PMaxScheduleEntry, PMaxScheduleEntryType (base: EntryType)
     struct {
-        struct din_PMaxScheduleEntryType array[din_PMaxScheduleEntryType_5_ARRAY_SIZE];
+        struct din_PMaxScheduleEntryType array[din_PMaxScheduleEntryType_12_ARRAY_SIZE];
         uint16_t arrayLen;
     } PMaxScheduleEntry;
 };

@@ -4606,7 +4606,15 @@ static int encode_iso20_SubCertificatesType(exi_bitstream_t* stream, const struc
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 100;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (Certificate_currentIndex < 3)
+                                    {
+                                        grammar_id = 100;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -6125,7 +6133,7 @@ static int encode_iso20_OverstayRuleListType(exi_bitstream_t* stream, const stru
                         }
                         else
                         {
-                            grammar_id = 125;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -6191,7 +6199,7 @@ static int encode_iso20_OverstayRuleListType(exi_bitstream_t* stream, const stru
                         }
                         else
                         {
-                            grammar_id = 127;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -6638,7 +6646,15 @@ static int encode_iso20_SupportedProvidersListType(exi_bitstream_t* stream, cons
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 137;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (ProviderID_currentIndex < 128)
+                                    {
+                                        grammar_id = 137;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
@@ -7841,7 +7857,7 @@ static int encode_iso20_ReceiptType(exi_bitstream_t* stream, const struct iso20_
                         }
                         else
                         {
-                            grammar_id = 160;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -7940,7 +7956,7 @@ static int encode_iso20_ReceiptType(exi_bitstream_t* stream, const struct iso20_
                         }
                         else
                         {
-                            grammar_id = 162;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -8026,7 +8042,7 @@ static int encode_iso20_ReceiptType(exi_bitstream_t* stream, const struct iso20_
                         }
                         else
                         {
-                            grammar_id = 164;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -8099,7 +8115,7 @@ static int encode_iso20_ReceiptType(exi_bitstream_t* stream, const struct iso20_
                         }
                         else
                         {
-                            grammar_id = 166;
+                            grammar_id = 2;
                         }
                     }
                 }
@@ -9571,7 +9587,15 @@ static int encode_iso20_ServiceIDListType(exi_bitstream_t* stream, const struct 
                             error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                             if (error == EXI_ERROR__NO_ERROR)
                             {
-                                grammar_id = 204;
+                                // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                if (ServiceID_currentIndex < 16)
+                                {
+                                    grammar_id = 204;
+                                }
+                                else
+                                {
+                                    grammar_id = 2;
+                                }
                             }
                         }
                     }
@@ -11659,7 +11683,15 @@ static int encode_iso20_EMAIDListType(exi_bitstream_t* stream, const struct iso2
                                 error = exi_basetypes_encoder_nbit_uint(stream, 1, 0);
                                 if (error == EXI_ERROR__NO_ERROR)
                                 {
-                                    grammar_id = 251;
+                                    // LOOP breakout code for schema given maximum, regardless of ARRAY_SIZE definition
+                                    if (EMAID_currentIndex < 8)
+                                    {
+                                        grammar_id = 251;
+                                    }
+                                    else
+                                    {
+                                        grammar_id = 2;
+                                    }
                                 }
                             }
                         }
