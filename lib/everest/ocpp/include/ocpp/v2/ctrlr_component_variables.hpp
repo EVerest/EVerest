@@ -478,12 +478,14 @@ using PrioritySlotCheck =
 
 /// \brief Validates a write of \p new_value to NetworkConfigurationPriority, independent of the OCPP version.
 ///
-/// Rejects a value with a non-integer token and a slot that is added to the priority without a readable profile.
+/// Rejects a value with a non-integer token, a readable slot below SecurityCtrlr.SecurityProfile (A05.FR.10) and a slot
+/// that is added to the priority without a readable profile.
 /// Checks the profile content only for slots that are added (B09.FR.34, errata 2.10); retained slots that cannot be
 /// read are skipped. \p check_readable_slot, if set, runs for every readable slot in the new value, e.g. for the
 /// OCPP 2.x certificate preconditions (A05.FR.02/03).
 ///
-/// \param accept_removal_only true to accept a value that only removes slots without further checks (B09.FR.20)
+/// \param accept_removal_only true to accept a value that only removes slots without checking the content and running
+/// \p check_readable_slot (B09.FR.20)
 /// \returns the reasonCode when the write must be rejected
 std::optional<std::string> validate_priority_write(DeviceModelVariablesInterface& dm, const std::string& new_value,
                                                    bool accept_removal_only,

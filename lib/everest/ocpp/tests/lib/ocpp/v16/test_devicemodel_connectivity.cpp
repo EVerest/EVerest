@@ -24,6 +24,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -848,6 +849,37 @@ TEST_F(DeviceModelConnectivityTest, ReloadDoesNotResurrectPrunedLowerSlots) {
     const auto slots = cm.get_network_connection_slots();
     ASSERT_EQ(slots.size(), 1u) << "the confirmed-SP threshold must be re-applied after a cache rebuild";
     EXPECT_EQ(slots.at(0), 1);
+}
+
+// The stored configuration is read again when a connection is attempted: a changed slot below the confirmed profile is
+// skipped while another slot reaches it, and becomes usable when it is the only one.
+TEST_F(DeviceModelConnectivityTest, ConnectReadsTheStoredConfigurationAgain) {
+    write_slot_profile(1, make_slot_profile("wss://slot1.example.com/ocpp", 2, OCPPInterfaceEnum::Wired0));
+    write_slot_profile(2, make_slot_profile("wss://slot2.example.com/ocpp", 2, OCPPInterfaceEnum::Wireless0));
+    set_priority("1");
+    config->set_active_security_profile(2, "test");
+
+    auto evse_security = std::make_shared<NiceMock<ocpp::EvseSecurityMock>>();
+    ocpp::ConnectivityManager cm(*config, evse_security, "");
+    std::vector<std::int32_t> dialed;
+    cm.set_configure_network_connection_profile_callback(
+        [&dialed](const std::int32_t slot, const ocpp::v2::NetworkConnectionProfile& /*profile*/) {
+            dialed.push_back(slot);
+            std::promise<ocpp::ConfigNetworkResult> result;
+            result.set_value({std::nullopt, false});
+            return result.get_future();
+        });
+
+    write_slot_profile(1, make_slot_profile("ws://slot1.example.com/ocpp", 1, OCPPInterfaceEnum::Wired0));
+    set_priority("1,2");
+    cm.connect();
+    EXPECT_EQ(dialed, (std::vector<std::int32_t>{2}));
+
+    dialed.clear();
+    set_priority("1");
+    cm.connect();
+    cm.disconnect();
+    EXPECT_EQ(dialed, (std::vector<std::int32_t>{1}));
 }
 
 // A reload must keep naming the same active slot when the priority list is reordered or extended - keeping the

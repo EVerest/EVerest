@@ -977,7 +977,9 @@ void DeviceModel::remove_monitors_and_values_of_dropped_variables(
     }
     const auto reason = "owner " + owner + " no longer registers the variable";
     this->monitors.remove_if(
-        [&dropped](const StoredMonitor& stored) { return dropped.count({stored.component, stored.variable}) != 0; },
+        [&dropped](const StoredMonitor& stored) {
+            return dropped.count({stored.component, stored.variable}) != 0;
+        },
         reason);
     for (const auto& [component, variable] : dropped) {
         this->stored_values.remove_of_variable(component, variable, reason);

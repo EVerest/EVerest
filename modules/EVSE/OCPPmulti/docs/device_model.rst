@@ -344,9 +344,20 @@ usable profile. Owning them changes what libocpp does:
 - libocpp does not copy the Identity of the slot it connects with into an owned ``SecurityCtrlr`` / ``Identity``.
 - libocpp cannot clear an owned variable, so the owner of a slot's ``Identity`` or ``BasicAuthPassword`` clears
   the active slot's value itself when the CSMS changes the ``SecurityCtrlr`` one (B09.FR.26/27).
-- The owner's own value reports are not checked against B09.FR.22 and are applied one at a time. libocpp reads the
-  slots of ``NetworkConfigurationPriority`` again only at the next start or the next slot or priority write
-  through SetVariables, so an owner fills a slot outside the priority and then adds it with one priority write.
+- The owner's own value reports are not checked against B09.FR.22, also not for the slot in use, and are applied one
+  at a time. libocpp reads the priority and the slots again when it dials, so a change is used at the next connection
+  attempt that dials a slot, at the latest after a restart. An established connection stays. To avoid that a
+  half-written slot is dialled, an owner fills a slot outside the priority and then adds it with one priority report.
+- An owner may also register ``OCPPCommCtrlr`` / ``NetworkConfigurationPriority``, and then has to register it before
+  the OCPP service starts, since the variable is required. It cannot declare an ``ocpp16_key`` for it. libocpp removes
+  the slots below the confirmed security profile from its own list only: the removal is forwarded to the owner of a
+  ``ReadWrite`` priority, who may reject it, and a ``ReadOnly`` priority is left as it is.
+- libocpp skips a slot whose security profile is below ``SecurityCtrlr`` / ``SecurityProfile`` as long as another listed
+  slot reaches it. The owner goes back to a lower profile by changing its slots or its priority, see
+  :ref:`Lowering the security profile <handwritten_ocppmulti_lowering-the-security-profile>`.
+- ``InternalCtrlr`` / ``NetworkConnectionProfiles`` should be empty in the component configuration. When no slot of the
+  priority has an ``OcppCsmsUrl`` at the start, libocpp writes the profiles it holds into the slots, which reaches the
+  owner as writes.
 
 .. _handwritten_ocppmulti_rules-of-composition:
 

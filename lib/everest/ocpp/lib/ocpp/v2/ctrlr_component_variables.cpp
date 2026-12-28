@@ -2165,38 +2165,29 @@ void migrate_from_blob_if_needed(DeviceModelVariablesInterface& dm) {
 }
 
 void clear_slot_in_device_model(DeviceModelVariablesInterface& dm, int32_t slot) {
-    static const std::vector<const Variable*> all_vars = {
+    // Only strings: an empty value of another type cannot be read. Without OcppCsmsUrl the slot is not usable.
+    static const std::vector<const Variable*> string_vars = {
         &OcppCsmsUrl,
-        &SecurityProfile,
-        &OcppInterface,
-        &OcppTransport,
-        &MessageTimeout,
         &Identity,
         &BasicAuthPassword,
-        &ApnEnabled,
-        &VpnEnabled,
         &Apn,
         &ApnUserName,
         &ApnPassword,
-        &SimPin,
         &PreferredNetwork,
-        &UseOnlyPreferredNetwork,
-        &ApnAuthentication,
         &VpnServer,
         &VpnUser,
         &VpnPassword,
         &VpnKey,
-        &VpnType,
         &VpnGroup,
-        &OcppVersion,
         &CsmsRootCertificateHashAlgorithm,
         &CsmsRootCertificateIssuerKeyHash,
         &CsmsRootCertificateIssuerNameHash,
         &CsmsRootCertificateSerialNumber,
     };
-    for (const auto* var : all_vars) {
+    for (const auto* var : string_vars) {
         const auto cv = get_component_variable(slot, *var);
-        dm.set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "", "internal", true);
+        // Rejected for a variable of a runtime owner, who keeps its slot
+        dm.clear_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "internal");
     }
     EVLOG_debug << "Cleared NetworkConfiguration[" << slot << "] from device model";
 }
@@ -2262,6 +2253,19 @@ std::optional<std::string> validate_priority_write(DeviceModelVariablesInterface
     if (current_priority.has_value()) {
         stored_slots = parse_priority(current_priority.value(), true).value();
     }
+
+    // A05.FR.10, also for a value that only removes slots: removing the higher ones would lower the profile in use
+    const auto reported_security_profile =
+        get_optional_value<int>(dm, ControllerComponentVariables::SecurityProfile).value_or(0);
+    for (const auto slot : slots.value()) {
+        const auto profile_opt = read_profile_from_device_model(dm, slot);
+        if (profile_opt.has_value() && profile_opt->securityProfile < reported_security_profile) {
+            EVLOG_warning << "Cannot use configurationSlot " << slot << " with security profile "
+                          << profile_opt->securityProfile << ", which is below " << reported_security_profile;
+            return "NoSecurityDowngrade";
+        }
+    }
+
     if (accept_removal_only && priority_only_removes_slots(slots.value(), stored_slots)) {
         return std::nullopt;
     }

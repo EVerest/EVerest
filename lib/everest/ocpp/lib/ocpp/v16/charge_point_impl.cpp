@@ -350,6 +350,8 @@ std::unique_ptr<ocpp::MessageQueue<v16::MessageType>> ChargePointImpl::create_me
 void ChargePointImpl::on_websocket_connected(const int configuration_slot,
                                              const ocpp::v2::NetworkConnectionProfile& network_connection_profile,
                                              const ocpp::OcppProtocolVersion /*ocpp_version*/) {
+    // The connection keys, such as AuthorizationKey, address the connected slot
+    this->configuration.set_active_network_profile_slot(configuration_slot, VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL);
     if (this->connection_state_changed_callback != nullptr) {
         this->connection_state_changed_callback(true, configuration_slot, network_connection_profile);
     }

@@ -541,6 +541,19 @@ TEST_F(DeviceModelRegistryTest, network_profile_write_rejected_midway_restores_t
     EXPECT_EQ(get(slot, make_variable("SecurityProfile")), "1");
 }
 
+TEST_F(DeviceModelRegistryTest, clearing_a_registered_slot_leaves_it_to_the_owner) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    ASSERT_TRUE(dm->register_components(OWNER, {make_registered_slot(slot)}, provider).rejected.empty());
+
+    dm->clear_network_connection_profile(7);
+
+    EXPECT_TRUE(provider->received().empty());
+    EXPECT_EQ(get(slot, make_variable("OcppCsmsUrl")), "ws://registered.example/ocpp");
+    EXPECT_EQ(get(slot, make_variable("Identity")), "CP-OLD");
+}
+
 TEST_F(DeviceModelRegistryTest, network_profile_write_fails_when_the_owner_rejects_the_identity) {
     Component slot;
     slot.name = "NetworkConfiguration";
