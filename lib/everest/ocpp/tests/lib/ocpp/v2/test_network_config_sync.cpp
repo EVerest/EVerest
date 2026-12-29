@@ -1220,6 +1220,43 @@ protected:
     }
 };
 
+TEST_F(ConnectivityManagerDialTest, ExceptionWhileConnectingLeadsToTheNextSlot) {
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_slot(1, 1, "ws://slot1.example.com");
+    write_priority("1,2");
+    std::promise<void> second_slot_dialed;
+    cm->set_configure_network_connection_profile_callback(
+        [&second_slot_dialed, done = false](const std::int32_t slot, const NetworkConnectionProfile&) mutable {
+            if (slot == 1) {
+                throw std::runtime_error("no network");
+            }
+            if (!std::exchange(done, true)) {
+                second_slot_dialed.set_value();
+            }
+            std::promise<ocpp::ConfigNetworkResult> result;
+            result.set_value({std::nullopt, false});
+            return result.get_future();
+        });
+
+    EXPECT_NO_THROW(cm->connect());
+
+    EXPECT_EQ(second_slot_dialed.get_future().wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    cm->disconnect();
+}
+
+TEST_F(ConnectivityManagerCacheTest, MissingRequiredValueYieldsNoConnectionOptions) {
+    ASSERT_TRUE(NetworkConfigurationComponentVariables::write_profile_to_device_model(
+        *dm, 1, make_basic_profile(1, "ws://slot1.example.com"), "test"));
+    ASSERT_TRUE(dm->get_websocket_connection_options(1).has_value());
+    // Refers to the device model that is replaced below
+    cm.reset();
+    const auto& ciphers = ControllerComponentVariables::SupportedCiphers12;
+    ASSERT_TRUE(dm_helper.remove_variable_from_db(ciphers.component.name, std::nullopt, std::nullopt, std::nullopt,
+                                                  ciphers.variable->name, std::nullopt));
+
+    EXPECT_FALSE(dm_helper.get_device_model()->get_websocket_connection_options(1).has_value());
+}
+
 TEST_F(ConnectivityManagerDialTest, DialsTheProfileStoredWhenItConnects) {
     write_slot(1, 2, "wss://changed.example.com");
 

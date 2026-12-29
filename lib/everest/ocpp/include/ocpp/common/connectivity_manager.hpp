@@ -365,9 +365,13 @@ private:
     /// \brief The slot and profile of the last dial, or of the active slot if nothing was dialed yet
     std::optional<ocpp::v2::SetNetworkProfileRequest> get_dialed_profile() const;
 
-    /// \brief Initializes the websocket and tries to connect
-    ///
+    /// \brief Selects a slot and tries to connect with it. If that fails or throws, the next slot is tried after a
+    /// delay
     void try_connect_websocket();
+
+    /// \brief Initializes the websocket with \p configuration_slot_to_set and starts connecting
+    /// \return false if the slot cannot be used
+    bool open_websocket(std::int32_t configuration_slot_to_set);
 
     /// \brief Reads the network configuration again after \p delay and dials the slot after \p failed_slot, or the
     /// first one if it is not set or the configuration changed. Does nothing after \ref disconnect

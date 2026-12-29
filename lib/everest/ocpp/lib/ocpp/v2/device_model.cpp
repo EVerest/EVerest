@@ -1621,7 +1621,7 @@ std::optional<WebsocketConnectionOptions> DeviceModel::get_websocket_connection_
             static_cast<std::size_t>(get_optional_value<int>(ControllerComponentVariables::MaxIncomingMessageSize)
                                          .value_or(static_cast<int>(DEFAULT_MAX_INCOMING_MESSAGE_SIZE)));
         return opts;
-    } catch (const std::invalid_argument& e) {
+    } catch (const std::exception& e) {
         EVLOG_error << "Could not configure the connection options for slot " << slot << ": " << e.what();
         return std::nullopt;
     }

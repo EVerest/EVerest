@@ -19,6 +19,8 @@ TEST(WebsocketUriTest, UriInvalid) {
 
 TEST(WebsocketUriTest, InvalidSecurityLevel) {
     EXPECT_THROW(Uri::parse_and_validate("wss://test.uri.com", "cp0001", 4), std::invalid_argument);
+    EXPECT_THROW(Uri::parse_and_validate("test.uri.com", "cp0001", 4), std::invalid_argument);
+    EXPECT_THROW(Uri::parse_and_validate("test.uri.com", "cp0001", -1), std::invalid_argument);
 }
 
 TEST(WebsocketUriTest, SecurityLevelMismatch) {

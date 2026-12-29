@@ -331,8 +331,19 @@ void ConnectivityManager::try_connect_websocket() {
         this->retry_with_next_slot(std::nullopt, NO_USABLE_SLOT_DELAY);
         return;
     }
-    const auto configuration_slot_to_set = selected_slot.value();
 
+    try {
+        if (this->open_websocket(selected_slot.value())) {
+            return;
+        }
+    } catch (const std::exception& e) {
+        // Usually runs on the timer thread, where an exception would end the process
+        EVLOG_error << "Could not connect with configurationSlot " << selected_slot.value() << ": " << e.what();
+    }
+    this->retry_with_next_slot(selected_slot, WEBSOCKET_INIT_DELAY);
+}
+
+bool ConnectivityManager::open_websocket(const std::int32_t configuration_slot_to_set) {
     const std::optional<int> priority_to_set = this->get_priority_from_configuration_slot(configuration_slot_to_set);
     const auto network_connection_profile = this->get_network_connection_profile(configuration_slot_to_set);
     // Not const as the iface member can be set by the configure network connection profile callback
@@ -363,8 +374,7 @@ void ConnectivityManager::try_connect_websocket() {
     }
 
     if (!can_use_connection_profile) {
-        this->retry_with_next_slot(configuration_slot_to_set, WEBSOCKET_INIT_DELAY);
-        return;
+        return false;
     }
 
     {
@@ -407,6 +417,7 @@ void ConnectivityManager::try_connect_websocket() {
     this->websocket->register_message_callback([this](const std::string& message) { this->message_callback(message); });
 
     this->websocket->start_connecting();
+    return true;
 }
 
 void ConnectivityManager::retry_with_next_slot(std::optional<std::int32_t> failed_slot,
