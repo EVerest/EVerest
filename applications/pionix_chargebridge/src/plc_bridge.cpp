@@ -12,10 +12,6 @@
 
 namespace {
 
-// Every frame from the power line is one datagram, and the kernel drops what does not fit into the buffer. Its usual
-// default of about 200 KiB is full after a few hundred frames, less than a second of a busy line.
-constexpr int udp_receive_buffer_bytes = 2 * 1024 * 1024;
-
 // A carrier request that fails with one of these did not reach a TUNSETCARRIER implementation at
 // all: the ioctl was added in Linux v5.0. Anything else is a genuine error.
 bool is_carrier_unsupported(int error) {
@@ -51,6 +47,7 @@ plc_bridge::plc_bridge(plc_bridge_config const& config, everest::lib::io::event:
     // re-created device too.
     m_tap(config.plc_tap, config.plc_ip, config.plc_netmaks, config.plc_mtu, config.carrier == carrier_mode::none),
     m_udp_port(config.cb_port),
+    m_receive_buffer_kb(config.udp_receive_buffer_kb),
     m_udp_remote(config.cb_remote),
     m_ready_notify(ready_notify),
     m_carrier_mode(config.carrier),
@@ -164,14 +161,18 @@ void plc_bridge::create_udp_client(std::string const& remote, uint16_t remote_po
     });
     // Called for every new connection, so a reset does not fall back to the kernel's default.
     m_udp->set_on_ready_action([this]() {
+        if (m_receive_buffer_kb == 0) {
+            return;
+        }
+        const int bytes = m_receive_buffer_kb * 1024;
         auto const& socket = m_udp->get_raw_handler();
-        if (socket and
-            not everest::lib::io::socket::grow_socket_receive_buffer(socket->get_fd(), udp_receive_buffer_bytes) and
+        if (socket and not everest::lib::io::socket::grow_socket_receive_buffer(socket->get_fd(), bytes) and
             not m_receive_buffer_reported) {
             m_receive_buffer_reported = true;
             utilities::print_error(m_identifier, "PLC/UDP", -1)
-                << "receive buffer is smaller than wanted, frames may be lost under load. Raise net.core.rmem_max to "
-                << udp_receive_buffer_bytes << std::endl;
+                << "receive buffer is smaller than plc.udp_receive_buffer_kb: " << m_receive_buffer_kb
+                << ", frames may be lost under load. Raise net.core.rmem_max to " << bytes << " or lower the setting"
+                << std::endl;
         }
     });
     notify_endpoint_changed();
