@@ -5,6 +5,7 @@
 #include <charge_bridge/plc_bridge.hpp>
 #include <charge_bridge/utilities/logging.hpp>
 #include <everest/io/event/fd_event_handler.hpp>
+#include <everest/io/socket/socket.hpp>
 #include <everest/io/udp/udp_payload.hpp>
 #include <fstream>
 #include <iostream>
@@ -46,6 +47,7 @@ plc_bridge::plc_bridge(plc_bridge_config const& config, everest::lib::io::event:
     // re-created device too.
     m_tap(config.plc_tap, config.plc_ip, config.plc_netmaks, config.plc_mtu, config.carrier == carrier_mode::none),
     m_udp_port(config.cb_port),
+    m_receive_buffer_kb(config.udp_receive_buffer_kb),
     m_udp_remote(config.cb_remote),
     m_ready_notify(ready_notify),
     m_carrier_mode(config.carrier),
@@ -156,6 +158,22 @@ void plc_bridge::create_udp_client(std::string const& remote, uint16_t remote_po
         m_udp_on_error = id not_eq 0;
         m_udp_ready = id == 0;
         handle_ready();
+    });
+    // Called for every new connection, so a reset does not fall back to the kernel's default.
+    m_udp->set_on_ready_action([this]() {
+        if (m_receive_buffer_kb == 0) {
+            return;
+        }
+        const int bytes = m_receive_buffer_kb * 1024;
+        auto const& socket = m_udp->get_raw_handler();
+        if (socket and not everest::lib::io::socket::grow_socket_receive_buffer(socket->get_fd(), bytes) and
+            not m_receive_buffer_reported) {
+            m_receive_buffer_reported = true;
+            utilities::print_error(m_identifier, "PLC/UDP", -1)
+                << "receive buffer is smaller than plc.udp_receive_buffer_kb: " << m_receive_buffer_kb
+                << ", frames may be lost under load. Raise net.core.rmem_max to " << bytes << " or lower the setting"
+                << std::endl;
+        }
     });
     notify_endpoint_changed();
 }

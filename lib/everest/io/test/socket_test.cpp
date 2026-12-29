@@ -19,6 +19,7 @@
 
 using everest::lib::io::event::poll_events;
 using everest::lib::io::socket::consume_poll_error;
+using everest::lib::io::socket::grow_socket_receive_buffer;
 using everest::lib::io::socket::open_tcp_server_socket;
 
 namespace {
@@ -134,4 +135,44 @@ TEST(consume_poll_error_test, a_zero_fallback_resolves_from_the_notification) {
     EXPECT_EQ(consume_poll_error(fd, poll_events::error, 0), EIO);
 
     ::close(fd);
+}
+
+namespace {
+
+int receive_buffer(int fd) {
+    int size = 0;
+    socklen_t len = sizeof(size);
+    EXPECT_EQ(::getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, &len), 0);
+    return size / 2; // the kernel reports twice the usable size
+}
+
+} // namespace
+
+TEST(grow_socket_receive_buffer_test, a_small_buffer_grows_to_the_wanted_size) {
+    const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GE(fd, 0);
+    // Far below every limit, so this works without privileges.
+    const int small = 8 * 1024;
+    ASSERT_EQ(::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &small, sizeof(small)), 0);
+
+    EXPECT_TRUE(grow_socket_receive_buffer(fd, 64 * 1024));
+    EXPECT_GE(receive_buffer(fd), 64 * 1024);
+
+    ::close(fd);
+}
+
+TEST(grow_socket_receive_buffer_test, a_larger_buffer_is_left_alone) {
+    const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GE(fd, 0);
+    const int before = receive_buffer(fd);
+    ASSERT_GT(before, 16 * 1024);
+
+    EXPECT_TRUE(grow_socket_receive_buffer(fd, 16 * 1024));
+    EXPECT_EQ(receive_buffer(fd), before);
+
+    ::close(fd);
+}
+
+TEST(grow_socket_receive_buffer_test, a_bad_descriptor_reports_failure) {
+    EXPECT_FALSE(grow_socket_receive_buffer(-1, 64 * 1024));
 }

@@ -333,6 +333,18 @@ void set_tcp_user_timeout(int fd, uint32_t to_ms);
 void set_socket_send_buffer_to_min(int fd);
 
 /**
+ * @brief Make room for at least \p bytes of received data in a socket
+ * @details
+ * Datagrams that arrive while the receive buffer is full are dropped by the kernel. The limit
+ * net.core.rmem_max is exceeded if the process is allowed to (CAP_NET_ADMIN), otherwise the buffer
+ * grows up to that limit. A buffer that is already large enough is left alone.
+ * @param[in] fd Filedescriptor of the socket
+ * @param[in] bytes The wanted size
+ * @return True if the buffer has at least the wanted size now, false otherwise
+ */
+bool grow_socket_receive_buffer(int fd, int bytes);
+
+/**
  * @brief Get the pending errors from a socket
  * @details Gets <a href="https://man7.org/linux/man-pages/man7/socket.7.html">SO_ERROR</a>
  * with <a href="https://man7.org/linux/man-pages/man2/getsockopt.2.html">getsockopt</a>

@@ -378,6 +378,14 @@ void parse_config_impl(c4::yml::NodeRef& config, charge_bridge_config& c, std::f
         get_node(cfg.plc_ip, main, "ip");
         get_node(cfg.plc_netmaks, main, "netmask");
         get_node(cfg.plc_mtu, main, "mtu");
+        // Optional: room for received frames, see plc_bridge_config. The upper limit keeps the byte count, which the
+        // kernel doubles, inside of an int.
+        constexpr int max_udp_receive_buffer_kb = 65536;
+        get_node_or_default(cfg.udp_receive_buffer_kb, main, "udp_receive_buffer_kb", cfg.udp_receive_buffer_kb);
+        if (cfg.udp_receive_buffer_kb < 0 or cfg.udp_receive_buffer_kb > max_udp_receive_buffer_kb) {
+            reject_value(main, "udp_receive_buffer_kb", "0 (kernel default) to 65536",
+                         std::to_string(cfg.udp_receive_buffer_kb));
+        }
         cfg.cb_port = g_cb_port_plc;
         cfg.cb_remote = c.cb_remote;
 

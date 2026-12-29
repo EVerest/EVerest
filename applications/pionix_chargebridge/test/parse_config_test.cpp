@@ -297,6 +297,20 @@ const ConfigCase cases[] = {
      {"carrier: bogus"},
      {},
      {}},
+    {"receive_buffer_negative",
+     {{plc_enable, plc_enable + "\n  udp_receive_buffer_kb: -1"}},
+     false,
+     {"plc::udp_receive_buffer_kb must be 0 (kernel default) to 65536, got '-1'"},
+     {"udp_receive_buffer_kb: -1"},
+     {},
+     {}},
+    {"receive_buffer_too_large",
+     {{plc_enable, plc_enable + "\n  udp_receive_buffer_kb: 65537"}},
+     false,
+     {"plc::udp_receive_buffer_kb must be 0 (kernel default) to 65536, got '65537'"},
+     {"udp_receive_buffer_kb: 65537"},
+     {},
+     {}},
     {"carrier_gate_without_firmware",
      {{plc_enable, plc_enable + "\n  carrier_gate: ce_mated"}},
      false,
@@ -417,7 +431,7 @@ INSTANTIATE_TEST_SUITE_P(Cases, ParseConfig, testing::ValuesIn(cases),
                          [](auto const& info) { return info.param.name; });
 
 // The shipped config with `from` replaced by `to`.
-std::vector<charge_bridge::charge_bridge_config> load_with_serial_1(std::string const& from, std::string const& to) {
+std::vector<charge_bridge::charge_bridge_config> load_edited(std::string const& from, std::string const& to) {
     auto config = shipped_config();
     if (count(config, from) != 1u) {
         ADD_FAILURE() << "must occur once in the shipped config: " << from;
@@ -434,8 +448,22 @@ std::vector<charge_bridge::charge_bridge_config> load_with_serial_1(std::string 
     return configs;
 }
 
+TEST(ParseConfigPlc, ReceiveBufferIsPassedOn) {
+    auto configs = load_edited(plc_enable, plc_enable);
+    ASSERT_EQ(configs.size(), 1u);
+    ASSERT_TRUE(configs.front().plc.has_value());
+    EXPECT_EQ(configs.front().plc->udp_receive_buffer_kb, 2048);
+
+    for (int const size : {0, 256}) {
+        configs = load_edited(plc_enable, plc_enable + "\n  udp_receive_buffer_kb: " + std::to_string(size));
+        ASSERT_EQ(configs.size(), 1u) << size;
+        ASSERT_TRUE(configs.front().plc.has_value()) << size;
+        EXPECT_EQ(configs.front().plc->udp_receive_buffer_kb, size);
+    }
+}
+
 TEST(ParseConfigPtyAccess, AbsentLeavesThePtyAsCreated) {
-    auto configs = load_with_serial_1(serial_1_local, serial_1_local);
+    auto configs = load_edited(serial_1_local, serial_1_local);
     ASSERT_EQ(configs.size(), 1u);
     ASSERT_TRUE(configs.front().serial1.has_value());
     EXPECT_TRUE(configs.front().serial1->pty_access.empty());
@@ -443,8 +471,8 @@ TEST(ParseConfigPtyAccess, AbsentLeavesThePtyAsCreated) {
 
 TEST(ParseConfigPtyAccess, OwnerGroupAndModeArePassedOn) {
     for (auto const& mode : {std::string("\"0660\""), std::string("0660"), std::string("\"660\"")}) {
-        auto configs = load_with_serial_1(
-            serial_1_local, serial_1_local + "\n  owner: \"everest\"\n  group: \"1500\"\n  mode: " + mode);
+        auto configs =
+            load_edited(serial_1_local, serial_1_local + "\n  owner: \"everest\"\n  group: \"1500\"\n  mode: " + mode);
         ASSERT_EQ(configs.size(), 1u) << mode;
         ASSERT_TRUE(configs.front().serial1.has_value());
         auto const& access = configs.front().serial1->pty_access;
@@ -461,20 +489,20 @@ TEST(ParseConfigPtyAccess, GroupWithoutModeWarns) {
     auto const warning = std::string("serial_1::group is set without mode");
 
     testing::internal::CaptureStderr();
-    auto configs = load_with_serial_1(serial_1_local, serial_1_local + "\n  group: \"everest\"");
+    auto configs = load_edited(serial_1_local, serial_1_local + "\n  group: \"everest\"");
     auto errors = testing::internal::GetCapturedStderr();
     ASSERT_EQ(configs.size(), 1u) << errors;
     EXPECT_EQ(configs.front().serial1->pty_access.group, "everest");
     EXPECT_NE(errors.find(warning), std::string::npos) << errors;
 
     testing::internal::CaptureStderr();
-    configs = load_with_serial_1(serial_1_local, serial_1_local + "\n  group: \"everest\"\n  mode: \"0660\"");
+    configs = load_edited(serial_1_local, serial_1_local + "\n  group: \"everest\"\n  mode: \"0660\"");
     errors = testing::internal::GetCapturedStderr();
     ASSERT_EQ(configs.size(), 1u) << errors;
     EXPECT_EQ(errors.find(warning), std::string::npos) << errors;
 
     testing::internal::CaptureStderr();
-    configs = load_with_serial_1(serial_1_local, serial_1_local + "\n  owner: \"everest\"");
+    configs = load_edited(serial_1_local, serial_1_local + "\n  owner: \"everest\"");
     errors = testing::internal::GetCapturedStderr();
     ASSERT_EQ(configs.size(), 1u) << errors;
     EXPECT_EQ(errors.find(warning), std::string::npos) << errors;

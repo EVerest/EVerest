@@ -94,6 +94,9 @@ plc:
   ip: 172.25.6.2
   netmask: 255.255.255.0
   mtu: 1438
+  # Room for received PLC frames that wait for this tool, in KiB. Only used while frames wait; the kernel
+  # may take up to twice this size. Use less on systems with little memory; 0 keeps the kernel's default.
+  # udp_receive_buffer_kb: 2048
   powersaving_mode: 1
 
 evse_bsp:

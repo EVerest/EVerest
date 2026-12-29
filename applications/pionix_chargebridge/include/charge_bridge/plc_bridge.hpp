@@ -24,6 +24,10 @@ struct plc_bridge_config {
     std::string plc_ip;
     std::string plc_netmaks;
     int plc_mtu;
+    // Optional, config key plc.udp_receive_buffer_kb. Every frame from the power line is one datagram, and the
+    // kernel drops what does not fit into the buffer. Its usual default of about 200 KiB is full after a few hundred
+    // frames, less than a second of a busy line. 0 keeps the kernel's default.
+    int udp_receive_buffer_kb{2048};
     // Optional, config keys plc.carrier / plc.carrier_fallback / plc.carrier_gate. The defaults
     // reproduce today's behavior exactly: the tap's carrier is never touched, and no CE gate.
     carrier_mode carrier{carrier_mode::none};
@@ -79,11 +83,13 @@ private:
     std::function<void()> m_endpoint_changed;
     everest::lib::io::event::timer_fd m_timer;
     uint16_t m_udp_port{0};
+    int m_receive_buffer_kb{0};
     std::string m_udp_remote;
     std::string m_identifier;
     bool m_udp_on_error{false};
     bool m_tap_on_error{false};
     bool m_udp_ready{false};
+    bool m_receive_buffer_reported{false};
     bool m_tap_ready{false};
     everest::lib::util::observable<bool> m_cb_is_connected{false};
     everest::lib::util::observable<bool> m_ready{false};

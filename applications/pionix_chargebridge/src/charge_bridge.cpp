@@ -1773,6 +1773,11 @@ void print_charge_bridge_config(charge_bridge_config const& c) {
         std::cout << " adress " << c.plc->plc_ip;
         std::cout << " netmask " << c.plc->plc_netmaks;
         std::cout << " MTU " << c.plc->plc_mtu;
+        if (c.plc->udp_receive_buffer_kb == 0) {
+            std::cout << " receive buffer kernel default";
+        } else {
+            std::cout << " receive buffer " << c.plc->udp_receive_buffer_kb << " KiB";
+        }
         if (c.plc->carrier == carrier_mode::firmware) {
             std::cout << " carrier firmware (fallback "
                       << (c.plc->carrier_fallback_policy == carrier_fallback::warn ? "warn" : "fail") << ")";
