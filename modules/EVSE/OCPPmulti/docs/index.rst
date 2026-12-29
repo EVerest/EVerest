@@ -210,9 +210,9 @@ example configs cover the default slot ``1``, so a migrated legacy deployment co
 profile on interface ``"Any"``; for any other slot, ship the matching component config and priority.
 
 The migration also initializes the *confirmed* security profile (``SecurityCtrlr``/``SecurityProfile``) from the
-legacy config's ``SecurityProfile``. Setups configured purely through the device model (no migration) that use
-security profile ``0`` must set ``SecurityCtrlr``/``SecurityProfile`` to ``0`` in their component config, since the
-shipped default is ``1`` and every profile below the confirmed one is pruned from the failover list.
+legacy config's ``SecurityProfile``. Setups configured purely through the device model (no migration) that list a slot
+with security profile ``0`` next to a higher one must set ``SecurityCtrlr``/``SecurityProfile`` to ``0`` in their
+component config: the shipped default is ``1``, which excludes the slot from the failover while a higher one is listed.
 
 A slot whose ``NetworkConfiguration_<N>.OcppVersion`` names any version other than ``"OCPP16"`` is ignored in OCPP
 1.6 mode; leaving ``OcppVersion`` unset or setting it to ``"OCPP16"`` makes the slot usable. Runtime writes of
@@ -223,6 +223,16 @@ previously used with OCPP 2.x, which writes back the negotiated version; OCPP 1.
 ``OcppVersion``), the active slot still connects using the legacy single-profile connection settings instead of
 leaving the charge point unable to connect. The same fallback applies when the active slot's profile is
 incomplete; in OCPP 2.x an incomplete slot is simply skipped.
+
+The slot in use, which ``CentralSystemURI``, ``ChargePointId``, ``SecurityProfile`` and ``AuthorizationKey`` read
+from and write to, is the slot of the CSMS connection once there has been one. It stays the slot in use while the
+connection is lost, until a connection on another slot. Before the first connection it is the slot dialled first: the
+first slot listed in ``NetworkConfigurationPriority`` that is usable for OCPP 1.6 and has a complete profile
+(``OcppCsmsUrl``, ``SecurityProfile``, ``OcppInterface``, ``OcppTransport`` and ``MessageTimeout``). Only when no
+listed slot qualifies is it ``OCPPCommCtrlr``/``ActiveNetworkProfile``. A slot outside the priority, slot ``1``
+included, may therefore have an empty ``OcppCsmsUrl``. Only listed slots are dialled, so the integrity check at startup
+fails unless a listed slot that is usable for OCPP 1.6 has an ``OcppCsmsUrl``, a ``SecurityProfile`` and an
+``Identity`` or a ``SecurityCtrlr``/``Identity`` to fall back on.
 
 With ``DelegateNetworkConfigurationToSystem`` set to ``true``, the ``interface_address`` returned by the ``system`` provider's
 **configure_network** *replaces* the static ``Internal``/``IFace`` configuration key when binding the websocket -
@@ -1228,11 +1238,13 @@ bounded by the EVerest framework command timeout (300 seconds), not by
 before the slot is retried, which is why the flag must only be enabled with a
 provider (and, for ``system_API``, an external client) that answers promptly.
 
-Profiles with a ``SecurityProfile`` below the *confirmed* security profile -
-the ``SecurityCtrlr``/``SecurityProfile`` value, which is raised only after a
-successful connect - are pruned from the failover list, so security profile
-upgrades are one-way. Failed attempts on a higher-security-profile slot do not
-prune anything.
+A failed connection never leads to a lower security profile. The *confirmed*
+security profile, the ``SecurityCtrlr``/``SecurityProfile`` value, reports the
+profile of the last successful connect. As long as a slot of
+``NetworkConfigurationPriority`` reaches it, or is incomplete so that its profile is
+unknown, the failover skips every slot below it, also after a restart. Failed attempts on a slot with a higher security
+profile do not exclude any slot. See :ref:`Lowering the security profile
+<handwritten_ocppmulti_lowering-the-security-profile>`.
 
 Changing connection details at runtime
 """"""""""""""""""""""""""""""""""""""
@@ -1291,8 +1303,14 @@ shipped slots it also means no slot is left that can be rewritten (see the
 protection rules below). Write ``"2"`` instead if you want to keep slot 1 free
 for the next reconfiguration, or ship a third slot to rotate through.
 
-Committed writes persist immediately, are picked up right away and take effect
-on the next (re)connect; an already-established connection is not interrupted.
+Committed writes persist immediately and an already-established connection is not
+interrupted. The priority and the slots are read again whenever a slot is
+dialled, in both protocol versions, and a change makes the selection start with
+the first slot of the priority. A lost connection is first retried with the
+settings it was dialled with, ``NetworkProfileConnectionAttempts`` times. A
+reconnect that the station itself triggers, for example after a password or
+certificate change, stays on the slot in use. When no slot can be dialled, the
+configuration is read again every few seconds.
 The status returned for a connection-config write differs between the protocol
 versions (see below), but in neither case is a reboot actually required.
 
@@ -1312,6 +1330,9 @@ above prepares a spare slot first:
   needs profile < 2, ``wss://`` needs profile 0 or >= 2), is rejected with
   ``InvalidNetworkConf``. Slots that are already listed are not checked
   again, so a write that only removes slots passes these checks.
+- A ``NetworkConfigurationPriority`` write that lists a slot with a security
+  profile below the confirmed one is rejected with ``NoSecurityDowngrade``
+  (A05.FR.10), also when it only removes other slots.
 - In OCPP 2.x, a ``NetworkConfigurationPriority`` write is also rejected with
   ``InvalidNetworkConf`` if a listed slot has a security profile above the
   confirmed one and the certificates it needs are missing: a CSMS root
@@ -1339,12 +1360,51 @@ connection logic. Do not write:
 
 - ``OCPPCommCtrlr``/``ActiveNetworkProfile`` - reports which slot is in use;
   a manual write is corrected only on the next successful connect.
-- ``SecurityCtrlr``/``SecurityProfile`` - the *confirmed* security profile,
-  raised after a successful connect and used to permanently prune slots below
-  it from the failover list; raising it by hand can leave no attemptable slot.
+- ``SecurityCtrlr``/``SecurityProfile`` - reports the *confirmed* security
+  profile; the next successful connect overwrites a manual write.
 - ``NetworkConfiguration``/``OcppVersion`` - written back with the negotiated
   version on 2.x connects; a value other than ``"OCPP16"`` removes the slot
   from the usable set in OCPP 1.6 mode.
+
+.. _handwritten_ocppmulti_lowering-the-security-profile:
+
+Lowering the security profile
+"""""""""""""""""""""""""""""
+
+Neither a CSMS nor ``set_variables`` can lower the security profile. An
+integrator that owns the slots and ``NetworkConfigurationPriority`` at runtime
+can, by changing its own configuration so that no listed slot reaches the
+confirmed profile any more: it takes the higher slots off the priority, or lowers
+their ``SecurityProfile``. See :ref:`Runtime owners
+<handwritten_ocppmulti_external-owners>`.
+
+The change is used at the next connection attempt that dials a slot, at the latest
+after a restart, and ``SecurityCtrlr``/``SecurityProfile`` reports the lower
+profile once the station connected with it. For example, after a connection with
+slot 1:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Slot 1
+     - Slot 2
+     - Priority
+     - Slots that are dialled
+   * - Profile 3
+     - Profile 1
+     - ``1,2`` or ``2,1``
+     - Only slot 1, also when it is unreachable and after a restart
+   * - Profile 3
+     - Profile 1
+     - ``2``
+     - Slot 2
+   * - Lowered to profile 1
+     - Profile 1
+     - ``1,2``
+     - Slot 1, then slot 2
+
+A station that lists a higher slot which is permanently unreachable therefore
+stays offline until its owner changes the configuration.
 
 Where the protocol versions differ
 """"""""""""""""""""""""""""""""""
@@ -1352,10 +1412,6 @@ Where the protocol versions differ
 - **Status of a committed write.** OCPP 1.6 answers connection-config writes
   with ``RebootRequired``, OCPP 2.x with ``Accepted``. The persisted value and
   the moment it takes effect are the same.
-- **Priority changes.** In OCPP 1.6 a ``NetworkConfigurationPriority`` write is
-  picked up immediately and is effective on the next (re)connect. In OCPP 2.x
-  it is persisted but only taken into account after a reboot; plan one when
-  switching slots this way.
 - **Unusable slots.** OCPP 1.6 additionally ignores slots whose ``OcppVersion``
   names another version, and falls back to the legacy single-profile settings
   when the *active* slot is filtered out or incomplete; OCPP 2.x uses every
@@ -1365,9 +1421,7 @@ Where the protocol versions differ
 - **Deprecated key-only writes.** Only in OCPP 1.6 mode, the legacy
   ``SecurityProfile`` and ``AuthorizationKey`` keys can still be written
   (empty component name); they act on the active slot and bypass the validation
-  above, and the profile used for **configure_network** and for
-  security-profile pruning keeps its previous contents until a canonical write,
-  a security-profile switch or a restart. ``SecurityProfile`` is not a quiet
+  above. ``SecurityProfile`` is not a quiet
   write either: it triggers the 1.6 security-profile switch, which reconnects
   immediately and falls back to the previous profile if the new one does not
   connect within ``SwitchSecurityProfileConnectionTimeout``.

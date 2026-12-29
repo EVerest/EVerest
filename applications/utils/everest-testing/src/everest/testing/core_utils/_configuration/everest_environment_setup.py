@@ -337,7 +337,7 @@ class EverestTestEnvironmentSetup:
         stem - same shape as LibOCPP2XConfigurationHelper._get_config), applies any user strategies
         from the ``ocpp16_component_config_adaptions`` marker, then a default strategy that rewrites
         every configured NetworkConfiguration_N OcppCsmsUrl to the test CSMS URL, and writes the
-        JSONs back to their original locations.
+        JSONs back to their original locations. A component that a strategy removes is deleted.
         """
         component_config_dir = temporary_paths.ocpp_device_model_config_path
 
@@ -364,8 +364,11 @@ class EverestTestEnvironmentSetup:
         for strategy in strategies:
             component_config = strategy.adjust_ocpp_configuration(component_config)
 
-        for stem, data in component_config.items():
-            config_files[stem].write_text(json.dumps(data))
+        for stem, config_file in config_files.items():
+            if stem in component_config:
+                config_file.write_text(json.dumps(component_config[stem]))
+            else:
+                config_file.unlink()
 
     def _determine_ocpp16_charge_point_id(self) -> str:
         """Reads the ChargePointId from the legacy OCPP1.6 config (same source LibOCPP16ConfigurationHelper uses)."""

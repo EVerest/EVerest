@@ -5,6 +5,8 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <future>
+#include <thread>
 
 #include <boost/asio/io_context.hpp>
 
@@ -170,7 +172,7 @@ TEST_F(NetworkConfigSyncTest, WriteAndReadBasicProfileRoundtrip) {
 TEST_F(NetworkConfigSyncTest, WriteAndReadProfileWithIdentityRoundtrip) {
     auto original = make_basic_profile();
     original.identity = "per_slot_identity";
-    original.basicAuthPassword = "secret";
+    original.basicAuthPassword = "per_slot_password_0123";
     ASSERT_TRUE(NetworkConfigurationComponentVariables::write_profile_to_device_model(*dm, 1, original, "test"));
 
     auto result = NetworkConfigurationComponentVariables::read_profile_from_device_model(*dm, 1);
@@ -387,6 +389,28 @@ TEST_F(NetworkConfigSyncTest, MigrateFromBlobPreservesBlobBasicAuthPassword) {
     ASSERT_TRUE(result.has_value());
     ASSERT_TRUE(result->basicAuthPassword.has_value());
     EXPECT_EQ(result->basicAuthPassword->get(), "SlotSpecificPassword!");
+}
+
+// The blob is cleared after the migration, so a rejected password must not cost the slot its profile
+TEST_F(NetworkConfigSyncTest, MigrateFromBlobKeepsProfileWhosePasswordIsRejected) {
+    NetworkConfigurationComponentVariables::clear_slot_in_device_model(*dm, 1);
+
+    SetNetworkProfileRequest req;
+    req.configurationSlot = 1;
+    req.connectionData = make_basic_profile(1, "wss://auth.example.com/ocpp");
+    req.connectionData.identity = CiString<48>("CP001");
+    req.connectionData.basicAuthPassword = CiString<64>("tooshort");
+
+    seed_blob(*dm, make_blob({req}));
+    NetworkConfigurationComponentVariables::migrate_from_blob_if_needed(*dm);
+
+    const auto result = NetworkConfigurationComponentVariables::read_profile_from_device_model(*dm, 1);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->ocppCsmsUrl.get(), "wss://auth.example.com/ocpp");
+    ASSERT_TRUE(result->identity.has_value());
+    EXPECT_EQ(result->identity->get(), "CP001");
+    EXPECT_FALSE(result->basicAuthPassword.has_value());
+    EXPECT_TRUE(read_blob(*dm).empty());
 }
 
 TEST_F(NetworkConfigSyncTest, MigrateFromBlobPullsIdentityFromSecurityCtrlr) {
@@ -840,6 +864,7 @@ TEST_F(NetworkConfigurationPriorityTest, AcceptsAddedSecurityProfileZeroSlotWith
     write_slot(1, "ws://retained.example.com", 0);
     write_slot(2, "wss://added.example.com", 0);
     set_priority("1");
+    dm->set_active_security_profile(0, "test");
     EXPECT_FALSE(NC::validate_priority_write(*dm, "1,2", false).has_value());
 }
 
@@ -869,6 +894,21 @@ TEST_F(NetworkConfigurationPriorityTest, AcceptsRemovalOnlyWithoutRunningSlotChe
     // without accept_removal_only, the slot check runs for every readable slot
     EXPECT_EQ(NC::validate_priority_write(*dm, "2", false, reject_all), "InvalidNetworkConf");
     EXPECT_EQ(checked_slots, 1);
+}
+
+// A05.FR.10
+TEST_F(NetworkConfigurationPriorityTest, RejectsASlotBelowTheReportedSecurityProfile) {
+    write_slot(1, "wss://one.example.com", 3);
+    write_slot(2, "wss://two.example.com", 2);
+    dm->set_active_security_profile(3, "test");
+
+    EXPECT_EQ(NC::validate_priority_write(*dm, "1,2", false), "NoSecurityDowngrade");
+    EXPECT_FALSE(NC::validate_priority_write(*dm, "1", false).has_value());
+
+    set_priority("1,2");
+    EXPECT_EQ(NC::validate_priority_write(*dm, "2", true), "NoSecurityDowngrade")
+        << "removing the higher slot must not lower the profile";
+    EXPECT_FALSE(NC::validate_priority_write(*dm, "1", true).has_value());
 }
 
 TEST_F(NetworkConfigurationPriorityTest, RunsSlotCheckForRetainedAndAddedReadableSlots) {
@@ -1073,10 +1113,8 @@ TEST_F(ConnectivityManagerCacheTest, AddUpdateClearLifecycle) {
         << "Cleared slot 2 must not be in cache after reload";
 }
 
-// Regression: check_cache_for_invalid_security_profiles must keep state->slots
-// and state->cached_profiles in sync. Pruning slots without pruning the cache
-// caused get_network_connection_profile(<pruned slot>) to return stale data
-// after a SecurityProfile bump.
+// check_cache_for_invalid_security_profiles must exclude a slot from the slots and its profile alike:
+// get_network_connection_profile(<excluded slot>) must not return a profile after a SecurityProfile bump.
 TEST_F(ConnectivityManagerCacheTest, CheckCacheInvalidSecurityProfilesPrunesCacheNotJustSlots) {
     // Arrange: slot 1 already seeded by the fixture with securityProfile=1.
     // Add slot 2 with securityProfile=3 and include both in NetworkConfigurationPriority.
@@ -1104,11 +1142,10 @@ TEST_F(ConnectivityManagerCacheTest, CheckCacheInvalidSecurityProfilesPrunesCach
     // Act: prune the cache.
     invoke_check_cache_for_invalid_security_profiles();
 
-    // Assert: slot 1 must be removed from BOTH state->slots and state->cached_profiles.
-    // get_network_connection_profile reads from cached_profiles, so it must return nullopt.
+    // Assert: slot 1 must be neither listed nor have a profile.
     auto pruned = cm->get_network_connection_profile(1);
     EXPECT_FALSE(pruned.has_value())
-        << "Slot 1 (securityProfile=1) must be pruned from cached_profiles after the bump to SecurityProfile=3";
+        << "Slot 1 (securityProfile=1) must have no profile after the bump to SecurityProfile=3";
 
     // Slot 2 must remain.
     auto retained = cm->get_network_connection_profile(2);
@@ -1152,6 +1189,314 @@ TEST_F(ConnectivityManagerCacheTest, RecordSuccessfulConnectionHasNoSideEffects)
     EXPECT_EQ(dm->get_optional_value<int>(ControllerComponentVariables::ActiveNetworkProfile).value(), 999);
     EXPECT_EQ(dm->get_value<int>(ControllerComponentVariables::SecurityProfile), security_profile);
     EXPECT_EQ(cm->get_network_connection_slots(), slots);
+}
+
+// Changes the device model behind the back of the ConnectivityManager, as the runtime owner of a variable does, and
+// records the slots that are dialed. Refusing the network configuration keeps connect() from opening a websocket.
+class ConnectivityManagerDialTest : public ConnectivityManagerCacheTest {
+protected:
+    std::vector<std::pair<std::int32_t, NetworkConnectionProfile>> dialed;
+    bool network_available{false};
+
+    ConnectivityManagerDialTest() {
+        cm->set_configure_network_connection_profile_callback(
+            [this](const std::int32_t slot, const NetworkConnectionProfile& profile) {
+                dialed.emplace_back(slot, profile);
+                std::promise<ocpp::ConfigNetworkResult> result;
+                result.set_value({std::nullopt, network_available});
+                return result.get_future();
+            });
+    }
+
+    ~ConnectivityManagerDialTest() override {
+        cm->disconnect();
+    }
+
+    void write_slot(std::int32_t slot, std::int32_t security_profile, const std::string& url) {
+        ASSERT_TRUE(NetworkConfigurationComponentVariables::write_profile_to_device_model(
+            *dm, slot, make_basic_profile(security_profile, url), "test"));
+    }
+
+    void write_priority(const std::string& priority) {
+        ASSERT_EQ(dm->set_value(ControllerComponentVariables::NetworkConfigurationPriority.component,
+                                ControllerComponentVariables::NetworkConfigurationPriority.variable.value(),
+                                AttributeEnum::Actual, priority, "test"),
+                  SetVariableStatusEnum::Accepted);
+    }
+
+    void report_security_profile(std::int32_t security_profile) {
+        dm->set_active_security_profile(security_profile, "test");
+        ASSERT_EQ(stored_security_profile(), security_profile);
+    }
+
+    std::vector<std::int32_t> dialed_slots() const {
+        std::vector<std::int32_t> slots;
+        for (const auto& [slot, profile] : dialed) {
+            slots.push_back(slot);
+        }
+        return slots;
+    }
+
+    int stored_security_profile() {
+        return dm->get_value<int>(ControllerComponentVariables::SecurityProfile);
+    }
+};
+
+TEST_F(ConnectivityManagerDialTest, ExceptionWhileConnectingLeadsToTheNextSlot) {
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_slot(1, 1, "ws://slot1.example.com");
+    write_priority("1,2");
+    std::promise<void> second_slot_dialed;
+    cm->set_configure_network_connection_profile_callback(
+        [&second_slot_dialed, done = false](const std::int32_t slot, const NetworkConnectionProfile&) mutable {
+            if (slot == 1) {
+                throw std::runtime_error("no network");
+            }
+            if (!std::exchange(done, true)) {
+                second_slot_dialed.set_value();
+            }
+            std::promise<ocpp::ConfigNetworkResult> result;
+            result.set_value({std::nullopt, false});
+            return result.get_future();
+        });
+
+    EXPECT_NO_THROW(cm->connect());
+
+    EXPECT_EQ(second_slot_dialed.get_future().wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    cm->disconnect();
+}
+
+TEST_F(ConnectivityManagerCacheTest, MissingRequiredValueYieldsNoConnectionOptions) {
+    ASSERT_TRUE(NetworkConfigurationComponentVariables::write_profile_to_device_model(
+        *dm, 1, make_basic_profile(1, "ws://slot1.example.com"), "test"));
+    ASSERT_TRUE(dm->get_websocket_connection_options(1).has_value());
+    // Refers to the device model that is replaced below
+    cm.reset();
+    const auto& ciphers = ControllerComponentVariables::SupportedCiphers12;
+    ASSERT_TRUE(dm_helper.remove_variable_from_db(ciphers.component.name, std::nullopt, std::nullopt, std::nullopt,
+                                                  ciphers.variable->name, std::nullopt));
+
+    EXPECT_FALSE(dm_helper.get_device_model()->get_websocket_connection_options(1).has_value());
+}
+
+TEST_F(ConnectivityManagerDialTest, DialsTheProfileStoredWhenItConnects) {
+    write_slot(1, 2, "wss://changed.example.com");
+
+    cm->connect();
+
+    ASSERT_EQ(dialed.size(), 1);
+    EXPECT_EQ(dialed.at(0).first, 1);
+    EXPECT_EQ(dialed.at(0).second.ocppCsmsUrl.get(), "wss://changed.example.com");
+    EXPECT_EQ(dialed.at(0).second.securityProfile, 2);
+}
+
+TEST_F(ConnectivityManagerDialTest, DialsTheSlotsOfTheStoredPriority) {
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("2");
+
+    cm->connect();
+
+    ASSERT_EQ(dialed.size(), 1);
+    EXPECT_EQ(dialed.at(0).first, 2);
+}
+
+// The slot is chosen again from the top of the list when the configuration changed while no slot was usable
+TEST_F(ConnectivityManagerDialTest, StartsOverWithTheChangedConfigurationWhileItRetries) {
+    write_slot(1, 1, "ws://slot1.example.com");
+    cm->connect();
+    ASSERT_EQ(dialed.size(), 1);
+
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("2,1");
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+
+    cm->disconnect();
+    ASSERT_EQ(dialed.size(), 2);
+    EXPECT_EQ(dialed.at(1).first, 2);
+}
+
+// Only connections raise the reported profile, so failover to a lower slot stays possible before the first one
+TEST_F(ConnectivityManagerDialTest, UsesALowerSlotWhenTheHigherOneNeverConnected) {
+    write_slot(1, 3, "wss://slot1.example.com");
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("1,2");
+    report_security_profile(1);
+
+    cm->connect();
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+
+    cm->disconnect();
+    EXPECT_EQ(dialed_slots(), (std::vector<std::int32_t>{1, 2}));
+}
+
+TEST_F(ConnectivityManagerDialTest, KeepsTheSecurityProfileWhenTheConnectionIsLost) {
+    write_slot(1, 2, "wss://127.0.0.1:1");
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("1,2");
+    network_available = true;
+    cm->connect();
+    cm->confirm_successful_connection();
+    network_available = false;
+    // An owner keeps its lower slot
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("1,2");
+    dialed.clear();
+
+    cm->connect();
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+
+    cm->disconnect();
+    EXPECT_EQ(dialed_slots(), (std::vector<std::int32_t>{1, 1}));
+}
+
+// The ConnectivityManager of the fixture starts with an unchanged configuration, as after a restart
+TEST_F(ConnectivityManagerDialTest, KeepsTheSecurityProfileForAnyOrderOfThePriority) {
+    write_slot(1, 3, "wss://slot1.example.com");
+    write_slot(2, 1, "ws://slot2.example.com");
+    report_security_profile(3);
+    for (const std::string priority : {"1,2", "2,1"}) {
+        write_priority(priority);
+        dialed.clear();
+
+        cm->connect();
+        cm->disconnect();
+
+        EXPECT_EQ(dialed_slots(), (std::vector<std::int32_t>{1})) << priority;
+    }
+}
+
+TEST_F(ConnectivityManagerDialTest, LowersTheSecurityProfileWhenTheHigherSlotIsNoLongerListed) {
+    write_slot(1, 3, "wss://slot1.example.com");
+    write_slot(2, 1, "ws://127.0.0.1:1");
+    write_priority("2");
+    report_security_profile(3);
+    network_available = true;
+
+    cm->connect();
+    ASSERT_EQ(dialed_slots(), (std::vector<std::int32_t>{2}));
+    EXPECT_EQ(stored_security_profile(), 3) << "a dial does not change the reported profile";
+
+    cm->confirm_successful_connection();
+    EXPECT_EQ(stored_security_profile(), 1);
+}
+
+TEST_F(ConnectivityManagerDialTest, LowersTheSecurityProfileWhenTheListedSlotWasLowered) {
+    write_slot(1, 1, "ws://slot1.example.com");
+    report_security_profile(3);
+
+    cm->connect();
+
+    ASSERT_EQ(dialed_slots(), (std::vector<std::int32_t>{1}));
+    EXPECT_EQ(dialed.at(0).second.securityProfile, 1);
+}
+
+TEST_F(ConnectivityManagerDialTest, SkipsASlotLoweredBelowAnotherListedSlot) {
+    write_slot(1, 1, "ws://lowered.example.com");
+    write_slot(2, 2, "wss://slot2.example.com");
+    write_priority("1,2");
+    report_security_profile(2);
+
+    cm->connect();
+
+    EXPECT_EQ(dialed_slots(), (std::vector<std::int32_t>{2}));
+}
+
+// The configuration changes to a lower slot while the higher one is dialed: its confirmation must not take the
+// lower slot off the working set or clear it.
+TEST_F(ConnectivityManagerDialTest, ConfirmingTheHigherSlotKeepsALowerSlotConfiguredSince) {
+    write_slot(1, 2, "wss://127.0.0.1:1");
+    network_available = true;
+    cm->connect();
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("2");
+    cm->reload_network_profiles();
+
+    cm->confirm_successful_connection();
+
+    EXPECT_EQ(stored_security_profile(), 2);
+    EXPECT_EQ(cm->get_network_connection_slots(), (std::vector<int>{2}));
+    EXPECT_EQ(dm->get_value<std::string>(ControllerComponentVariables::NetworkConfigurationPriority), "2");
+}
+
+// A profile that is stored but not dialed yet is not what the CSMS accepted
+TEST_F(ConnectivityManagerDialTest, ConfirmsTheDialedProfileNotTheStoredOne) {
+    write_slot(1, 2, "wss://127.0.0.1:1");
+    network_available = true;
+    cm->connect();
+    ASSERT_EQ(dialed.size(), 1);
+
+    write_slot(1, 1, "ws://changed.example.com");
+    cm->reload_network_profiles();
+    cm->confirm_successful_connection();
+
+    EXPECT_EQ(stored_security_profile(), 2);
+}
+
+TEST_F(ConnectivityManagerDialTest, SkipsAnUnreadableFirstSlot) {
+    dm->clear_network_connection_profile(1);
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("1,2");
+
+    cm->connect();
+
+    EXPECT_EQ(dialed_slots(), (std::vector<std::int32_t>{2}));
+}
+
+TEST_F(ConnectivityManagerDialTest, DialsASlotThatBecomesReadableLater) {
+    dm->clear_network_connection_profile(1);
+    write_priority("1");
+    cm->connect();
+    ASSERT_TRUE(dialed.empty());
+
+    write_slot(1, 1, "ws://slot1.example.com");
+    std::this_thread::sleep_for(std::chrono::milliseconds(5500));
+
+    cm->disconnect();
+    EXPECT_EQ(dialed_slots(), (std::vector<std::int32_t>{1}));
+}
+
+// An owner reports the variables of a slot one at a time
+TEST_F(ConnectivityManagerDialTest, KeepsTheSecurityProfileWhileTheHigherSlotIsUnreadable) {
+    write_slot(1, 3, "wss://slot1.example.com");
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("1,2");
+    report_security_profile(3);
+    dm->clear_value(NetworkConfigurationComponentVariables::get_component_variable(
+                        1, NetworkConfigurationComponentVariables::OcppCsmsUrl)
+                        .component,
+                    NetworkConfigurationComponentVariables::OcppCsmsUrl, AttributeEnum::Actual, "test");
+
+    cm->connect(2);
+
+    EXPECT_TRUE(dialed.empty());
+}
+
+TEST_F(ConnectivityManagerDialTest, StartsWithTheFirstSlotOfAPriorityChangedBeforeTheFirstDial) {
+    write_slot(1, 1, "ws://slot1.example.com");
+    write_slot(2, 1, "ws://slot2.example.com");
+    write_priority("1,2");
+    cm->reload_network_profiles();
+    write_priority("2,1");
+
+    cm->connect();
+
+    EXPECT_EQ(dialed_slots(), (std::vector<std::int32_t>{2}));
+}
+
+// An owner may report any Identity at runtime or drop the variable
+TEST_F(ConnectivityManagerDialTest, AnInvalidIdentityGivesNoConnectionOptions) {
+    write_slot(1, 1, "ws://slot1.example.com");
+    const auto& identity = ControllerComponentVariables::SecurityCtrlrIdentity;
+    ASSERT_TRUE(dm->get_websocket_connection_options(1).has_value());
+
+    ASSERT_EQ(
+        dm->set_value(identity.component, identity.variable.value(), AttributeEnum::Actual, "CP:01", "test", true),
+        SetVariableStatusEnum::Accepted);
+    EXPECT_FALSE(dm->get_websocket_connection_options(1).has_value());
+
+    ASSERT_EQ(dm->clear_value(identity.component, identity.variable.value(), AttributeEnum::Actual, "test"),
+              SetVariableStatusEnum::Accepted);
+    EXPECT_FALSE(dm->get_websocket_connection_options(1).has_value());
 }
 
 static void set_stored_message_timeout(DeviceModel& dm, const std::string& value) {
@@ -1737,6 +2082,106 @@ static SetVariableData make_security_ctrlr_set_variable_data(const std::string& 
     svd.component.name = "SecurityCtrlr";
     svd.variable.name = variable_name;
     return svd;
+}
+
+namespace {
+constexpr auto SLOT_OWNER = "slot_owner";
+constexpr int OWNED_SLOT = 3;
+
+class SlotOwner : public VariableValueProvider {
+public:
+    SetVariableStatusEnum set_value(const Component& /*component*/, const Variable& variable,
+                                    AttributeEnum /*attribute*/, const std::string& value,
+                                    const std::string& /*source*/) override {
+        this->writes.emplace_back(variable.name.get(), value);
+        return this->result;
+    }
+
+    SetVariableStatusEnum result{SetVariableStatusEnum::Accepted};
+    std::vector<std::pair<std::string, std::string>> writes;
+};
+} // namespace
+
+class ProvisioningOwnedSlotTest : public ProvisioningActiveSlotTest {
+protected:
+    std::shared_ptr<SlotOwner> slot_owner = std::make_shared<SlotOwner>();
+
+    void register_active_slot(const Variable& variable, const std::string& value, std::optional<int> min_limit = {}) {
+        RegisteredVariable registered;
+        registered.variable = variable;
+        registered.characteristics.dataType = DataEnum::string;
+        registered.characteristics.supportsMonitoring = false;
+        if (min_limit.has_value()) {
+            registered.characteristics.minLimit = static_cast<float>(min_limit.value());
+        }
+        VariableAttribute attribute;
+        attribute.type = AttributeEnum::Actual;
+        attribute.mutability = MutabilityEnum::ReadOnly;
+        attribute.value = value;
+        registered.attributes.push_back(attribute);
+
+        RegisteredComponent component;
+        component.component =
+            NetworkConfigurationComponentVariables::get_component_variable(OWNED_SLOT, variable).component;
+        component.variables.push_back(registered);
+        ASSERT_TRUE(dm->register_components(SLOT_OWNER, {component}, slot_owner).rejected.empty());
+        set_active_slot(OWNED_SLOT);
+    }
+
+    std::string slot_value(const Variable& variable) {
+        const auto cv = NetworkConfigurationComponentVariables::get_component_variable(OWNED_SLOT, variable);
+        return dm->get_optional_value<std::string>(cv).value_or("");
+    }
+};
+
+TEST_F(ProvisioningOwnedSlotTest, GlobalPasswordChangeWritesAnEmptyPasswordToTheOwner) {
+    const auto& password = NetworkConfigurationComponentVariables::BasicAuthPassword;
+    register_active_slot(password, "OldPerSlotPassword12");
+
+    ASSERT_EQ(set_single_variable(make_security_ctrlr_set_variable_data("BasicAuthPassword", "NewGlobalPassword12"))
+                  .attributeStatus,
+              SetVariableStatusEnum::Accepted);
+
+    ASSERT_EQ(slot_owner->writes.size(), 1);
+    EXPECT_EQ(slot_owner->writes.at(0), std::make_pair(std::string("BasicAuthPassword"), std::string()));
+    EXPECT_EQ(slot_value(password), "");
+}
+
+TEST_F(ProvisioningOwnedSlotTest, GlobalIdentityChangeWritesAnEmptyIdentityToTheOwner) {
+    const auto& identity = NetworkConfigurationComponentVariables::Identity;
+    register_active_slot(identity, "slot-identity");
+
+    ASSERT_EQ(set_single_variable(make_security_ctrlr_set_variable_data("Identity", "global-identity")).attributeStatus,
+              SetVariableStatusEnum::Accepted);
+
+    ASSERT_EQ(slot_owner->writes.size(), 1);
+    EXPECT_EQ(slot_owner->writes.at(0), std::make_pair(std::string("Identity"), std::string()));
+    EXPECT_EQ(slot_value(identity), "");
+}
+
+TEST_F(ProvisioningOwnedSlotTest, SlotKeepsItsPasswordWhenTheOwnerRejectsTheEmptyOne) {
+    const auto& password = NetworkConfigurationComponentVariables::BasicAuthPassword;
+    register_active_slot(password, "OldPerSlotPassword12");
+    slot_owner->result = SetVariableStatusEnum::Rejected;
+
+    EXPECT_EQ(set_single_variable(make_security_ctrlr_set_variable_data("BasicAuthPassword", "NewGlobalPassword12"))
+                  .attributeStatus,
+              SetVariableStatusEnum::Accepted);
+
+    EXPECT_EQ(slot_owner->writes.size(), 1);
+    EXPECT_EQ(slot_value(password), "OldPerSlotPassword12");
+}
+
+TEST_F(ProvisioningOwnedSlotTest, EmptyPasswordDoesNotReachAnOwnerWithAMinimumLength) {
+    const auto& password = NetworkConfigurationComponentVariables::BasicAuthPassword;
+    register_active_slot(password, "OldPerSlotPassword12", 16);
+
+    EXPECT_EQ(set_single_variable(make_security_ctrlr_set_variable_data("BasicAuthPassword", "NewGlobalPassword12"))
+                  .attributeStatus,
+              SetVariableStatusEnum::Accepted);
+
+    EXPECT_TRUE(slot_owner->writes.empty());
+    EXPECT_EQ(slot_value(password), "OldPerSlotPassword12");
 }
 
 // B09.FR.26: changing global SecurityCtrlr.Identity must clear per-slot Identity on the active slot

@@ -10,6 +10,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include <device_model_test_helper.hpp>
@@ -77,6 +78,9 @@ public:
             this->on_set(component, variable, value);
         }
         --this->calls_running;
+        if (this->rejected_variables.count(variable.name.get()) != 0) {
+            return SetVariableStatusEnum::Rejected;
+        }
         return this->result;
     }
 
@@ -90,6 +94,8 @@ public:
     }
 
     SetVariableStatusEnum result = SetVariableStatusEnum::Accepted;
+    /// \brief Variables whose writes are rejected whatever \p result is
+    std::set<std::string> rejected_variables;
     std::chrono::milliseconds delay{0};
     std::atomic<int> calls_running{0};
     bool reports_values{false};
@@ -423,32 +429,190 @@ TEST_F(DeviceModelRegistryTest, reserved_owners_are_rejected) {
 }
 
 TEST_F(DeviceModelRegistryTest, variables_that_libocpp_writes_are_rejected) {
-    Component slot;
-    slot.name = "NetworkConfiguration";
-    slot.instance = "7";
     const std::vector<RegisteredComponent> components{
         {ControllerComponents::LocalAuthListCtrlr, {make_registered_variable("Entries", "0")}},
-        {ControllerComponents::SecurityCtrlr,
-         {make_registered_variable("Identity", "cp001", MutabilityEnum::ReadWrite, DataEnum::string)}},
         {make_component("EVSE", 3),
          {make_registered_variable("AvailabilityState", "Available", MutabilityEnum::ReadOnly, DataEnum::OptionList),
           make_registered_variable("Power", "0", MutabilityEnum::ReadOnly, DataEnum::decimal)}},
         {make_component("Connector", 3, 1),
          {make_registered_variable("AvailabilityState", "Available", MutabilityEnum::ReadOnly, DataEnum::OptionList)}},
-        {slot, {make_registered_variable("VendorTimeout", "1")}},
     };
 
     const auto result = dm->register_components(OWNER, components, nullptr);
 
-    ASSERT_EQ(result.rejected.size(), 5);
+    ASSERT_EQ(result.rejected.size(), 3);
     for (const auto& rejected : result.rejected) {
         EXPECT_EQ(rejected.reason, RegistrationRejectionReason::ReservedVariable) << rejected.variable;
     }
     EXPECT_FALSE(visible(make_component("EVSE", 3), make_variable("AvailabilityState")));
     EXPECT_FALSE(visible(make_component("Connector", 3, 1), make_variable("AvailabilityState")));
-    EXPECT_FALSE(visible(slot, make_variable("VendorTimeout")));
-    EXPECT_TRUE(dm->create_network_configuration_slot_from_default_schema(7));
     EXPECT_TRUE(visible(make_component("EVSE", 3), make_variable("Power")));
+}
+
+TEST_F(DeviceModelRegistryTest, network_configuration_slot_can_be_registered) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    const RegisteredComponent component{
+        slot,
+        {make_registered_variable("OcppCsmsUrl", "ws://registered.example/ocpp", MutabilityEnum::ReadOnly,
+                                  DataEnum::string),
+         make_registered_variable("SecurityProfile", "1", MutabilityEnum::ReadOnly),
+         make_registered_variable("OcppInterface", "Wired0", MutabilityEnum::ReadOnly, DataEnum::string),
+         make_registered_variable("OcppTransport", "JSON", MutabilityEnum::ReadOnly, DataEnum::string),
+         make_registered_variable("MessageTimeout", "30", MutabilityEnum::ReadOnly)}};
+
+    const auto result = dm->register_components(OWNER, {component}, provider);
+
+    EXPECT_TRUE(result.rejected.empty());
+    EXPECT_EQ(get(slot, make_variable("OcppCsmsUrl")), "ws://registered.example/ocpp");
+    const auto profile = dm->read_network_connection_profile(7);
+    ASSERT_TRUE(profile.has_value());
+    EXPECT_EQ(profile->messageTimeout, 30);
+}
+
+TEST_F(DeviceModelRegistryTest, network_profile_write_to_a_registered_slot_reaches_the_owner) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    const RegisteredComponent component{
+        slot,
+        {make_registered_variable("OcppCsmsUrl", "ws://registered.example/ocpp", MutabilityEnum::ReadOnly,
+                                  DataEnum::string),
+         make_registered_variable("SecurityProfile", "1", MutabilityEnum::ReadOnly),
+         make_registered_variable("OcppInterface", "Wired0", MutabilityEnum::ReadOnly, DataEnum::string),
+         make_registered_variable("OcppTransport", "JSON", MutabilityEnum::ReadOnly, DataEnum::string),
+         make_registered_variable("MessageTimeout", "30", MutabilityEnum::ReadOnly)}};
+    ASSERT_TRUE(dm->register_components(OWNER, {component}, provider).rejected.empty());
+    NetworkConnectionProfile profile;
+    profile.ocppCsmsUrl = "ws://csms.example/ocpp";
+    profile.securityProfile = 1;
+    profile.ocppInterface = OCPPInterfaceEnum::Wired0;
+    profile.ocppTransport = OCPPTransportEnum::JSON;
+    profile.messageTimeout = 30;
+
+    provider->result = SetVariableStatusEnum::Rejected;
+    EXPECT_FALSE(dm->write_network_connection_profile(7, profile, "internal"));
+    EXPECT_EQ(provider->received(), std::vector<std::string>{"ws://csms.example/ocpp"});
+    EXPECT_EQ(get(slot, make_variable("OcppCsmsUrl")), "ws://registered.example/ocpp");
+
+    provider->result = SetVariableStatusEnum::Accepted;
+    EXPECT_TRUE(dm->write_network_connection_profile(7, profile, "internal"));
+    EXPECT_EQ(get(slot, make_variable("OcppCsmsUrl")), "ws://csms.example/ocpp");
+}
+
+namespace {
+
+RegisteredComponent make_registered_slot(const Component& slot) {
+    return RegisteredComponent{
+        slot,
+        {make_registered_variable("OcppCsmsUrl", "ws://registered.example/ocpp", MutabilityEnum::ReadOnly,
+                                  DataEnum::string),
+         make_registered_variable("SecurityProfile", "1", MutabilityEnum::ReadOnly),
+         make_registered_variable("OcppInterface", "Wired0", MutabilityEnum::ReadOnly, DataEnum::string),
+         make_registered_variable("OcppTransport", "JSON", MutabilityEnum::ReadOnly, DataEnum::string),
+         make_registered_variable("MessageTimeout", "30", MutabilityEnum::ReadOnly),
+         make_registered_variable("Identity", "CP-OLD", MutabilityEnum::ReadOnly, DataEnum::string),
+         make_registered_variable("OcppVersion", "OCPP16", MutabilityEnum::ReadOnly, DataEnum::string)}};
+}
+
+NetworkConnectionProfile make_csms_profile() {
+    NetworkConnectionProfile profile;
+    profile.ocppCsmsUrl = "ws://csms.example/ocpp";
+    profile.securityProfile = 2;
+    profile.ocppInterface = OCPPInterfaceEnum::Wired0;
+    profile.ocppTransport = OCPPTransportEnum::JSON;
+    profile.messageTimeout = 30;
+    return profile;
+}
+
+} // namespace
+
+TEST_F(DeviceModelRegistryTest, network_profile_write_rejected_midway_restores_the_written_fields) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    ASSERT_TRUE(dm->register_components(OWNER, {make_registered_slot(slot)}, provider).rejected.empty());
+    provider->rejected_variables = {"SecurityProfile"};
+
+    EXPECT_FALSE(dm->write_network_connection_profile(7, make_csms_profile(), "internal"));
+
+    EXPECT_EQ(get(slot, make_variable("OcppCsmsUrl")), "ws://registered.example/ocpp");
+    EXPECT_EQ(get(slot, make_variable("SecurityProfile")), "1");
+}
+
+TEST_F(DeviceModelRegistryTest, network_profile_write_rejected_midway_empties_a_field_without_a_previous_value) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    auto component = make_registered_slot(slot);
+    component.variables.front().attributes.front().value.reset();
+    ASSERT_TRUE(dm->register_components(OWNER, {component}, provider).rejected.empty());
+    provider->rejected_variables = {"SecurityProfile"};
+
+    EXPECT_FALSE(dm->write_network_connection_profile(7, make_csms_profile(), "internal"));
+
+    EXPECT_EQ(provider->received(), (std::vector<std::string>{"ws://csms.example/ocpp", "2", ""}));
+    EXPECT_FALSE(dm->read_network_connection_profile(7).has_value());
+}
+
+TEST_F(DeviceModelRegistryTest, clearing_a_registered_slot_leaves_it_to_the_owner) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    ASSERT_TRUE(dm->register_components(OWNER, {make_registered_slot(slot)}, provider).rejected.empty());
+
+    dm->clear_network_connection_profile(7);
+
+    EXPECT_TRUE(provider->received().empty());
+    EXPECT_EQ(get(slot, make_variable("OcppCsmsUrl")), "ws://registered.example/ocpp");
+    EXPECT_EQ(get(slot, make_variable("Identity")), "CP-OLD");
+}
+
+TEST_F(DeviceModelRegistryTest, network_profile_write_fails_when_the_owner_rejects_the_identity) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    ASSERT_TRUE(dm->register_components(OWNER, {make_registered_slot(slot)}, provider).rejected.empty());
+    provider->rejected_variables = {"Identity"};
+    auto profile = make_csms_profile();
+    profile.identity = "CP-NEW";
+
+    EXPECT_FALSE(dm->write_network_connection_profile(7, profile, "internal"));
+
+    EXPECT_EQ(get(slot, make_variable("Identity")), "CP-OLD");
+    EXPECT_EQ(get(slot, make_variable("OcppCsmsUrl")), "ws://registered.example/ocpp");
+    EXPECT_EQ(get(slot, make_variable("SecurityProfile")), "1");
+}
+
+TEST_F(DeviceModelRegistryTest, negotiated_ocpp_version_reaches_the_owner_of_a_read_only_slot_variable) {
+    Component slot;
+    slot.name = "NetworkConfiguration";
+    slot.instance = "7";
+    ASSERT_TRUE(dm->register_components(OWNER, {make_registered_slot(slot)}, provider).rejected.empty());
+
+    dm->set_per_slot_ocpp_version(7, "OCPP201", "internal");
+
+    EXPECT_EQ(provider->received(), std::vector<std::string>{"OCPP201"});
+    EXPECT_EQ(get(slot, make_variable("OcppVersion")), "OCPP201");
+}
+
+TEST_F(DeviceModelRegistryTest, security_ctrlr_identity_can_be_registered_and_is_kept) {
+    ASSERT_TRUE(device_model_test_helper.remove_variable_from_db("SecurityCtrlr", std::nullopt, std::nullopt,
+                                                                 std::nullopt, "Identity", std::nullopt));
+    dm = device_model_test_helper.get_device_model();
+    const auto identity = make_variable("Identity");
+    const RegisteredComponent component{
+        ControllerComponents::SecurityCtrlr,
+        {make_registered_variable("Identity", "CP-0042", MutabilityEnum::ReadOnly, DataEnum::string)}};
+
+    const auto result = dm->register_components(OWNER, {component}, provider);
+
+    EXPECT_TRUE(result.rejected.empty());
+    EXPECT_EQ(get(ControllerComponents::SecurityCtrlr, identity), "CP-0042");
+    dm->set_security_ctrl_identity("slot-identity", "internal");
+    EXPECT_EQ(get(ControllerComponents::SecurityCtrlr, identity), "CP-0042");
+    EXPECT_TRUE(provider->received().empty());
 }
 
 TEST_F(DeviceModelRegistryTest, second_definition_of_a_variable_in_one_registration_is_rejected) {

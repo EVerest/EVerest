@@ -44,6 +44,12 @@ Uri Uri::parse_and_validate(std::string uri, std::string chargepoint_id, int sec
         throw std::invalid_argument("`chargepoint_id`-parameter must not be empty");
     }
 
+    if (security_profile < security::SecurityProfile::OCPP_1_6_ONLY_UNSECURED_TRANSPORT_WITHOUT_BASIC_AUTHENTICATION ||
+        security_profile > security::SecurityProfile::TLS_WITH_CLIENT_SIDE_CERTIFICATES) {
+        throw std::invalid_argument("`security_profile`-parameter has unknown value = " +
+                                    std::to_string(security_profile));
+    }
+
     // workaround for required schema in `websocketpp::uri()`
     bool scheme_added_workaround = false;
     if (uri.find("://") == std::string::npos) {
@@ -82,8 +88,7 @@ Uri Uri::parse_and_validate(std::string uri, std::string chargepoint_id, int sec
             }
             break;
         default:
-            throw std::invalid_argument("`security_profile`-parameter has unknown value = " +
-                                        std::to_string(security_profile));
+            break;
         }
     }
 

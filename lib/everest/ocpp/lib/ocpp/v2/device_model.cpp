@@ -85,24 +85,18 @@ bool is_reserved_owner(const std::string& owner) {
     return owner == VARIABLE_OWNER_COMPONENT_CONFIG or owner == VARIABLE_OWNER_OCPP_STACK;
 }
 
-/// \brief The variables libocpp writes from its own state through set_read_only_value, which rejects a variable of a
-/// runtime owner other than VARIABLE_OWNER_OCPP_STACK
+/// \brief The variables libocpp needs to write from its own state through set_read_only_value, which rejects a variable
+/// of a runtime owner other than VARIABLE_OWNER_OCPP_STACK. NetworkConfiguration slots and SecurityCtrlr.Identity are
+/// not among them: slot writes are forwarded to the owner, and an owned Identity is the owner's to keep.
 bool is_reserved_variable(const Component& component, const Variable& variable) {
-    // B09: the network connection profiles of every slot, which SetNetworkProfile writes
-    if (component.name == "NetworkConfiguration") {
-        return true;
-    }
     if (variable == EvseComponentVariables::AvailabilityState) {
         return component == ControllerComponents::ChargingStation or component.name == "EVSE" or
                component.name == "Connector";
     }
     static const std::vector<ComponentVariable> reserved{
-        ControllerComponentVariables::AuthCacheStorage,
-        ControllerComponentVariables::LocalAuthListCtrlrEntries,
-        ControllerComponentVariables::ActiveNetworkProfile,
-        ControllerComponentVariables::MessageTimeout,
+        ControllerComponentVariables::AuthCacheStorage,     ControllerComponentVariables::LocalAuthListCtrlrEntries,
+        ControllerComponentVariables::ActiveNetworkProfile, ControllerComponentVariables::MessageTimeout,
         ControllerComponentVariables::SecurityProfile,
-        {ControllerComponents::SecurityCtrlr, NetworkConfigurationComponentVariables::Identity},
     };
     return std::any_of(reserved.begin(), reserved.end(), [&component, &variable](const ComponentVariable& entry) {
         return entry.component == component and entry.variable == variable;
@@ -1553,7 +1547,9 @@ std::optional<int32_t> DeviceModel::get_network_config_timeout() {
 }
 
 std::string DeviceModel::resolve_identity(int32_t slot) {
-    std::string identity = get_value<std::string>(ControllerComponentVariables::SecurityCtrlrIdentity);
+    // An owner may drop the variable at runtime
+    const auto global_identity = get_optional_value<std::string>(ControllerComponentVariables::SecurityCtrlrIdentity);
+    std::string identity = global_identity.value_or("");
     const auto slot_identity_cv = NetworkConfigurationComponentVariables::get_component_variable(
         slot, NetworkConfigurationComponentVariables::Identity);
     if (const auto slot_identity = get_optional_value<std::string>(slot_identity_cv);
@@ -1577,11 +1573,6 @@ std::optional<std::string> DeviceModel::resolve_basic_auth_password(int32_t slot
 
 std::optional<WebsocketConnectionOptions> DeviceModel::get_websocket_connection_options(int32_t slot) {
     std::lock_guard<std::recursive_mutex> lock(this->mutex);
-    const auto charge_point_id = get_value<std::string>(ControllerComponentVariables::SecurityCtrlrIdentity);
-    if (charge_point_id.find(':') != std::string::npos) {
-        EVLOG_AND_THROW(std::runtime_error("ChargePointId must not contain ':'"));
-    }
-
     const auto profile_opt = read_network_connection_profile(slot);
     if (!profile_opt.has_value()) {
         EVLOG_critical << "Could not retrieve NetworkProfile of configurationSlot: " << slot;
@@ -1590,6 +1581,10 @@ std::optional<WebsocketConnectionOptions> DeviceModel::get_websocket_connection_
     const auto& profile = *profile_opt;
 
     const std::string identity = resolve_identity(slot);
+    if (identity.empty() || identity.find(':') != std::string::npos) {
+        EVLOG_error << "The Identity for slot " << slot << " must not be empty or contain ':'";
+        return std::nullopt;
+    }
     const std::optional<std::string> basic_auth_password = resolve_basic_auth_password(slot);
 
     try {
@@ -1626,7 +1621,7 @@ std::optional<WebsocketConnectionOptions> DeviceModel::get_websocket_connection_
             static_cast<std::size_t>(get_optional_value<int>(ControllerComponentVariables::MaxIncomingMessageSize)
                                          .value_or(static_cast<int>(DEFAULT_MAX_INCOMING_MESSAGE_SIZE)));
         return opts;
-    } catch (const std::invalid_argument& e) {
+    } catch (const std::exception& e) {
         EVLOG_error << "Could not configure the connection options for slot " << slot << ": " << e.what();
         return std::nullopt;
     }
@@ -1667,7 +1662,11 @@ void DeviceModel::set_per_slot_ocpp_version(int32_t slot, const std::string& ver
     const auto nc_cv = NetworkConfigurationComponentVariables::get_component_variable(
         slot, NetworkConfigurationComponentVariables::OcppVersion);
     if (nc_cv.variable.has_value()) {
-        set_value(nc_cv.component, nc_cv.variable.value(), AttributeEnum::Actual, version, source);
+        const auto result =
+            set_value(nc_cv.component, nc_cv.variable.value(), AttributeEnum::Actual, version, source, true);
+        if (result != SetVariableStatusEnum::Accepted) {
+            EVLOG_warning << "Could not store OcppVersion " << version << " for NetworkConfiguration slot " << slot;
+        }
     }
 }
 

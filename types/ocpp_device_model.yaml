@@ -300,7 +300,7 @@ types:
         0, or, when EVerest does not validate the schema, a name or value of the variable does not fit the OCPP
         types, by its length for example, which makes the whole registration Invalid
       ReservedVariable: The OCPP service writes the variable from its own state, AuthCacheCtrlr.Storage or the
-        variables of a NetworkConfiguration slot for example, so only the component config defines it
+        AvailabilityState of an EVSE for example, so only the component config defines it
       Ocpp16KeyInUse: In OCPP 1.6 mode, the ocpp16_key of the variable, or the variable itself, belongs to another
         key: a built-in key, an entry of the key mapping file or the key of another owner's variable
       Ocpp16KeyInvalid: In OCPP 1.6 mode, the ocpp16_key cannot be mapped to the variable: a built-in key that cannot

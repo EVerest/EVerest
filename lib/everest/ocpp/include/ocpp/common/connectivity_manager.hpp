@@ -248,20 +248,32 @@ private:
     std::atomic<bool> wants_to_be_connected;
     OcppProtocolVersion connected_ocpp_version;
 
+    /// \brief A slot of NetworkConfigurationPriority with its stored profile
+    struct NetworkSlot {
+        std::int32_t slot;
+        /// Empty if the slot has no readable profile
+        std::optional<ocpp::v2::NetworkConnectionProfile> profile;
+        /// True if the slot must not be dialed: it is not readable or below the minimum security profile
+        bool excluded{false};
+    };
+
     /// @brief Mutable shared state, accessed concurrently from the OCPP message-handling thread,
     /// the websocket callback thread, and the websocket_timer thread. All access goes through the
     /// monitor handle, which acquires a recursive mutex for the handle's lifetime.
     struct NetworkProfileCacheState {
-        /// Cached NetworkConnectionProfile entries reflecting the per-slot NetworkConfiguration DM variables.
-        std::vector<ocpp::v2::SetNetworkProfileRequest> cached_profiles;
-        /// Ordered list of configuration slots (highest priority first) derived from NetworkConfigurationPriority.
-        std::vector<std::int32_t> slots;
-        /// Index into \c slots of the slot currently considered active.
-        std::int32_t active_priority{0};
-        /// Slot currently being evaluated by \c try_connect_websocket (overrides active_priority if set).
+        /// The stored network configuration, in the order of NetworkConfigurationPriority.
+        std::vector<NetworkSlot> network_slots;
+        /// The B10.FR.07 fallback target if NetworkConfigurationPriority does not list it; dialed after the listed
+        /// ones.
+        std::optional<NetworkSlot> unlisted_fallback_slot;
+        /// True when the stored configuration changed since the last dial, so the next slot selection starts over.
+        bool restart_slot_selection{false};
+        /// Slot and profile of the last dial. The websocket reconnects with them until the next dial.
+        std::optional<ocpp::v2::SetNetworkProfileRequest> dialed_profile;
+        /// Slot of the last dial, initially the first slot of the priority.
+        std::optional<std::int32_t> active_slot;
+        /// Slot currently being evaluated by \c try_connect_websocket (overrides the active slot if set).
         std::optional<std::int32_t> pending_configuration_slot;
-        /// Last SecurityProfile value observed when pruning invalid profiles from the cache.
-        int last_known_security_level{0};
         /// Slot of the last successful connection, used as the B10.FR.07 fallback target.
         std::optional<std::int32_t> last_successful_slot;
         /// Number of slots whose attempts were exhausted since the last successful connection.
@@ -312,8 +324,8 @@ public:
     void confirm_successful_connection() override;
     void record_successful_connection() override;
 
-    /// \brief Removes all connection profiles from the cache that have a security profile lower than the currently
-    /// connected security profile
+    /// \brief Excludes all slots that are not readable or below the minimum security profile, see
+    /// \ref get_minimum_security_profile
     void check_cache_for_invalid_security_profiles();
 
     ///
@@ -331,9 +343,39 @@ private:
     ///        first observed disconnect time.
     void mark_disconnected_at_now();
 
-    /// \brief Initializes the websocket and tries to connect
-    ///
+    /// \brief Read the stored network configuration
+    std::vector<NetworkSlot> read_network_slots() const;
+
+    /// \brief Whether both configurations lead to the same dials
+    static bool is_same_configuration(const std::vector<NetworkSlot>& lhs, const std::vector<NetworkSlot>& rhs);
+
+    /// \brief The slots that may be dialed, in the order they are tried
+    static std::vector<std::int32_t> get_usable_slots(const NetworkProfileCacheState& state);
+
+    /// \brief Read the stored network configuration again and use it if it changed. Must run before a
+    /// slot is selected for a dial.
+    void refresh_network_profiles();
+
+    /// \brief The lowest security profile a slot may have to be dialed: the profile reported in
+    /// SecurityCtrlr.SecurityProfile as long as a slot of the stored priority reaches it or is not readable, else the
+    /// highest profile of these slots. A failed connection therefore never leads to a lower profile, a changed
+    /// configuration can.
+    std::int32_t get_minimum_security_profile() const;
+
+    /// \brief The slot and profile of the last dial, or of the active slot if nothing was dialed yet
+    std::optional<ocpp::v2::SetNetworkProfileRequest> get_dialed_profile() const;
+
+    /// \brief Selects a slot and tries to connect with it. If that fails or throws, the next slot is tried after a
+    /// delay
     void try_connect_websocket();
+
+    /// \brief Initializes the websocket with \p configuration_slot_to_set and starts connecting
+    /// \return false if the slot cannot be used
+    bool open_websocket(std::int32_t configuration_slot_to_set);
+
+    /// \brief Reads the network configuration again after \p delay and dials the slot after \p failed_slot, or the
+    /// first one if it is not set or the configuration changed. Does nothing after \ref disconnect
+    void retry_with_next_slot(std::optional<std::int32_t> failed_slot, std::chrono::milliseconds delay);
 
     /// \brief Get the current websocket connection options for the given slot.
     /// Delegates to configuration and appends the local everest version string.
@@ -381,11 +423,10 @@ private:
     ///
     std::optional<int> get_next_configuration_slot(std::int32_t configuration_slot);
 
-    /// \brief Ensure the fallback slot is present in the in-memory working set (slots + cached
-    ///        profiles) so try_connect_websocket() can dial it even when it is absent from the
-    ///        current NetworkConfigurationPriority list. Reads the profile from the configuration
-    ///        when not already cached. Caller must hold the state lock.
-    void ensure_slot_in_working_set(NetworkProfileCacheState& state, std::int32_t slot);
+    /// \brief Make the fallback slot usable for try_connect_websocket(), also if NetworkConfigurationPriority does not
+    ///        list it. Caller must hold the state lock.
+    /// \return false if the slot has no stored profile or is below the minimum security profile
+    bool ensure_fallback_slot_is_usable(NetworkProfileCacheState& state, std::int32_t slot);
 
     /// \brief Advance the section 5.3 reconnect-backoff counter for one failed reconnect cycle and return the
     ///        wait before the next re-dial. Reads RetryBackOff* from the connection options of \p slot
@@ -395,8 +436,8 @@ private:
     ///        the quick-advance floor. Caller must hold the state lock.
     std::chrono::milliseconds advance_reconnect_backoff(NetworkProfileCacheState& state, std::int32_t slot);
 
-    /// \brief Cache all the network connection profiles
-    void cache_network_connection_profiles();
+    /// \brief Use \p network_slots for the following dials
+    void cache_network_slots(std::vector<NetworkSlot> network_slots);
 
     /// \brief Log an error if all cached profiles have security_profile 0. Caller must hold the state lock.
     void warn_if_all_security_level_zero_locked(const NetworkProfileCacheState& state) const;

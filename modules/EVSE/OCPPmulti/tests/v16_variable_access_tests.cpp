@@ -666,6 +666,24 @@ TEST_F(V16VariableAccess, priorityWriteReferencingIncompleteSlotIsRejected) {
     EXPECT_EQ(callback_count, 0);
 }
 
+TEST_F(V16VariableAccess, priorityWithASlotBelowTheConfirmedSecurityProfileIsRejected) {
+    add_complete_network_slot(1, "wss://one", "3");
+    add_complete_network_slot(2, "wss://two", "2");
+    m_device_model.add(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority"), "1,2");
+    m_device_model.add(make_component("SecurityCtrlr"), make_variable("SecurityProfile"), "3");
+    auto access = make_access();
+
+    const auto results = access.set({make_set("OCPPCommCtrlr", "NetworkConfigurationPriority", "2")}, "test");
+
+    ASSERT_EQ(results.size(), 1);
+    EXPECT_EQ(results[0].result.attributeStatus, ocpp::v2::SetVariableStatusEnum::Rejected);
+    ASSERT_TRUE(results[0].result.attributeStatusInfo.has_value());
+    EXPECT_EQ(results[0].result.attributeStatusInfo.value().reasonCode.get(), "NoSecurityDowngrade");
+    EXPECT_EQ(
+        m_device_model.entry(make_component("OCPPCommCtrlr"), make_variable("NetworkConfigurationPriority")).value,
+        "1,2");
+}
+
 TEST_F(V16VariableAccess, slotSecurityProfileDowngradeBelowConfirmedIsRejected) {
     add_complete_network_slot(2, "wss://two", "2");
     m_device_model.add(make_component("SecurityCtrlr"), make_variable("SecurityProfile"), "2");

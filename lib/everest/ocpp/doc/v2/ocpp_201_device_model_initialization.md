@@ -174,9 +174,21 @@ it, with its monitors and stored values; owners start in no fixed order, so afte
 The variables that libocpp sets from its own state through `set_read_only_value` are defined by the component config
 or by libocpp, and a registration of one of them is rejected: `AuthCacheCtrlr.Storage`, `LocalAuthListCtrlr.Entries`,
 the `AvailabilityState` of the charging station, the EVSEs and the connectors, `OCPPCommCtrlr.ActiveNetworkProfile`,
-`OCPPCommCtrlr.MessageTimeout`, `SecurityCtrlr.SecurityProfile`, `SecurityCtrlr.Identity` and every variable of a
-`NetworkConfiguration` slot, which `SetNetworkProfile` writes. A component config that leaves out such a variable, for
+`OCPPCommCtrlr.MessageTimeout` and `SecurityCtrlr.SecurityProfile`. A component config that leaves out such a variable, for
 example by leaving out `LocalAuthListCtrlr`, leaves out what libocpp maintains in it.
+
+`SecurityCtrlr.Identity` and the variables of `NetworkConfiguration` slots may be registered. libocpp writes slot
+variables with `set_value` and `allow_read_only_update`, so `SetNetworkProfile`, the OCPP 1.6 connection keys and the
+negotiated `OcppVersion` reach the owner's `VariableValueProvider` even for a `ReadOnly` attribute. A CSMS
+`SetVariables` to a slot reaches the owner only for a `ReadWrite` attribute. `write_profile_to_device_model` fails when
+the owner rejects `OcppCsmsUrl`, `SecurityProfile`, `OcppInterface`, `OcppTransport`, `MessageTimeout`, or an
+`Identity` or `BasicAuthPassword` the profile carries, and then restores the variables it had written. The APN and VPN
+variables and `OcppVersion` are written best effort: a rejection is logged and the rest of the profile is kept.
+Writes through `set_read_only_value`, such as `set_security_ctrl_identity`, and `clear_value` are rejected for a
+registered variable: its value belongs to the owner, and libocpp holds a copy. libocpp therefore leaves an owned
+`SecurityCtrlr.Identity` as the owner reported it. To clear the `Identity` or `BasicAuthPassword` of the active slot
+(B09.FR.26/27), it writes an empty value with `set_value` instead, which reaches the owner's `VariableValueProvider`. The
+slot keeps its value when the owner rejects the write or registered the variable with a `minLimit` above 0.
 
 libocpp itself registers the `AvailabilityState` of the charging station, the EVSEs and the connectors under
 `OCPP_STACK` where the component config does not define it: the number of EVSEs and connectors is only known at runtime,

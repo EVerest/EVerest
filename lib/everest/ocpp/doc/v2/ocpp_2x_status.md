@@ -264,11 +264,11 @@ This document contains the status of which OCPP 2.0.1 and OCPP2.1 numbered funct
 | A05.FR.03            | ✅     | Checks every readable slot in a NetworkConfigurationPriority SetVariables value for a ChargingStationCertificate if its SecurityProfile is 3 and above the active profile, unless the value only removes slots in OCPP 2.1 (B09.FR.20); SetNetworkProfile checks content only |
 | A05.FR.04            | ✅     |        |
 | A05.FR.05            | ✅     |        |
-| A05.FR.06            |        |        |
+| A05.FR.06            | ✅     | Slots of a runtime owner are not removed but skipped while a listed slot reaches the active profile |
 | A05.FR.07            | ❎     |        |
 | A05.FR.08 <br> (2.1) |        |        |
 | A05.FR.09 <br> (2.1) |        |        |
-| A05.FR.10 <br> (2.1) |        |        |
+| A05.FR.10 <br> (2.1) | ✅     | Rejects a NetworkConfigurationPriority SetVariables value that lists a readable slot below the active profile with "NoSecurityDowngrade", also in OCPP 2.0.1 and when it only removes slots |
 
 ## Provisioning - Cold Boot Charging Station
 

@@ -4,6 +4,9 @@
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 
 #include <algorithm>
+#include <optional>
+#include <utility>
+#include <vector>
 
 #include <everest/logging.hpp>
 #include <nlohmann/json.hpp>
@@ -1860,43 +1863,90 @@ std::optional<NetworkConnectionProfile> read_profile_from_device_model(DeviceMod
 }
 
 bool write_profile_to_device_model(DeviceModelVariablesInterface& dm, int32_t slot,
-                                   const NetworkConnectionProfile& profile, const std::string& source) {
+                                   const NetworkConnectionProfile& profile, const std::string& source,
+                                   RejectedCredential rejected_credential) {
+    // Values held before this write, for the variables written so far, to restore them when a later required write
+    // fails: an owner of the slot can reject any of them.
+    std::vector<std::pair<Variable, std::optional<std::string>>> written;
+    const auto restore_written = [&]() {
+        for (auto it = written.rbegin(); it != written.rend(); ++it) {
+            const auto cv = get_component_variable(slot, it->first);
+            auto result = SetVariableStatusEnum::Rejected;
+            if (!it->second.has_value()) {
+                result = dm.clear_value(cv.component, cv.variable.value(), AttributeEnum::Actual, source);
+            }
+            if (result != SetVariableStatusEnum::Accepted) {
+                // The value of a runtime owner cannot be cleared, only written
+                result = dm.set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, it->second.value_or(""),
+                                      source, true);
+            }
+            if (result != SetVariableStatusEnum::Accepted) {
+                EVLOG_error << "Could not restore " << it->first.name.get() << " of NetworkConfiguration slot " << slot;
+            }
+        }
+    };
+
     try {
         auto set = [&](const Variable& var, const std::string& val) {
             const auto cv = get_component_variable(slot, var);
-            return dm.set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, val, source, true);
+            auto previous = get_optional_value<std::string>(dm, cv);
+            const auto result =
+                dm.set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, val, source, true);
+            if (result == SetVariableStatusEnum::Accepted) {
+                written.emplace_back(var, std::move(previous));
+            }
+            return result;
+        };
+        const auto set_required = [&](const Variable& var, const std::string& val) {
+            if (set(var, val) == SetVariableStatusEnum::Accepted) {
+                return true;
+            }
+            EVLOG_error << "Failed to set " << var.name.get() << " for slot " << slot;
+            restore_written();
+            return false;
+        };
+        // An absent Identity or BasicAuthPassword is written as empty, which the variable's limits may reject; a
+        // value the profile carries must be stored, unless the slot has no such variable.
+        const auto set_credential = [&](const Variable& var, const std::optional<std::string>& val) {
+            if (!val.has_value()) {
+                if (set(var, "") != SetVariableStatusEnum::Accepted) {
+                    EVLOG_warning << "Failed to set " << var.name.get() << " for slot " << slot;
+                }
+                return true;
+            }
+            const auto result = set(var, val.value());
+            if (result == SetVariableStatusEnum::Accepted) {
+                return true;
+            }
+            if (result == SetVariableStatusEnum::UnknownVariable) {
+                EVLOG_warning << "NetworkConfiguration slot " << slot << " has no " << var.name
+                              << ", its value is not stored";
+                return true;
+            }
+            if (rejected_credential == RejectedCredential::Skip) {
+                EVLOG_warning << "Failed to set " << var.name.get() << " for slot " << slot
+                              << ", the profile is stored without it";
+                return true;
+            }
+            EVLOG_error << "Failed to set " << var.name.get() << " for slot " << slot;
+            restore_written();
+            return false;
         };
 
-        if (set(OcppCsmsUrl, profile.ocppCsmsUrl.get()) != SetVariableStatusEnum::Accepted) {
-            EVLOG_error << "Failed to set OcppCsmsUrl for slot " << slot;
+        if (!set_required(OcppCsmsUrl, profile.ocppCsmsUrl.get()) ||
+            !set_required(SecurityProfile, std::to_string(profile.securityProfile)) ||
+            !set_required(OcppInterface, conversions::ocppinterface_enum_to_string(profile.ocppInterface)) ||
+            !set_required(OcppTransport, conversions::ocpptransport_enum_to_string(profile.ocppTransport)) ||
+            !set_required(MessageTimeout, std::to_string(profile.messageTimeout))) {
             return false;
         }
-        if (set(SecurityProfile, std::to_string(profile.securityProfile)) != SetVariableStatusEnum::Accepted) {
-            EVLOG_error << "Failed to set SecurityProfile for slot " << slot;
+        const auto identity =
+            profile.identity.has_value() ? std::optional<std::string>{profile.identity.value().get()} : std::nullopt;
+        const auto password = profile.basicAuthPassword.has_value()
+                                  ? std::optional<std::string>{profile.basicAuthPassword.value().get()}
+                                  : std::nullopt;
+        if (!set_credential(Identity, identity) || !set_credential(BasicAuthPassword, password)) {
             return false;
-        }
-        if (set(OcppInterface, conversions::ocppinterface_enum_to_string(profile.ocppInterface)) !=
-            SetVariableStatusEnum::Accepted) {
-            EVLOG_error << "Failed to set OcppInterface for slot " << slot;
-            return false;
-        }
-        if (set(OcppTransport, conversions::ocpptransport_enum_to_string(profile.ocppTransport)) !=
-            SetVariableStatusEnum::Accepted) {
-            EVLOG_error << "Failed to set OcppTransport for slot " << slot;
-            return false;
-        }
-        if (set(MessageTimeout, std::to_string(profile.messageTimeout)) != SetVariableStatusEnum::Accepted) {
-            EVLOG_error << "Failed to set MessageTimeout for slot " << slot;
-            return false;
-        }
-
-        if (set(Identity, profile.identity.has_value() ? profile.identity.value().get() : "") !=
-            SetVariableStatusEnum::Accepted) {
-            EVLOG_warning << "Failed to set Identity for slot " << slot;
-        }
-        if (set(BasicAuthPassword, profile.basicAuthPassword.has_value() ? profile.basicAuthPassword.value().get()
-                                                                         : "") != SetVariableStatusEnum::Accepted) {
-            EVLOG_warning << "Failed to set BasicAuthPassword for slot " << slot;
         }
 
         // Apn/Vpn writes are best-effort: failures warn but don't abort the profile
@@ -1982,6 +2032,7 @@ bool write_profile_to_device_model(DeviceModelVariablesInterface& dm, int32_t sl
         return true;
     } catch (const std::exception& e) {
         EVLOG_error << "Error writing profile to device model for slot " << slot << ": " << e.what();
+        restore_written();
         return false;
     }
 }
@@ -2097,7 +2148,8 @@ void migrate_from_blob_if_needed(DeviceModelVariablesInterface& dm) {
                     ++failed;
                     continue;
                 }
-                if (write_profile_to_device_model(dm, slot, profile, "internal")) {
+                // The blob is cleared below, so a rejected credential must not cost the slot its profile
+                if (write_profile_to_device_model(dm, slot, profile, "internal", RejectedCredential::Skip)) {
                     ++imported;
                 } else {
                     ++failed;
@@ -2125,38 +2177,29 @@ void migrate_from_blob_if_needed(DeviceModelVariablesInterface& dm) {
 }
 
 void clear_slot_in_device_model(DeviceModelVariablesInterface& dm, int32_t slot) {
-    static const std::vector<const Variable*> all_vars = {
+    // Only strings: an empty value of another type cannot be read. Without OcppCsmsUrl the slot is not usable.
+    static const std::vector<const Variable*> string_vars = {
         &OcppCsmsUrl,
-        &SecurityProfile,
-        &OcppInterface,
-        &OcppTransport,
-        &MessageTimeout,
         &Identity,
         &BasicAuthPassword,
-        &ApnEnabled,
-        &VpnEnabled,
         &Apn,
         &ApnUserName,
         &ApnPassword,
-        &SimPin,
         &PreferredNetwork,
-        &UseOnlyPreferredNetwork,
-        &ApnAuthentication,
         &VpnServer,
         &VpnUser,
         &VpnPassword,
         &VpnKey,
-        &VpnType,
         &VpnGroup,
-        &OcppVersion,
         &CsmsRootCertificateHashAlgorithm,
         &CsmsRootCertificateIssuerKeyHash,
         &CsmsRootCertificateIssuerNameHash,
         &CsmsRootCertificateSerialNumber,
     };
-    for (const auto* var : all_vars) {
+    for (const auto* var : string_vars) {
         const auto cv = get_component_variable(slot, *var);
-        dm.set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "", "internal", true);
+        // Rejected for a variable of a runtime owner, who keeps its slot
+        dm.clear_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "internal");
     }
     EVLOG_debug << "Cleared NetworkConfiguration[" << slot << "] from device model";
 }
@@ -2222,6 +2265,19 @@ std::optional<std::string> validate_priority_write(DeviceModelVariablesInterface
     if (current_priority.has_value()) {
         stored_slots = parse_priority(current_priority.value(), true).value();
     }
+
+    // A05.FR.10, also for a value that only removes slots: removing the higher ones would lower the profile in use
+    const auto reported_security_profile =
+        get_optional_value<int>(dm, ControllerComponentVariables::SecurityProfile).value_or(0);
+    for (const auto slot : slots.value()) {
+        const auto profile_opt = read_profile_from_device_model(dm, slot);
+        if (profile_opt.has_value() && profile_opt->securityProfile < reported_security_profile) {
+            EVLOG_warning << "Cannot use configurationSlot " << slot << " with security profile "
+                          << profile_opt->securityProfile << ", which is below " << reported_security_profile;
+            return "NoSecurityDowngrade";
+        }
+    }
+
     if (accept_removal_only && priority_only_removes_slots(slots.value(), stored_slots)) {
         return std::nullopt;
     }

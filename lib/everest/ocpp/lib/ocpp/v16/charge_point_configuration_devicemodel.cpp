@@ -254,7 +254,8 @@ inline void get_value(T& value, DeviceModelInterface& storage, const v16::Variab
 
 std::optional<v16::KeyValue> get_derived_key_value_optional(DeviceModelInterface& storage,
                                                             const v16::VariableResolver& resolver,
-                                                            v16::keys::valid_keys key);
+                                                            v16::keys::valid_keys key,
+                                                            std::optional<std::int32_t> connected_slot);
 
 bool key_exists(DeviceModelInterface& storage, const v2::Component& component, const v2::Variable& variable) {
     const auto result = storage.get_variable_meta_data(component, variable);
@@ -275,9 +276,12 @@ bool key_exists(DeviceModelInterface& storage, const v16::VariableResolver& reso
     return key_exists(storage, cv->first, cv->second);
 }
 
+/// \param connected_slot the slot of the CSMS connection, for the keys backed by a NetworkConfiguration slot
 std::optional<v16::KeyValue> get_key_value_optional(DeviceModelInterface& storage,
-                                                    const v16::VariableResolver& resolver, v16::keys::valid_keys key) {
-    if (const auto derived = get_derived_key_value_optional(storage, resolver, key); derived.has_value()) {
+                                                    const v16::VariableResolver& resolver, v16::keys::valid_keys key,
+                                                    std::optional<std::int32_t> connected_slot = std::nullopt) {
+    if (const auto derived = get_derived_key_value_optional(storage, resolver, key, connected_slot);
+        derived.has_value()) {
         return derived;
     }
 
@@ -414,28 +418,58 @@ void add_to_list(v16::utils::OrderedUniqueStringList& list, const ocpp::v2::Repo
     }
 }
 
-int32_t get_active_network_slot(DeviceModelInterface& storage) {
-    // use active_network_profile if available
+bool is_slot_usable_for_ocpp16(DeviceModelInterface& storage, int32_t slot) {
+    namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
+    const auto ocpp_version = get_optional<std::string>(storage, NC::get_component_variable(slot, NC::OcppVersion),
+                                                        v2::AttributeEnum::Actual);
+    // Unset/empty means no protocol restriction; a slot pinned to any other version is not usable for 1.6.
+    return !ocpp_version.has_value() || ocpp_version->empty() || *ocpp_version == "OCPP16";
+}
+
+/// \param warn_on_invalid_token whether to log the tokens that are not slot numbers
+std::vector<int32_t> get_priority_slots(DeviceModelInterface& storage, bool warn_on_invalid_token = false) {
+    std::vector<int32_t> slots;
+    const auto priority =
+        get_optional<std::string>(storage, "OCPPCommCtrlr", "NetworkConfigurationPriority", v2::AttributeEnum::Actual);
+    if (!priority.has_value()) {
+        return slots;
+    }
+    for (const auto& token : v16::utils::split_string(',', *priority)) {
+        try {
+            slots.push_back(std::stoi(token));
+        } catch (const std::exception& e) {
+            if (warn_on_invalid_token) {
+                EVLOG_warning << "Ignoring non-integer NetworkConfigurationPriority token '" << token
+                              << "': " << e.what();
+            }
+        }
+    }
+    return slots;
+}
+
+/// \brief The slot the OCPP 1.6 connection keys refer to: the slot of the CSMS connection once there has been one,
+/// otherwise the slot the connectivity manager dials first, the first listed slot that is usable for OCPP 1.6 and holds
+/// a complete profile. ActiveNetworkProfile has a value before the first connection, so it is used only when no listed
+/// slot qualifies.
+int32_t select_network_slot(DeviceModelInterface& storage, std::optional<std::int32_t> connected_slot) {
+    if (connected_slot.has_value()) {
+        return connected_slot.value();
+    }
+    const auto priority_slots = get_priority_slots(storage);
+    const auto first_connectable = std::find_if(priority_slots.begin(), priority_slots.end(), [&storage](int32_t slot) {
+        return is_slot_usable_for_ocpp16(storage, slot) &&
+               ocpp::v2::NetworkConfigurationComponentVariables::read_profile_from_device_model(storage, slot)
+                   .has_value();
+    });
+    if (first_connectable != priority_slots.end()) {
+        return *first_connectable;
+    }
     const auto active_network_profile =
         get_optional<int32_t>(storage, "OCPPCommCtrlr", "ActiveNetworkProfile", v2::AttributeEnum::Actual);
     if (active_network_profile.has_value()) {
         return active_network_profile.value();
     }
-
-    // fallback to use NetworkConfigurationPriority
-    const auto priority =
-        get_optional<std::string>(storage, "OCPPCommCtrlr", "NetworkConfigurationPriority", v2::AttributeEnum::Actual);
-    if (priority.has_value() && !priority->empty()) {
-        const auto comma_pos = priority->find(',');
-        const auto first_token = (comma_pos != std::string::npos) ? priority->substr(0, comma_pos) : *priority;
-        try {
-            return std::stoi(first_token);
-        } catch (const std::exception& e) {
-            EVLOG_warning << "Could not parse NetworkConfigurationPriority value '" << first_token
-                          << "' as integer, defaulting to slot 1: " << e.what();
-        }
-    }
-    return 1;
+    return priority_slots.empty() ? 1 : priority_slots.front();
 }
 
 // TODO(piet): the mutability of a known key is defined twice, in known_keys.cpp and in the component config. Derived
@@ -443,11 +477,12 @@ int32_t get_active_network_slot(DeviceModelInterface& storage) {
 // AuthorizationKey ReadOnly for the CSMS. Make the component config the only source.
 std::optional<v16::KeyValue> get_derived_key_value_optional(DeviceModelInterface& storage,
                                                             const v16::VariableResolver& resolver,
-                                                            v16::keys::valid_keys key) {
+                                                            v16::keys::valid_keys key,
+                                                            std::optional<std::int32_t> connected_slot) {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
     namespace CC = ocpp::v2::ControllerComponentVariables;
 
-    const auto slot = get_active_network_slot(storage);
+    const auto network_slot = [&]() { return select_network_slot(storage, connected_slot); };
 
     // Simple NC-slot-backed key: value taken directly from the active NetworkConfiguration slot.
     auto make_nc_kv = [&](const v2::ComponentVariable& cv) -> std::optional<v16::KeyValue> {
@@ -463,7 +498,7 @@ std::optional<v16::KeyValue> get_derived_key_value_optional(DeviceModelInterface
         v16::KeyValue kv;
         kv.key = std::string{v16::keys::convert(key)};
         kv.readonly = v16::keys::is_readonly(key);
-        const auto nc_val = get_optional<std::string>(storage, NC::get_component_variable(slot, nc_var),
+        const auto nc_val = get_optional<std::string>(storage, NC::get_component_variable(network_slot(), nc_var),
                                                       v2::AttributeEnum::Actual, writeOnly);
         kv.value = (nc_val.has_value() && !nc_val->empty())
                        ? nc_val
@@ -472,13 +507,13 @@ std::optional<v16::KeyValue> get_derived_key_value_optional(DeviceModelInterface
     };
 
     if (key == v16::keys::valid_keys::CentralSystemURI) {
-        return make_nc_kv(NC::get_component_variable(slot, NC::OcppCsmsUrl));
+        return make_nc_kv(NC::get_component_variable(network_slot(), NC::OcppCsmsUrl));
     }
     if (key == v16::keys::valid_keys::SecurityProfile) {
-        return make_nc_kv(NC::get_component_variable(slot, NC::SecurityProfile));
+        return make_nc_kv(NC::get_component_variable(network_slot(), NC::SecurityProfile));
     }
     if (key == v16::keys::valid_keys::HostName) {
-        return make_nc_kv(NC::get_component_variable(slot, NC::HostName));
+        return make_nc_kv(NC::get_component_variable(network_slot(), NC::HostName));
     }
     if (key == v16::keys::valid_keys::ChargePointId) {
         return make_nc_kv_with_fallback(NC::Identity, CC::SecurityCtrlrIdentity);
@@ -606,7 +641,7 @@ ChargePointConfigurationDeviceModel::setInternalCustomDisplayCostAndPrice(const 
 ChargePointConfigurationDeviceModel::SetResult
 ChargePointConfigurationDeviceModel::setInternalCentralSystemURI(const std::string& value) {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::OcppCsmsUrl);
+    const auto cv = NC::get_component_variable(active_network_slot(), NC::OcppCsmsUrl);
     auto result = set_value(*storage, cv.component, cv.variable.value(), value);
     if (result == SetResult::Accepted) {
         EVLOG_warning << "CentralSystemURI changed to: " << value;
@@ -943,7 +978,7 @@ ChargePointConfigurationDeviceModel::setInternalAuthorizationKey(const std::stri
 
     if (str.size() >= AUTHORIZATION_KEY_MIN_LENGTH) {
         namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-        const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::BasicAuthPassword);
+        const auto cv = NC::get_component_variable(active_network_slot(), NC::BasicAuthPassword);
         result = set_value(*storage, cv.component, cv.variable.value(), str);
     } else {
         EVLOG_warning << "Attempt to change AuthorizationKey to value with < 8 characters";
@@ -966,7 +1001,7 @@ ChargePointConfigurationDeviceModel::SetResult
 ChargePointConfigurationDeviceModel::setInternalSecurityProfile(const std::string& value) {
     // TODO(piet): add boundaries for value of security profile
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::SecurityProfile);
+    const auto cv = NC::get_component_variable(active_network_slot(), NC::SecurityProfile);
     return set_value(*storage, cv.component, cv.variable.value(), value);
 }
 
@@ -1337,49 +1372,40 @@ void ChargePointConfigurationDeviceModel::check_integrity(int32_t expected_numbe
     // B09.FR.16: an empty per-slot Identity falls back to the SecurityCtrlr global.
     const auto missing_slot_keys = [&](int32_t slot) {
         std::vector<std::string> missing;
+        const auto slot_suffix = " (NetworkConfiguration slot " + std::to_string(slot) + ")";
         if (!has_non_empty(NC::get_component_variable(slot, NC::OcppCsmsUrl))) {
-            missing.emplace_back("CentralSystemURI");
+            missing.emplace_back("CentralSystemURI" + slot_suffix);
         }
         if (!has_non_empty(NC::get_component_variable(slot, NC::Identity)) &&
             !has_non_empty(CC::SecurityCtrlrIdentity)) {
-            missing.emplace_back("ChargePointId");
+            missing.emplace_back("ChargePointId" + slot_suffix);
         }
         if (!has_non_empty(NC::get_component_variable(slot, NC::SecurityProfile))) {
-            missing.emplace_back("SecurityProfile");
+            missing.emplace_back("SecurityProfile" + slot_suffix);
         }
         return missing;
     };
-    // The connection needs only one usable slot: try the active network slot first, fallback to configured slots if
-    // that fails.
-    std::vector<std::string> slot_errors = missing_slot_keys(get_active_network_slot(*storage));
-    if (!slot_errors.empty()) {
-        std::optional<std::vector<std::string>> first_priority_errors;
-        bool usable = false;
-
-        for (const auto& token : utils::split_string(',', get_network_configuration_priority())) {
-            int32_t slot = 0;
-            try {
-                slot = std::stoi(token);
-            } catch (const std::exception&) {
-                continue;
-            }
-
-            auto missing = missing_slot_keys(slot);
-            if (missing.empty()) {
-                usable = true;
-                break;
-            }
-            if (!first_priority_errors.has_value()) {
-                first_priority_errors = std::move(missing);
-            }
+    // The connectivity manager dials only these slots, so one of them must be usable.
+    std::optional<std::vector<std::string>> slot_errors;
+    for (const auto& token : utils::split_string(',', get_network_configuration_priority())) {
+        int32_t slot = 0;
+        try {
+            slot = std::stoi(token);
+        } catch (const std::exception&) {
+            continue;
         }
-        if (usable) {
-            slot_errors.clear();
-        } else if (first_priority_errors.has_value()) {
-            slot_errors = std::move(first_priority_errors.value());
+        auto missing = missing_slot_keys(slot);
+        if (missing.empty()) {
+            slot_errors = std::vector<std::string>{};
+            break;
+        }
+        if (!slot_errors.has_value()) {
+            slot_errors = std::move(missing);
         }
     }
-    errors.insert(errors.end(), slot_errors.begin(), slot_errors.end());
+    if (slot_errors.has_value()) {
+        errors.insert(errors.end(), slot_errors->begin(), slot_errors->end());
+    }
 
     // NumberOfConnectors: must be present and match the actual number of connected EVSEs
     const auto num_opt = get_optional<int32_t>(*storage, resolver, keys::valid_keys::NumberOfConnectors);
@@ -1550,7 +1576,7 @@ void ChargePointConfigurationDeviceModel::appendCustomKeyValues(std::vector<KeyV
 
 void ChargePointConfigurationDeviceModel::appendActiveNetworkConfigKeyValues(std::vector<KeyValue>& all) {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto slot = get_active_network_slot(*storage);
+    const auto slot = active_network_slot();
 
     const auto append = [&](const v2::Variable& nc_var, v16::keys::valid_keys v16_key) {
         const auto value =
@@ -1753,19 +1779,24 @@ void ChargePointConfigurationDeviceModel::setChargepointModemInformation(const s
 
 std::string ChargePointConfigurationDeviceModel::getCentralSystemURI() {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::OcppCsmsUrl);
+    const auto cv = NC::get_component_variable(active_network_slot(), NC::OcppCsmsUrl);
     return get_value<std::string>(*storage, cv, v2::AttributeEnum::Actual);
 }
 
 // ----------------------------------------------------------------------------
 // Connectivity: device-model-backed multi-slot network profiles
 
+std::optional<std::int32_t> ChargePointConfigurationDeviceModel::connected_network_slot() const {
+    const auto slot = m_connected_slot.load();
+    return slot == NO_CONNECTED_SLOT ? std::nullopt : std::optional<std::int32_t>{slot};
+}
+
+std::int32_t ChargePointConfigurationDeviceModel::active_network_slot() {
+    return select_network_slot(*storage, connected_network_slot());
+}
+
 bool ChargePointConfigurationDeviceModel::is_slot_usable_for_ocpp16(int32_t slot) {
-    namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto ocpp_version = get_optional<std::string>(*storage, NC::get_component_variable(slot, NC::OcppVersion),
-                                                        v2::AttributeEnum::Actual);
-    // Unset/empty means no protocol restriction; a slot pinned to any other version is not usable for 1.6.
-    return !ocpp_version.has_value() || ocpp_version->empty() || *ocpp_version == "OCPP16";
+    return ::is_slot_usable_for_ocpp16(*storage, slot);
 }
 
 std::int32_t ChargePointConfigurationDeviceModel::getNetworkProfileConnectionAttempts() {
@@ -1785,25 +1816,15 @@ std::optional<int32_t> ChargePointConfigurationDeviceModel::get_network_config_t
 }
 
 std::string ChargePointConfigurationDeviceModel::get_network_configuration_priority() {
-    const auto priority =
-        get_optional<std::string>(*storage, "OCPPCommCtrlr", "NetworkConfigurationPriority", v2::AttributeEnum::Actual);
     std::vector<std::string> usable_slots;
-    if (priority.has_value()) {
-        for (const auto& token : utils::split_string(',', *priority)) {
-            try {
-                const auto slot = std::stoi(token);
-                if (is_slot_usable_for_ocpp16(slot)) {
-                    usable_slots.push_back(std::to_string(slot));
-                }
-            } catch (const std::exception& e) {
-                EVLOG_warning << "Ignoring non-integer NetworkConfigurationPriority token '" << token
-                              << "': " << e.what();
-            }
+    for (const auto slot : get_priority_slots(*storage, true)) {
+        if (is_slot_usable_for_ocpp16(slot)) {
+            usable_slots.push_back(std::to_string(slot));
         }
     }
     if (usable_slots.empty()) {
         // No usable slot configured: fall back to the single active slot (legacy single-profile behavior).
-        return std::to_string(get_active_network_slot(*storage));
+        return std::to_string(active_network_slot());
     }
     return utils::to_csl(usable_slots);
 }
@@ -1818,7 +1839,7 @@ ChargePointConfigurationDeviceModel::read_network_connection_profile(int32_t slo
         }
     }
 
-    if (slot == get_active_network_slot(*storage)) {
+    if (slot == active_network_slot()) {
         if (!usable_for_ocpp16) {
             EVLOG_warning << "NetworkConfiguration slot " << slot
                           << " is pinned to a non-OCPP16 OcppVersion but is the active slot; using the legacy "
@@ -1919,6 +1940,7 @@ ChargePointConfigurationDeviceModel::get_websocket_connection_options(int32_t sl
 }
 
 void ChargePointConfigurationDeviceModel::set_active_network_profile_slot(int32_t slot, const std::string& source) {
+    m_connected_slot = slot;
     const auto& cv = ocpp::v2::ControllerComponentVariables::ActiveNetworkProfile;
     if (cv.variable.has_value()) {
         storage->set_read_only_value(cv.component, cv.variable.value(), v2::AttributeEnum::Actual, std::to_string(slot),
@@ -1956,7 +1978,7 @@ void ChargePointConfigurationDeviceModel::set_security_ctrl_security_profile(int
 std::string ChargePointConfigurationDeviceModel::getChargePointId() {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
     namespace CC = ocpp::v2::ControllerComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::Identity);
+    const auto cv = NC::get_component_variable(active_network_slot(), NC::Identity);
     const auto nc_identity = get_optional<std::string>(*storage, cv, v2::AttributeEnum::Actual);
     if (nc_identity.has_value() && !nc_identity->empty()) {
         return *nc_identity;
@@ -2147,7 +2169,7 @@ std::optional<std::string> ChargePointConfigurationDeviceModel::getConnectorEvse
 
 std::optional<std::string> ChargePointConfigurationDeviceModel::getHostName() {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), ocpp::v2::Variable{"HostName"});
+    const auto cv = NC::get_component_variable(active_network_slot(), ocpp::v2::Variable{"HostName"});
     return get_optional<std::string>(*storage, cv, v2::AttributeEnum::Actual);
 }
 
@@ -2250,7 +2272,7 @@ KeyValue ChargePointConfigurationDeviceModel::getAuthorizeConnectorZeroOnConnect
 
 KeyValue ChargePointConfigurationDeviceModel::getCentralSystemURIKeyValue() {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::OcppCsmsUrl);
+    const auto cv = NC::get_component_variable(active_network_slot(), NC::OcppCsmsUrl);
     v16::KeyValue kv;
     kv.key = std::string{v16::keys::convert(v16::keys::valid_keys::CentralSystemURI)};
     kv.value = get_optional<std::string>(*storage, cv, v2::AttributeEnum::Actual);
@@ -2454,7 +2476,7 @@ std::optional<KeyValue> ChargePointConfigurationDeviceModel::getConnectorEvseIds
 
 std::optional<KeyValue> ChargePointConfigurationDeviceModel::getHostNameKeyValue() {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), ocpp::v2::Variable{"HostName"});
+    const auto cv = NC::get_component_variable(active_network_slot(), ocpp::v2::Variable{"HostName"});
     const auto value = get_optional<std::string>(*storage, cv, v2::AttributeEnum::Actual);
     if (!value.has_value()) {
         return std::nullopt;
@@ -3166,14 +3188,14 @@ bool ChargePointConfigurationDeviceModel::getDisableSecurityEventNotifications()
 
 std::int32_t ChargePointConfigurationDeviceModel::getSecurityProfile() {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::SecurityProfile);
+    const auto cv = NC::get_component_variable(active_network_slot(), NC::SecurityProfile);
     return get_value<std::int32_t>(*storage, cv, v2::AttributeEnum::Actual);
 }
 
 std::optional<std::string> ChargePointConfigurationDeviceModel::getAuthorizationKey() {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
     namespace CC = ocpp::v2::ControllerComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::BasicAuthPassword);
+    const auto cv = NC::get_component_variable(active_network_slot(), NC::BasicAuthPassword);
     const auto nc_val = get_optional<std::string>(*storage, cv, v2::AttributeEnum::Actual, true);
     if (nc_val.has_value() && !nc_val->empty()) {
         return nc_val;
@@ -3204,7 +3226,7 @@ KeyValue ChargePointConfigurationDeviceModel::getDisableSecurityEventNotificatio
 
 KeyValue ChargePointConfigurationDeviceModel::getSecurityProfileKeyValue() {
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::SecurityProfile);
+    const auto cv = NC::get_component_variable(active_network_slot(), NC::SecurityProfile);
     v16::KeyValue kv;
     kv.key = std::string{v16::keys::convert(v16::keys::valid_keys::SecurityProfile)};
     kv.value = get_optional<std::string>(*storage, cv, v2::AttributeEnum::Actual);
@@ -3220,7 +3242,7 @@ std::optional<KeyValue> ChargePointConfigurationDeviceModel::getAuthorizationKey
     // AuthorizationKey is writeOnly so we return a dummy when a value is set
     // a KeyValue is always returned
     namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
-    const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::BasicAuthPassword);
+    const auto cv = NC::get_component_variable(active_network_slot(), NC::BasicAuthPassword);
     const auto key = keys::valid_keys::AuthorizationKey;
     v16::KeyValue kv;
     kv.key = std::move(std::string{v16::keys::convert(key)});
@@ -3655,7 +3677,7 @@ std::optional<KeyValue> ChargePointConfigurationDeviceModel::get(const CiString<
             return std::nullopt;
         }
 
-        return get_key_value_optional(*storage, resolver, sv_key_opt.value());
+        return get_key_value_optional(*storage, resolver, sv_key_opt.value(), connected_network_slot());
     }
 
     if (supported_feature_profiles.find(SupportedFeatureProfiles::CostAndPrice) != supported_feature_profiles.end() &&
