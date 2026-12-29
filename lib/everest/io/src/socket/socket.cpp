@@ -695,6 +695,22 @@ void set_socket_send_buffer_to_min(int fd) {
     }
 }
 
+bool grow_socket_receive_buffer(int fd, int bytes) {
+    auto const large_enough = [&]() {
+        int current = 0;
+        socklen_t len = sizeof(current);
+        // The kernel doubles the requested size to cover its own overhead and reports the doubled one.
+        return ::getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &current, &len) == 0 and current / 2 >= bytes;
+    };
+    if (large_enough()) {
+        return true;
+    }
+    if (::setsockopt(fd, SOL_SOCKET, SO_RCVBUFFORCE, &bytes, sizeof(bytes)) != 0) {
+        (void)::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes));
+    }
+    return large_enough();
+}
+
 bool is_send_backpressure(int error) {
     return error == EAGAIN or error == EWOULDBLOCK or error == EINTR or error == ENOBUFS;
 }

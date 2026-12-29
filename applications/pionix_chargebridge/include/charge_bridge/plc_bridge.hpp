@@ -84,6 +84,7 @@ private:
     bool m_udp_on_error{false};
     bool m_tap_on_error{false};
     bool m_udp_ready{false};
+    bool m_receive_buffer_reported{false};
     bool m_tap_ready{false};
     everest::lib::util::observable<bool> m_cb_is_connected{false};
     everest::lib::util::observable<bool> m_ready{false};
