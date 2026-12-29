@@ -1863,7 +1863,8 @@ std::optional<NetworkConnectionProfile> read_profile_from_device_model(DeviceMod
 }
 
 bool write_profile_to_device_model(DeviceModelVariablesInterface& dm, int32_t slot,
-                                   const NetworkConnectionProfile& profile, const std::string& source) {
+                                   const NetworkConnectionProfile& profile, const std::string& source,
+                                   RejectedCredential rejected_credential) {
     // Values held before this write, for the variables written so far, to restore them when a later required write
     // fails: an owner of the slot can reject any of them.
     std::vector<std::pair<Variable, std::optional<std::string>>> written;
@@ -1920,6 +1921,11 @@ bool write_profile_to_device_model(DeviceModelVariablesInterface& dm, int32_t sl
             if (result == SetVariableStatusEnum::UnknownVariable) {
                 EVLOG_warning << "NetworkConfiguration slot " << slot << " has no " << var.name
                               << ", its value is not stored";
+                return true;
+            }
+            if (rejected_credential == RejectedCredential::Skip) {
+                EVLOG_warning << "Failed to set " << var.name.get() << " for slot " << slot
+                              << ", the profile is stored without it";
                 return true;
             }
             EVLOG_error << "Failed to set " << var.name.get() << " for slot " << slot;
@@ -2142,7 +2148,8 @@ void migrate_from_blob_if_needed(DeviceModelVariablesInterface& dm) {
                     ++failed;
                     continue;
                 }
-                if (write_profile_to_device_model(dm, slot, profile, "internal")) {
+                // The blob is cleared below, so a rejected credential must not cost the slot its profile
+                if (write_profile_to_device_model(dm, slot, profile, "internal", RejectedCredential::Skip)) {
                     ++imported;
                 } else {
                     ++failed;

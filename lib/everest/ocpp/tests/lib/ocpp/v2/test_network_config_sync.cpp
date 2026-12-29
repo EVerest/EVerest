@@ -391,6 +391,28 @@ TEST_F(NetworkConfigSyncTest, MigrateFromBlobPreservesBlobBasicAuthPassword) {
     EXPECT_EQ(result->basicAuthPassword->get(), "SlotSpecificPassword!");
 }
 
+// The blob is cleared after the migration, so a rejected password must not cost the slot its profile
+TEST_F(NetworkConfigSyncTest, MigrateFromBlobKeepsProfileWhosePasswordIsRejected) {
+    NetworkConfigurationComponentVariables::clear_slot_in_device_model(*dm, 1);
+
+    SetNetworkProfileRequest req;
+    req.configurationSlot = 1;
+    req.connectionData = make_basic_profile(1, "wss://auth.example.com/ocpp");
+    req.connectionData.identity = CiString<48>("CP001");
+    req.connectionData.basicAuthPassword = CiString<64>("tooshort");
+
+    seed_blob(*dm, make_blob({req}));
+    NetworkConfigurationComponentVariables::migrate_from_blob_if_needed(*dm);
+
+    const auto result = NetworkConfigurationComponentVariables::read_profile_from_device_model(*dm, 1);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->ocppCsmsUrl.get(), "wss://auth.example.com/ocpp");
+    ASSERT_TRUE(result->identity.has_value());
+    EXPECT_EQ(result->identity->get(), "CP001");
+    EXPECT_FALSE(result->basicAuthPassword.has_value());
+    EXPECT_TRUE(read_blob(*dm).empty());
+}
+
 TEST_F(NetworkConfigSyncTest, MigrateFromBlobPullsIdentityFromSecurityCtrlr) {
     NetworkConfigurationComponentVariables::clear_slot_in_device_model(*dm, 1);
 

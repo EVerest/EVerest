@@ -450,8 +450,14 @@ extern const Variable CsmsRootCertificateSerialNumber;
 extern const Variable HostName;
 ComponentVariable get_component_variable(const std::int32_t slot, const Variable& variable);
 std::optional<NetworkConnectionProfile> read_profile_from_device_model(DeviceModelVariablesInterface& dm, int32_t slot);
+/// \brief What to do when the device model rejects the Identity or BasicAuthPassword of a profile
+enum class RejectedCredential {
+    Fail, ///< The profile is not stored
+    Skip  ///< The profile is stored without the credential
+};
 bool write_profile_to_device_model(DeviceModelVariablesInterface& dm, int32_t slot,
-                                   const NetworkConnectionProfile& profile, const std::string& source);
+                                   const NetworkConnectionProfile& profile, const std::string& source,
+                                   RejectedCredential rejected_credential = RejectedCredential::Fail);
 void migrate_from_blob_if_needed(DeviceModelVariablesInterface& dm);
 void clear_slot_in_device_model(DeviceModelVariablesInterface& dm, int32_t slot);
 
