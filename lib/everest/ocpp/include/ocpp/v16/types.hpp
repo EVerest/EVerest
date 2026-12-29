@@ -146,6 +146,13 @@ SupportedFeatureProfiles string_to_supported_feature_profiles(const std::string_
 std::ostream& operator<<(std::ostream& os, const SupportedFeatureProfiles& supported_feature_profiles);
 
 /// \brief Contains the different connection states of the charge point
+/// \brief Why libocpp asks to unlock a connector
+enum class UnlockConnectorTrigger {
+    UnlockConnectorRequest, ///< UnlockConnector.req; the returned status is sent in the UnlockConnector.conf
+    EVDisconnected, ///< a transaction ended with EVDisconnected and UnlockConnectorOnEVSideDisconnect is true; the
+                    ///< returned status is ignored and the StopTransaction.req is sent once the callback returns
+};
+
 enum class ChargePointConnectionState {
     Disconnected, // state when disconnected
     Connected,    // state when ws is connected

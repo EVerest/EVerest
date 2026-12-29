@@ -142,6 +142,7 @@ struct GenericChargePointCallbacksMock : public ocpp_multi::GenericChargePointCa
     MOCK_METHOD(void, cb_default_price, (const types::session_cost::DefaultPrice& messages), (override));
     MOCK_METHOD(void, cb_der_active_directives, (const std::vector<ocpp::v21::SetDERControlRequest>& active_controls),
                 (override));
+    MOCK_METHOD(void, cb_lock_state, (std::int32_t evse_id, types::connector_lock::LockState lock_state), (override));
     MOCK_METHOD(void, cb_enforced_limits, (std::int32_t evse_id, const types::energy::EnforcedLimits& limits),
                 (override));
     MOCK_METHOD(void, cb_ev_info, (std::int32_t evse_id, const types::evse_manager::EVInfo& ev_info), (override));
@@ -214,8 +215,9 @@ struct GenericChargePointCallbacksMock : public ocpp_multi::GenericChargePointCa
                  const ocpp::v2::TransactionEventResponse& transaction_event_response,
                  const std::optional<std::string>& transaction_id, const ocpp::DateTime& timestamp),
                 (override));
-    MOCK_METHOD(ocpp::v2::UnlockConnectorResponse, cb_unlock_connector,
-                (std::int32_t evse_id, std::int32_t connector_id), (override));
+    MOCK_METHOD(UnlockResult, cb_unlock_connector, (std::int32_t evse_id, std::int32_t connector_id), (override));
+    MOCK_METHOD(void, cb_unlock_connector_on_ev_disconnect, (std::int32_t evse_id, std::int32_t connector_id),
+                (override));
     MOCK_METHOD(bool, cb_update_allowed_energy_transfer_modes,
                 (const std::vector<ocpp::v2::EnergyTransferModeEnum>& allowed_energy_transfer_modes,
                  const ocpp::CiString<36>& transaction_id),

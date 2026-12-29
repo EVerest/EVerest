@@ -2686,7 +2686,8 @@ void ChargePointImpl::handleUnlockConnectorRequest(ocpp::Call<UnlockConnectorReq
     } else {
 
         if (this->unlock_connector_callback != nullptr) {
-            response.status = this->unlock_connector_callback(call.msg.connectorId);
+            response.status =
+                this->unlock_connector_callback(call.msg.connectorId, UnlockConnectorTrigger::UnlockConnectorRequest);
         } else {
             response.status = UnlockStatus::NotSupported;
         }
@@ -4761,7 +4762,7 @@ void ChargePointImpl::stop_transaction(std::int32_t connector, Reason reason, st
     if (reason == Reason::EVDisconnected) {
         // unlock connector
         if (this->configuration.getUnlockConnectorOnEVSideDisconnect() && this->unlock_connector_callback != nullptr) {
-            this->unlock_connector_callback(connector);
+            this->unlock_connector_callback(connector, UnlockConnectorTrigger::EVDisconnected);
         }
     }
 
@@ -5055,7 +5056,7 @@ void ChargePointImpl::register_cancel_reservation_callback(
 }
 
 void ChargePointImpl::register_unlock_connector_callback(
-    const std::function<UnlockStatus(std::int32_t connector)>& callback) {
+    const std::function<UnlockStatus(std::int32_t connector, UnlockConnectorTrigger trigger)>& callback) {
     this->unlock_connector_callback = callback;
 }
 

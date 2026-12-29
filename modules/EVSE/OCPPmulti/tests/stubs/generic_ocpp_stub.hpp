@@ -48,6 +48,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::cb_is_reservation_for_token;
     using ocpp_multi::GenericOcpp::cb_is_reset_allowed;
     using ocpp_multi::GenericOcpp::cb_iso15118_certificate_request;
+    using ocpp_multi::GenericOcpp::cb_lock_state;
     using ocpp_multi::GenericOcpp::cb_log_status;
     using ocpp_multi::GenericOcpp::cb_ocpp_messages;
     using ocpp_multi::GenericOcpp::cb_pause_charging;
@@ -73,6 +74,7 @@ struct GenericOcppTester : private ocpp_multi::DeviceModelSources, public ocpp_m
     using ocpp_multi::GenericOcpp::cb_transaction_event;
     using ocpp_multi::GenericOcpp::cb_transaction_event_response;
     using ocpp_multi::GenericOcpp::cb_unlock_connector;
+    using ocpp_multi::GenericOcpp::cb_unlock_connector_on_ev_disconnect;
     using ocpp_multi::GenericOcpp::cb_update_allowed_energy_transfer_modes;
     using ocpp_multi::GenericOcpp::cb_update_firmware_request;
     using ocpp_multi::GenericOcpp::cb_validate_network_profile;

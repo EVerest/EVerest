@@ -16,6 +16,19 @@ config:
       is set to 0, composite schedules are only published when changed by CSMS
     type: integer
     default: 30
+  ConnectorUnlockConfirmationTimeoutMs:
+    description: >-
+      OCPP 1.6
+      OCPP 2.0.1
+      Time in ms to wait for the connector lock to report that it is open before an UnlockConnector.req is answered.
+      Answers Unlocked as soon as the evse_manager publishes lock_state Unlocked and UnlockFailed if it does not
+      within this time. An EVSE that never published a lock_state has no lock feedback and is answered without
+      waiting. 0 disables the wait: Unlocked is then answered once the unlock is commanded. Keep it below the
+      response timeout of the CSMS; no other message of the CSMS is handled during the wait.
+    type: integer
+    default: 0
+    minimum: 0
+    maximum: 30000
   CoreDatabasePath:
     description: >-
       OCPP 2.0.1

@@ -148,7 +148,7 @@ Some general notes: the "connector" parameter of some of the callbacks refers to
 
 - register_unlock_connector_callback
 
-  can be used by libocpp to force unlock a connector
+  can be used by libocpp to force unlock a connector. The "trigger" parameter tells whether an UnlockConnector.req was received or the EV disconnected while UnlockConnectorOnEVSideDisconnect is true. The returned status is only used for the UnlockConnector.conf
 
 - register_reserve_now_callback
 

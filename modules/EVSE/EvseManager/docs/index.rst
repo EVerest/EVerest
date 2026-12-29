@@ -155,6 +155,12 @@ lock, even if the lock never reported ``Unlocked`` in between.
 
 The session log shows every reported lock state and a timeout.
 
+The EvseManager republishes every reported state as ``lock_state`` of its
+``evse_manager`` interface, whether the check is enabled or not. The
+``force_unlock`` command only commands the unlock and does not wait for the
+lock. A module that needs the result, for example OCPPmulti for an
+``UnlockConnector.req``, follows ``lock_state``.
+
 DC Configuration
 ----------------
 

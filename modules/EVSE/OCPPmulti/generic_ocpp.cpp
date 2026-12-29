@@ -849,6 +849,8 @@ void GenericOcpp::init_evse_subscribe() {
         evse->subscribe_powermeter([this, evse_id](const auto& power_meter) { cb_powermeter(evse_id, power_meter); });
         evse->subscribe_powermeter_public_key_ocmf(
             [this, evse_id](const auto& power_meter) { cb_powermeter_public_key_ocmf(evse_id, power_meter); });
+        evse->subscribe_lock_state(
+            [this, evse_id](types::connector_lock::LockState lock_state) { cb_lock_state(evse_id, lock_state); });
         evse->subscribe_ev_info([this, evse_id](const auto& ev_info) { cb_ev_info(evse_id, ev_info); });
         evse->subscribe_enforced_limits([this, evse_id](const auto& limits) { cb_enforced_limits(evse_id, limits); });
         auto fault_handler = [this, evse_id](const auto& error) { cb_fault_handler(evse_id, error); };
@@ -2045,19 +2047,49 @@ void GenericOcpp::cb_transaction_event_response(const ocpp::v2::TransactionEvent
     }
 }
 
-ocpp::v2::UnlockConnectorResponse GenericOcpp::cb_unlock_connector(std::int32_t evse_id, std::int32_t connector_id) {
+void GenericOcpp::cb_lock_state(std::int32_t evse_id, types::connector_lock::LockState lock_state) {
+    mv_lock_states.handle()->insert_or_assign(evse_id, lock_state);
+    mv_lock_states.notify_all();
+}
+
+bool GenericOcpp::is_known_evse(std::int32_t evse_id) const {
+    return evse_id > 0 and static_cast<std::size_t>(evse_id) <= mv_requires.evse_manager.size();
+}
+
+GenericOcpp::UnlockResult GenericOcpp::cb_unlock_connector(std::int32_t evse_id, std::int32_t connector_id) {
+    using types::connector_lock::LockState;
+
     // FIXME: This needs to properly handle different connectors
-    ocpp::v2::UnlockConnectorResponse response;
-    if (evse_id > 0 && static_cast<std::size_t>(evse_id) <= mv_requires.evse_manager.size()) {
-        if (mv_requires.evse_manager.at(evse_id - 1)->call_force_unlock(connector_id)) {
-            response.status = ocpp::v2::UnlockStatusEnum::Unlocked;
-        } else {
-            response.status = ocpp::v2::UnlockStatusEnum::UnlockFailed;
-        }
-    } else {
-        response.status = ocpp::v2::UnlockStatusEnum::UnknownConnector;
+    if (not is_known_evse(evse_id)) {
+        return UnlockResult::UnknownEvse;
     }
-    return response;
+    if (not mv_requires.evse_manager.at(evse_id - 1)->call_force_unlock(connector_id)) {
+        return UnlockResult::NotSupported;
+    }
+
+    const std::chrono::milliseconds timeout{mv_config.getConnectorUnlockConfirmationTimeoutMs()};
+    if (timeout.count() == 0) {
+        return UnlockResult::Unlocked;
+    }
+
+    auto lock_states = mv_lock_states.handle();
+    if (lock_states->count(evse_id) == 0) {
+        return UnlockResult::Unlocked;
+    }
+    const auto unlocked = [&lock_states, evse_id] { return lock_states->at(evse_id) == LockState::Unlocked; };
+    lock_states.wait_for([this, &unlocked] { return unlocked() or mv_shutting_down.load(); }, timeout);
+    if (unlocked()) {
+        return UnlockResult::Unlocked;
+    }
+    EVLOG_warning << "Connector lock of evse_id " << evse_id << " did not confirm the unlock, last reported state: "
+                  << types::connector_lock::lock_state_to_string(lock_states->at(evse_id));
+    return UnlockResult::UnlockFailed;
+}
+
+void GenericOcpp::cb_unlock_connector_on_ev_disconnect(std::int32_t evse_id, std::int32_t connector_id) {
+    if (is_known_evse(evse_id)) {
+        mv_requires.evse_manager.at(evse_id - 1)->call_force_unlock(connector_id);
+    }
 }
 
 bool GenericOcpp::cb_update_allowed_energy_transfer_modes(
@@ -2305,6 +2337,11 @@ void GenericOcpp::shutdown() {
 
     // Unblock any ConnectivityManager thread waiting on a pending configure_network future.
     drain_pending_network_config_requests();
+
+    // Unblock an UnlockConnector.req waiting for the connector lock. Taking the lock first ensures a waiter that
+    // has already evaluated its condition is asleep and gets notified.
+    { const auto lock_states = mv_lock_states.handle(); }
+    mv_lock_states.notify_all();
 
     // the reset work uses the charge point, which the owner tears down after this
     join_reset_thread();

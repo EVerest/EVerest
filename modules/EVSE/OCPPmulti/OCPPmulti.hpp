@@ -49,6 +49,7 @@ public:
 
     [[nodiscard]] std::string getChargePointConfigPath() const override;
     [[nodiscard]] int getCompositeScheduleIntervalS() const override;
+    [[nodiscard]] int getConnectorUnlockConfirmationTimeoutMs() const override;
     [[nodiscard]] std::string getCoreDatabasePath() const override;
     [[nodiscard]] std::string getCustomErrorMappingPath() const override;
     [[nodiscard]] std::string getDatabasePath() const override;
@@ -84,6 +85,7 @@ namespace module {
 struct Conf {
     std::string ChargePointConfigPath;
     int CompositeScheduleIntervalS;
+    int ConnectorUnlockConfirmationTimeoutMs;
     std::string CoreDatabasePath;
     std::string CustomErrorMappingPath;
     std::string DatabasePath;

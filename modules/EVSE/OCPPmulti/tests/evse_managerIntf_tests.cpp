@@ -24,6 +24,7 @@
 //   hlc_session_failed:
 //   hw_capabilities:                       <used>
 //   limits:
+//   lock_state:                            <used>
 //   powermeter:                            <used>
 //   powermeter_public_key_ocmf:            <used in OCPP 1.6>
 //   ready:                                 <used> (tested in GenericOcppTester, init)
@@ -36,6 +37,8 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <future>
 #include <generic_ocpp.hpp>
 #include <string>
 
@@ -45,11 +48,13 @@
 #include "ocpp/v2/ocpp_enums.hpp"
 #include "ocpp/v2/ocpp_types.hpp"
 #include "stubs/generic_ocpp_stub.hpp"
+#include "v16_conversions.hpp"
 
 namespace {
 using namespace stubs;
 using ::testing::_;
 using ::testing::Return;
+using UnlockResult = ocpp_multi::GenericChargePointCallbacks::UnlockResult;
 
 // ----------------------------------------------------------------------------
 // cmds
@@ -133,11 +138,6 @@ TEST_F(GenericOcppRequiresTester, callEnableDisableInvalidEvse) {
 }
 
 TEST_F(GenericOcppRequiresTester, callForceUnlock) {
-    // call_force_unlock() used in cb_unlock_connector
-
-    using ocpp::v2::UnlockConnectorResponse;
-    using ocpp::v2::UnlockStatusEnum;
-
     // there are 2 EVSE Managers - check routing to the correct manager
     std::vector<json> received_0;
     std::vector<json> received_1;
@@ -149,23 +149,16 @@ TEST_F(GenericOcppRequiresTester, callForceUnlock) {
         [&received_1](const auto&, const auto&, const auto& data) { received_1.push_back(data); });
 
     interfaces->add_cmd_result("true"_json);
-    auto result = ocpp->cb_unlock_connector(1, 1);
-    // UnlockStatusEnum status;
-    // std::optional<StatusInfo> statusInfo;
-    // std::optional<CustomData> customData;
-    EXPECT_EQ(result.status, UnlockStatusEnum::Unlocked);
+    EXPECT_EQ(ocpp->cb_unlock_connector(1, 1), UnlockResult::Unlocked);
 
     interfaces->add_cmd_result("false"_json);
-    result = ocpp->cb_unlock_connector(1, 1);
-    EXPECT_EQ(result.status, UnlockStatusEnum::UnlockFailed);
+    EXPECT_EQ(ocpp->cb_unlock_connector(1, 1), UnlockResult::NotSupported);
 
     interfaces->add_cmd_result("true"_json);
-    result = ocpp->cb_unlock_connector(2, 1);
-    EXPECT_EQ(result.status, UnlockStatusEnum::Unlocked);
+    EXPECT_EQ(ocpp->cb_unlock_connector(2, 1), UnlockResult::Unlocked);
 
-    // interfaces->add_cmd_result("true"_json);
-    result = ocpp->cb_unlock_connector(3, 1);
-    EXPECT_EQ(result.status, UnlockStatusEnum::UnknownConnector);
+    EXPECT_EQ(ocpp->cb_unlock_connector(3, 1), UnlockResult::UnknownEvse);
+    EXPECT_EQ(ocpp->cb_unlock_connector(0, 1), UnlockResult::UnknownEvse);
 
     ASSERT_EQ(received_0.size(), 2);
     EXPECT_EQ(received_0[0], R"({"connector_id":1})"_json);
@@ -173,6 +166,130 @@ TEST_F(GenericOcppRequiresTester, callForceUnlock) {
 
     ASSERT_EQ(received_1.size(), 1);
     EXPECT_EQ(received_1[0], R"({"connector_id":1})"_json);
+}
+
+class UnlockConfirmationTester : public GenericOcppRequiresTester {
+protected:
+    static constexpr std::chrono::milliseconds LONG_TIMEOUT{30000};
+    static constexpr std::chrono::milliseconds SHORT_TIMEOUT{50};
+
+    // far below LONG_TIMEOUT, far above scheduling delays
+    static constexpr std::chrono::seconds PROMPT{10};
+
+    void set_timeout(std::chrono::milliseconds timeout) {
+        config.ConnectorUnlockConfirmationTimeoutMs = static_cast<int>(timeout.count());
+    }
+
+    // evse_index is the 0-based index of the evse_manager connection
+    void publish_lock_state(std::size_t evse_index, const std::string& state) {
+        interfaces->publish(evse_index, "lock_state", json(state));
+    }
+
+    std::future<UnlockResult> unlock_async(std::int32_t evse_id) {
+        interfaces->add_cmd_result("true"_json);
+        return std::async(std::launch::async, [this, evse_id] { return ocpp->cb_unlock_connector(evse_id, 1); });
+    }
+};
+
+TEST_F(UnlockConfirmationTester, waitsUntilUnlockedIsReported) {
+    set_timeout(LONG_TIMEOUT);
+    publish_lock_state(0, "Locked");
+
+    auto result = unlock_async(1);
+    EXPECT_EQ(result.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+
+    // neither another EVSE nor another state ends the wait
+    publish_lock_state(1, "Unlocked");
+    publish_lock_state(0, "Unknown");
+    EXPECT_EQ(result.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+
+    publish_lock_state(0, "Unlocked");
+    ASSERT_EQ(result.wait_for(PROMPT), std::future_status::ready);
+    EXPECT_EQ(result.get(), UnlockResult::Unlocked);
+}
+
+TEST_F(UnlockConfirmationTester, failsWithoutUnlockedWithinTheTimeout) {
+    set_timeout(SHORT_TIMEOUT);
+    publish_lock_state(0, "Locked");
+
+    const auto started = std::chrono::steady_clock::now();
+    interfaces->add_cmd_result("true"_json);
+    EXPECT_EQ(ocpp->cb_unlock_connector(1, 1), UnlockResult::UnlockFailed);
+    EXPECT_GE(std::chrono::steady_clock::now() - started, SHORT_TIMEOUT);
+}
+
+TEST_F(UnlockConfirmationTester, doesNotWaitIfTheLockIsAlreadyOpen) {
+    set_timeout(LONG_TIMEOUT);
+    publish_lock_state(0, "Unlocked");
+
+    auto result = unlock_async(1);
+    ASSERT_EQ(result.wait_for(PROMPT), std::future_status::ready);
+    EXPECT_EQ(result.get(), UnlockResult::Unlocked);
+}
+
+TEST_F(UnlockConfirmationTester, doesNotWaitWithoutLockFeedback) {
+    set_timeout(LONG_TIMEOUT);
+    publish_lock_state(1, "Locked");
+
+    auto result = unlock_async(1);
+    ASSERT_EQ(result.wait_for(PROMPT), std::future_status::ready);
+    EXPECT_EQ(result.get(), UnlockResult::Unlocked);
+}
+
+TEST_F(UnlockConfirmationTester, doesNotWaitWithoutConnectorLock) {
+    set_timeout(LONG_TIMEOUT);
+    publish_lock_state(0, "Locked");
+
+    interfaces->add_cmd_result("false"_json);
+    EXPECT_EQ(ocpp->cb_unlock_connector(1, 1), UnlockResult::NotSupported);
+}
+
+TEST_F(UnlockConfirmationTester, doesNotWaitWithTimeoutZero) {
+    publish_lock_state(0, "Locked");
+
+    interfaces->add_cmd_result("true"_json);
+    EXPECT_EQ(ocpp->cb_unlock_connector(1, 1), UnlockResult::Unlocked);
+}
+
+TEST_F(UnlockConfirmationTester, shutdownEndsTheWait) {
+    set_timeout(LONG_TIMEOUT);
+    publish_lock_state(0, "Locked");
+
+    auto result = unlock_async(1);
+    EXPECT_EQ(result.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+
+    ocpp->shutdown();
+    ASSERT_EQ(result.wait_for(PROMPT), std::future_status::ready);
+    EXPECT_EQ(result.get(), UnlockResult::UnlockFailed);
+}
+
+TEST_F(UnlockConfirmationTester, evDisconnectCommandsTheUnlockWithoutWaiting) {
+    set_timeout(LONG_TIMEOUT);
+    publish_lock_state(0, "Locked");
+
+    std::vector<json> received;
+    interfaces->subscribe_var("evse_manager", "call_force_unlock", 0,
+                              [&received](const auto&, const auto&, const auto& data) { received.push_back(data); });
+
+    auto done = std::async(std::launch::async, [this] {
+        ocpp->cb_unlock_connector_on_ev_disconnect(1, 1);
+        ocpp->cb_unlock_connector_on_ev_disconnect(0, 1);
+        ocpp->cb_unlock_connector_on_ev_disconnect(3, 1);
+    });
+    ASSERT_EQ(done.wait_for(PROMPT), std::future_status::ready);
+    done.get();
+    ASSERT_EQ(received.size(), 1);
+    EXPECT_EQ(received[0], R"({"connector_id":1})"_json);
+}
+
+TEST(UnlockResultV16Conversion, keepsUnlockFailedApartFromNotSupported) {
+    using ocpp::v16::UnlockStatus;
+    using ocpp_multi::v16_conversions::convert;
+
+    EXPECT_EQ(convert(UnlockResult::Unlocked), UnlockStatus::Unlocked);
+    EXPECT_EQ(convert(UnlockResult::UnlockFailed), UnlockStatus::UnlockFailed);
+    EXPECT_EQ(convert(UnlockResult::NotSupported), UnlockStatus::NotSupported);
+    EXPECT_EQ(convert(UnlockResult::UnknownEvse), UnlockStatus::NotSupported);
 }
 
 TEST_F(GenericOcppRequiresTester, callGetEvse) {

@@ -55,6 +55,21 @@ auto convert(const ocpp::v2::MessageContent& value) {
     return result;
 }
 
+ocpp::v2::UnlockStatusEnum to_unlock_status(ocpp_multi::GenericChargePointCallbacks::UnlockResult value) {
+    using UnlockResult = ocpp_multi::GenericChargePointCallbacks::UnlockResult;
+
+    switch (value) {
+    case UnlockResult::Unlocked:
+        return ocpp::v2::UnlockStatusEnum::Unlocked;
+    case UnlockResult::UnknownEvse:
+        return ocpp::v2::UnlockStatusEnum::UnknownConnector;
+    case UnlockResult::UnlockFailed:
+    case UnlockResult::NotSupported: // OCPP 2.x has no such status
+    default:
+        return ocpp::v2::UnlockStatusEnum::UnlockFailed;
+    }
+}
+
 auto convert(ocpp::v2::ResetEnum value) {
     using ResetType = ocpp_multi::GenericChargePointCallbacks::ResetType;
     ResetType result{};
@@ -430,8 +445,10 @@ ocpp::v2::Callbacks ChargePointV2::configure_callbacks() {
         m_callbacks_ptr->cb_connector_effective_operative_status(args...);
     };
     callbacks.pause_charging_callback = [this](auto&&... args) { m_callbacks_ptr->cb_pause_charging(args...); };
-    callbacks.unlock_connector_callback = [this](auto&&... args) {
-        return m_callbacks_ptr->cb_unlock_connector(args...);
+    callbacks.unlock_connector_callback = [this](std::int32_t evse_id, std::int32_t connector_id) {
+        ocpp::v2::UnlockConnectorResponse response;
+        response.status = to_unlock_status(m_callbacks_ptr->cb_unlock_connector(evse_id, connector_id));
+        return response;
     };
     callbacks.is_reservation_for_token_callback = [this](auto evse_id, const auto& idToken, const auto& groupIdToken) {
         return m_callbacks_ptr->cb_is_reservation_for_token(evse_id, idToken, groupIdToken);
