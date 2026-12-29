@@ -3,7 +3,6 @@
 #ifndef OCPP_V2_TRANSACTION_HANDLER_HPP
 #define OCPP_V2_TRANSACTION_HANDLER_HPP
 
-#include <ocpp/common/aligned_timer.hpp>
 #include <ocpp/v2/ocpp_types.hpp>
 
 namespace ocpp {
@@ -24,11 +23,6 @@ struct EnhancedTransaction : public Transaction {
     std::optional<float> active_energy_import_start_value;
     DateTime start_time;
     bool check_max_active_import_energy = false;
-
-    ClockAlignedTimer sampled_tx_updated_meter_values_timer;
-    ClockAlignedTimer sampled_tx_ended_meter_values_timer;
-    ClockAlignedTimer aligned_tx_updated_meter_values_timer;
-    ClockAlignedTimer aligned_tx_ended_meter_values_timer;
 
     /// @brief Get the current sequence number of the transaction message.
     /// @details This method also increments the sequence number.

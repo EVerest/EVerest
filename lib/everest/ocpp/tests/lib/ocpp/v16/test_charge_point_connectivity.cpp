@@ -594,6 +594,77 @@ TEST_F(ChargePointSecuritySwitchTest, AcceptedSwitchRevertedOnTimeout) {
     charge_point->stop();
 }
 
+// The revert uses members of the charge point, so the destructor waits for a revert that has started.
+TEST_F(ChargePointSecuritySwitchTest, DestructionWaitsForRunningRevert) {
+    std::promise<void> revert_started;
+    std::atomic<bool> members_exist{false};
+    auto charge_point = make_charge_point();
+    // Destroyed before the revert timer
+    const std::weak_ptr<DatabaseHandler> member = charge_point->database_handler;
+    // Only the revert disconnects here
+    ON_CALL(*this->connectivity_manager, disconnect()).WillByDefault([&]() {
+        revert_started.set_value();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        members_exist = not member.expired();
+    });
+    charge_point->start({}, BootReasonEnum::PowerUp, {}, /*start_connecting=*/false);
+    ASSERT_EQ(charge_point->set_configuration_key("SecurityProfile", "1"), ConfigurationStatus::Accepted);
+    ASSERT_EQ(revert_started.get_future().wait_for(REVERT_TIMEOUT + std::chrono::seconds(5)),
+              std::future_status::ready);
+
+    charge_point.reset();
+
+    EXPECT_TRUE(members_exist);
+}
+
+/// \brief Changes the time offset shortly after the charge point was constructed
+class TimeOffsetConfiguration : public ChargePointConfiguration {
+public:
+    using ChargePointConfiguration::ChargePointConfiguration;
+
+    bool getCustomDisplayCostAndPriceEnabled() override {
+        return true;
+    }
+
+    std::optional<std::string> getNextTimeOffsetTransitionDateTime() override {
+        return ocpp::DateTime(date::utc_clock::now() + std::chrono::seconds(1)).to_rfc3339();
+    }
+
+    std::optional<std::string> getTimeOffsetNextTransition() override {
+        this->on_time_offset_change();
+        return std::nullopt;
+    }
+
+    std::function<void()> on_time_offset_change;
+};
+
+// Timer callbacks use members of the charge point, so the destructor waits for one that is running.
+TEST_F(ChargePointConnectivityTestBase, DestructionWaitsForRunningTimerCallback) {
+    std::ifstream ifs(CONFIG_FILE_LOCATION_V16);
+    const std::string config_file((std::istreambuf_iterator<char>(ifs)), (std::istreambuf_iterator<char>()));
+    auto time_offset_configuration =
+        std::make_unique<TimeOffsetConfiguration>(config_file, CONFIG_DIR_V16, USER_CONFIG_FILE_LOCATION_V16);
+    std::promise<void> callback_started;
+    std::atomic<bool> members_exist{false};
+    auto transaction = std::make_shared<Transaction>(-1, 1, "session", CiString<20>(std::string("tag")), 0.0,
+                                                     std::nullopt, ocpp::DateTime(), nullptr);
+    // Belongs to the transaction handler, which is destroyed before the timer
+    const std::weak_ptr<Transaction> member = transaction;
+    time_offset_configuration->on_time_offset_change = [&]() {
+        callback_started.set_value();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        members_exist = not member.expired();
+    };
+    this->configuration = std::move(time_offset_configuration);
+    auto charge_point = make_charge_point();
+    charge_point->transaction_handler->add_transaction(std::move(transaction));
+    ASSERT_EQ(callback_started.get_future().wait_for(std::chrono::seconds(10)), std::future_status::ready);
+
+    charge_point.reset();
+
+    EXPECT_TRUE(members_exist);
+}
+
 // An accepted switch while a CALL is in flight connects with the new profile only after that CALL is answered, so the
 // answer is not lost with the old connection, and the revert timeout is counted from that connect().
 TEST_F(ChargePointSecuritySwitchTest, AcceptedSwitchConnectsAfterCallInFlightIsAnswered) {

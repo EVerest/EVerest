@@ -76,7 +76,9 @@ ChargePointImpl::ChargePointImpl(
     message_log_path(message_log_path.string()), // .string() for compatibility with boost::filesystem
     share_path(share_path),
     connectivity_manager(connectivity_manager) {
-    this->heartbeat_timer = std::make_unique<Everest::SteadyTimer>(&this->io_context, [this]() { this->heartbeat(); });
+    this->certificate_worker = std::make_unique<decltype(this->certificate_worker)::element_type>(0, 1);
+    this->heartbeat_timer =
+        std::make_unique<everest::lib::timer::Timer>(this->timer_thread.get(), [this]() { this->heartbeat(); });
     this->heartbeat_interval = this->configuration.getHeartbeatInterval();
     auto database_connection = std::make_unique<everest::db::sqlite::Connection>(
         database_path / (this->configuration.getChargePointId() + ".db"));
@@ -125,40 +127,44 @@ ChargePointImpl::ChargePointImpl(
     }
 
     this->boot_notification_timer =
-        std::make_unique<Everest::SteadyTimer>(&this->io_context, [this]() { this->boot_notification(); });
+        std::make_unique<everest::lib::timer::Timer>(this->timer_thread.get(), [this]() { this->boot_notification(); });
 
     for (std::int32_t connector = 0; connector < this->configuration.getNumberOfConnectors() + 1; connector++) {
-        this->status_notification_timers.push_back(std::make_unique<Everest::SteadyTimer>(&this->io_context));
+        this->status_notification_timers.push_back(
+            std::make_unique<everest::lib::timer::Timer>(this->timer_thread.get()));
     }
 
-    this->clock_aligned_meter_values_timer =
-        std::make_unique<ClockAlignedTimer>(&this->io_context, [this]() { this->clock_aligned_meter_values_sample(); });
+    this->clock_aligned_meter_values_timer = std::make_unique<ClockAlignedTimer>(this->timer_thread.get());
 
-    this->client_certificate_timer = std::make_unique<Everest::SteadyTimer>(&this->io_context, [this]() {
-        EVLOG_info << "Checking if CSMS client certificate has expired";
-        const int expiry_days_count = this->evse_security->get_leaf_expiry_days_count(
-            ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
-        if (expiry_days_count < 30) {
-            EVLOG_info << "CSMS client certificate is invalid in " << expiry_days_count
-                       << " days. Requesting new certificate with certificate signing request";
-            this->sign_certificate(ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
-        } else {
-            EVLOG_info << "CSMS client certificate is still valid.";
-        }
+    this->client_certificate_timer = std::make_unique<everest::lib::timer::Timer>(this->timer_thread.get(), [this]() {
+        this->queue_certificate_task([this]() {
+            EVLOG_info << "Checking if CSMS client certificate has expired";
+            const int expiry_days_count = this->evse_security->get_leaf_expiry_days_count(
+                ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
+            if (expiry_days_count < 30) {
+                EVLOG_info << "CSMS client certificate is invalid in " << expiry_days_count
+                           << " days. Requesting new certificate with certificate signing request";
+                this->sign_certificate(ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
+            } else {
+                EVLOG_info << "CSMS client certificate is still valid.";
+            }
+        });
         this->client_certificate_timer->interval(CLIENT_CERTIFICATE_TIMER_INTERVAL);
     });
 
-    this->v2g_certificate_timer = std::make_unique<Everest::SteadyTimer>(&this->io_context, [this]() {
-        EVLOG_info << "Checking if V2GCertificate has expired";
-        const int expiry_days_count =
-            this->evse_security->get_leaf_expiry_days_count(ocpp::CertificateSigningUseEnum::V2GCertificate);
-        if (expiry_days_count < 30) {
-            EVLOG_info << "V2GCertificate is invalid in " << expiry_days_count
-                       << " days. Requesting new certificate with certificate signing request";
-            this->data_transfer_pnc_sign_certificate();
-        } else {
-            EVLOG_info << "V2GCertificate is still valid.";
-        }
+    this->v2g_certificate_timer = std::make_unique<everest::lib::timer::Timer>(this->timer_thread.get(), [this]() {
+        this->queue_certificate_task([this]() {
+            EVLOG_info << "Checking if V2GCertificate has expired";
+            const int expiry_days_count =
+                this->evse_security->get_leaf_expiry_days_count(ocpp::CertificateSigningUseEnum::V2GCertificate);
+            if (expiry_days_count < 30) {
+                EVLOG_info << "V2GCertificate is invalid in " << expiry_days_count
+                           << " days. Requesting new certificate with certificate signing request";
+                this->data_transfer_pnc_sign_certificate();
+            } else {
+                EVLOG_info << "V2GCertificate is still valid.";
+            }
+        });
         this->v2g_certificate_timer->interval(V2G_CERTIFICATE_TIMER_INTERVAL);
     });
 
@@ -218,8 +224,8 @@ ChargePointImpl::ChargePointImpl(
         this->connectors.insert(std::make_pair(id, std::make_shared<Connector>(id)));
     }
 
-    this->smart_charging_handler =
-        std::make_unique<SmartChargingHandler>(this->connectors, this->database_handler, this->configuration);
+    this->smart_charging_handler = std::make_unique<SmartChargingHandler>(
+        this->connectors, this->database_handler, this->configuration, this->timer_thread.get());
     this->load_charging_profiles();
 
     // ISO15118 PnC handlers
@@ -244,8 +250,8 @@ ChargePointImpl::ChargePointImpl(
             [this](ocpp::Call<ocpp::v16::DataTransferRequest> call) {
                 this->handle_data_transfer_install_certificate(call);
             };
-        this->ocsp_request_timer = std::make_unique<Everest::SteadyTimer>(&this->io_context, [this]() {
-            this->update_ocsp_cache();
+        this->ocsp_request_timer = std::make_unique<everest::lib::timer::Timer>(this->timer_thread.get(), [this]() {
+            this->queue_certificate_task([this]() { this->update_ocsp_cache(); });
             int32_t ocsp_request_interval = OCSP_REQUEST_INTERVAL_DEFAULT;
             try {
                 ocsp_request_interval = this->configuration.getOcspRequestInterval();
@@ -295,6 +301,24 @@ ChargePointImpl::ChargePointImpl(
 ChargePointImpl::~ChargePointImpl() {
     // Suppress deferred websocket callbacks before any member is destroyed.
     this->connectivity_manager->disarm_connection_callbacks();
+    // Timer callbacks use members that are destroyed before the timers.
+    this->security_profile_revert_timer.stop_and_wait();
+    this->timer_thread.reset();
+    // Only timers queue certificate tasks, and a task the worker has started still uses the members.
+    this->certificate_tasks_cancelled = true;
+    this->certificate_worker.reset();
+}
+
+void ChargePointImpl::LogCertificateTaskException::handle_exception(std::exception_ptr exception) noexcept {
+    try {
+        std::rethrow_exception(exception);
+    } catch (const everest::lib::util::thread_limit_stall&) {
+        // Certificate tasks run one after the other, so one waiting for a long OCSP update is expected.
+    } catch (const std::exception& e) {
+        EVLOG_error << "Certificate task failed: " << e.what();
+    } catch (...) {
+        EVLOG_error << "Certificate task failed with an unknown exception";
+    }
 }
 
 std::unique_ptr<ocpp::MessageQueue<v16::MessageType>> ChargePointImpl::create_message_queue() {
@@ -544,8 +568,9 @@ void ChargePointImpl::clock_aligned_meter_values_sample() {
         auto meter_value = this->get_latest_meter_value(
             connector, this->configuration.getMeterValuesAlignedDataVector(), ReadingContext::Sample_Clock);
         if (meter_value.has_value()) {
-            if (this->transaction_handler->transaction_active(connector)) {
-                this->transaction_handler->get_transaction(connector)->add_meter_value(meter_value.value());
+            const auto transaction = this->transaction_handler->get_transaction(connector);
+            if (transaction != nullptr && transaction->is_active()) {
+                transaction->add_meter_value(meter_value.value());
             }
             this->send_meter_value(connector, meter_value.value());
         } else {
@@ -570,7 +595,7 @@ void ChargePointImpl::update_clock_aligned_meter_values_interval() {
 
     if (clock_aligned_data_interval > 0) {
         this->clock_aligned_meter_values_timer->interval_starting_from(
-            std::chrono::seconds(clock_aligned_data_interval),
+            [this]() { this->clock_aligned_meter_values_sample(); }, std::chrono::seconds(clock_aligned_data_interval),
             std::chrono::floor<date::days>(date::utc_clock::to_sys(date::utc_clock::now())));
     } else {
         this->clock_aligned_meter_values_timer->stop();
@@ -3122,6 +3147,14 @@ void ChargePointImpl::sign_certificate(const ocpp::CertificateSigningUseEnum& ce
     this->message_dispatcher->dispatch_call(call, initiated_by_trigger_message);
 }
 
+void ChargePointImpl::queue_certificate_task(std::function<void()> task) {
+    this->certificate_worker->run([this, task = std::move(task)]() {
+        if (not this->certificate_tasks_cancelled) {
+            task();
+        }
+    });
+}
+
 void ChargePointImpl::update_ocsp_cache() {
     try {
         EVLOG_info << "Updating OCSP cache for V2G leaf certificates";
@@ -3689,7 +3722,7 @@ void ChargePointImpl::set_connector_trigger_metervalue_timer(const DateTime& dat
     const std::int32_t connector_id = connector->id;
 
     connector->trigger_metervalue_at_time_timer =
-        std::make_unique<Everest::SystemTimer>(&this->io_context, [this, connector_id]() {
+        std::make_unique<everest::lib::timer::Timer>(this->timer_thread.get(), [this, connector_id]() {
             const std::optional<MeterValue>& meter_value = get_latest_meter_value(
                 connector_id, {{Measurand::Energy_Active_Import_Register, std::nullopt}}, ReadingContext::Other);
             if (!meter_value.has_value()) {
@@ -3698,7 +3731,7 @@ void ChargePointImpl::set_connector_trigger_metervalue_timer(const DateTime& dat
                 send_meter_value(connector_id, meter_value.value());
             }
         });
-    connector->trigger_metervalue_at_time_timer->at(trigger_timepoint);
+    connector->trigger_metervalue_at_time_timer->at(date::utc_clock::to_sys(trigger_timepoint));
 }
 
 void ChargePointImpl::set_time_offset_timer(const std::string& date_time) {
@@ -3713,14 +3746,14 @@ void ChargePointImpl::set_time_offset_timer(const std::string& date_time) {
         return;
     }
 
-    this->change_time_offset_timer = std::make_unique<Everest::SystemTimer>(&this->io_context, [this]() {
+    this->change_time_offset_timer = std::make_unique<everest::lib::timer::Timer>(this->timer_thread.get(), [this]() {
         const std::optional<std::string> next_offset = this->configuration.getTimeOffsetNextTransition();
         if (next_offset.has_value()) {
             this->configuration.setDisplayTimeOffset(next_offset.value());
         }
     });
 
-    this->change_time_offset_timer->at(d.to_time_point());
+    this->change_time_offset_timer->at(date::utc_clock::to_sys(d.to_time_point()));
 }
 
 void ChargePointImpl::status_notification(const std::int32_t connector, const ChargePointErrorCode errorCode,
@@ -4641,39 +4674,40 @@ void ChargePointImpl::on_transaction_started(const std::int32_t& connector, cons
         this->status->submit_event(connector, FSMEvent::UsageInitiated, ocpp::DateTime());
     }
 
-    auto meter_values_sample_timer = std::make_unique<Everest::SteadyTimer>(&this->io_context, [this, connector]() {
-        const auto meter_value = this->get_latest_meter_value(
-            connector, this->configuration.getMeterValuesSampledDataVector(), ReadingContext::Sample_Periodic);
-        if (meter_value.has_value()) {
-            this->transaction_handler->add_meter_value(connector, meter_value.value());
-            this->send_meter_value(connector, meter_value.value());
+    auto meter_values_sample_timer =
+        std::make_unique<everest::lib::timer::Timer>(this->timer_thread.get(), [this, connector]() {
+            const auto meter_value = this->get_latest_meter_value(
+                connector, this->configuration.getMeterValuesSampledDataVector(), ReadingContext::Sample_Periodic);
+            if (meter_value.has_value()) {
+                this->transaction_handler->add_meter_value(connector, meter_value.value());
+                this->send_meter_value(connector, meter_value.value());
 
-            // this updates the last meter value in the database
-            const auto transaction = this->transaction_handler->get_transaction(connector);
-            if (transaction != nullptr) {
-                for (const auto& entry : meter_value.value().sampledValue) {
-                    if (entry.measurand == Measurand::Energy_Active_Import_Register and !entry.phase.has_value()) {
-                        // this is the entry for Energy.Active.Import.Register total
-                        try {
-                            this->database_handler->update_transaction_meter_value(
-                                transaction->get_session_id(), std::stoi(entry.value),
-                                meter_value.value().timestamp.to_rfc3339());
-                        } catch (const std::invalid_argument& e) {
-                            EVLOG_warning << "Processed invalid meter value: " << entry.value
-                                          << " while updating database";
-                        } catch (const QueryExecutionException& e) {
-                            EVLOG_warning << "Could not update meter value of transaction with session_id "
-                                          << transaction->get_session_id() << " in the database: " << e.what();
+                // this updates the last meter value in the database
+                const auto transaction = this->transaction_handler->get_transaction(connector);
+                if (transaction != nullptr) {
+                    for (const auto& entry : meter_value.value().sampledValue) {
+                        if (entry.measurand == Measurand::Energy_Active_Import_Register and !entry.phase.has_value()) {
+                            // this is the entry for Energy.Active.Import.Register total
+                            try {
+                                this->database_handler->update_transaction_meter_value(
+                                    transaction->get_session_id(), std::stoi(entry.value),
+                                    meter_value.value().timestamp.to_rfc3339());
+                            } catch (const std::invalid_argument& e) {
+                                EVLOG_warning << "Processed invalid meter value: " << entry.value
+                                              << " while updating database";
+                            } catch (const QueryExecutionException& e) {
+                                EVLOG_warning << "Could not update meter value of transaction with session_id "
+                                              << transaction->get_session_id() << " in the database: " << e.what();
+                            }
                         }
                     }
                 }
+            } else {
+                EVLOG_warning
+                    << "Could not send and add meter value to transaction for uninitialized measurement at connector#"
+                    << connector;
             }
-        } else {
-            EVLOG_warning
-                << "Could not send and add meter value to transaction for uninitialized measurement at connector#"
-                << connector;
-        }
-    });
+        });
     meter_values_sample_timer->interval(std::chrono::seconds(this->configuration.getMeterValueSampleInterval()));
     const std::shared_ptr<Transaction> transaction = std::make_shared<Transaction>(
         this->transaction_handler->get_negative_random_transaction_id(), connector, session_id, CiString<20>(id_token),

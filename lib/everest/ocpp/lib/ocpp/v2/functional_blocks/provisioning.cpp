@@ -92,7 +92,8 @@ Provisioning::Provisioning(const FunctionalBlockContext& functional_block_contex
     reset_callback(reset_callback),
     stop_transaction_callback(stop_transaction_callback),
     variable_changed_callback(variable_changed_callback),
-    registration_status(registration_status) {
+    registration_status(registration_status),
+    boot_notification_timer(functional_block_context.timer_thread) {
 }
 
 void Provisioning::handle_message(const ocpp::EnhancedMessage<MessageType>& message) {

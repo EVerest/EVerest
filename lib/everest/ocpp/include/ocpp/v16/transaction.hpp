@@ -6,7 +6,7 @@
 #include <memory>
 #include <random>
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <ocpp/v16/ocpp_types.hpp>
 #include <ocpp/v16/types.hpp>
 
@@ -35,7 +35,7 @@ private:
     bool active;
     bool finished;
     bool has_signed_meter_values;
-    std::unique_ptr<Everest::SteadyTimer> meter_values_sample_timer;
+    std::unique_ptr<everest::lib::timer::Timer> meter_values_sample_timer;
     std::string start_transaction_message_id;
     std::string stop_transaction_message_id;
     std::shared_ptr<StampedEnergyWh> stop_energy_wh;
@@ -47,7 +47,7 @@ public:
     /// on the provided \p connector
     Transaction(const std::int32_t transaction_id, const std::int32_t& connector, const std::string& session_id,
                 const CiString<20>& id_token, const double meter_start, std::optional<std::int32_t> reservation_id,
-                const ocpp::DateTime& timestamp, std::unique_ptr<Everest::SteadyTimer> meter_values_sample_timer);
+                const ocpp::DateTime& timestamp, std::unique_ptr<everest::lib::timer::Timer> meter_values_sample_timer);
 
     /// \brief Provides the energy in Wh at the start of the transaction
     /// \returns the energy in Wh combined with a timestamp
@@ -144,7 +144,9 @@ public:
 /// \brief Contains transactions for all available connectors and manages access to these transactions
 class TransactionHandler {
 private:
-    std::mutex active_transactions_mutex;
+    // Protects both vectors. The timer callback of a transaction takes it, so no transaction is destroyed while it is
+    // held: the destructor of a timer may wait for the callback.
+    std::mutex transactions_mutex;
     // size is equal to the number of connectors
     std::int32_t number_of_connectors;
 

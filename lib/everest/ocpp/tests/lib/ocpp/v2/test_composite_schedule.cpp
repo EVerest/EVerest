@@ -1185,7 +1185,7 @@ TEST_F(CompositeScheduleTestFixtureV2, TxDefaultConnector0) {
 
     const DateTime tx_start_time = ocpp::DateTime("2024-01-02T08:00:00");
     const DateTime request_time = ocpp::DateTime("2024-01-02T08:03:00");
-    auto timer = std::unique_ptr<Everest::SteadyTimer>();
+    auto timer = std::unique_ptr<everest::lib::timer::Timer>();
 
     this->evse_manager->open_transaction(1, "TX_ID_12345", tx_start_time);
 

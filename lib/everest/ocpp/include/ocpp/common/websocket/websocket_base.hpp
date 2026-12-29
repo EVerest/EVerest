@@ -8,7 +8,7 @@
 #include <mutex>
 #include <thread>
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 
 #include <ocpp/common/constants.hpp>
 #include <ocpp/common/types.hpp>
@@ -71,8 +71,7 @@ protected:
     std::function<void(const WebsocketCloseReason reason)> stopped_connecting_callback;
     std::function<void(const std::string& message)> message_callback;
     std::function<void(ConnectionFailedReason)> connection_failed_callback;
-    std::shared_ptr<boost::asio::steady_timer> reconnect_timer;
-    std::unique_ptr<Everest::SteadyTimer> ping_timer;
+    std::unique_ptr<everest::lib::timer::Timer> ping_timer;
     std::atomic_bool ping_cleared;
     std::int32_t ping_elapsed_s;
     std::int32_t pong_elapsed_s;
@@ -98,16 +97,9 @@ protected:
     /// \brief getter for authorization header for connection with basic authentication
     std::optional<std::string> getAuthorizationHeader();
 
-    /// \brief Logs websocket connection error
-    static void log_on_fail(const std::error_code& ec, const boost::system::error_code& transport_ec,
-                            const int http_status);
-
     /// \brief Calculates and returns the reconnect interval based on int retry_backoff_random_range_s,
     /// retry_backoff_repeat_times, int retry_backoff_wait_minimum_s of the WebsocketConnectionOptions
     long get_reconnect_interval();
-
-    // \brief cancels the reconnect timer
-    void cancel_reconnect_timer();
 
     /// \brief send a websocket ping
     virtual void ping() = 0;

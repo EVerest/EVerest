@@ -41,6 +41,7 @@ target_sources(libocpp_unit_tests PRIVATE
         test_charge_point_firmware_connectors.cpp
         test_charge_point_profile_switch.cpp
         test_charge_point_remote_start_charging_profile.cpp
+        test_charge_point_certificate_tasks.cpp
         test_config_validation.cpp
         utils_tests.cpp
         test_configuration.cpp
@@ -49,6 +50,7 @@ target_sources(libocpp_unit_tests PRIVATE
         test_variable_resolver.cpp
         test_known_keys_yaml.cpp
         test_message_from_json.cpp
+        test_transaction_handler.cpp
 )
 
 # Copy the json files used for testing to the destination directory

@@ -2820,7 +2820,7 @@ TEST_F(DERControlTest, ComputeActiveDirectives_FiltersByEffectiveness) {
 }
 
 // A DB read failure on the emit path is a database fault, not a callback fault: it must neither invoke
-// the provider callback nor propagate out of the timer-callback path (else io_context.run() → terminate).
+// the provider callback nor propagate out of the timer-callback path (else the process terminates).
 TEST_F(DERControlTest, ActiveDirectives_DbReadThrowsOnEmit_DoesNotInvokeCallback) {
     bool callback_invoked = false;
     DERControl der_control(functional_block_context,
@@ -2873,7 +2873,7 @@ TEST_F(DERControlTest, NotifyDerAlarm_DispatchesNotifyDERAlarmRequest) {
 
 // =============================================================================
 // Provider-callback fault isolation: a throwing provider callback on the timer
-// thread must not escape to io_context.run() → std::terminate().
+// thread must not escape, which would terminate the process.
 // =============================================================================
 
 // A throwing active-directives callback must not propagate out of check_scheduled_controls.

@@ -289,7 +289,7 @@ DERControl::~DERControl() {
     }
     // 2. Cancel the timer.
     this->scheduled_control_timer.stop();
-    // 3. Re-acquire the handle to drain any callback already running on the io thread.
+    // 3. Re-acquire the handle to drain any callback already running on the timer thread.
     //    Required because ChargePoint frees DatabaseHandler before DERControl.
     (void)this->stopping.handle();
 }

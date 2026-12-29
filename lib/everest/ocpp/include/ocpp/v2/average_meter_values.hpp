@@ -4,7 +4,6 @@
 #pragma once
 
 #include <everest/logging.hpp>
-#include <everest/timer.hpp>
 #include <ocpp/common/types.hpp>
 #include <ocpp/v2/ocpp_enums.hpp>
 #include <ocpp/v2/ocpp_types.hpp>

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
+#include <everest/timer/timer.hpp>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -172,7 +173,7 @@ protected:
     testing::MockFunction<bool(json message)> send_callback_mock;
     std::unique_ptr<MessageQueue<TestMessageType>> message_queue;
     // Declared after message_queue so that it is destroyed first, waiting for a CallResult it is delivering
-    Everest::SteadyTimer reception_timer;
+    everest::lib::timer::Timer reception_timer;
 
     int get_call_count() {
         std::lock_guard<std::mutex> lock(call_marker_mutex);

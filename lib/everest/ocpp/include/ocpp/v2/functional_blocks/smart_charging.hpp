@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <everest/util/async/monitor.hpp>
 
 #include <ocpp/v2/dynamic_schedule_manager.hpp>
@@ -232,7 +232,7 @@ private:
     };
     everest::lib::util::monitor<OfflineState> m_offline_state;
     // Destroy and join the timer before the state, dynamic tracking, callbacks and context it uses.
-    Everest::Timer<std::chrono::steady_clock> m_offline_timer;
+    everest::lib::timer::Timer m_offline_timer;
 
     void on_offline_deadline();
 

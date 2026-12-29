@@ -3,7 +3,9 @@
 #ifndef OCPP_COMMON_CHARGE_POINT_HPP
 #define OCPP_COMMON_CHARGE_POINT_HPP
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
+
+#include <everest/timer/timer.hpp>
 
 #include <ocpp/common/evse_security.hpp>
 #include <ocpp/common/evse_security_impl.hpp>
@@ -19,9 +21,9 @@ protected:
     std::shared_ptr<EvseSecurity> evse_security;
     std::shared_ptr<MessageLogging> logging;
 
-    boost::asio::io_context io_context;
-    boost::shared_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work;
-    std::thread io_context_thread;
+    /// \brief Runs the timers. The destructor of a derived class resets it first, so that no timer callback uses
+    /// members that are destroyed already.
+    std::unique_ptr<everest::lib::timer::TimerThread> timer_thread;
 
 public:
     /// \brief Constructor for ChargingStationBase

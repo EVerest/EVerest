@@ -59,7 +59,6 @@ WebsocketBase::WebsocketBase() :
     connected_callback(nullptr),
     stopped_connecting_callback(nullptr),
     message_callback(nullptr),
-    reconnect_timer(nullptr),
     connection_attempts(1),
     ping_cleared(true),
     ping_elapsed_s(0),
@@ -67,17 +66,10 @@ WebsocketBase::WebsocketBase() :
     reconnect_backoff_ms(0),
     shutting_down(false),
     reconnect_suppressed(false) {
-    this->ping_timer = std::make_unique<Everest::SteadyTimer>();
+    this->ping_timer = std::make_unique<everest::lib::timer::Timer>();
 }
 
-WebsocketBase::~WebsocketBase() {
-    try {
-        this->cancel_reconnect_timer();
-    } catch (...) {
-        EVLOG_error << "Exception during dtor call of reconnect timer cancellation";
-        return;
-    }
-}
+WebsocketBase::~WebsocketBase() = default;
 
 void WebsocketBase::set_connection_options_base(const WebsocketConnectionOptions& connection_options) {
     const auto previous_key = basic_auth_key(this->connection_options);
@@ -134,10 +126,6 @@ void WebsocketBase::disconnect(const WebsocketCloseReason code) {
         if (code == WebsocketCloseReason::Normal) {
             this->shutting_down = true;
         }
-
-        if (this->reconnect_timer) {
-            this->reconnect_timer.get()->cancel();
-        }
     }
 
     if (this->ping_timer) {
@@ -182,15 +170,6 @@ std::optional<std::string> WebsocketBase::getAuthorizationHeader() {
     return auth_header;
 }
 
-void WebsocketBase::log_on_fail(const std::error_code& ec, const boost::system::error_code& transport_ec,
-                                const int http_status) {
-    EVLOG_error << "Failed to connect to websocket server"
-                << ", error_code: " << ec.value() << ", reason: " << ec.message()
-                << ", HTTP response code: " << http_status << ", category: " << ec.category().name()
-                << ", transport error code: " << transport_ec.value()
-                << ", Transport error category: " << transport_ec.category().name();
-}
-
 long WebsocketBase::get_reconnect_interval() {
     // Delegate to the shared section 5.3 backoff formula so the per-profile attempt loop here and the
     // ConnectivityManager cross-attempt/fallback scheduling stay in lockstep. connection_attempts is
@@ -199,14 +178,6 @@ long WebsocketBase::get_reconnect_interval() {
         this->connection_attempts, this->reconnect_backoff_ms, this->connection_options.retry_backoff_wait_minimum_s,
         this->connection_options.retry_backoff_repeat_times, this->connection_options.retry_backoff_random_range_s));
     return this->reconnect_backoff_ms;
-}
-
-void WebsocketBase::cancel_reconnect_timer() {
-    const std::lock_guard<std::mutex> lk(this->reconnect_mutex);
-    if (this->reconnect_timer) {
-        this->reconnect_timer.get()->cancel();
-    }
-    this->reconnect_timer = nullptr;
 }
 
 void WebsocketBase::set_websocket_ping_interval(std::int32_t ping_interval_s, std::int32_t pong_timeout_s) {

@@ -15,8 +15,9 @@
 #include <optional>
 #include <set>
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <everest/util/async/monitor.hpp>
+#include <everest/util/async/thread_pool_scaling.hpp>
 
 #include <ocpp/common/aligned_timer.hpp>
 #include <ocpp/common/charging_station_base.hpp>
@@ -132,7 +133,7 @@ private:
 
     std::shared_ptr<ocpp::ConnectivityManagerInterface> connectivity_manager;
     std::unique_ptr<ocpp::MessageDispatcherInterface<MessageType>> message_dispatcher;
-    Everest::SteadyTimer security_profile_revert_timer;
+    everest::lib::timer::Timer security_profile_revert_timer;
     /// \brief Serializes the revert decision (timer thread) against \ref connected_callback
     std::mutex security_profile_switch_mutex;
     std::unique_ptr<MessageQueue<v16::MessageType>> message_queue;
@@ -145,17 +146,27 @@ private:
     std::mutex allowed_message_types_mutex;
     std::unique_ptr<ChargePointStates> status;
     std::shared_ptr<ocpp::v16::DatabaseHandler> database_handler;
-    std::unique_ptr<Everest::SteadyTimer> boot_notification_timer;
+    std::unique_ptr<everest::lib::timer::Timer> boot_notification_timer;
     /// \brief Retry interval of the last BootNotification.conf that was not Accepted, used again when a
     /// BootNotification.conf cannot be read
     std::optional<std::chrono::seconds> m_last_boot_notification_retry_interval;
-    std::unique_ptr<Everest::SteadyTimer> heartbeat_timer;
+    std::unique_ptr<everest::lib::timer::Timer> heartbeat_timer;
     std::unique_ptr<ClockAlignedTimer> clock_aligned_meter_values_timer;
-    std::vector<std::unique_ptr<Everest::SteadyTimer>> status_notification_timers;
-    std::unique_ptr<Everest::SteadyTimer> ocsp_request_timer;
-    std::unique_ptr<Everest::SteadyTimer> client_certificate_timer;
-    std::unique_ptr<Everest::SteadyTimer> v2g_certificate_timer;
-    std::unique_ptr<Everest::SystemTimer> change_time_offset_timer;
+    std::vector<std::unique_ptr<everest::lib::timer::Timer>> status_notification_timers;
+    std::unique_ptr<everest::lib::timer::Timer> ocsp_request_timer;
+    std::unique_ptr<everest::lib::timer::Timer> client_certificate_timer;
+    std::unique_ptr<everest::lib::timer::Timer> v2g_certificate_timer;
+    struct LogCertificateTaskException {
+        static void handle_exception(std::exception_ptr exception) noexcept;
+    };
+    /// \brief Runs the work of \ref ocsp_request_timer , \ref client_certificate_timer and \ref v2g_certificate_timer
+    /// off the timer thread: it waits for EvseSecurity and, while refreshing OCSP responses, for the CSMS. Has a thread
+    /// only while it has work.
+    std::unique_ptr<
+        everest::lib::util::thread_pool_scaling<everest::lib::util::GreedyScaling, LogCertificateTaskException>>
+        certificate_worker;
+    std::atomic<bool> certificate_tasks_cancelled{false};
+    std::unique_ptr<everest::lib::timer::Timer> change_time_offset_timer;
     std::chrono::time_point<date::utc_clock> clock_aligned_meter_values_time_point;
     std::mutex meter_values_mutex;
     std::mutex measurement_mutex;
@@ -356,6 +367,9 @@ private:
     /// \brief Checks if OCSP cache needs to be updated and executes update if necessary by using
     /// DataTransfer(GetCertificateStatus.req)
     void update_ocsp_cache();
+
+    /// \brief Queues \p task on \ref certificate_worker , which skips it once the charge point is being destroyed
+    void queue_certificate_task(std::function<void()> task);
 
     // core profile
     void handleBootNotificationResponse(

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
+#include <algorithm>
+#include <iterator>
 #include <mutex>
 
 #include <everest/logging.hpp>
@@ -12,7 +14,7 @@ namespace v16 {
 Transaction::Transaction(const std::int32_t internal_transaction_id, const std::int32_t& connector,
                          const std::string& session_id, const CiString<20>& id_token, const double meter_start,
                          std::optional<std::int32_t> reservation_id, const ocpp::DateTime& timestamp,
-                         std::unique_ptr<Everest::SteadyTimer> meter_values_sample_timer) :
+                         std::unique_ptr<everest::lib::timer::Timer> meter_values_sample_timer) :
     internal_transaction_id(internal_transaction_id),
     connector(connector),
     session_id(session_id),
@@ -159,11 +161,14 @@ std::int32_t TransactionHandler::get_negative_random_transaction_id() {
 }
 
 void TransactionHandler::add_transaction(std::shared_ptr<Transaction> transaction) {
-    const std::lock_guard<std::mutex> lk(this->active_transactions_mutex);
-    this->active_transactions.at(transaction->get_connector()) = std::move(transaction);
+    const auto connector = transaction->get_connector();
+    const std::lock_guard<std::mutex> lock(this->transactions_mutex);
+    // Swapped, so that a replaced transaction is destroyed after the lock
+    this->active_transactions.at(connector).swap(transaction);
 }
 
 void TransactionHandler::add_stopped_transaction(std::int32_t connector) {
+    const std::lock_guard<std::mutex> lock(this->transactions_mutex);
     this->stopped_transactions.push_back(std::move(this->active_transactions.at(connector)));
 }
 
@@ -172,24 +177,26 @@ bool TransactionHandler::remove_active_transaction(std::int32_t connector) {
         EVLOG_warning << "Attempting to remove a transaction on connector 0, this is not supported.";
         return false;
     }
-    {
-        const std::lock_guard<std::mutex> lock(this->active_transactions_mutex);
-        this->active_transactions.at(connector) = nullptr;
-    }
+    std::shared_ptr<Transaction> removed; // destroyed after the lock
+    const std::lock_guard<std::mutex> lock(this->transactions_mutex);
+    this->active_transactions.at(connector).swap(removed);
     return true;
 }
 
 void TransactionHandler::erase_stopped_transaction(std::string stop_transaction_message_id) {
-    this->stopped_transactions.erase(
-        std::remove_if(this->stopped_transactions.begin(), this->stopped_transactions.end(),
-                       [stop_transaction_message_id](std::shared_ptr<Transaction>& transaction) {
-                           return transaction->get_stop_transaction_message_id() == stop_transaction_message_id;
-                       }),
-        this->stopped_transactions.end());
+    std::vector<std::shared_ptr<Transaction>> erased; // destroyed after the lock
+    const std::lock_guard<std::mutex> lock(this->transactions_mutex);
+    const auto first_erased =
+        std::stable_partition(this->stopped_transactions.begin(), this->stopped_transactions.end(),
+                              [&stop_transaction_message_id](const std::shared_ptr<Transaction>& transaction) {
+                                  return transaction->get_stop_transaction_message_id() != stop_transaction_message_id;
+                              });
+    erased.assign(std::make_move_iterator(first_erased), std::make_move_iterator(this->stopped_transactions.end()));
+    this->stopped_transactions.erase(first_erased, this->stopped_transactions.end());
 }
 
 std::shared_ptr<Transaction> TransactionHandler::get_transaction(std::int32_t connector) {
-    const std::lock_guard<std::mutex> lock(this->active_transactions_mutex);
+    const std::lock_guard<std::mutex> lock(this->transactions_mutex);
     if (this->active_transactions.at(connector) == nullptr) {
         return nullptr;
     }
@@ -197,7 +204,7 @@ std::shared_ptr<Transaction> TransactionHandler::get_transaction(std::int32_t co
 }
 
 std::shared_ptr<Transaction> TransactionHandler::get_transaction(const std::string& transaction_message_id) {
-    const std::lock_guard<std::mutex> lock(this->active_transactions_mutex);
+    const std::lock_guard<std::mutex> lock(this->transactions_mutex);
     for (const auto& transaction : this->active_transactions) {
         if (transaction != nullptr && (transaction->get_start_transaction_message_id() == transaction_message_id or
                                        transaction->get_stop_transaction_message_id() == transaction_message_id)) {
@@ -214,7 +221,7 @@ std::shared_ptr<Transaction> TransactionHandler::get_transaction(const std::stri
 }
 
 std::shared_ptr<Transaction> TransactionHandler::get_transaction_from_id_tag(const std::string& id_tag) {
-    const std::lock_guard<std::mutex> lock(this->active_transactions_mutex);
+    const std::lock_guard<std::mutex> lock(this->transactions_mutex);
     for (const auto& transaction : this->active_transactions) {
         if (transaction != nullptr && (transaction->get_id_tag().get() == id_tag)) {
             return transaction;
@@ -229,7 +236,7 @@ std::shared_ptr<Transaction> TransactionHandler::get_transaction_from_id_tag(con
 }
 
 std::int32_t TransactionHandler::get_connector_from_transaction_id(std::int32_t transaction_id) {
-    const std::lock_guard<std::mutex> lock(this->active_transactions_mutex);
+    const std::lock_guard<std::mutex> lock(this->transactions_mutex);
     std::int32_t index = 0;
     for (auto& transaction : this->active_transactions) {
         if (transaction != nullptr) {
@@ -243,7 +250,7 @@ std::int32_t TransactionHandler::get_connector_from_transaction_id(std::int32_t 
 }
 
 void TransactionHandler::add_meter_value(std::int32_t connector, const MeterValue& meter_value) {
-    const std::lock_guard<std::mutex> lock(this->active_transactions_mutex);
+    const std::lock_guard<std::mutex> lock(this->transactions_mutex);
     if (this->active_transactions.at(connector) == nullptr) {
         return;
     }
@@ -251,7 +258,7 @@ void TransactionHandler::add_meter_value(std::int32_t connector, const MeterValu
 }
 
 void TransactionHandler::change_meter_values_sample_intervals(std::int32_t interval) {
-    const std::lock_guard<std::mutex> lock(this->active_transactions_mutex);
+    const std::lock_guard<std::mutex> lock(this->transactions_mutex);
     for (auto& transaction : this->active_transactions) {
         if (transaction != nullptr && transaction->is_active()) {
             transaction->change_meter_values_sample_interval(interval);
@@ -260,7 +267,8 @@ void TransactionHandler::change_meter_values_sample_intervals(std::int32_t inter
 }
 
 bool TransactionHandler::transaction_active(std::int32_t connector) {
-    return this->get_transaction(connector) != nullptr && this->get_transaction(connector)->is_active();
+    const auto transaction = this->get_transaction(connector);
+    return transaction != nullptr && transaction->is_active();
 }
 
 } // namespace v16

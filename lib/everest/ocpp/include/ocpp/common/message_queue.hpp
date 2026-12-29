@@ -4,6 +4,7 @@
 #define OCPP_COMMON_MESSAGE_QUEUE_HPP
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -12,8 +13,6 @@
 #include <queue>
 #include <set>
 #include <thread>
-
-#include <everest/timer.hpp>
 
 #include <ocpp/common/call_types.hpp>
 #include <ocpp/common/database/database_handler_common.hpp>
@@ -187,19 +186,19 @@ private:
     // Transiently true while the queue is paused, but is waiting to unpause
     bool resuming;
     std::deque<std::function<bool()>> idle_actions;
-    bool running;
+    std::atomic_bool running;
     bool new_message;
     bool is_registration_status_accepted;
     std::recursive_mutex next_message_mutex;
     std::optional<MessageId> next_message_to_send;
 
-    Everest::SteadyTimer in_flight_timeout_timer;
-    Everest::SteadyTimer notify_queue_timer;
+    // Deadlines handled by the worker thread. Guarded by message_mutex; notify cv after setting an earlier one.
+    std::optional<std::chrono::steady_clock::time_point> in_flight_timeout;
+    std::optional<std::chrono::steady_clock::time_point> resume_at;
+    // Message timestamps are calendar time
+    std::optional<std::chrono::system_clock::time_point> retry_at;
 
-    // This timer schedules the resumption of the message queue
-    Everest::SteadyTimer resume_timer;
     // Counts the number of pause()/resume() calls.
-    // Used by the resume timer callback to abort itself in case the timer triggered before it could be cancelled.
     u_int64_t pause_resume_ctr = 0;
 
     // key is the message id of the stop transaction and the value is the transaction id
@@ -257,7 +256,7 @@ private:
     /// \brief Stops sending until resume(), without the connection being lost. Requires message_mutex.
     void pause_sending() {
         this->pause_resume_ctr++;
-        this->resume_timer.stop();
+        this->resume_at.reset();
         this->paused = true;
         this->resuming = false;
     }
@@ -383,12 +382,7 @@ private:
                     DateTime(DateTime().to_time_point() +
                              std::chrono::seconds(this->config.boot_notification_retry_interval_seconds));
                 this->normal_message_queue.push_front(this->in_flight);
-                this->notify_queue_timer.at(
-                    [this]() {
-                        this->new_message = true;
-                        this->cv.notify_all();
-                    },
-                    this->in_flight->timestamp.to_time_point());
+                this->retry_at = date::utc_clock::to_sys(this->in_flight->timestamp.to_time_point());
             }
         } else if (is_transaction_message(*this->in_flight) or this->config.check_queue(this->in_flight->messageType)) {
             if (this->in_flight->message_attempts < this->config.transaction_message_attempts) {
@@ -423,12 +417,7 @@ private:
                     this->start_transaction_message_retry_callback(this->in_flight->message[MESSAGE_ID],
                                                                    old_message_id);
                 }
-                this->notify_queue_timer.at(
-                    [this]() {
-                        this->new_message = true;
-                        this->cv.notify_all();
-                    },
-                    this->in_flight->timestamp.to_time_point());
+                this->retry_at = date::utc_clock::to_sys(this->in_flight->timestamp.to_time_point());
             } else {
                 EVLOG_error << "Could not deliver message within the configured amount of attempts, "
                                "dropping message";
@@ -563,13 +552,46 @@ private:
     }
 
     // The public resume() delegates the actual resumption to this method
-    void resume_now(u_int64_t expected_pause_resume_ctr) {
+    void resume_now() {
         const std::lock_guard<std::recursive_mutex> lk(this->message_mutex);
-        if (this->pause_resume_ctr == expected_pause_resume_ctr) {
-            this->paused = false;
-            this->resuming = false;
-            this->cv.notify_one();
-            EVLOG_debug << "resume() notified message queue";
+        this->paused = false;
+        this->resuming = false;
+        this->resume_at.reset();
+        this->cv.notify_one();
+        EVLOG_debug << "resume() notified message queue";
+    }
+
+    /// \brief Handles the deadlines that have passed. Requires message_mutex.
+    void handle_deadlines() {
+        const auto now = std::chrono::steady_clock::now();
+        if (this->in_flight_timeout.has_value() && this->in_flight_timeout <= now) {
+            this->in_flight_timeout.reset();
+            this->handle_timeout_or_callerror(std::nullopt);
+        }
+        if (this->resume_at.has_value() && this->resume_at <= now) {
+            this->resume_now();
+        }
+        if (this->retry_at.has_value() && this->retry_at <= std::chrono::system_clock::now()) {
+            this->retry_at.reset();
+            this->new_message = true;
+        }
+    }
+
+    /// \brief Waits for a notification or the next deadline
+    void wait_for_work(std::unique_lock<std::recursive_mutex>& lk) {
+        auto deadline = std::chrono::steady_clock::time_point::max();
+        deadline = std::min(deadline, this->in_flight_timeout.value_or(deadline));
+        deadline = std::min(deadline, this->resume_at.value_or(deadline));
+        if (this->retry_at.has_value()) {
+            // The system time may be set while waiting
+            const auto remaining = std::min<std::chrono::system_clock::duration>(
+                *this->retry_at - std::chrono::system_clock::now(), std::chrono::minutes(5));
+            deadline = std::min(deadline, std::chrono::steady_clock::now() + remaining);
+        }
+        if (deadline == std::chrono::steady_clock::time_point::max()) {
+            this->cv.wait(lk);
+        } else {
+            this->cv.wait_until(lk, deadline);
         }
     }
 
@@ -618,11 +640,16 @@ public:
 
                 std::unique_lock<std::recursive_mutex> lk(this->message_mutex);
                 using namespace std::chrono_literals;
-                // It's safe to wait on the cv here because we're guaranteed to only lock this->message_mutex once
-                this->cv.wait(lk, [this]() {
+                const auto ready = [this]() {
                     return !this->running || (!this->idle_actions.empty() && this->in_flight == nullptr) ||
                            (!this->paused && this->new_message && this->in_flight == nullptr);
-                });
+                };
+                this->handle_deadlines();
+                if (!ready()) {
+                    // It's safe to wait on the cv here because we're guaranteed to only lock this->message_mutex once
+                    this->wait_for_work(lk);
+                    continue;
+                }
                 if (this->running && !this->idle_actions.empty() && this->in_flight == nullptr) {
                     const auto action = std::move(this->idle_actions.front());
                     this->idle_actions.pop_front();
@@ -754,16 +781,8 @@ public:
                     this->handle_timeout_or_callerror(std::nullopt);
                 } else {
                     EVLOG_debug << "Successfully sent message. UID: " << this->in_flight->uniqueId();
-                    const auto message_id = message->uniqueId();
-                    this->in_flight_timeout_timer.timeout(
-                        [this, message, message_id]() {
-                            const std::lock_guard<std::recursive_mutex> lk(this->message_mutex);
-                            if (this->in_flight != message || this->in_flight->uniqueId() != message_id) {
-                                return;
-                            }
-                            this->handle_timeout_or_callerror(std::nullopt);
-                        },
-                        this->current_message_timeout(message->message_attempts));
+                    this->in_flight_timeout =
+                        std::chrono::steady_clock::now() + this->current_message_timeout(message->message_attempts);
                 }
                 if (this->transaction_message_queue.empty() && this->normal_message_queue.empty()) {
                     this->new_message = false;
@@ -1005,7 +1024,7 @@ public:
 
     void reset_in_flight() {
         this->in_flight = nullptr;
-        this->in_flight_timeout_timer.stop();
+        this->in_flight_timeout.reset();
     }
 
     void handle_call_result(EnhancedMessage<M>& enhanced_message) {
@@ -1057,9 +1076,6 @@ public:
         }
         this->cv.notify_one();
         this->worker_thread.join();
-        this->in_flight_timeout_timer.stop();
-        this->notify_queue_timer.stop();
-        this->resume_timer.stop();
         EVLOG_debug << "stop() notified message queue";
     }
 
@@ -1109,11 +1125,10 @@ public:
         if (this->pause_resume_ctr > 1 && delay_on_reconnect > std::chrono::seconds(0)) {
             this->resuming = true;
             EVLOG_debug << "Delaying message queue resume by " << delay_on_reconnect.count() << " seconds";
-            const u_int64_t expected_pause_resume_ctr = this->pause_resume_ctr;
-            this->resume_timer.timeout(
-                [this, expected_pause_resume_ctr] { this->resume_now(expected_pause_resume_ctr); }, delay_on_reconnect);
+            this->resume_at = std::chrono::steady_clock::now() + delay_on_reconnect;
+            this->cv.notify_all();
         } else {
-            this->resume_now(this->pause_resume_ctr);
+            this->resume_now();
         }
     }
 

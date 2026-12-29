@@ -6,7 +6,7 @@
 #include <mutex>
 #include <unordered_map>
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <everest/util/async/monitor.hpp>
 
 #include <ocpp/v2/enums.hpp>
@@ -110,8 +110,9 @@ public:
     /// \param notify_csms_events Function that can be invoked with a number of alert events
     /// \param is_chargepoint_offline Function that can be invoked in order to retrieve the
     /// status of the charging station connection to the CSMS
+    /// \param timer_thread Runs the timer that processes the monitors; when null, the timer has a thread of its own
     MonitoringUpdater(DeviceModelMonitoringInterface& device_model, notify_events notify_csms_events,
-                      is_offline is_chargepoint_offline);
+                      is_offline is_chargepoint_offline, everest::lib::timer::TimerThread* timer_thread = nullptr);
     ~MonitoringUpdater();
 
     /// \brief Starts monitoring the variables, kicking the timer
@@ -194,7 +195,7 @@ private:
     std::mutex processing_mutex;
 
     // Declared last so it is destroyed first, joining a running callback while the members it uses still exist
-    Everest::SteadyTimer monitors_timer;
+    everest::lib::timer::Timer monitors_timer;
 };
 
 } // namespace ocpp::v2

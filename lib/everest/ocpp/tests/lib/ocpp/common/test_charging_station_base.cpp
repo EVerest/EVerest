@@ -8,7 +8,6 @@
 #include <future>
 #include <memory>
 
-#include <boost/asio/post.hpp>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -27,25 +26,24 @@ class TestChargingStation : public ChargingStationBase {
 public:
     using ChargingStationBase::ChargingStationBase;
 
-    /// \brief Run \p handler on the io_context thread and wait for it.
-    bool run_on_io_context(const std::function<void()>& handler) {
+    /// \brief Run \p handler on the timer thread and wait for it.
+    bool run_on_timer_thread(const std::function<void()>& handler) {
         std::promise<void> done;
-        boost::asio::post(this->io_context, [&]() {
+        everest::lib::timer::Timer timer(this->timer_thread.get(), [&]() {
             handler();
             done.set_value();
         });
+        timer.timeout(std::chrono::seconds(0));
         return done.get_future().wait_for(WAIT_TIMEOUT) == std::future_status::ready;
     }
 };
 
-// The io_context, its work guard and its thread are torn down in the destructor. The work guard references the
-// io_context, so it has to be released before the io_context is destroyed.
 TEST(ChargingStationBaseTest, RepeatedConstructionAndDestructionIsClean) {
     const auto evse_security = std::make_shared<::testing::NiceMock<EvseSecurityMock>>();
 
     for (int i = 0; i < ITERATIONS; ++i) {
         TestChargingStation station(evse_security);
-        ASSERT_TRUE(station.run_on_io_context([]() {})) << "io_context thread is not running in iteration " << i;
+        ASSERT_TRUE(station.run_on_timer_thread([]() {})) << "timer thread is not running in iteration " << i;
     }
 }
 

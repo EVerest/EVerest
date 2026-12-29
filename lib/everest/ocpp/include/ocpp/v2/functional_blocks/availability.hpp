@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <everest/timer/timer.hpp>
+
 #include <map>
 
 #include <everest/util/async/monitor.hpp>
@@ -113,7 +115,7 @@ private: // Members
         std::map<std::int32_t, AvailabilityChange> non_persistent;
     };
     everest::lib::util::monitor<ScheduledChanges> scheduled_changes;
-    Everest::SteadyTimer heartbeat_timer;
+    everest::lib::timer::Timer heartbeat_timer;
 
 public:
     Availability(const FunctionalBlockContext& functional_block_context,

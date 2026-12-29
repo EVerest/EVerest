@@ -111,6 +111,8 @@ ChargePoint::ChargePoint(const std::map<std::int32_t, std::int32_t>& evse_connec
 ChargePoint::~ChargePoint() {
     // Suppress deferred websocket callbacks before any member is destroyed.
     this->connectivity_manager->disarm_connection_callbacks();
+    // Timer callbacks use members that are destroyed before the timers.
+    this->timer_thread.reset();
 }
 
 void ChargePoint::start(BootReasonEnum bootreason, bool start_connecting) {
@@ -556,7 +558,7 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
 
     this->evse_manager = std::make_unique<EvseManager>(
         evse_connector_structure, *this->device_model, this->database_handler, component_state_manager,
-        transaction_meter_value_callback, this->callbacks.pause_charging_callback);
+        transaction_meter_value_callback, this->callbacks.pause_charging_callback, this->timer_thread.get());
 
     this->configure_message_logging_format(message_log_path);
 
@@ -617,7 +619,8 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
     // Construct functional blocks.
     functional_block_context = std::make_unique<FunctionalBlockContext>(
         *this->message_dispatcher, *this->device_model, *this->connectivity_manager, *this->evse_manager,
-        *this->database_handler, *this->evse_security, *this->component_state_manager, this->ocpp_version);
+        *this->database_handler, *this->evse_security, *this->component_state_manager, this->ocpp_version,
+        this->timer_thread.get());
 
     this->device_model->register_variable_listener(
         [this](const std::unordered_map<std::int64_t, VariableMonitoringMeta>& /*monitors*/, const Component& component,
@@ -698,7 +701,7 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
 
     this->tariff_and_cost = std::make_unique<TariffAndCost>(
         *functional_block_context, *this->meter_values, this->callbacks.tariff_message_callback,
-        this->callbacks.set_running_cost_callback, this->callbacks.default_price_callback, this->io_context);
+        this->callbacks.set_running_cost_callback, this->callbacks.default_price_callback, *this->timer_thread);
 
     this->firmware_update = std::make_unique<FirmwareUpdate>(
         *this->functional_block_context, *this->availability, *this->security,

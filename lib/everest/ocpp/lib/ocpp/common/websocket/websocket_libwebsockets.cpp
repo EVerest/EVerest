@@ -1037,10 +1037,7 @@ bool WebsocketLibwebsockets::start_connecting() {
     conn_data = std::make_shared<ConnectionData>(this);
 
     // Stop any pending reconnect timer
-    {
-        const std::lock_guard<std::mutex> lk(this->reconnect_mutex);
-        this->reconnect_timer_tpm.stop();
-    }
+    this->stop_reconnect_timer();
 
     this->connection_attempts = 1; // reset connection attempts
 
@@ -1093,9 +1090,13 @@ void WebsocketLibwebsockets::close_internal(const WebsocketCloseReason code, con
     conn_data.reset();
     this->m_is_connected = false;
 
-    {
-        const std::lock_guard<std::mutex> lk(this->reconnect_mutex);
-        this->reconnect_timer_tpm.stop();
+    this->stop_reconnect_timer();
+}
+
+void WebsocketLibwebsockets::stop_reconnect_timer() {
+    const std::lock_guard<std::mutex> lk(this->reconnect_mutex);
+    if (this->reconnect_timer_tpm != nullptr) {
+        this->reconnect_timer_tpm->stop();
     }
 }
 
@@ -1115,7 +1116,10 @@ void WebsocketLibwebsockets::reconnect(long delay) {
                << ", attempt: " << this->connection_attempts;
 
     const std::lock_guard<std::mutex> lk(this->reconnect_mutex);
-    this->reconnect_timer_tpm.timeout(
+    if (this->reconnect_timer_tpm == nullptr) {
+        this->reconnect_timer_tpm = std::make_unique<everest::lib::timer::Timer>();
+    }
+    this->reconnect_timer_tpm->timeout(
         [this]() {
             // close connection before reconnecting
             if (this->m_is_connected || is_trying_to_connect()) {
@@ -1644,10 +1648,7 @@ void WebsocketLibwebsockets::on_conn_connected(ConnectionData* conn_data) {
                                       this->connection_options.pong_timeout_s);
 
     // Stop any dangling reconnect
-    {
-        const std::lock_guard<std::mutex> lk(this->reconnect_mutex);
-        this->reconnect_timer_tpm.stop();
-    }
+    this->stop_reconnect_timer();
 
     // Clear any irrelevant data after a DC
     clear_all_queues(conn_data);
@@ -1673,10 +1674,7 @@ void WebsocketLibwebsockets::on_conn_close(ConnectionData* conn_data) {
         this->ping_timer->stop();
     }
 
-    {
-        const std::lock_guard<std::mutex> lk(this->reconnect_mutex);
-        this->reconnect_timer_tpm.stop();
-    }
+    this->stop_reconnect_timer();
 
     // Clear any irrelevant data after a DC
     clear_all_queues(conn_data);

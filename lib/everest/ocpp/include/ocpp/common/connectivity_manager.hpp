@@ -237,7 +237,7 @@ private:
     /// \brief Callback that is called to configure a network connection profile when none is configured
     std::optional<ConfigureNetworkConnectionProfileCallback> configure_network_connection_profile_callback;
 
-    Everest::SteadyTimer websocket_timer;
+    everest::lib::timer::Timer websocket_timer;
 
     // Serializes the connected/disconnected callbacks (websocket deferred thread) with
     // disarm_connection_callbacks() (destroying thread). Disarming is permanent.

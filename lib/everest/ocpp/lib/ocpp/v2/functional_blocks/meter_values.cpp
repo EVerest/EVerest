@@ -12,7 +12,7 @@
 #include <ocpp/v2/messages/MeterValues.hpp>
 
 ocpp::v2::MeterValues::MeterValues(const FunctionalBlockContext& functional_block_context) :
-    context(functional_block_context) {
+    context(functional_block_context), aligned_meter_values_timer(functional_block_context.timer_thread) {
 }
 
 void ocpp::v2::MeterValues::handle_message(const ocpp::EnhancedMessage<MessageType>& message) {

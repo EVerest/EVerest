@@ -7,7 +7,7 @@
 #include <ocpp/v2/message_handler.hpp>
 #include <ocpp/v2/ocpp_enums.hpp>
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <everest/util/async/monitor.hpp>
 
 #include <ocpp/v21/messages/ClearDERControl.hpp>
@@ -66,7 +66,7 @@ private:
     // re-acquisition forces a wait. Required because the callback touches the
     // DatabaseHandler which ChargePoint frees before DERControl.
     everest::lib::util::monitor<bool> stopping{false};
-    Everest::SteadyTimer scheduled_control_timer;
+    everest::lib::timer::Timer scheduled_control_timer;
 
     void handle_set_der_control(ocpp::Call<SetDERControlRequest> call);
     void handle_get_der_control(ocpp::Call<GetDERControlRequest> call);

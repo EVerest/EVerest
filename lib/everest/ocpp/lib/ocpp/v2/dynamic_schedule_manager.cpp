@@ -31,7 +31,7 @@ DynamicScheduleManager::DynamicScheduleManager(const FunctionalBlockContext& fun
                                                std::function<void()> set_charging_profiles_callback) :
     context(functional_block_context),
     set_charging_profiles_callback(std::move(set_charging_profiles_callback)),
-    timer_state(TimerState{std::make_unique<Everest::SteadyTimer>()}) {
+    timer_state(TimerState{std::make_unique<everest::lib::timer::Timer>()}) {
     this->reaper_thread = std::thread(&DynamicScheduleManager::reaper_loop, this);
 }
 
@@ -47,7 +47,7 @@ DynamicScheduleManager::~DynamicScheduleManager() {
         this->reaper_thread.join();
     }
     // Retire the timer so a concurrent reschedule_timer bails instead of re-arming during teardown.
-    std::unique_ptr<Everest::SteadyTimer> retired_timer;
+    std::unique_ptr<everest::lib::timer::Timer> retired_timer;
     {
         auto state = this->timer_state.handle();
         state->shutting_down = true;
@@ -264,7 +264,7 @@ void DynamicScheduleManager::reschedule_timer() {
     }
 
     if (earliest_deadline.has_value()) {
-        state->timer->at([this]() { this->on_deadline(); }, earliest_deadline.value());
+        state->timer->at([this]() { this->on_deadline(); }, date::utc_clock::to_sys(earliest_deadline.value()));
     } else {
         state->timer->stop();
     }
@@ -388,7 +388,7 @@ void DynamicScheduleManager::commit_due_expiries(date::utc_clock::time_point now
 }
 
 void DynamicScheduleManager::on_deadline() {
-    // Runs on the timer io_context thread; any uncaught exception would terminate the process.
+    // Runs on the timer thread; any uncaught exception would terminate the process.
     try {
         const auto now = date::utc_clock::now();
         this->dispatch_due_pulls(now);
