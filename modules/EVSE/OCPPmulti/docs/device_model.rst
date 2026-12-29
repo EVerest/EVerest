@@ -342,8 +342,11 @@ usable profile. Owning them changes what libocpp does:
   carries. The APN and VPN variables are written best effort: a rejection is logged and the request still succeeds.
   A rejected ChangeConfiguration.req is answered ``Rejected``.
 - libocpp does not copy the Identity of the slot it connects with into an owned ``SecurityCtrlr`` / ``Identity``.
-- libocpp cannot clear an owned variable, so the owner of a slot's ``Identity`` or ``BasicAuthPassword`` clears
-  the active slot's value itself when the CSMS changes the ``SecurityCtrlr`` one (B09.FR.26/27).
+- When the CSMS changes ``SecurityCtrlr`` / ``Identity`` or ``BasicAuthPassword``, the owner of the active slot
+  receives a write of an empty value to the slot's variable of the same name (B09.FR.26/27) and accepts it, so that the
+  ``SecurityCtrlr`` value applies. Register both variables without a ``min_limit``: the empty value does not reach the
+  owner otherwise. If the slot keeps its own value, the station continues to connect with that one, and a CSMS that
+  expects the changed password refuses it.
 - The owner's own value reports are not checked against B09.FR.22, also not for the slot in use, and are applied one
   at a time. libocpp reads the priority and the slots again when it dials, so a change is used at the next connection
   attempt that dials a slot, at the latest after a restart. An established connection stays. To avoid that a

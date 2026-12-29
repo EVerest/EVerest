@@ -2025,6 +2025,106 @@ static SetVariableData make_security_ctrlr_set_variable_data(const std::string& 
     return svd;
 }
 
+namespace {
+constexpr auto SLOT_OWNER = "slot_owner";
+constexpr int OWNED_SLOT = 3;
+
+class SlotOwner : public VariableValueProvider {
+public:
+    SetVariableStatusEnum set_value(const Component& /*component*/, const Variable& variable,
+                                    AttributeEnum /*attribute*/, const std::string& value,
+                                    const std::string& /*source*/) override {
+        this->writes.emplace_back(variable.name.get(), value);
+        return this->result;
+    }
+
+    SetVariableStatusEnum result{SetVariableStatusEnum::Accepted};
+    std::vector<std::pair<std::string, std::string>> writes;
+};
+} // namespace
+
+class ProvisioningOwnedSlotTest : public ProvisioningActiveSlotTest {
+protected:
+    std::shared_ptr<SlotOwner> slot_owner = std::make_shared<SlotOwner>();
+
+    void register_active_slot(const Variable& variable, const std::string& value, std::optional<int> min_limit = {}) {
+        RegisteredVariable registered;
+        registered.variable = variable;
+        registered.characteristics.dataType = DataEnum::string;
+        registered.characteristics.supportsMonitoring = false;
+        if (min_limit.has_value()) {
+            registered.characteristics.minLimit = static_cast<float>(min_limit.value());
+        }
+        VariableAttribute attribute;
+        attribute.type = AttributeEnum::Actual;
+        attribute.mutability = MutabilityEnum::ReadOnly;
+        attribute.value = value;
+        registered.attributes.push_back(attribute);
+
+        RegisteredComponent component;
+        component.component =
+            NetworkConfigurationComponentVariables::get_component_variable(OWNED_SLOT, variable).component;
+        component.variables.push_back(registered);
+        ASSERT_TRUE(dm->register_components(SLOT_OWNER, {component}, slot_owner).rejected.empty());
+        set_active_slot(OWNED_SLOT);
+    }
+
+    std::string slot_value(const Variable& variable) {
+        const auto cv = NetworkConfigurationComponentVariables::get_component_variable(OWNED_SLOT, variable);
+        return dm->get_optional_value<std::string>(cv).value_or("");
+    }
+};
+
+TEST_F(ProvisioningOwnedSlotTest, GlobalPasswordChangeWritesAnEmptyPasswordToTheOwner) {
+    const auto& password = NetworkConfigurationComponentVariables::BasicAuthPassword;
+    register_active_slot(password, "OldPerSlotPassword12");
+
+    ASSERT_EQ(set_single_variable(make_security_ctrlr_set_variable_data("BasicAuthPassword", "NewGlobalPassword12"))
+                  .attributeStatus,
+              SetVariableStatusEnum::Accepted);
+
+    ASSERT_EQ(slot_owner->writes.size(), 1);
+    EXPECT_EQ(slot_owner->writes.at(0), std::make_pair(std::string("BasicAuthPassword"), std::string()));
+    EXPECT_EQ(slot_value(password), "");
+}
+
+TEST_F(ProvisioningOwnedSlotTest, GlobalIdentityChangeWritesAnEmptyIdentityToTheOwner) {
+    const auto& identity = NetworkConfigurationComponentVariables::Identity;
+    register_active_slot(identity, "slot-identity");
+
+    ASSERT_EQ(set_single_variable(make_security_ctrlr_set_variable_data("Identity", "global-identity")).attributeStatus,
+              SetVariableStatusEnum::Accepted);
+
+    ASSERT_EQ(slot_owner->writes.size(), 1);
+    EXPECT_EQ(slot_owner->writes.at(0), std::make_pair(std::string("Identity"), std::string()));
+    EXPECT_EQ(slot_value(identity), "");
+}
+
+TEST_F(ProvisioningOwnedSlotTest, SlotKeepsItsPasswordWhenTheOwnerRejectsTheEmptyOne) {
+    const auto& password = NetworkConfigurationComponentVariables::BasicAuthPassword;
+    register_active_slot(password, "OldPerSlotPassword12");
+    slot_owner->result = SetVariableStatusEnum::Rejected;
+
+    EXPECT_EQ(set_single_variable(make_security_ctrlr_set_variable_data("BasicAuthPassword", "NewGlobalPassword12"))
+                  .attributeStatus,
+              SetVariableStatusEnum::Accepted);
+
+    EXPECT_EQ(slot_owner->writes.size(), 1);
+    EXPECT_EQ(slot_value(password), "OldPerSlotPassword12");
+}
+
+TEST_F(ProvisioningOwnedSlotTest, EmptyPasswordDoesNotReachAnOwnerWithAMinimumLength) {
+    const auto& password = NetworkConfigurationComponentVariables::BasicAuthPassword;
+    register_active_slot(password, "OldPerSlotPassword12", 16);
+
+    EXPECT_EQ(set_single_variable(make_security_ctrlr_set_variable_data("BasicAuthPassword", "NewGlobalPassword12"))
+                  .attributeStatus,
+              SetVariableStatusEnum::Accepted);
+
+    EXPECT_TRUE(slot_owner->writes.empty());
+    EXPECT_EQ(slot_value(password), "OldPerSlotPassword12");
+}
+
 // B09.FR.26: changing global SecurityCtrlr.Identity must clear per-slot Identity on the active slot
 TEST_F(ProvisioningActiveSlotTest, GlobalSecurityCtrlrIdentityChangeClearsActiveSlotPerSlotIdentity) {
     // Arrange: slot 1 has a per-slot Identity "old-per-slot"

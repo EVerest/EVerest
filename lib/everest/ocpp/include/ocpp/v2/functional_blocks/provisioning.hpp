@@ -160,7 +160,8 @@ private:
 
     /// \brief B09.FR.26/27: Clear the given NetworkConfiguration variable on the currently active slot
     /// so subsequent reads fall back to the SecurityCtrlr global per B09.FR.16. Does nothing if no slot
-    /// is currently active. \p reason_tag is a short spec reference used in log output.
+    /// is currently active. A runtime owner of the variable receives the write of an empty value and may reject it.
+    /// \p reason_tag is a short spec reference used in log output.
     void clear_active_slot_variable(const Variable& variable, const std::string& reason_tag);
 
     /// \brief B09.FR.28: when GetVariables targets SecurityCtrlr.Identity and the

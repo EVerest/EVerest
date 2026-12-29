@@ -658,6 +658,10 @@ void Provisioning::handle_variable_changed(const SetVariableData& set_variable_d
     }
 
     if (component_variable == ControllerComponentVariables::BasicAuthPassword) {
+        // B09.FR.27: Clear the per-slot BasicAuthPassword override on the active NetworkConfiguration
+        // slot so reads fall back to the new SecurityCtrlr global per B09.FR.16. The
+        // reconnect below reads the slot again, so the slot is cleared first.
+        this->clear_active_slot_variable(NetworkConfigurationComponentVariables::BasicAuthPassword, "B09.FR.27");
         if (this->context.device_model.get_value<int>(ControllerComponentVariables::SecurityProfile) < 3) {
             this->message_queue.run_when_idle([this, key = set_variable_data.attributeValue.get()]() {
                 this->context.connectivity_manager.set_websocket_authorization_key(key);
@@ -670,9 +674,6 @@ void Provisioning::handle_variable_changed(const SetVariableData& set_variable_d
         this->security.security_event_notification_req(CiString<50>(security_event),
                                                        CiString<255>("BasicAuthPassword changed"), true,
                                                        utils::is_critical(security_event));
-        // B09.FR.27: Clear the per-slot BasicAuthPassword override on the active NetworkConfiguration
-        // slot so reads fall back to the new SecurityCtrlr global per B09.FR.16.
-        this->clear_active_slot_variable(NetworkConfigurationComponentVariables::BasicAuthPassword, "B09.FR.27");
     }
     if (component_variable == ControllerComponentVariables::SecurityCtrlrIdentity) {
         // B09.FR.26: Clear the per-slot Identity override on the active NetworkConfiguration slot so
@@ -973,8 +974,13 @@ void Provisioning::clear_active_slot_variable(const Variable& variable, const st
     // declare minLimit=16, which would reject the empty-string sentinel via set_value's normal
     // path. read_profile_from_device_model then treats the empty per-slot override as unset and
     // falls back to SecurityCtrlr per B09.FR.16.
-    const auto status = this->context.device_model.clear_value(cv.component, cv.variable.value(), AttributeEnum::Actual,
-                                                               VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL);
+    auto status = this->context.device_model.clear_value(cv.component, cv.variable.value(), AttributeEnum::Actual,
+                                                         VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL);
+    if (status != SetVariableStatusEnum::Accepted) {
+        // The value of a runtime owner cannot be cleared, only written
+        status = this->context.device_model.set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "",
+                                                      VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL, true);
+    }
     if (status == SetVariableStatusEnum::Accepted) {
         EVLOG_info << "Cleared " << variable.name.get() << " on active NetworkConfiguration slot "
                    << active_slot_opt.value() << " (" << reason_tag << ")";

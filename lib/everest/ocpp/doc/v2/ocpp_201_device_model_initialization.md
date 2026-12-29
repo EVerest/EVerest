@@ -185,8 +185,10 @@ the owner rejects `OcppCsmsUrl`, `SecurityProfile`, `OcppInterface`, `OcppTransp
 `Identity` or `BasicAuthPassword` the profile carries, and then restores the variables it had written. The APN and VPN
 variables and `OcppVersion` are written best effort: a rejection is logged and the rest of the profile is kept.
 Writes through `set_read_only_value`, such as `set_security_ctrl_identity`, and `clear_value` are rejected for a
-registered variable, so libocpp leaves an owned `SecurityCtrlr.Identity` as the owner reported it and cannot clear an
-owned slot `Identity` or `BasicAuthPassword` (B09.FR.26/27).
+registered variable: its value belongs to the owner, and libocpp holds a copy. libocpp therefore leaves an owned
+`SecurityCtrlr.Identity` as the owner reported it. To clear the `Identity` or `BasicAuthPassword` of the active slot
+(B09.FR.26/27), it writes an empty value with `set_value` instead, which reaches the owner's `VariableValueProvider`. The
+slot keeps its value when the owner rejects the write or registered the variable with a `minLimit` above 0.
 
 libocpp itself registers the `AvailabilityState` of the charging station, the EVSEs and the connectors under
 `OCPP_STACK` where the component config does not define it: the number of EVSEs and connectors is only known at runtime,
