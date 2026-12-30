@@ -1483,6 +1483,51 @@ TEST_F(DeviceModelTest, test_monitoring_updater_concurrent_changes_and_processin
     clear_all_monitors(*dm, interval.component, interval.variable.value());
 }
 
+/// N07.FR.11: a modified threshold that is exceeded already is reported, also when the monitor never triggered before
+TEST_F(DeviceModelTest, test_modified_threshold_monitor_triggers_when_it_did_not_trigger_before) {
+    const auto& interval = ControllerComponentVariables::AlignedDataInterval;
+    const auto& enabled = ControllerComponentVariables::MonitoringCtrlrEnabled;
+    const auto& variable = interval.variable.value();
+    clear_all_monitors(*dm, interval.component, variable);
+    ASSERT_EQ(dm->set_value(enabled.component, enabled.variable.value(), AttributeEnum::Actual, "true", "test"),
+              SetVariableStatusEnum::Accepted);
+
+    everest::lib::util::monitor<std::vector<EventData>> sent_events;
+    const auto sent = [&sent_events]() { return *sent_events.handle(); };
+    MonitoringUpdater updater(
+        *dm,
+        [&sent_events](const std::vector<EventData>& events) {
+            auto handle = sent_events.handle();
+            handle->insert(handle->end(), events.begin(), events.end());
+        },
+        []() { return false; });
+    updater.start_monitoring();
+
+    // the value is 900
+    auto request = make_monitor_request(interval.component, variable, MonitorEnum::UpperThreshold, 1000.0F, 3);
+    auto results = dm->set_monitors({request});
+    ASSERT_EQ(results.size(), 1);
+    ASSERT_EQ(results[0].status, SetMonitoringStatusEnum::Accepted);
+    updater.process_triggered_monitors();
+    EXPECT_TRUE(sent().empty());
+
+    request.id = results[0].id;
+    request.value = 950.0F; // still not exceeded
+    ASSERT_EQ(dm->set_monitors({request}).at(0).status, SetMonitoringStatusEnum::Accepted);
+    updater.process_triggered_monitors();
+    EXPECT_TRUE(sent().empty());
+
+    request.value = 800.0F;
+    ASSERT_EQ(dm->set_monitors({request}).at(0).status, SetMonitoringStatusEnum::Accepted);
+    updater.process_triggered_monitors();
+    ASSERT_EQ(sent().size(), 1);
+    EXPECT_EQ(sent()[0].actualValue, "900");
+    EXPECT_FALSE(sent()[0].cleared.value_or(false));
+
+    updater.stop_monitoring();
+    clear_all_monitors(*dm, interval.component, variable);
+}
+
 /// The CSMS can switch monitoring on at runtime: triggered monitors are reported from then on without a restart
 TEST_F(DeviceModelTest, test_monitoring_enabled_after_start) {
     const auto& interval = ControllerComponentVariables::AlignedDataInterval;
