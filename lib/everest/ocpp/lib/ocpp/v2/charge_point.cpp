@@ -393,9 +393,12 @@ bool ChargePoint::on_charging_state_changed(const std::uint32_t evse_id, const C
         EVLOG_debug << "Trying to send charging state changed without actual change, dropping message";
     } else {
         transaction->chargingState = charging_state;
+        EVSE evse_info; // E01.FR.16
+        evse_info.id = clamp_to<std::int32_t>(evse_id);
+        evse_info.connectorId = transaction->connector_id;
         this->transaction->transaction_event_req(TransactionEventEnum::Updated, DateTime(),
                                                  transaction->get_transaction(), trigger_reason,
-                                                 transaction->get_seq_no(), std::nullopt, std::nullopt, std::nullopt,
+                                                 transaction->get_seq_no(), std::nullopt, evse_info, std::nullopt,
                                                  std::nullopt, std::nullopt, this->is_offline(), std::nullopt);
     }
     return true;

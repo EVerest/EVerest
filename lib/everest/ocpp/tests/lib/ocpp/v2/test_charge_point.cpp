@@ -1570,6 +1570,37 @@ TEST_P(ChargePointCsmsReplyTestFixtureV2, MalformedGetCertificateStatusResponse_
     }
 }
 
+using ChargePointTransactionTestFixtureV2 = ChargePointCsmsReplyTestFixtureV2;
+
+// E01.FR.16: the change of the charging state may be the first message after the EV was connected
+TEST_F(ChargePointTransactionTestFixtureV2, ChargingStateChangeReportsEvseAndConnector) {
+    MeterValue meter_value;
+    meter_value.timestamp = ocpp::DateTime();
+    SampledValue sampled_value;
+    sampled_value.value = 0;
+    meter_value.sampledValue.push_back(sampled_value);
+    charge_point->on_transaction_started(1, 1, "session", ocpp::DateTime(), TriggerReasonEnum::Authorized, meter_value,
+                                         std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                         ChargingStateEnum::Idle);
+    ASSERT_TRUE(
+        charge_point->on_charging_state_changed(1, ChargingStateEnum::EVConnected, TriggerReasonEnum::CablePluggedIn));
+
+    while (const auto message = csms.next_sent_message(std::chrono::seconds(5))) {
+        if (message->at(MESSAGE_TYPE_ID) != MessageTypeId::CALL) {
+            continue;
+        }
+        const auto& payload = message->at(CALL_PAYLOAD);
+        if (message->at(CALL_ACTION) == "TransactionEvent" and payload.at("eventType") == "Updated") {
+            EXPECT_EQ(payload.at("triggerReason"), "CablePluggedIn");
+            ASSERT_TRUE(payload.contains("evse")) << payload;
+            EXPECT_EQ(payload.at("evse"), json({{"id", 1}, {"connectorId", 1}}));
+            return;
+        }
+        message_queue->receive(json::array({3, message->at(MESSAGE_ID), json::object()}).dump());
+    }
+    ADD_FAILURE() << "no TransactionEvent(Updated) was sent";
+}
+
 /// \brief A registered charging station whose DataTransfer handler throws
 class ChargePointThrowingHandlerTestFixtureV2 : public ChargePointCsmsReplyTestFixtureV2 {
 public:
