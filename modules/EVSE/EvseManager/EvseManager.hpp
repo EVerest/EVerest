@@ -53,6 +53,7 @@
 #include "VarContainer.hpp"
 #include "bsp_capabilities_store.hpp"
 #include "cable_check/PowerSupplyMeasurementWaiter.hpp"
+#include "d20_ac_target.hpp"
 #include "latest_value_forwarder.hpp"
 #include "over_voltage/OverVoltageMonitor.hpp"
 #include "scoped_lock_timeout.hpp"
@@ -325,6 +326,9 @@ public:
     // Captive cable mode only applies to AC sockets with a connector lock. Call with keep_cable_locked_mutex
     // held and bsp constructed.
     void apply_keep_cable_locked();
+    void send_d20_ac_target_values(float ampere);
+    // Declared before charger so it outlives the signal_max_current callback.
+    D20AcTarget d20_ac_target{logging_send_errors([this](float ampere) { send_d20_ac_target_values(ampere); })};
     // Declared last so it is destroyed first; ~Charger dereferences bsp/error_handling/store.
     std::unique_ptr<Charger> charger;
 
@@ -599,8 +603,6 @@ private:
     std::mutex powermeter_mutex;
     std::condition_variable powermeter_cv;
     bool initial_powermeter_value_received{false};
-
-    std::optional<types::iso15118::ServiceCategory> selected_d20_energy_service{std::nullopt};
 
     std::atomic<types::power_supply_DC::ChargingPhase> power_supply_DC_charging_phase{
         types::power_supply_DC::ChargingPhase::Other};
