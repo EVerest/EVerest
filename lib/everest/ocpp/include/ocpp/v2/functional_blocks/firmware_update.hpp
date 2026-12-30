@@ -82,6 +82,9 @@ private: // Members
         std::uint64_t notification_generation{0};
         // Connectors were made unavailable for an update and not restored since
         bool connectors_disabled{false};
+        // New sessions are allowed until the last transaction ends (AllowNewSessionsPendingFirmwareUpdate, L01.FR.07),
+        // the connectors are made unavailable only then
+        bool disable_connectors_when_idle{false};
     };
     everest::lib::util::monitor<CycleState> cycle;
     // Serialises applying a firmware status with starting a new update cycle, so a restore cannot undo a disable for
@@ -134,7 +137,8 @@ private: // Functions
     bool is_download_deferral_required() const;
 
     /// \brief Changes all unoccupied connectors to unavailable. If a transaction is running schedule an availabilty
-    /// change
+    /// change, or, if AllowNewSessionsPendingFirmwareUpdate is true, leave all connectors as they are until the last
+    /// transaction ends
     /// If all connectors are unavailable signal to the firmware updater that installation of the firmware update can
     /// proceed
     void change_all_connectors_to_unavailable_for_firmware_update();

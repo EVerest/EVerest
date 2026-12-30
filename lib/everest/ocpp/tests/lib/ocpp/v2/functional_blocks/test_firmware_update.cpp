@@ -622,6 +622,52 @@ TEST_F(FirmwareUpdateConnectorAvailabilityTest, InoperativeBeforeInstallDoesNotU
     firmware_update_with_availability->on_firmware_update_status_notification(-1, FirmwareStatusEnum::Downloaded);
 }
 
+// L01.FR.07: with AllowNewSessionsPendingFirmwareUpdate the connectors stay available until the last transaction ends,
+// and the installation is released then although no availability change was scheduled
+TEST_F(FirmwareUpdateConnectorAvailabilityTest, NewSessionsAllowedUntilLastTransactionEnds) {
+    const auto& cv = ControllerComponentVariables::AllowNewSessionsPendingFirmwareUpdate;
+    ASSERT_EQ(dm->set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "true", "test", true),
+              SetVariableStatusEnum::Accepted);
+    auto& evse = evse_manager->get_mock(1);
+    start_transaction();
+
+    EXPECT_CALL(evse, set_connector_operative_status(_, _, _)).Times(0);
+    EXPECT_CALL(evse, set_evse_operative_status(_, _)).Times(0);
+    EXPECT_CALL(all_connectors_unavailable, Call()).Times(0);
+    firmware_update_with_availability->on_firmware_update_status_notification(1, FirmwareStatusEnum::SignatureVerified);
+    // another transaction is still running
+    firmware_update_with_availability->on_transaction_finished();
+    testing::Mock::VerifyAndClearExpectations(&evse);
+    testing::Mock::VerifyAndClearExpectations(&all_connectors_unavailable);
+
+    ON_CALL(evse, get_connector_effective_operational_status(1))
+        .WillByDefault(Return(OperationalStatusEnum::Inoperative));
+    end_transaction();
+    EXPECT_CALL(evse, set_connector_operative_status(1, OperationalStatusEnum::Inoperative, false)).Times(1);
+    EXPECT_CALL(all_connectors_unavailable, Call()).Times(1);
+    real_availability.handle_scheduled_change_availability_requests(1);
+    firmware_update_with_availability->on_transaction_finished();
+    // once per update
+    firmware_update_with_availability->on_transaction_finished();
+}
+
+// An update that failed while it waited must not make the connectors unavailable any more
+TEST_F(FirmwareUpdateConnectorAvailabilityTest, NewSessionsAllowedAndInstallationFailed) {
+    const auto& cv = ControllerComponentVariables::AllowNewSessionsPendingFirmwareUpdate;
+    ASSERT_EQ(dm->set_value(cv.component, cv.variable.value(), AttributeEnum::Actual, "true", "test", true),
+              SetVariableStatusEnum::Accepted);
+    auto& evse = evse_manager->get_mock(1);
+    start_transaction();
+    firmware_update_with_availability->on_firmware_update_status_notification(1, FirmwareStatusEnum::SignatureVerified);
+    firmware_update_with_availability->on_firmware_update_status_notification(1,
+                                                                              FirmwareStatusEnum::InstallationFailed);
+
+    end_transaction();
+    EXPECT_CALL(evse, set_connector_operative_status(_, OperationalStatusEnum::Inoperative, _)).Times(0);
+    EXPECT_CALL(all_connectors_unavailable, Call()).Times(0);
+    firmware_update_with_availability->on_transaction_finished();
+}
+
 TEST_F(FirmwareUpdateConnectorAvailabilityTest, InstallDisableQueuedFromUpdateCallbackIsKept) {
     start_transaction();
     update_callback = [this](const UpdateFirmwareRequest& request) {

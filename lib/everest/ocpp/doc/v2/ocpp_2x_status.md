@@ -2070,7 +2070,7 @@ This document contains the status of which OCPP 2.0.1 and OCPP2.1 numbered funct
 | L01.FR.04            | ⛽️    |                                             |
 | L01.FR.05            | ⛽️    |                                             |
 | L01.FR.06            | ⛽️    |                                             |
-| L01.FR.07            | ⛽️    |                                             |
+| L01.FR.07            | ✅     |                                             |
 | L01.FR.08            | ❎     | Recommendation, not a requirement           |
 | L01.FR.09            | 🤓     | Requirement on the firmware file itself.    |
 | L01.FR.10            | ⛽️    |                                             |
