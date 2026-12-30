@@ -1512,6 +1512,15 @@ TEST_F(DeviceModelTest, test_custom_report_enabled_criterion_considers_instances
     EXPECT_TRUE(reports_component(report, "OCPPCommCtrlr"));
 }
 
+/// The summary inventory describes its variables as the other base reports do
+TEST_F(DeviceModelTest, test_summary_inventory_has_variable_characteristics) {
+    const auto report = dm->get_base_report_data(ReportBaseEnum::SummaryInventory);
+    ASSERT_FALSE(report.empty());
+    for (const auto& data : report) {
+        EXPECT_TRUE(data.variableCharacteristics.has_value()) << data.component.name << "." << data.variable.name;
+    }
+}
+
 /// N07.FR.11: a modified threshold that is exceeded already is reported, also when the monitor never triggered before
 TEST_F(DeviceModelTest, test_modified_threshold_monitor_triggers_when_it_did_not_trigger_before) {
     const auto& interval = ControllerComponentVariables::AlignedDataInterval;

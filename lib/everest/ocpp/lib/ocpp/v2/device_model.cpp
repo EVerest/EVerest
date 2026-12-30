@@ -1089,6 +1089,7 @@ std::vector<ReportData> DeviceModel::get_base_report_data(const ReportBaseEnum& 
                 } else if (report_base == ReportBaseEnum::SummaryInventory) {
                     if (include_in_summary_inventory(cv, variable_attribute)) {
                         report_data.variableAttribute.push_back(variable_attribute);
+                        report_data.variableCharacteristics = variable_meta_data.characteristics;
                     }
                 }
             }
