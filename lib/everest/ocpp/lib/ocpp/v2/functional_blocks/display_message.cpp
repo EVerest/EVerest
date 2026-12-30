@@ -99,6 +99,22 @@ void DisplayMessageBlock::handle_set_display_message(const Call<SetDisplayMessag
         (!call.msg.message.transactionId.has_value() or
          this->context.evse_manager.get_transaction_evseid(call.msg.message.transactionId.value()) != std::nullopt);
 
+    bool languages_supported = true;
+    const auto& language_cv = ControllerComponentVariables::DisplayMessageLanguage;
+    const auto language_meta =
+        this->context.device_model.get_variable_meta_data(language_cv.component, language_cv.variable.value());
+    if (language_meta.has_value() and language_meta->characteristics.valuesList.has_value()) {
+        const auto languages = split_string(language_meta->characteristics.valuesList.value().get(), ',', true);
+        const auto supported = [&languages](const MessageContent& content) {
+            return !content.language.has_value() or
+                   std::find(languages.begin(), languages.end(), content.language.value().get()) != languages.end();
+        };
+        languages_supported = supported(call.msg.message.message);
+        for (const auto& extra : call.msg.message.messageExtra.value_or(std::vector<MessageContent>{})) {
+            languages_supported = languages_supported and supported(extra);
+        }
+    }
+
     // Check if display messages are available.
     if (!display_message_available.value_or(false)) {
         error = true;
@@ -113,6 +129,11 @@ void DisplayMessageBlock::handle_set_display_message(const Call<SetDisplayMessag
     else if (supported_format_it == formats.end()) {
         error = true;
         response.status = DisplayMessageStatusEnum::NotSupportedMessageFormat;
+    }
+    // O01.FR.18
+    else if (this->context.ocpp_version == OcppProtocolVersion::v21 and !languages_supported) {
+        error = true;
+        response.status = DisplayMessageStatusEnum::LanguageNotSupported;
     }
     // Check if transaction is valid.
     else if (!transaction_valid) {

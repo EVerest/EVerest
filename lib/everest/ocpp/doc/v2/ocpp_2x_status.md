@@ -2491,7 +2491,7 @@ This document contains the status of which OCPP 2.0.1 and OCPP2.1 numbered funct
 | O01.FR.15            | ⛽️      |        |
 | O01.FR.16            | ⛽️      |        |
 | O01.FR.17            | ⛽️ / 🌐 |        |
-| O01.FR.18 <br> (2.1) |          |        |
+| O01.FR.18 <br> (2.1) | ✅       |        |
 | O01.FR.19 <br> (2.1) |          |        |
 
 ## DisplayMessage - Set DisplayMessage for Transaction
