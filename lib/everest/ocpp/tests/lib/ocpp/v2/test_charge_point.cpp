@@ -1570,6 +1570,37 @@ TEST_P(ChargePointCsmsReplyTestFixtureV2, MalformedGetCertificateStatusResponse_
     }
 }
 
+/// \brief A registered charging station that is configured not to accept reservations
+class ChargePointWithoutReservationTestFixtureV2 : public ChargePointCsmsReplyTestFixtureV2 {
+public:
+    void SetUp() override {
+        const auto& available = ControllerComponentVariables::ReservationCtrlrAvailable;
+        ASSERT_EQ(device_model->set_value(available.component, available.variable.value(), AttributeEnum::Actual,
+                                          "false", "test", true),
+                  SetVariableStatusEnum::Accepted);
+        ChargePointCsmsReplyTestFixtureV2::SetUp();
+    }
+};
+
+// H01.FR.01: not a CALLERROR NotSupported
+TEST_F(ChargePointWithoutReservationTestFixtureV2, ReserveNowIsRejected) {
+    EXPECT_CALL(reserve_now_callback_mock, Call(testing::_)).Times(0);
+    const json payload = {{"id", 1},
+                          {"expiryDateTime", "2099-01-01T00:00:00Z"},
+                          {"evseId", 1},
+                          {"idToken", {{"idToken", "TOKEN123"}, {"type", "ISO14443"}}}};
+    charge_point->message_callback(json::array({2, "reserve", "ReserveNow", payload}).dump());
+
+    while (const auto message = csms.next_sent_message(std::chrono::seconds(5))) {
+        if (message->at(MESSAGE_ID) == "reserve") {
+            ASSERT_EQ(message->at(MESSAGE_TYPE_ID), MessageTypeId::CALLRESULT) << *message;
+            EXPECT_EQ(message->at(CALLRESULT_PAYLOAD).at("status"), "Rejected");
+            return;
+        }
+    }
+    ADD_FAILURE() << "ReserveNow was not answered";
+}
+
 using ChargePointTransactionTestFixtureV2 = ChargePointCsmsReplyTestFixtureV2;
 
 // E01.FR.16: the change of the charging state may be the first message after the EV was connected

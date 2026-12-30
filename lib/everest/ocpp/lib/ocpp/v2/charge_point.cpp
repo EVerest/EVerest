@@ -638,14 +638,16 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
     this->security = std::make_unique<Security>(*this->functional_block_context, *this->message_queue, *this->logging,
                                                 this->ocsp_updater, this->callbacks.security_event_callback);
 
-    if (device_model->get_optional_value<bool>(ControllerComponentVariables::ReservationCtrlrAvailable)
-            .value_or(false)) {
+    // Also created when reservation is not available: ReserveNow is answered with Rejected then (H01.FR.01)
+    const auto reservation_available =
+        device_model->get_optional_value<bool>(ControllerComponentVariables::ReservationCtrlrAvailable);
+    if (reservation_available.has_value()) {
         if (this->callbacks.reserve_now_callback.has_value() and
             this->callbacks.cancel_reservation_callback.has_value()) {
             this->reservation = std::make_unique<Reservation>(
                 *this->functional_block_context, this->callbacks.reserve_now_callback.value(),
                 this->callbacks.cancel_reservation_callback.value(), this->callbacks.is_reservation_for_token_callback);
-        } else {
+        } else if (reservation_available.value()) {
             EVLOG_warning << "ReservationCtrlr available but no reserve_now_callback set, did not initialize "
                              "reservation functional block";
         }
