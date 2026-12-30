@@ -34,6 +34,13 @@ std::string to_csl(const std::vector<std::string>& vec);
 /// \note will not contain empty strings when a comma is repeated
 std::vector<std::string> from_csl(const std::string& csl);
 
+/// \brief Converts an AuthorizationKey to the text it is stored as. A key of 16 to 20 bytes that are not all printable
+/// becomes "0x" followed by its hexadecimal digits, because neither the JSON config nor the device model can hold
+/// arbitrary bytes. Any other key is stored as it is.
+std::string authorization_key_to_text(const std::string& key);
+/// \brief Converts the stored text of an AuthorizationKey back to the key, see authorization_key_to_text()
+std::string authorization_key_from_text(const std::string& text);
+
 /// \brief List that maintains insertion order and prevents duplicates
 class OrderedUniqueStringList {
 private:

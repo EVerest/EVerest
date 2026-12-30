@@ -165,4 +165,42 @@ TEST_P(DiagnosticsItemsPerMessageTest, GetMonitoringReportOverItemsPerMessageIsA
 
 INSTANTIATE_TEST_SUITE_P(Ocpp201, DiagnosticsItemsPerMessageTest, ::testing::Values(ocpp::OcppProtocolVersion::v201));
 
+using DiagnosticsMonitoringReportTest = DiagnosticsTest;
+
+// N02.FR.22: OCPP 2.1 requires the eventNotificationType of every monitor, OCPP 2.0.1 does not know it
+TEST_P(DiagnosticsMonitoringReportTest, EventNotificationTypeOnlyInOcpp21) {
+    const auto& interval = ControllerComponentVariables::AlignedDataInterval;
+    SetMonitoringData data;
+    data.value = 100;
+    data.type = MonitorEnum::UpperThreshold;
+    data.severity = 5;
+    data.component = interval.component;
+    data.variable = interval.variable.value();
+    const auto set = dm_helper.get_device_model()->set_monitors({data});
+    ASSERT_EQ(set.size(), 1);
+    ASSERT_EQ(set.at(0).status, SetMonitoringStatusEnum::Accepted);
+
+    json report;
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([&report](const json& call, bool) {
+        report = call[ocpp::CALL_PAYLOAD];
+    });
+    GetMonitoringReportRequest request;
+    request.requestId = 1;
+    request.componentVariable = {{interval.component, interval.variable}};
+    diagnostics.handle_message(make_message(request, MessageType::GetMonitoringReport));
+
+    const auto& monitors = report.at("monitor").at(0).at("variableMonitoring");
+    ASSERT_FALSE(monitors.empty());
+    for (const auto& monitor : monitors) {
+        if (GetParam() == ocpp::OcppProtocolVersion::v21) {
+            EXPECT_EQ(monitor.at("eventNotificationType"), "CustomMonitor");
+        } else {
+            EXPECT_FALSE(monitor.contains("eventNotificationType"));
+        }
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Versions, DiagnosticsMonitoringReportTest,
+                         ::testing::Values(ocpp::OcppProtocolVersion::v201, ocpp::OcppProtocolVersion::v21));
+
 } // namespace

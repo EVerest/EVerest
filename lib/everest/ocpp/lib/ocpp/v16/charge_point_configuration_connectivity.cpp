@@ -4,6 +4,7 @@
 #include <everest/logging.hpp>
 #include <ocpp/common/websocket/websocket_uri.hpp>
 #include <ocpp/v16/charge_point_configuration_connectivity.hpp>
+#include <ocpp/v16/utils.hpp>
 #include <ocpp/v2/device_model_interface.hpp>
 #include <ocpp/v2/ocpp_enums.hpp>
 #include <ocpp/v2/ocpp_types.hpp>
@@ -39,7 +40,10 @@ ChargePointConfigurationConnectivity::synthesize_legacy_network_connection_profi
     profile.ocppTransport = ocpp::v2::OCPPTransportEnum::JSON;
     profile.messageTimeout = 10;
     profile.identity = getChargePointId();
-    profile.basicAuthPassword = getAuthorizationKey();
+    if (const auto key = getAuthorizationKey(); key.has_value()) {
+        // the profile may be converted to JSON
+        profile.basicAuthPassword = utils::authorization_key_to_text(key.value());
+    }
     return profile;
 }
 

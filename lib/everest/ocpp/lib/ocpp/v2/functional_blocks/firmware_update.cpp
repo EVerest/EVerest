@@ -199,6 +199,12 @@ void FirmwareUpdate::on_transaction_finished() {
             this->on_firmware_update_status_notification(request.value().requestId, FirmwareStatusEnum::DownloadFailed);
         }
     }
+
+    const std::lock_guard<std::recursive_mutex> install_lock(this->install_mutex);
+    if (this->cycle.handle()->disable_connectors_when_idle and
+        !this->context.evse_manager.any_transaction_active(std::nullopt)) {
+        this->change_all_connectors_to_unavailable_for_firmware_update();
+    }
 }
 
 void FirmwareUpdate::on_all_connectors_unavailable() {
@@ -382,7 +388,20 @@ void FirmwareUpdate::change_all_connectors_to_unavailable_for_firmware_update() 
     msg.operationalStatus = OperationalStatusEnum::Inoperative;
 
     const auto transaction_active = this->context.evse_manager.any_transaction_active(std::nullopt);
-    this->cycle.handle()->connectors_disabled = true;
+    // L01.FR.07
+    const bool wait_for_last_transaction =
+        transaction_active and
+        this->context.device_model
+            .get_optional_value<bool>(ControllerComponentVariables::AllowNewSessionsPendingFirmwareUpdate)
+            .value_or(false);
+    {
+        auto handle = this->cycle.handle();
+        handle->connectors_disabled = true;
+        handle->disable_connectors_when_idle = wait_for_last_transaction;
+    }
+    if (wait_for_last_transaction) {
+        return;
+    }
 
     if (!transaction_active) {
         // execute change availability if possible
@@ -411,7 +430,11 @@ void FirmwareUpdate::change_all_connectors_to_unavailable_for_firmware_update() 
 }
 
 void FirmwareUpdate::restore_all_connector_states() {
-    this->cycle.handle()->connectors_disabled = false;
+    {
+        auto handle = this->cycle.handle();
+        handle->connectors_disabled = false;
+        handle->disable_connectors_when_idle = false;
+    }
     for (auto& evse : this->context.evse_manager) {
         const std::uint32_t number_of_connectors = evse.get_number_of_connectors();
 

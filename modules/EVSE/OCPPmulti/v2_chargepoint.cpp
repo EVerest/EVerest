@@ -911,6 +911,11 @@ void ChargePointV2::on_event_transaction_finished(std::int32_t evse_id, std::int
             transaction_data->charging_state = charging_state;
         }
 
+        if (tx_event == module::TxEvent::DEAUTHORIZED) {
+            // The energy transfer stops together with the authorization (E06.FR.07, TxStopPoint EnergyTransfer)
+            const auto effect = m_callbacks_ptr->transaction_event(evse_id, module::TxEvent::ENERGY_TRANSFER_STOPPED);
+            process_tx_event_effect(evse_id, effect, session_event);
+        }
         // tx_event could be DEAUTHORIZED or EV_DISCONNECTED
         const auto tx_event_effect = m_callbacks_ptr->transaction_event(evse_id, tx_event);
         process_tx_event_effect(evse_id, tx_event_effect, session_event);

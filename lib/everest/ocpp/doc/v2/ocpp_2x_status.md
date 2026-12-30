@@ -2070,7 +2070,7 @@ This document contains the status of which OCPP 2.0.1 and OCPP2.1 numbered funct
 | L01.FR.04            | ⛽️    |                                             |
 | L01.FR.05            | ⛽️    |                                             |
 | L01.FR.06            | ⛽️    |                                             |
-| L01.FR.07            | ⛽️    |                                             |
+| L01.FR.07            | ✅     |                                             |
 | L01.FR.08            | ❎     | Recommendation, not a requirement           |
 | L01.FR.09            | 🤓     | Requirement on the firmware file itself.    |
 | L01.FR.10            | ⛽️    |                                             |
@@ -2296,7 +2296,7 @@ This document contains the status of which OCPP 2.0.1 and OCPP2.1 numbered funct
 | N02.FR.19            | ✅     |                                        |
 | N02.FR.20            | ✅     |                                        |
 | N02.FR.21            | ✅     |                                        |
-| N02.FR.22 <br> (2.1) |        |                                        |
+| N02.FR.22 <br> (2.1) | ✅     |                                        |
 | N02.FR.23 <br> (2.1) |        |                                        |
 
 ## Diagnostics - Set Monitoring Base
@@ -2491,7 +2491,7 @@ This document contains the status of which OCPP 2.0.1 and OCPP2.1 numbered funct
 | O01.FR.15            | ⛽️      |        |
 | O01.FR.16            | ⛽️      |        |
 | O01.FR.17            | ⛽️ / 🌐 |        |
-| O01.FR.18 <br> (2.1) |          |        |
+| O01.FR.18 <br> (2.1) | ✅       |        |
 | O01.FR.19 <br> (2.1) |          |        |
 
 ## DisplayMessage - Set DisplayMessage for Transaction

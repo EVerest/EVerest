@@ -428,6 +428,13 @@ bool ChargePointConfigurationBase::isHexNotation(const std::string& s) {
     // consider combining isHexNotation and hexToString to avoid reparsing
     // the string
 
+    // 32 to 40 hexadecimal digits represent the 16 to 20 bytes of an AuthorizationKey, printable or not
+    // (Improved security for OCPP 1.6-J)
+    if (s.size() >= 32 and s.size() <= 40 and s.size() % 2 == 0 and
+        s.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) {
+        return true;
+    }
+
     bool result = s.size() > 2 and s.find_first_not_of("0123456789abcdefABCDEF", 2) == std::string::npos;
     if (result) {
         // check if every char is printable

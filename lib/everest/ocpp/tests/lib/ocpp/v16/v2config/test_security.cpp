@@ -72,6 +72,29 @@ TEST_P(Configuration, AuthorizationKey) {
     EXPECT_FALSE(kv.value().readonly);
 }
 
+// 32 to 40 hexadecimal digits are the 16 to 20 bytes they represent, also when these are not printable
+TEST_P(Configuration, AuthorizationKeyHexadecimal) {
+    ASSERT_NE(get(), nullptr);
+
+    get()->setAuthorizationKey("746869735f69735f615f70617373776f72645f21");
+    EXPECT_EQ(get()->getAuthorizationKey(), "this_is_a_password_!");
+
+    get()->setAuthorizationKey("746869735f69735f615f70617373776f72645f01");
+    EXPECT_EQ(get()->getAuthorizationKey(), "this_is_a_password_\x01");
+
+    get()->setAuthorizationKey("DEADBEEFDEADBEEFDEADBEEFDEADBEEF");
+    EXPECT_EQ(get()->getAuthorizationKey(), "\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF");
+
+    // a zero byte does not end the key
+    get()->setAuthorizationKey("00112233445566778899aabbccddeeff00112233");
+    EXPECT_EQ(get()->getAuthorizationKey(),
+              std::string("\x00\x11\x22\x33\x44\x55\x66\x77\x88\x99\xAA\xBB\xCC\xDD\xEE\xFF\x00\x11\x22\x33", 20));
+
+    // no hexadecimal representation
+    get()->setAuthorizationKey("this is a password of 35 characters");
+    EXPECT_EQ(get()->getAuthorizationKey(), "this is a password of 35 characters");
+}
+
 TEST_P(Configuration, CpoName) {
     ASSERT_NE(get(), nullptr);
     // initial values are from the JSON unit test config files

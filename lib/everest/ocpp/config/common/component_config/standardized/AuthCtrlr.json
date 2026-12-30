@@ -86,6 +86,23 @@
       "default": true,
       "type": "boolean"
     },
+    "SupportedIdTokenTypes": {
+      "variable_name": "SupportedIdTokenTypes",
+      "characteristics": {
+        "valuesList": "Central,eMAID,ISO14443,ISO15693,KeyCode,Local,MacAddress,NoAuthorization",
+        "supportsMonitoring": true,
+        "dataType": "MemberList"
+      },
+      "attributes": [
+        {
+          "type": "Actual",
+          "mutability": "ReadOnly",
+          "value": "Central,eMAID,ISO14443,ISO15693,Local,MacAddress"
+        }
+      ],
+      "description": "The subset of the list of supported IdTokenTypes",
+      "type": "string"
+    },
     "MasterPassGroupId": {
       "variable_name": "MasterPassGroupId",
       "characteristics": {

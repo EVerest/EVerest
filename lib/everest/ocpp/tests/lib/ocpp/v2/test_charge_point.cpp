@@ -1570,6 +1570,68 @@ TEST_P(ChargePointCsmsReplyTestFixtureV2, MalformedGetCertificateStatusResponse_
     }
 }
 
+/// \brief A registered charging station that is configured not to accept reservations
+class ChargePointWithoutReservationTestFixtureV2 : public ChargePointCsmsReplyTestFixtureV2 {
+public:
+    void SetUp() override {
+        const auto& available = ControllerComponentVariables::ReservationCtrlrAvailable;
+        ASSERT_EQ(device_model->set_value(available.component, available.variable.value(), AttributeEnum::Actual,
+                                          "false", "test", true),
+                  SetVariableStatusEnum::Accepted);
+        ChargePointCsmsReplyTestFixtureV2::SetUp();
+    }
+};
+
+// H01.FR.01: not a CALLERROR NotSupported
+TEST_F(ChargePointWithoutReservationTestFixtureV2, ReserveNowIsRejected) {
+    EXPECT_CALL(reserve_now_callback_mock, Call(testing::_)).Times(0);
+    const json payload = {{"id", 1},
+                          {"expiryDateTime", "2099-01-01T00:00:00Z"},
+                          {"evseId", 1},
+                          {"idToken", {{"idToken", "TOKEN123"}, {"type", "ISO14443"}}}};
+    charge_point->message_callback(json::array({2, "reserve", "ReserveNow", payload}).dump());
+
+    while (const auto message = csms.next_sent_message(std::chrono::seconds(5))) {
+        if (message->at(MESSAGE_ID) == "reserve") {
+            ASSERT_EQ(message->at(MESSAGE_TYPE_ID), MessageTypeId::CALLRESULT) << *message;
+            EXPECT_EQ(message->at(CALLRESULT_PAYLOAD).at("status"), "Rejected");
+            return;
+        }
+    }
+    ADD_FAILURE() << "ReserveNow was not answered";
+}
+
+using ChargePointTransactionTestFixtureV2 = ChargePointCsmsReplyTestFixtureV2;
+
+// E01.FR.16: the change of the charging state may be the first message after the EV was connected
+TEST_F(ChargePointTransactionTestFixtureV2, ChargingStateChangeReportsEvseAndConnector) {
+    MeterValue meter_value;
+    meter_value.timestamp = ocpp::DateTime();
+    SampledValue sampled_value;
+    sampled_value.value = 0;
+    meter_value.sampledValue.push_back(sampled_value);
+    charge_point->on_transaction_started(1, 1, "session", ocpp::DateTime(), TriggerReasonEnum::Authorized, meter_value,
+                                         std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                         ChargingStateEnum::Idle);
+    ASSERT_TRUE(
+        charge_point->on_charging_state_changed(1, ChargingStateEnum::EVConnected, TriggerReasonEnum::CablePluggedIn));
+
+    while (const auto message = csms.next_sent_message(std::chrono::seconds(5))) {
+        if (message->at(MESSAGE_TYPE_ID) != MessageTypeId::CALL) {
+            continue;
+        }
+        const auto& payload = message->at(CALL_PAYLOAD);
+        if (message->at(CALL_ACTION) == "TransactionEvent" and payload.at("eventType") == "Updated") {
+            EXPECT_EQ(payload.at("triggerReason"), "CablePluggedIn");
+            ASSERT_TRUE(payload.contains("evse")) << payload;
+            EXPECT_EQ(payload.at("evse"), json({{"id", 1}, {"connectorId", 1}}));
+            return;
+        }
+        message_queue->receive(json::array({3, message->at(MESSAGE_ID), json::object()}).dump());
+    }
+    ADD_FAILURE() << "no TransactionEvent(Updated) was sent";
+}
+
 /// \brief A registered charging station whose DataTransfer handler throws
 class ChargePointThrowingHandlerTestFixtureV2 : public ChargePointCsmsReplyTestFixtureV2 {
 public:

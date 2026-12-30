@@ -1985,7 +1985,8 @@ std::optional<KeyValue> ChargePointConfiguration::getAdditionalRootCertificateCh
 std::optional<std::string> ChargePointConfiguration::getAuthorizationKey() {
     std::optional<std::string> authorization_key = std::nullopt;
     if (this->config["Security"].contains("AuthorizationKey")) {
-        authorization_key.emplace(this->config["Security"]["AuthorizationKey"]);
+        authorization_key.emplace(
+            utils::authorization_key_from_text(this->config["Security"]["AuthorizationKey"].get<std::string>()));
     }
     return authorization_key;
 }
@@ -2000,6 +2001,7 @@ void ChargePointConfiguration::setAuthorizationKey(const std::string& authorizat
     } else {
         str = authorization_key;
     }
+    str = utils::authorization_key_to_text(str);
 
     this->config["Security"]["AuthorizationKey"] = str;
     this->setInUserConfig("Security", "AuthorizationKey", str);

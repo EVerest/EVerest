@@ -203,8 +203,9 @@ void MonitoringUpdater::start_monitoring() {
     device_model.register_monitor_listener(std::move(fn_monitor));
 
     // No point in starting the monitor if this variable does not exist. It will never start to exist later on.
+    // If it is false, the timer runs without effect until the CSMS sets it to true.
     if (get_optional_value<bool>(this->device_model, ControllerComponentVariables::MonitoringCtrlrEnabled)
-            .value_or(false)) {
+            .has_value()) {
         const int process_interval_seconds =
             get_optional_value<int>(this->device_model, ControllerComponentVariables::MonitorsProcessingInterval)
                 .value_or(1);
@@ -230,8 +231,13 @@ void MonitoringUpdater::on_monitor_updated(const VariableMonitoringMeta& updated
     auto handle = this->state.handle();
     auto it = handle->updater_monitors_meta.find(updated_monitor.monitor.id);
 
-    // Not contained, ignored
+    // Not triggered before: a new threshold may already be exceeded (N07.FR.11)
     if (it == std::end(handle->updater_monitors_meta)) {
+        if (updated_monitor.monitor.type == MonitorEnum::LowerThreshold ||
+            updated_monitor.monitor.type == MonitorEnum::UpperThreshold) {
+            evaluate_monitor(*handle, updated_monitor, component, variable, characteristics, attribute, current_value,
+                             current_value);
+        }
         return;
     }
 

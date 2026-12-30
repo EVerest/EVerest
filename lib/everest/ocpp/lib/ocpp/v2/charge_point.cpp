@@ -393,9 +393,12 @@ bool ChargePoint::on_charging_state_changed(const std::uint32_t evse_id, const C
         EVLOG_debug << "Trying to send charging state changed without actual change, dropping message";
     } else {
         transaction->chargingState = charging_state;
+        EVSE evse_info; // E01.FR.16
+        evse_info.id = clamp_to<std::int32_t>(evse_id);
+        evse_info.connectorId = transaction->connector_id;
         this->transaction->transaction_event_req(TransactionEventEnum::Updated, DateTime(),
                                                  transaction->get_transaction(), trigger_reason,
-                                                 transaction->get_seq_no(), std::nullopt, std::nullopt, std::nullopt,
+                                                 transaction->get_seq_no(), std::nullopt, evse_info, std::nullopt,
                                                  std::nullopt, std::nullopt, this->is_offline(), std::nullopt);
     }
     return true;
@@ -635,14 +638,16 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
     this->security = std::make_unique<Security>(*this->functional_block_context, *this->message_queue, *this->logging,
                                                 this->ocsp_updater, this->callbacks.security_event_callback);
 
-    if (device_model->get_optional_value<bool>(ControllerComponentVariables::ReservationCtrlrAvailable)
-            .value_or(false)) {
+    // Also created when reservation is not available: ReserveNow is answered with Rejected then (H01.FR.01)
+    const auto reservation_available =
+        device_model->get_optional_value<bool>(ControllerComponentVariables::ReservationCtrlrAvailable);
+    if (reservation_available.has_value()) {
         if (this->callbacks.reserve_now_callback.has_value() and
             this->callbacks.cancel_reservation_callback.has_value()) {
             this->reservation = std::make_unique<Reservation>(
                 *this->functional_block_context, this->callbacks.reserve_now_callback.value(),
                 this->callbacks.cancel_reservation_callback.value(), this->callbacks.is_reservation_for_token_callback);
-        } else {
+        } else if (reservation_available.value()) {
             EVLOG_warning << "ReservationCtrlr available but no reserve_now_callback set, did not initialize "
                              "reservation functional block";
         }

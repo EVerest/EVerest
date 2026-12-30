@@ -176,6 +176,33 @@ TEST_F(ChargePointV2Test, transactionStopForwardsStartSignedMeterValue) {
     m_chargepoint.on_event_transaction_finished(EVSE_ID, CONNECTOR_ID, session_event);
 }
 
+// E06.FR.07: the end of the authorization stops the energy transfer, which ends the transaction with TxStopPoint
+// EnergyTransfer
+TEST_F(ChargePointV2Test, transactionFinishedByDeauthorizationStopsEnergyTransfer) {
+    make_transaction_data(ocpp::v2::TriggerReasonEnum::ChargingStateChanged, ocpp::v2::ChargingStateEnum::Charging);
+
+    types::evse_manager::SessionEvent session_event;
+    session_event.uuid = SESSION_ID;
+    session_event.timestamp = TIMESTAMP;
+    session_event.event = types::evse_manager::SessionEventEnum::TransactionFinished;
+    session_event.connector_id = CONNECTOR_ID;
+    types::evse_manager::TransactionFinished transaction_finished;
+    transaction_finished.meter_value = meter_value_wh(300.0F);
+    transaction_finished.reason = types::evse_manager::StopTransactionReason::Local;
+    session_event.transaction_finished = transaction_finished;
+
+    const testing::InSequence in_sequence;
+    EXPECT_CALL(m_callbacks, transaction_event(EVSE_ID, module::TxEvent::ENERGY_TRANSFER_STOPPED))
+        .WillOnce(Return(module::TxEventEffect::STOP_TRANSACTION));
+    EXPECT_CALL(*m_libocpp, on_transaction_finished(EVSE_ID, _, _, ocpp::v2::ReasonEnum::Local,
+                                                    ocpp::v2::TriggerReasonEnum::StopAuthorized, _, _,
+                                                    ocpp::v2::ChargingStateEnum::EVConnected, _));
+    EXPECT_CALL(m_callbacks, transaction_event(EVSE_ID, module::TxEvent::DEAUTHORIZED))
+        .WillOnce(Return(module::TxEventEffect::NONE));
+
+    m_chargepoint.on_event_transaction_finished(EVSE_ID, CONNECTOR_ID, session_event);
+}
+
 types::evse_manager::SessionEvent deauthorized_event() {
     types::evse_manager::SessionEvent session_event;
     session_event.uuid = SESSION_ID;

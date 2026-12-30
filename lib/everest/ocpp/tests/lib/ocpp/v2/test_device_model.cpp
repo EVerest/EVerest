@@ -1483,5 +1483,125 @@ TEST_F(DeviceModelTest, test_monitoring_updater_concurrent_changes_and_processin
     clear_all_monitors(*dm, interval.component, interval.variable.value());
 }
 
+namespace {
+bool reports_component(const std::vector<ReportData>& report, const std::string& component) {
+    return std::any_of(report.begin(), report.end(),
+                       [&component](const ReportData& data) { return data.component.name.get() == component; });
+}
+} // namespace
+
+/// B08.FR.09: a component is reported if one of the instances of its Enabled variable is true, or if it has no such
+/// variable at all
+TEST_F(DeviceModelTest, test_custom_report_enabled_criterion_considers_instances) {
+    const Component component{"TariffCostCtrlr"};
+    const Variable tariff{"Enabled", "Tariff"};
+    const Variable cost{"Enabled", "Cost"};
+    const std::vector<ComponentCriterionEnum> enabled{ComponentCriterionEnum::Enabled};
+
+    ASSERT_EQ(dm->set_value(component, tariff, AttributeEnum::Actual, "false", "test", true),
+              SetVariableStatusEnum::Accepted);
+    ASSERT_EQ(dm->set_value(component, cost, AttributeEnum::Actual, "false", "test", true),
+              SetVariableStatusEnum::Accepted);
+    EXPECT_FALSE(reports_component(dm->get_custom_report_data(std::nullopt, enabled), "TariffCostCtrlr"));
+
+    ASSERT_EQ(dm->set_value(component, cost, AttributeEnum::Actual, "true", "test", true),
+              SetVariableStatusEnum::Accepted);
+    const auto report = dm->get_custom_report_data(std::nullopt, enabled);
+    EXPECT_TRUE(reports_component(report, "TariffCostCtrlr"));
+    // has no Enabled variable
+    EXPECT_TRUE(reports_component(report, "OCPPCommCtrlr"));
+}
+
+/// The summary inventory describes its variables as the other base reports do
+TEST_F(DeviceModelTest, test_summary_inventory_has_variable_characteristics) {
+    const auto report = dm->get_base_report_data(ReportBaseEnum::SummaryInventory);
+    ASSERT_FALSE(report.empty());
+    for (const auto& data : report) {
+        EXPECT_TRUE(data.variableCharacteristics.has_value()) << data.component.name << "." << data.variable.name;
+    }
+}
+
+/// N07.FR.11: a modified threshold that is exceeded already is reported, also when the monitor never triggered before
+TEST_F(DeviceModelTest, test_modified_threshold_monitor_triggers_when_it_did_not_trigger_before) {
+    const auto& interval = ControllerComponentVariables::AlignedDataInterval;
+    const auto& enabled = ControllerComponentVariables::MonitoringCtrlrEnabled;
+    const auto& variable = interval.variable.value();
+    clear_all_monitors(*dm, interval.component, variable);
+    ASSERT_EQ(dm->set_value(enabled.component, enabled.variable.value(), AttributeEnum::Actual, "true", "test"),
+              SetVariableStatusEnum::Accepted);
+
+    everest::lib::util::monitor<std::vector<EventData>> sent_events;
+    const auto sent = [&sent_events]() { return *sent_events.handle(); };
+    MonitoringUpdater updater(
+        *dm,
+        [&sent_events](const std::vector<EventData>& events) {
+            auto handle = sent_events.handle();
+            handle->insert(handle->end(), events.begin(), events.end());
+        },
+        []() { return false; });
+    updater.start_monitoring();
+
+    // the value is 900
+    auto request = make_monitor_request(interval.component, variable, MonitorEnum::UpperThreshold, 1000.0F, 3);
+    auto results = dm->set_monitors({request});
+    ASSERT_EQ(results.size(), 1);
+    ASSERT_EQ(results[0].status, SetMonitoringStatusEnum::Accepted);
+    updater.process_triggered_monitors();
+    EXPECT_TRUE(sent().empty());
+
+    request.id = results[0].id;
+    request.value = 950.0F; // still not exceeded
+    ASSERT_EQ(dm->set_monitors({request}).at(0).status, SetMonitoringStatusEnum::Accepted);
+    updater.process_triggered_monitors();
+    EXPECT_TRUE(sent().empty());
+
+    request.value = 800.0F;
+    ASSERT_EQ(dm->set_monitors({request}).at(0).status, SetMonitoringStatusEnum::Accepted);
+    updater.process_triggered_monitors();
+    ASSERT_EQ(sent().size(), 1);
+    EXPECT_EQ(sent()[0].actualValue, "900");
+    EXPECT_FALSE(sent()[0].cleared.value_or(false));
+
+    updater.stop_monitoring();
+    clear_all_monitors(*dm, interval.component, variable);
+}
+
+/// The CSMS can switch monitoring on at runtime: triggered monitors are reported from then on without a restart
+TEST_F(DeviceModelTest, test_monitoring_enabled_after_start) {
+    const auto& interval = ControllerComponentVariables::AlignedDataInterval;
+    const auto& enabled = ControllerComponentVariables::MonitoringCtrlrEnabled;
+    const auto& variable = interval.variable.value();
+    clear_all_monitors(*dm, interval.component, variable);
+    ASSERT_EQ(dm->set_value(enabled.component, enabled.variable.value(), AttributeEnum::Actual, "false", "test"),
+              SetVariableStatusEnum::Accepted);
+
+    std::atomic<int> sent{0};
+    MonitoringUpdater updater(
+        *dm, [&sent](const std::vector<EventData>& events) { sent += static_cast<int>(events.size()); },
+        []() { return false; });
+    updater.start_monitoring();
+    ASSERT_EQ(dm->set_monitors({make_monitor_request(interval.component, variable, MonitorEnum::Delta, 50.0F, 3)})
+                  .at(0)
+                  .status,
+              SetMonitoringStatusEnum::Accepted);
+
+    ASSERT_EQ(dm->set_value(interval.component, variable, AttributeEnum::Actual, "1000", "test"),
+              SetVariableStatusEnum::Accepted);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    EXPECT_EQ(sent, 0);
+
+    ASSERT_EQ(dm->set_value(enabled.component, enabled.variable.value(), AttributeEnum::Actual, "true", "test"),
+              SetVariableStatusEnum::Accepted);
+    ASSERT_EQ(dm->set_value(interval.component, variable, AttributeEnum::Actual, "1100", "test"),
+              SetVariableStatusEnum::Accepted);
+    for (int i = 0; i < 50 and sent == 0; i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    EXPECT_GE(sent, 1);
+
+    updater.stop_monitoring();
+    clear_all_monitors(*dm, interval.component, variable);
+}
+
 } // namespace v2
 } // namespace ocpp
