@@ -944,7 +944,7 @@ ChargePointConfigurationDeviceModel::setInternalAuthorizationKey(const std::stri
     if (str.size() >= AUTHORIZATION_KEY_MIN_LENGTH) {
         namespace NC = ocpp::v2::NetworkConfigurationComponentVariables;
         const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::BasicAuthPassword);
-        result = set_value(*storage, cv.component, cv.variable.value(), str);
+        result = set_value(*storage, cv.component, cv.variable.value(), utils::authorization_key_to_text(str));
     } else {
         EVLOG_warning << "Attempt to change AuthorizationKey to value with < 8 characters";
     }
@@ -1869,7 +1869,7 @@ ChargePointConfigurationDeviceModel::get_websocket_connection_options(int32_t sl
         // Password: per-slot value, else the global SecurityCtrlr.BasicAuthPassword. Kept optional.
         std::optional<std::string> basic_auth_password;
         if (profile->basicAuthPassword.has_value()) {
-            basic_auth_password = profile->basicAuthPassword->get();
+            basic_auth_password = utils::authorization_key_from_text(profile->basicAuthPassword->get());
         } else {
             basic_auth_password =
                 get_optional<std::string>(*storage, CC::BasicAuthPassword, v2::AttributeEnum::Actual, true);
@@ -3176,7 +3176,7 @@ std::optional<std::string> ChargePointConfigurationDeviceModel::getAuthorization
     const auto cv = NC::get_component_variable(get_active_network_slot(*storage), NC::BasicAuthPassword);
     const auto nc_val = get_optional<std::string>(*storage, cv, v2::AttributeEnum::Actual, true);
     if (nc_val.has_value() && !nc_val->empty()) {
-        return nc_val;
+        return utils::authorization_key_from_text(nc_val.value());
     }
     // Per-slot BasicAuthPassword is empty: fall back to the global SecurityCtrlr.BasicAuthPassword
     return get_optional<std::string>(*storage, CC::BasicAuthPassword, v2::AttributeEnum::Actual, true);

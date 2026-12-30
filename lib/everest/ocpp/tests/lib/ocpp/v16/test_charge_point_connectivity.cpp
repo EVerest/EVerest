@@ -440,6 +440,7 @@ TEST_F(ChargePointConnectivityTest, OfflineAuthorizationRejectsCachedIdTagExpire
 // the new key only after the CALL in flight is answered, so that answer is not lost with the old connection.
 TEST_F(ChargePointConnectivityTest, AuthorizationKeyChangeAwaitsAnswerToCallInFlight) {
     const std::string new_key = "0123456789ABCDEF0123456789ABCDEF";
+    const std::string new_key_bytes = "\x01\x23\x45\x67\x89\xAB\xCD\xEF\x01\x23\x45\x67\x89\xAB\xCD\xEF";
     this->configuration->setAuthorizationKey("DEADBEEFDEADBEEFDEADBEEFDEADBEEF");
     this->configuration->setSecurityProfile(1);
     auto charge_point = make_charge_point();
@@ -462,7 +463,7 @@ TEST_F(ChargePointConnectivityTest, AuthorizationKeyChangeAwaitsAnswerToCallInFl
 
     this->csms_to_charge_point(nlohmann::json{3, in_flight.at(1), nlohmann::json::object()}.dump());
     ASSERT_EQ(key_set_future.wait_for(std::chrono::seconds(1)), std::future_status::ready);
-    EXPECT_EQ(key_set_future.get(), new_key);
+    EXPECT_EQ(key_set_future.get(), new_key_bytes);
 
     charge_point->stop();
 }
@@ -649,9 +650,10 @@ TEST_F(ChargePointSecuritySwitchTest, OverlappingKeyChangeKeepsProfileSwitchReve
         });
 
     const std::string new_key = "0123456789ABCDEF0123456789ABCDEF";
+    const std::string new_key_bytes = "\x01\x23\x45\x67\x89\xAB\xCD\xEF\x01\x23\x45\x67\x89\xAB\xCD\xEF";
     std::promise<void> key_applied;
     auto key_future = key_applied.get_future();
-    EXPECT_CALL(*this->connectivity_manager, set_websocket_authorization_key(new_key))
+    EXPECT_CALL(*this->connectivity_manager, set_websocket_authorization_key(new_key_bytes))
         .WillOnce([&](const std::string&) {
             EXPECT_EQ(action_order.fetch_add(1), 1);
             key_applied.set_value();

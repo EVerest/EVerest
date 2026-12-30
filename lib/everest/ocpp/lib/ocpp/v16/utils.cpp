@@ -4,7 +4,18 @@
 #include <ocpp/common/utils.hpp>
 #include <ocpp/v16/utils.hpp>
 
+#include <algorithm>
+#include <cctype>
+
 namespace ocpp::v16::utils {
+
+namespace {
+constexpr auto HEX_KEY_PREFIX = "0x";
+constexpr std::size_t HEX_KEY_PREFIX_LENGTH = 2;
+constexpr std::size_t BINARY_KEY_MIN_BYTES = 16;
+constexpr std::size_t BINARY_KEY_MAX_BYTES = 20;
+constexpr auto HEX_DIGITS = "0123456789abcdef";
+} // namespace
 
 size_t get_message_size(const ocpp::Call<StopTransactionRequest>& call) {
     return json(call).at(CALL_PAYLOAD).dump().length();
@@ -97,6 +108,33 @@ std::vector<std::string> split_string(char separator, const std::string& csl) {
         }
     }
     return vec;
+}
+
+std::string authorization_key_to_text(const std::string& key) {
+    const bool printable = std::all_of(key.begin(), key.end(), [](unsigned char c) { return std::isprint(c) != 0; });
+    if (printable or key.size() < BINARY_KEY_MIN_BYTES or key.size() > BINARY_KEY_MAX_BYTES) {
+        return key;
+    }
+    std::string text = HEX_KEY_PREFIX;
+    for (const unsigned char c : key) {
+        text += HEX_DIGITS[c >> 4];
+        text += HEX_DIGITS[c & 0x0F];
+    }
+    return text;
+}
+
+std::string authorization_key_from_text(const std::string& text) {
+    const auto digits = text.size() - std::min(text.size(), HEX_KEY_PREFIX_LENGTH);
+    if (text.rfind(HEX_KEY_PREFIX, 0) != 0 or digits % 2 != 0 or digits < 2 * BINARY_KEY_MIN_BYTES or
+        digits > 2 * BINARY_KEY_MAX_BYTES or
+        text.find_first_not_of(HEX_DIGITS, HEX_KEY_PREFIX_LENGTH) != std::string::npos) {
+        return text;
+    }
+    std::string key;
+    for (std::size_t i = HEX_KEY_PREFIX_LENGTH; i < text.size(); i += 2) {
+        key += static_cast<char>(std::stoi(text.substr(i, 2), nullptr, 16));
+    }
+    return key;
 }
 
 void OrderedUniqueStringList::do_insert(std::string&& s) {

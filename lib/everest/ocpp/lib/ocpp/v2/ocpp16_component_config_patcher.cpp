@@ -358,7 +358,7 @@ void patch_network_connection_profile(std::map<ComponentKey, std::vector<DeviceM
     // AuthorizationKey -> NetworkConfiguration[N].BasicAuthPassword
     if (const auto ak = ocpp16_config.getAuthorizationKey(); ak.has_value()) {
         patch_variable_value(component_configs, NC::get_component_variable(network_config_slot, NC::BasicAuthPassword),
-                             ak.value());
+                             v16::utils::authorization_key_to_text(ak.value()));
     }
     // HostName -> NetworkConfiguration[N].HostName
     if (const auto hn = ocpp16_config.getHostName(); hn.has_value()) {
