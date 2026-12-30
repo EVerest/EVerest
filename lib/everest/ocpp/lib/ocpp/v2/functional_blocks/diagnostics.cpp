@@ -126,11 +126,10 @@ void Diagnostics::notify_monitoring_report_req(const int request_id, std::vector
 
     for (auto& element : montoring_data) {
         for (auto& variable_monitoring : element.variableMonitoring) {
-            // in OCPP2.0.1 the eventNotificationType is optional, but in OCPP2.1 it is mandatory. We have to reset it
-            // in case we are on OCPP2.0.1
-            // if (this->context.ocpp_version == OcppProtocolVersion::v201) {
-            variable_monitoring.eventNotificationType.reset();
-            // }
+            // OCPP2.0.1 does not know the eventNotificationType, OCPP2.1 requires it (N02.FR.22)
+            if (this->context.ocpp_version != OcppProtocolVersion::v21) {
+                variable_monitoring.eventNotificationType.reset();
+            }
         }
     }
 

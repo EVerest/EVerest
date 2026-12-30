@@ -2296,7 +2296,7 @@ This document contains the status of which OCPP 2.0.1 and OCPP2.1 numbered funct
 | N02.FR.19            | ✅     |                                        |
 | N02.FR.20            | ✅     |                                        |
 | N02.FR.21            | ✅     |                                        |
-| N02.FR.22 <br> (2.1) |        |                                        |
+| N02.FR.22 <br> (2.1) | ✅     |                                        |
 | N02.FR.23 <br> (2.1) |        |                                        |
 
 ## Diagnostics - Set Monitoring Base
