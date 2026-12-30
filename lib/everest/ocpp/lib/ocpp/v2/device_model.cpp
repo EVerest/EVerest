@@ -137,20 +137,26 @@ ComponentRegistrationResult reject_all(const std::vector<RegisteredComponent>& c
 
 bool DeviceModel::component_criteria_match(const Component& component,
                                            const std::vector<ComponentCriterionEnum>& component_criteria) {
-    if (component_criteria.empty()) {
+    const auto component_it = this->view.find(component);
+    if (component_criteria.empty() or component_it == this->view.end()) {
         return false;
     }
     for (const auto& criteria : component_criteria) {
-        Variable variable;
-        variable.name = conversions::component_criterion_enum_to_string(criteria);
-
-        const auto response = this->request_value<bool>(component, variable, AttributeEnum::Actual);
-        auto value = response.value;
-        if (response.status == GetVariableStatusEnum::Accepted and value.has_value() and value.value()) {
-            return true;
+        const auto name = conversions::component_criterion_enum_to_string(criteria);
+        bool present = false;
+        // The variable may exist without an instance, with one, or several times with different ones
+        for (const auto& [variable, composed] : component_it->second) {
+            if (variable.name.get() != name) {
+                continue;
+            }
+            present = true;
+            const auto response = this->request_value<bool>(component, variable, AttributeEnum::Actual);
+            if (response.status == GetVariableStatusEnum::Accepted and response.value.value_or(false)) {
+                return true;
+            }
         }
-        // also send true if the component crietria isn't part of the component except "problem"
-        if (!value.has_value() and (variable.name != "Problem")) {
+        // also send true if the component criteria isn't part of the component except "problem"
+        if (!present and name != "Problem") {
             return true;
         }
     }

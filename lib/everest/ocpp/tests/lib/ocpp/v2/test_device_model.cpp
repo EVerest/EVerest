@@ -1483,6 +1483,35 @@ TEST_F(DeviceModelTest, test_monitoring_updater_concurrent_changes_and_processin
     clear_all_monitors(*dm, interval.component, interval.variable.value());
 }
 
+namespace {
+bool reports_component(const std::vector<ReportData>& report, const std::string& component) {
+    return std::any_of(report.begin(), report.end(),
+                       [&component](const ReportData& data) { return data.component.name.get() == component; });
+}
+} // namespace
+
+/// B08.FR.09: a component is reported if one of the instances of its Enabled variable is true, or if it has no such
+/// variable at all
+TEST_F(DeviceModelTest, test_custom_report_enabled_criterion_considers_instances) {
+    const Component component{"TariffCostCtrlr"};
+    const Variable tariff{"Enabled", "Tariff"};
+    const Variable cost{"Enabled", "Cost"};
+    const std::vector<ComponentCriterionEnum> enabled{ComponentCriterionEnum::Enabled};
+
+    ASSERT_EQ(dm->set_value(component, tariff, AttributeEnum::Actual, "false", "test", true),
+              SetVariableStatusEnum::Accepted);
+    ASSERT_EQ(dm->set_value(component, cost, AttributeEnum::Actual, "false", "test", true),
+              SetVariableStatusEnum::Accepted);
+    EXPECT_FALSE(reports_component(dm->get_custom_report_data(std::nullopt, enabled), "TariffCostCtrlr"));
+
+    ASSERT_EQ(dm->set_value(component, cost, AttributeEnum::Actual, "true", "test", true),
+              SetVariableStatusEnum::Accepted);
+    const auto report = dm->get_custom_report_data(std::nullopt, enabled);
+    EXPECT_TRUE(reports_component(report, "TariffCostCtrlr"));
+    // has no Enabled variable
+    EXPECT_TRUE(reports_component(report, "OCPPCommCtrlr"));
+}
+
 /// N07.FR.11: a modified threshold that is exceeded already is reported, also when the monitor never triggered before
 TEST_F(DeviceModelTest, test_modified_threshold_monitor_triggers_when_it_did_not_trigger_before) {
     const auto& interval = ControllerComponentVariables::AlignedDataInterval;
