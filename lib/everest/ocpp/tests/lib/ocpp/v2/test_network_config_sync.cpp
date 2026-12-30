@@ -4,9 +4,15 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <filesystem>
+#include <string>
 
+#include <boost/asio/buffers_iterator.hpp>
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read_until.hpp>
+#include <boost/asio/streambuf.hpp>
 
 #include <component_state_manager_mock.hpp>
 #include <connectivity_manager_mock.hpp>
@@ -1136,6 +1142,83 @@ TEST_F(ConnectivityManagerCacheTest, ConfirmSuccessfulConnectionPersistsActiveSl
     const auto persisted = dm->get_optional_value<int>(ControllerComponentVariables::ActiveNetworkProfile);
     ASSERT_TRUE(persisted.has_value()) << "ActiveNetworkProfile must be persisted after a confirmed connection";
     EXPECT_EQ(persisted.value(), 1) << "confirm_successful_connection() must persist the active slot";
+}
+
+/// \brief Accepts one TCP connection at a time and reads the HTTP upgrade request the charging station sends on it
+class UpgradeRequestServer {
+public:
+    UpgradeRequestServer() :
+        acceptor(io, boost::asio::ip::tcp::endpoint(boost::asio::ip::address_v4::loopback(), 0)), client(io) {
+    }
+
+    std::uint16_t port() const {
+        return acceptor.local_endpoint().port();
+    }
+
+    /// \brief Waits for the next connection; it stays open until hang_up()
+    /// \return the request, or an empty string if none arrived in time
+    std::string next_request(std::chrono::seconds timeout) {
+        std::string request;
+        acceptor.async_accept(client, [this, &request](const boost::system::error_code& accept_error) {
+            if (accept_error) {
+                return;
+            }
+            boost::asio::async_read_until(
+                client, buffer, "\r\n\r\n",
+                [this, &request](const boost::system::error_code& read_error, std::size_t length) {
+                    if (!read_error) {
+                        const auto data = buffer.data();
+                        request.assign(boost::asio::buffers_begin(data), boost::asio::buffers_begin(data) + length);
+                        buffer.consume(buffer.size());
+                    }
+                });
+        });
+        io.restart();
+        io.run_for(timeout);
+        if (!io.stopped()) {
+            // the handlers refer to request
+            acceptor.cancel();
+            hang_up();
+            io.run();
+        }
+        return request;
+    }
+
+    void hang_up() {
+        boost::system::error_code ignored;
+        client.close(ignored);
+    }
+
+private:
+    boost::asio::io_context io;
+    boost::asio::ip::tcp::acceptor acceptor;
+    boost::asio::ip::tcp::socket client;
+    boost::asio::streambuf buffer;
+};
+
+// B09.FR.18: a new BasicAuthPassword for the slot in use has to be used from the next connection attempt on, also when
+// this is a retry of the websocket itself, for which the ConnectivityManager does not select a slot again
+TEST_F(ConnectivityManagerCacheTest, SetNetworkProfileOfActiveSlotIsUsedForTheNextAttempt) {
+    UpgradeRequestServer server;
+    const auto& attempts = ControllerComponentVariables::NetworkProfileConnectionAttempts;
+    ASSERT_EQ(dm->set_value(attempts.component, attempts.variable.value(), AttributeEnum::Actual, "10", "test", true),
+              SetVariableStatusEnum::Accepted);
+    auto profile = make_basic_profile(1, "ws://127.0.0.1:" + std::to_string(server.port()));
+    profile.identity = "cp001";
+    profile.basicAuthPassword = CiString<64>("FirstPassword_01");
+    ASSERT_TRUE(cm->set_network_profile(1, profile, "test"));
+
+    cm->connect();
+    const auto first = server.next_request(std::chrono::seconds(10));
+    EXPECT_NE(first.find("Y3AwMDE6Rmlyc3RQYXNzd29yZF8wMQ=="), std::string::npos) << first; // cp001:FirstPassword_01
+
+    profile.basicAuthPassword = CiString<64>("SecondPassword_2");
+    ASSERT_TRUE(cm->set_network_profile(1, profile, "test"));
+    server.hang_up();
+
+    const auto second = server.next_request(std::chrono::seconds(20));
+    EXPECT_NE(second.find("Y3AwMDE6U2Vjb25kUGFzc3dvcmRfMg=="), std::string::npos) << second; // cp001:SecondPassword_2
+    cm->disconnect();
 }
 
 // record_successful_connection() only updates the in-memory fallback target: unlike

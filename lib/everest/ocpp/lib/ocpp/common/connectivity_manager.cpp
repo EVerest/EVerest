@@ -776,6 +776,10 @@ bool ConnectivityManager::set_network_profile(const int32_t slot, const NetworkC
     } catch (const std::exception& e) {
         EVLOG_error << "Failed to refresh network profiles after set_network_profile: " << e.what();
     }
+    if (this->get_active_network_configuration_slot() == slot) {
+        // The next connection attempt has to use the new profile, also when it is only a reconnect
+        this->set_websocket_connection_options_without_reconnect();
+    }
     return true;
 }
 
