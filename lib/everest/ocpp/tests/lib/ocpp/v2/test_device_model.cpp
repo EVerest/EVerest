@@ -1483,5 +1483,42 @@ TEST_F(DeviceModelTest, test_monitoring_updater_concurrent_changes_and_processin
     clear_all_monitors(*dm, interval.component, interval.variable.value());
 }
 
+/// The CSMS can switch monitoring on at runtime: triggered monitors are reported from then on without a restart
+TEST_F(DeviceModelTest, test_monitoring_enabled_after_start) {
+    const auto& interval = ControllerComponentVariables::AlignedDataInterval;
+    const auto& enabled = ControllerComponentVariables::MonitoringCtrlrEnabled;
+    const auto& variable = interval.variable.value();
+    clear_all_monitors(*dm, interval.component, variable);
+    ASSERT_EQ(dm->set_value(enabled.component, enabled.variable.value(), AttributeEnum::Actual, "false", "test"),
+              SetVariableStatusEnum::Accepted);
+
+    std::atomic<int> sent{0};
+    MonitoringUpdater updater(
+        *dm, [&sent](const std::vector<EventData>& events) { sent += static_cast<int>(events.size()); },
+        []() { return false; });
+    updater.start_monitoring();
+    ASSERT_EQ(dm->set_monitors({make_monitor_request(interval.component, variable, MonitorEnum::Delta, 50.0F, 3)})
+                  .at(0)
+                  .status,
+              SetMonitoringStatusEnum::Accepted);
+
+    ASSERT_EQ(dm->set_value(interval.component, variable, AttributeEnum::Actual, "1000", "test"),
+              SetVariableStatusEnum::Accepted);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    EXPECT_EQ(sent, 0);
+
+    ASSERT_EQ(dm->set_value(enabled.component, enabled.variable.value(), AttributeEnum::Actual, "true", "test"),
+              SetVariableStatusEnum::Accepted);
+    ASSERT_EQ(dm->set_value(interval.component, variable, AttributeEnum::Actual, "1100", "test"),
+              SetVariableStatusEnum::Accepted);
+    for (int i = 0; i < 50 and sent == 0; i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    EXPECT_GE(sent, 1);
+
+    updater.stop_monitoring();
+    clear_all_monitors(*dm, interval.component, variable);
+}
+
 } // namespace v2
 } // namespace ocpp
