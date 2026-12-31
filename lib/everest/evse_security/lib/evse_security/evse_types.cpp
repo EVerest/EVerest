@@ -4,6 +4,13 @@
 #include <evse_security/evse_types.hpp>
 
 namespace evse_security {
+    
+std::optional<CertificateCheckMode> parse_certificate_check_mode(std::string_view mode) {
+    if (mode == "Off")     return CertificateCheckMode::Off;
+    if (mode == "Warn")    return CertificateCheckMode::Warn;
+    if (mode == "Enforce") return CertificateCheckMode::Enforce;
+    return std::nullopt;
+}
 
 namespace conversions {
 

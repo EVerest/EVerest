@@ -4,11 +4,14 @@
 
 #include <evse_security/utils/evse_filesystem_types.hpp>
 
+#include <bitset>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace evse_security {
 
@@ -94,6 +97,147 @@ struct KeyHandle : public CryptoHandle {};
 
 using X509Handle_ptr = std::unique_ptr<X509Handle>;
 using KeyHandle_ptr = std::unique_ptr<KeyHandle>;
+
+/// @brief Bit positions of the X.509 Key Usage extension (RFC 5280 §4.2.1.3).
+/// Values are explicit because they map to the ASN.1 encoding:
+/// DigitalSignature is bit 0, DecipherOnly is bit 8.
+enum class KeyUsageBit : std::uint8_t {
+    DigitalSignature = 0,
+    NonRepudiation,
+    KeyEncipherment,
+    DataEncipherment,
+    KeyAgreement,
+    KeyCertSign,
+    CRLSign,
+    EncipherOnly,
+    DecipherOnly,
+};
+
+/// @brief Typed value of the X.509 Key Usage extension.
+/// Parsed once in the crypto supplier; consumers never re-parse a string.
+/// No OpenSSL types appear here on purpose.
+struct KeyUsage {
+    /// @brief True if the extension is present on the certificate
+    bool present = false;
+    /// @brief One bit per KeyUsageBit; only the low 9 bits are meaningful
+    std::bitset<9> bits;
+
+    bool has(KeyUsageBit bit) const {
+        return bits.test(static_cast<std::size_t>(bit));
+    }
+
+    bool has(int bit) const {
+        return bit >= 0 && bit <= 8 && bits.test(static_cast<std::size_t>(bit));
+    }
+
+    /// @brief Canonical comma-separated list of set bits (e.g. "digitalSignature, keyAgreement"),
+    /// empty when the extension is absent. Produced from the typed value; never parsed back.
+    std::string to_string() const {
+        if (!present) {
+            return {};
+        }
+        std::string result;
+        for (int bit = 0; bit < 9; ++bit) {
+            if (bits.test(static_cast<std::size_t>(bit))) {
+                if (!result.empty()) {
+                    result += ", ";
+                }
+                result += name(bit);
+            }
+        }
+        return result;
+    }
+
+    static std::string_view name(KeyUsageBit bit) {
+        switch (bit) {
+        case KeyUsageBit::DigitalSignature: return "digitalSignature";
+        case KeyUsageBit::NonRepudiation:   return "nonRepudiation";
+        case KeyUsageBit::KeyEncipherment:  return "keyEncipherment";
+        case KeyUsageBit::DataEncipherment: return "dataEncipherment";
+        case KeyUsageBit::KeyAgreement:     return "keyAgreement";
+        case KeyUsageBit::KeyCertSign:      return "keyCertSign";
+        case KeyUsageBit::CRLSign:          return "cRLSign";
+        case KeyUsageBit::EncipherOnly:     return "encipherOnly";
+        case KeyUsageBit::DecipherOnly:     return "decipherOnly";
+        }
+        return {};
+    }
+
+    static std::string_view name(int bit) {
+        const auto b = from_index(bit);
+        return b.has_value() ? name(*b) : std::string_view{};
+    }
+
+    static std::optional<KeyUsageBit> from_index(int bit) {
+        if (bit < 0 || bit > 8) {
+            return std::nullopt;
+        }
+        return static_cast<KeyUsageBit>(bit);
+    }
+};
+
+/// @brief Typed value of the X.509 Basic Constraints extension (RFC 5280 §4.2.1.9).
+/// 'path_length' is absent when the extension carries no path length, which is
+/// distinct from a path length of 0.
+struct BasicConstraints {
+    /// @brief True if the extension is present on the certificate
+    bool present = false;
+    /// @brief The 'CA' boolean of the extension
+    bool ca = false;
+    /// @brief The optional 'pathLenConstraint', if present
+    std::optional<int> path_length;
+
+    /// @brief "CA:TRUE" or "CA:FALSE", with ", pathlen:N" appended when present.
+    /// Same wire form as the legacy string getter, produced from the typed value.
+    std::string to_string() const {
+        if (!present) {
+            return {};
+        }
+        std::string result = ca ? "CA:TRUE" : "CA:FALSE";
+        if (path_length.has_value()) {
+            result += ", pathlen:";
+            result += std::to_string(*path_length);
+        }
+        return result;
+    }
+};
+
+/// @brief The elliptic curve of an EC public key. Deliberately broader than CryptoKeyType,
+/// which only lists curves the supplier can generate. A received certificate may use a
+/// curve we cannot generate and we still want to recognise it. 'Unknown' covers EC keys
+/// on a curve not listed here; non-EC keys do not have a curve at all.
+enum class EllipticCurve : std::uint8_t {
+    Unknown = 0,
+    Prime256v1,
+    Secp384r1,
+    Secp521r1,
+    BrainpoolP256r1,
+    BrainpoolP384r1,
+    BrainpoolP512r1,
+};
+
+inline std::string_view to_string(EllipticCurve curve) {
+    switch (curve) {
+    case EllipticCurve::Prime256v1:      return "prime256v1";
+    case EllipticCurve::Secp384r1:       return "secp384r1";
+    case EllipticCurve::Secp521r1:       return "secp521r1";
+    case EllipticCurve::BrainpoolP256r1: return "brainpoolP256r1";
+    case EllipticCurve::BrainpoolP384r1: return "brainpoolP384r1";
+    case EllipticCurve::BrainpoolP512r1: return "brainpoolP512r1";
+    case EllipticCurve::Unknown:         break;
+    }
+    return "unknown";
+}
+
+inline std::optional<EllipticCurve> curve_from_name(std::string_view name) {
+    if (name == "prime256v1" || name == "P-256") return EllipticCurve::Prime256v1;
+    if (name == "secp384r1"  || name == "P-384") return EllipticCurve::Secp384r1;
+    if (name == "secp521r1"  || name == "P-521") return EllipticCurve::Secp521r1;
+    if (name == "brainpoolP256r1")                return EllipticCurve::BrainpoolP256r1;
+    if (name == "brainpoolP384r1")                return EllipticCurve::BrainpoolP384r1;
+    if (name == "brainpoolP512r1")                return EllipticCurve::BrainpoolP512r1;
+    return std::nullopt;
+}
 
 // Transforms a duration of days into seconds
 using days_to_seconds = std::chrono::duration<std::int64_t, std::ratio<86400>>;

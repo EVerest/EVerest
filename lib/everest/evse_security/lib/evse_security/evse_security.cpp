@@ -11,12 +11,14 @@
 #include <iostream>
 #include <optional>
 #include <set>
+#include <stdio.h>
 
 #include <cert_rehash/c_rehash.hpp>
 
 #include <evse_security/certificate/x509_bundle.hpp>
 #include <evse_security/certificate/x509_hierarchy.hpp>
 #include <evse_security/certificate/x509_wrapper.hpp>
+#include <evse_security/utils/check_certificate_profile.hpp>
 #include <evse_security/utils/evse_filesystem.hpp>
 
 namespace evse_security {
@@ -319,14 +321,16 @@ EvseSecurity::EvseSecurity(const FilePaths& file_paths, const std::optional<std:
                            const std::optional<std::uintmax_t>& max_fs_usage_bytes,
                            const std::optional<std::uintmax_t>& max_fs_certificate_store_entries,
                            const std::optional<std::chrono::seconds>& csr_expiry,
-                           const std::optional<std::chrono::seconds>& garbage_collect_time) :
+                           const std::optional<std::chrono::seconds>& garbage_collect_time,
+                           CertificateCheckMode certificate_check_mode) :
     private_key_password(private_key_password),
     directories(file_paths.directories),
     links(file_paths.links),
     max_fs_usage_bytes(max_fs_usage_bytes.value_or(DEFAULT_MAX_FILESYSTEM_SIZE)),
     max_fs_certificate_store_entries(max_fs_certificate_store_entries.value_or(DEFAULT_MAX_CERTIFICATE_ENTRIES)),
     csr_expiry(csr_expiry.value_or(DEFAULT_CSR_EXPIRY)),
-    garbage_collect_time(garbage_collect_time.value_or(DEFAULT_GARBAGE_COLLECT_TIME)) {
+    garbage_collect_time(garbage_collect_time.value_or(DEFAULT_GARBAGE_COLLECT_TIME)),
+    certificate_check_mode(certificate_check_mode) {
     static_assert(sizeof(std::uint8_t) == 1, "uint8_t not equal to 1 byte!");
 
     const std::vector<fs::path> dirs = {
@@ -362,6 +366,17 @@ EvseSecurity::EvseSecurity(const FilePaths& file_paths, const std::optional<std:
     this->ca_bundle_path_map[CaCertificateType::MF] = file_paths.mf_ca_bundle;
     this->ca_bundle_path_map[CaCertificateType::MO] = file_paths.mo_ca_bundle;
     this->ca_bundle_path_map[CaCertificateType::V2G] = file_paths.v2g_ca_bundle;
+
+    if (!file_paths.cert_profiles_dir.empty()) {
+        if (!fs::exists(file_paths.cert_profiles_dir)) {
+            EVLOG_warning << "Configured certificate profiles directory does not exist: "
+                          << file_paths.cert_profiles_dir;
+        }
+        ::set_certificate_profiles_dir(file_paths.cert_profiles_dir.string());
+    } else if (certificate_check_mode != CertificateCheckMode::Off) {
+        EVLOG_warning << "cert_profiles_mode enabled but no certificate_profiles_dir "
+                         "configured; using the library default";
+    }
 
     for (const auto& pair : this->ca_bundle_path_map) {
         if (!fs::exists(pair.second)) {
@@ -446,12 +461,6 @@ InstallCertificateResult EvseSecurity::install_ca_certificate(const std::string&
             total_v2g_mo_ca_count += ca_certs.get_certificate_count();
         }
 
-        if (total_v2g_mo_ca_count > max_fs_certificate_store_entries) {
-            EVLOG_error << "Max number of certificates " << max_fs_certificate_store_entries
-                        << " reached, install not possible!";
-            return InstallCertificateResult::CertificateStoreMaxLengthExceeded;
-        }
-
         if (existing_certs.is_using_directory()) {
             const std::string filename = conversions::ca_certificate_type_to_string(certificate_type) + "_ROOT_" +
                                          filesystem_utils::get_random_file_name(PEM_EXTENSION.string());
@@ -461,6 +470,20 @@ InstallCertificateResult EvseSecurity::install_ca_certificate(const std::string&
             new_cert.set_file(new_path);
         }
 
+        if (total_v2g_mo_ca_count > max_fs_certificate_store_entries) {
+            EVLOG_error << "Max number of certificates " << max_fs_certificate_store_entries
+                        << " reached, install not possible!";
+            return InstallCertificateResult::CertificateStoreMaxLengthExceeded;
+        }
+
+        if (certificate_check_mode != CertificateCheckMode::Off) {
+            const auto findings = check_certificate_profile(new_cert, certificate_type);
+            if (!should_proceed_with_install(findings, certificate_check_mode)) {
+                EVLOG_error << "Refusing to install CA certificate: profile violations in enforce mode";
+                return InstallCertificateResult::InvalidCertificateChain;
+            }
+        }
+        
         // Check if cert is already installed
         if (existing_certs.contains_certificate(new_cert) == false) {
             existing_certs.add_certificate(std::move(new_cert));
@@ -728,6 +751,14 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
                              "ISO 15118-20: secp521r1 / ED448); it will be served as that type";
         }
 
+        if (certificate_check_mode != CertificateCheckMode::Off) {
+        const auto findings = check_certificate_profile(leaf_certificate, certificate_type);
+        if (!should_proceed_with_install(findings, certificate_check_mode)) {
+            EVLOG_error << "Refusing to install leaf certificate: profile violations in enforce mode";
+            return InstallCertificateResult::InvalidCertificateChain;
+        }
+    }
+
         // Check if a private key belongs to the provided certificate
         std::optional<fs::path> private_key_path_opt =
             get_private_key_path_of_certificate(leaf_certificate, key_path, this->private_key_password);
@@ -785,6 +816,55 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
     }
 
     return InstallCertificateResult::Accepted;
+}
+
+void EvseSecurity::scan_certificates_for_profile_compliance() {
+    if (certificate_check_mode == CertificateCheckMode::Off) {
+        return;
+    }
+
+    // CA bundles: the caller's CaCertificateType is authoritative for the DC.
+    for (const auto& [ca_type, path] : ca_bundle_path_map) {
+        try {
+            X509CertificateBundle bundle(path, EncodingFormat::PEM);
+            for (const auto& cert : bundle.split()) {
+                const auto findings = check_certificate_profile(cert, ca_type);
+                for (const auto& f : findings) {
+                    EVLOG_warning << "Startup profile scan [" << path << "]: " << f.message;
+                }
+            }
+        } catch (const std::exception& e) {
+            EVLOG_warning << "Failed to scan CA bundle " << path << " for profile compliance: " << e.what();
+        }
+    }
+
+    // Leaf directories. CSMS directory → LeafCertificateType::CSMS; SECC directory holds
+    // both V2G and V2G20 leafs, both mapping to the same CPO DC — scan with V2G.
+    const std::pair<fs::path, LeafCertificateType> leaf_dirs[] = {
+        {directories.csms_leaf_cert_directory, LeafCertificateType::CSMS},
+        {directories.secc_leaf_cert_directory, LeafCertificateType::V2G},
+    };
+
+    for (const auto& [dir, leaf_type] : leaf_dirs) {
+        if (!fs::exists(dir) || !fs::is_directory(dir)) {
+            continue;
+        }
+        for (const auto& entry : fs::directory_iterator(dir)) {
+            if (entry.path().extension() != PEM_EXTENSION) {
+                continue;
+            }
+            try {
+                X509Wrapper cert(entry.path(), EncodingFormat::PEM);
+                const auto findings = check_certificate_profile(cert, leaf_type);
+                for (const auto& f : findings) {
+                    EVLOG_warning << "Startup profile scan [" << entry.path().filename() << "]: "
+                                  << f.message;
+                }
+            } catch (const CertificateLoadException&) {
+                // Skip unreadable files
+            }
+        }
+    }
 }
 
 GetInstalledCertificatesResult EvseSecurity::get_installed_certificate(CertificateType certificate_type) {
@@ -1551,46 +1631,50 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
                     }
                 }
 
-                if (is_valid) {
-                    any_valid_certificate = true;
+                if (false == is_valid) {
+                    return true;
+                }
 
-                    // Search for the private key
-                    auto priv_key_path =
-                        get_private_key_path_of_certificate(chain.at(0), key_dir, this->private_key_password);
+                any_valid_certificate = true;
 
-                    if (priv_key_path.has_value()) {
-                        // Found at least one valid key
-                        any_valid_key = true;
+                // Search for the private key
+                auto priv_key_path =
+                    get_private_key_path_of_certificate(chain.at(0), key_dir, this->private_key_password);
 
-                        KeyPairInternal key_pair{chain.at(0), priv_key_path.value()};
+                if (false == priv_key_path.has_value()) {
+                    return true;
+                }
 
-                        if (params.remove_duplicates) {
-                            // Filter the already added certificates, since we can have a case
-                            // when a leaf is present in 2 files (single/chain) that causes it
-                            // to be added to the list twice by the bundle parser
-                            auto it = std::find_if(valid_leafs.begin(), valid_leafs.end(),
-                                                   [&key_pair](const auto& in_key_pair) {
-                                                       return in_key_pair.certificate == key_pair.certificate;
-                                                   });
+                // Found at least one valid key
+                any_valid_key = true;
 
-                            // None found
-                            if (it == valid_leafs.end()) {
-                                valid_leafs.emplace_back(std::move(key_pair));
-                            }
-                        } else {
-                            // Copy to latest valid
-                            valid_leafs.emplace_back(std::move(key_pair));
-                        }
+                KeyPairInternal key_pair{chain.at(0), priv_key_path.value()};
 
-                        // We found, break
-                        EVLOG_info << "Found valid leaf: [" << chain.at(0).get_file().value() << "]";
+                if (params.remove_duplicates) {
+                    // Filter the already added certificates, since we can have a case
+                    // when a leaf is present in 2 files (single/chain) that causes it
+                    // to be added to the list twice by the bundle parser
+                    auto it =
+                        std::find_if(valid_leafs.begin(), valid_leafs.end(), [&key_pair](const auto& in_key_pair) {
+                            return in_key_pair.certificate == key_pair.certificate;
+                        });
 
-                        // Collect all if we don't include valid only
-                        if (params.include_all_valid == false) {
-                            EVLOG_info << "Not requiring all valid leafs, returning";
-                            return false;
-                        }
+                    // None found
+                    if (it == valid_leafs.end()) {
+                        valid_leafs.emplace_back(std::move(key_pair));
                     }
+                } else {
+                    // Copy to latest valid
+                    valid_leafs.emplace_back(std::move(key_pair));
+                }
+
+                // We found, break
+                EVLOG_info << "Found valid leaf: [" << chain.at(0).get_file().value() << "]";
+
+                // Collect all if we don't include valid only
+                if (params.include_all_valid == false) {
+                    EVLOG_info << "Not requiring all valid leafs, returning";
+                    return false;
                 }
 
                 return true;
