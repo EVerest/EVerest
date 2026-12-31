@@ -24,7 +24,9 @@ The following flow diagram gives a simplified overview of how an incoming token 
         A[Token received] --> B[Validate the token]
         B --> C{Token valid?}
         C -- no --> RJ[["Rejected"]]
-        C -- yes --> D{"Should the token stop<br/>an ongoing transaction?"}
+        C -- yes --> W{"deauthorize_on_reswipe<br/>and token shares<br/>its group with a pending<br/>authorization?"}
+        W -- yes --> WD[["Withdrawn"]]
+        W -- no --> D{"Should the token stop<br/>an ongoing transaction?"}
         D -- yes --> D2{"stop_transaction_on_reswipe?"}
         D2 -- true --> E[Stop the transaction]
         E --> RS[["Transaction stopped"]]
@@ -37,17 +39,27 @@ The following flow diagram gives a simplified overview of how an incoming token 
 .. note::
 
     The diagram above is simplified to show the essential flow. It omits some details, such as whether the token was
-    already validated by the provider, reservation matching, the distinction between master-pass-group and
-    parent-id-token stops, and authorization being withdrawn while waiting for a plug in. Note that master-pass-group
-    stops are not affected by the ``stop_transaction_on_reswipe`` config option: a master pass token always stops
-    ongoing transactions. If ``stop_transaction_on_reswipe`` is false, the ``UsedToReauthorize`` event published via
-    the ``token_validation_status`` var can be used e.g. by a display application to let the user decide whether to
-    stop the transaction manually.
+    already validated by the provider, deauthorizing already validated pending tokens, reservation matching, the
+    distinction between master-pass-group and parent-id-token stops, and authorization being withdrawn while waiting
+    for a plug in. Note that master-pass-group is not affected by the ``stop_transaction_on_reswipe`` or
+    ``deauthorize_on_reswipe`` config options: a master pass token always deauthorizes and/or stops ongoing
+    transactions. If ``stop_transaction_on_reswipe`` is false, the ``UsedToReauthorize`` event published via the
+    ``token_validation_status`` var can be used e.g. by a display application to let the user decide whether to stop
+    the transaction manually.
 
 .. note::
     
     The processing of each authorization request and the respective validation runs in an individual thread. This 
     allows the parallel processing of authorization requests.
+
+    If ``reject_tokens_while_waiting_for_plug_in`` is true, at most one accepted token waits for a plug in per EVSE.
+    While an accepted token waits for a plug in, a further valid token that could be assigned to one of the same EVSEs
+    is rejected. Tokens are still validated in parallel: of two tokens presented shortly after each other, the one
+    that is accepted first waits for the plug in.
+    Tokens that reference only other EVSEs, stop a transaction or withdraw an authorization are not affected. This is
+    useful for charging stations with multiple EVSEs and a shared authorization interface, to make sure that a token
+    is assigned to an EVSE before the next token is accepted. The option only applies to the selection algorithms
+    ``PlugEvents`` and ``PlugEventsLIFO``.
 
 Integration in EVerest
 ======================

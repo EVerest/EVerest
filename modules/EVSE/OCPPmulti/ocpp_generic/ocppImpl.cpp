@@ -52,5 +52,9 @@ ocppImpl::handle_monitor_and_get_variables(std::vector<types::ocpp::ComponentVar
     return mod->m_ocpp.handle_monitor_and_get_variables(component_variables);
 }
 
+bool ocppImpl::handle_remote_start_verdict(types::ocpp::RemoteStartValidationResponse& verdict) {
+    return mod->m_ocpp.handle_remote_start_verdict(verdict);
+}
+
 } // namespace ocpp_generic
 } // namespace module

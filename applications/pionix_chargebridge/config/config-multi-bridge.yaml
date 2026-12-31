@@ -59,6 +59,10 @@ can_0:
 serial_1:
   enable: true
   local: "/dev/cb_##_serial_1"
+  # Optional owner, group and mode of the pty, also for serial_2: see config-CB-EVAL.yaml.
+  # owner: "everest"
+  # group: "everest"
+  # mode: "0660"
   baudrate: 19200
   stopbits: OneStopBit
   parity: None

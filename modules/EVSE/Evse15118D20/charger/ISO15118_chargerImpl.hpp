@@ -162,16 +162,17 @@ private:
                              float nominal_frequency_hz, const iso15118::d20::DerSaeSetupConfig& current_sae,
                              std::uint32_t applied_revision, const std::optional<module::SaeRelayInput>& applied_input);
 
-    // hlc_session_failed derivation: the last V2G message handled this session (loop thread only, from
-    // the v2g_message feedback) is mapped to a reason at teardown.
-    std::optional<iso15118::V2gMessageType> last_v2g_message;
+    // hlc_session_failed derivation (loop thread only, from the v2g_message and request_out_of_sequence
+    // feedback): the last V2G message handled this session, and the last one outside the SessionStop
+    // exchange, which names the phase the EV left when it ended the session with SessionStopReq. Mapped to a
+    // reason at teardown.
+    HlcMessageHistory hlc_message_history;
     // Last published EV completion flags (DIN SPEC 70121 / ISO 15118-2 charge progress); published on
     // change only. Reset when the session's data link ends.
     std::optional<bool> last_charging_complete;
     std::optional<bool> last_bulk_charging_complete;
-    // debug_mode from the setup command gates the v2g_messages and ev_app_protocol publishes (mirrors
-    // EvseV2G, which publishes both only with debugMode). Atomic: set from the command thread, read on
-    // the loop thread.
+    // debug_mode from the setup command gates the v2g_messages and ev_app_protocol publishes. Atomic:
+    // set from the command thread, read on the loop thread.
     std::atomic_bool debug_mode{false};
     // ISO 15118-2 and DIN report PreChargeReq targets through dc_charge_loop_req too.
     std::atomic_bool pre_charge_active{false};

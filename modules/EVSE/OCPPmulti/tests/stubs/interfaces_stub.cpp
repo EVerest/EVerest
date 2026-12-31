@@ -980,8 +980,7 @@ void ModuleAdapter::error_cleared(const Everest::error::Error& error) {
     EVLOG_debug << "publish_cleared_error";
 }
 
-void ModuleAdapter::subscribe_error(const Everest::error::ErrorType& type, const Everest::error::ErrorCallback&,
-                                    const Everest::error::ErrorCallback&) {
+void ModuleAdapter::subscribe_error(const Everest::error::ErrorType& type, const Everest::error::ErrorCallback&) {
     EVLOG_debug << "Subscribe error: " << type;
 }
 
@@ -998,8 +997,9 @@ ModuleAdapter::ModuleAdapter() : m_error_type_map(std::make_shared<Everest::erro
 
     m_error_manager_req = std::make_shared<Everest::error::ErrorManagerReq>(
         m_error_type_map, m_error_database, m_supported_errors,
-        [this](const Everest::error::ErrorType& type, const Everest::error::ErrorCallback& raised,
-               const Everest::error::ErrorCallback& cleared) { subscribe_error(type, raised, cleared); });
+        [this](const Everest::error::ErrorType& type, const Everest::error::ErrorCallback& callback) {
+            subscribe_error(type, callback);
+        });
 
     m_error_manager_req_global = std::make_shared<Everest::error::ErrorManagerReqGlobal>(
         m_error_type_map, m_error_database, [](auto&&... args) {});

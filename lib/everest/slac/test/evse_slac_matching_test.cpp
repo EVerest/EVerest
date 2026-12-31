@@ -189,6 +189,20 @@ messages::HomeplugMessage create_short_qualcomm_link_status_cnf(EvMac const& sou
     return message;
 }
 
+messages::HomeplugMessage create_cm_nw_stats_cnf(EvMac const& source_mac, uint8_t num_stas) {
+    messages::cm_nw_stats_cnf msg{};
+    msg.num_stas = num_stas;
+
+    messages::HomeplugMessage message;
+    message.set_source(source_mac);
+    message.setup_payload(&msg, sizeof(msg), defs::MMTYPE_CM_NW_STATS | defs::MMTYPE_MODE_CNF, defs::MMV::AV_1_1);
+    return message;
+}
+
+bool is_cm_nw_stats_req(messages::HomeplugMessage const& msg) {
+    return msg.get_mmtype() == (defs::MMTYPE_CM_NW_STATS | defs::MMTYPE_MODE_REQ);
+}
+
 bool is_slac_parm_cnf(messages::HomeplugMessage const& msg) {
     return msg.get_mmtype() == (defs::MMTYPE_CM_SLAC_PARAM | defs::MMTYPE_MODE_CNF);
 }
@@ -232,6 +246,11 @@ bool is_qualcomm_link_status_req(messages::HomeplugMessage const& msg) {
 std::size_t count_qualcomm_link_status_req(std::vector<SentMessage> const& messages) {
     return std::count_if(messages.begin(), messages.end(),
                          [](auto const& entry) { return is_qualcomm_link_status_req(entry.hp_message); });
+}
+
+std::size_t count_cm_nw_stats_req(std::vector<SentMessage> const& messages) {
+    return std::count_if(messages.begin(), messages.end(),
+                         [](auto const& entry) { return is_cm_nw_stats_req(entry.hp_message); });
 }
 
 bool is_cm_amp_map_req(messages::HomeplugMessage const& msg) {
@@ -2050,6 +2069,18 @@ bool test_matched_link_status_rejects_only_negative_cnf() {
         return false;
     }
 
+    // Lumissil keeps its D_LINK_STATUS: the station list is neither asked for nor used.
+    machine.message(create_cm_nw_stats_cnf(modem_source, 0));
+    if (!assert_true(not wait_for(std::chrono::milliseconds(60), machine,
+                                  [&ctx]() { return ctx.status.match_state != SlacState::Matched; }),
+                     test_name, "an empty CM_NW_STATS.CNF changed state on a Lumissil modem")) {
+        return false;
+    }
+    if (!assert_true(count_cm_nw_stats_req(sent_messages) == 0, test_name,
+                     "a Lumissil modem was asked for CM_NW_STATS")) {
+        return false;
+    }
+
     // Connection loss while matched: leave the AVLN via Reset (fresh NMK re-key), not Failed
     // (ISO 15118-5 PLCLinkStatus_005; commit "leave AVLN on matched-state connection loss").
     machine.message(create_lumissil_link_status_cnf(modem_source, 0x00));
@@ -2098,7 +2129,7 @@ bool test_matched_qualcomm_link_status_rejects_only_negative_cnf() {
     }
 
     EvMac modem_source = {0x00, 0xB0, 0x52, 0x00, 0x00, 0x02};
-    machine.message(create_qualcomm_link_status_cnf(modem_source, defs::D_LINK_STATUS_LINKED));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 1));
     if (!wait_for_match_state(ctx, SlacState::Matched, machine, 200)) {
         return assert_true(false, test_name, "did not transition to Matched on positive link-status CNF");
     }
@@ -2112,7 +2143,7 @@ bool test_matched_qualcomm_link_status_rejects_only_negative_cnf() {
 
     // Connection loss while matched: leave the AVLN via Reset (fresh NMK re-key), not Failed
     // (ISO 15118-5 PLCLinkStatus_005; commit "leave AVLN on matched-state connection loss").
-    machine.message(create_qualcomm_link_status_cnf(modem_source, 0x00));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 0));
     auto left_matched = wait_for(std::chrono::milliseconds(200), machine, [&ctx]() {
         return ctx.status.match_state == SlacState::Reset || ctx.status.match_state == SlacState::Idle;
     });
@@ -2120,6 +2151,118 @@ bool test_matched_qualcomm_link_status_rejects_only_negative_cnf() {
         return false;
     }
 
+    return true;
+}
+
+bool test_qualcomm_link_follows_the_station_list() {
+    const char* test_name = "test_qualcomm_link_follows_the_station_list";
+    ContextCallbacks callbacks{};
+    std::vector<SentMessage> sent_messages;
+    callbacks.send_raw_slac = [&sent_messages](messages::HomeplugMessage& hp_message) {
+        sent_messages.push_back({sent_messages.size(), hp_message});
+        return true;
+    };
+
+    callbacks.now = test_clock.source();
+
+    Context ctx(callbacks);
+    configure_common(ctx);
+    ctx.slac_config.link_status.do_detect = true;
+    ctx.slac_config.link_status.retry = 20ms;
+    ctx.slac_config.link_status.poll_in_matched_state = 120ms;
+    ctx.slac_config.link_status.timeout = 300ms;
+    ctx.modem_vendor = defs::ModemVendor::Qualcomm;
+
+    EvMac evse_mac = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
+    std::copy(evse_mac.begin(), evse_mac.end(), std::begin(ctx.evse_mac));
+
+    slac_fsm machine(ctx);
+    machine.restart_fsm();
+    if (!enter_matching_state(ctx, machine)) {
+        return false;
+    }
+
+    EvMac ev_mac = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x07};
+    auto run_id = fill_run_id(0x76);
+    if (!perform_full_match_sequence(ctx, sent_messages, machine, ev_mac, run_id, SlacState::WaitForLink, 700)) {
+        return false;
+    }
+
+    auto const nw_stats_requests = std::count_if(sent_messages.begin(), sent_messages.end(), [](auto const& entry) {
+        return is_cm_nw_stats_req(entry.hp_message);
+    });
+    if (!assert_true(nw_stats_requests > 0, test_name, "WaitForLink sent no CM_NW_STATS.REQ")) {
+        return false;
+    }
+    if (!assert_true(count_qualcomm_link_status_req(sent_messages) == 0, test_name,
+                     "WaitForLink polled the vendor LINK_STATUS")) {
+        return false;
+    }
+
+    // The modem's own link flag and an empty station list do not count as a link.
+    EvMac modem_source = {0x00, 0xB0, 0x52, 0x00, 0x00, 0x02};
+    machine.message(create_qualcomm_link_status_cnf(modem_source, defs::D_LINK_STATUS_LINKED));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 0));
+    if (!assert_true(not wait_for(std::chrono::milliseconds(60), machine,
+                                  [&ctx]() { return ctx.status.match_state == SlacState::Matched; }),
+                     test_name, "reached Matched without another station in the AVLN")) {
+        return false;
+    }
+
+    machine.message(create_cm_nw_stats_cnf(modem_source, 1));
+    if (!wait_for_match_state(ctx, SlacState::Matched, machine, 200)) {
+        return assert_true(false, test_name, "did not transition to Matched once the EV's station was listed");
+    }
+
+    // The EV's station left the AVLN ([V2G3-M07-03]): leave through Reset, which re-keys the modem.
+    machine.message(create_cm_nw_stats_cnf(modem_source, 0));
+    auto left_matched = wait_for(std::chrono::milliseconds(200), machine, [&ctx]() {
+        return ctx.status.match_state == SlacState::Reset || ctx.status.match_state == SlacState::Idle;
+    });
+    return assert_true(left_matched, test_name, "did not leave Matched when the station list became empty");
+}
+
+bool test_qualcomm_wait_for_link_times_out_without_the_ev() {
+    const char* test_name = "test_qualcomm_wait_for_link_times_out_without_the_ev";
+    ContextCallbacks callbacks{};
+    std::vector<SentMessage> sent_messages;
+    callbacks.send_raw_slac = [&sent_messages](messages::HomeplugMessage& hp_message) {
+        sent_messages.push_back({sent_messages.size(), hp_message});
+        return true;
+    };
+
+    callbacks.now = test_clock.source();
+
+    Context ctx(callbacks);
+    configure_common(ctx);
+    ctx.slac_config.link_status.do_detect = true;
+    ctx.slac_config.link_status.retry = 20ms;
+    ctx.slac_config.link_status.timeout = 150ms;
+    ctx.modem_vendor = defs::ModemVendor::Qualcomm;
+
+    EvMac evse_mac = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
+    std::copy(evse_mac.begin(), evse_mac.end(), std::begin(ctx.evse_mac));
+
+    slac_fsm machine(ctx);
+    machine.restart_fsm();
+    if (!enter_matching_state(ctx, machine)) {
+        return false;
+    }
+
+    EvMac ev_mac = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x08};
+    auto run_id = fill_run_id(0x77);
+    if (!perform_full_match_sequence(ctx, sent_messages, machine, ev_mac, run_id, SlacState::WaitForLink, 700)) {
+        return false;
+    }
+
+    // CM_SLAC_MATCH.CNF never reached the EV: the modem keeps its link flag but lists no station.
+    // TT_match_join ([V2G3-A09-104]) ends the matching process as FAILED.
+    EvMac modem_source = {0x00, 0xB0, 0x52, 0x00, 0x00, 0x02};
+    machine.message(create_qualcomm_link_status_cnf(modem_source, defs::D_LINK_STATUS_LINKED));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 0));
+    if (!wait_for_match_state(ctx, SlacState::Failed, machine, 300)) {
+        return assert_true(false, test_name, "WaitForLink did not fail after link_status.timeout without a peer");
+    }
     return true;
 }
 
@@ -2159,7 +2302,7 @@ bool test_matched_link_status_neg_debounce_tolerates_transient_flaps() {
     }
 
     EvMac modem_source = {0x00, 0xB0, 0x52, 0x00, 0x00, 0x02};
-    machine.message(create_qualcomm_link_status_cnf(modem_source, defs::D_LINK_STATUS_LINKED));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 1));
     if (!wait_for_match_state(ctx, SlacState::Matched, machine, 200)) {
         return assert_true(false, test_name, "did not transition to Matched on positive link-status CNF");
     }
@@ -2169,31 +2312,31 @@ bool test_matched_link_status_neg_debounce_tolerates_transient_flaps() {
                             [&ctx]() { return ctx.status.match_state != SlacState::Matched; });
     };
 
-    machine.message(create_qualcomm_link_status_cnf(modem_source, 0x00));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 0));
     if (!assert_true(stays_matched(), test_name, "1st negative link-status CNF left Matched despite debounce")) {
         return false;
     }
-    machine.message(create_qualcomm_link_status_cnf(modem_source, 0x00));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 0));
     if (!assert_true(stays_matched(), test_name, "2nd negative link-status CNF left Matched despite debounce")) {
         return false;
     }
 
-    machine.message(create_qualcomm_link_status_cnf(modem_source, defs::D_LINK_STATUS_LINKED));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 1));
     if (!assert_true(stays_matched(), test_name, "positive link-status CNF changed matched state")) {
         return false;
     }
-    machine.message(create_qualcomm_link_status_cnf(modem_source, 0x00));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 0));
     if (!assert_true(stays_matched(), test_name,
                      "1st negative after recovery left Matched (positive CNF did not reset the count)")) {
         return false;
     }
-    machine.message(create_qualcomm_link_status_cnf(modem_source, 0x00));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 0));
     if (!assert_true(stays_matched(), test_name,
                      "2nd negative after recovery left Matched (positive CNF did not reset the count)")) {
         return false;
     }
 
-    machine.message(create_qualcomm_link_status_cnf(modem_source, 0x00));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 0));
     auto left_matched = wait_for(std::chrono::milliseconds(200), machine, [&ctx]() {
         return ctx.status.match_state == SlacState::Reset || ctx.status.match_state == SlacState::Idle;
     });
@@ -2315,14 +2458,14 @@ bool test_matched_link_status_poll_interval_is_configurable() {
     }
 
     EvMac modem_source = {0x00, 0xB0, 0x52, 0x00, 0x00, 0x02};
-    machine.message(create_qualcomm_link_status_cnf(modem_source, defs::D_LINK_STATUS_LINKED));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 1));
     if (!wait_for_match_state(ctx, SlacState::Matched, machine, 200)) {
         return assert_true(false, test_name, "did not transition to Matched on positive link-status CNF");
     }
 
-    const auto polls_at_matched = count_qualcomm_link_status_req(sent_messages);
+    const auto polls_at_matched = count_cm_nw_stats_req(sent_messages);
     wait_for(std::chrono::milliseconds(550), machine, []() { return false; });
-    const auto polls = count_qualcomm_link_status_req(sent_messages) - polls_at_matched;
+    const auto polls = count_cm_nw_stats_req(sent_messages) - polls_at_matched;
 
     // 550 ms at a 100 ms cadence: 5 polls. At the former 1000 ms default there would be none in
     // this window; the bounds are kept loose so the assertion is about the cadence, not the tick.
@@ -2806,7 +2949,7 @@ bool test_matched_poll_and_amp_map_retransmit_run_in_the_same_tick() {
         return false;
     }
     EvMac modem_source = {0x00, 0xB0, 0x52, 0x00, 0x00, 0x02};
-    machine.message(create_qualcomm_link_status_cnf(modem_source, defs::D_LINK_STATUS_LINKED));
+    machine.message(create_cm_nw_stats_cnf(modem_source, 1));
     if (!wait_for_match_state(ctx, SlacState::Matched, machine, 200)) {
         return assert_true(false, test_name, "did not transition to Matched on positive link-status CNF");
     }
@@ -2817,7 +2960,7 @@ bool test_matched_poll_and_amp_map_retransmit_run_in_the_same_tick() {
 
     // Tick until the poll fires. The amp-map retransmission is due on the same tick and must go out in
     // that very update; one tick earlier or later means the two rows competed instead of being served together.
-    const auto polls_before = count_qualcomm_link_status_req(sent_messages);
+    const auto polls_before = count_cm_nw_stats_req(sent_messages);
     const auto amp_before = count_cm_amp_map_req(sent_messages);
     auto amp_before_this_tick = amp_before;
     bool poll_fired = false;
@@ -2825,13 +2968,13 @@ bool test_matched_poll_and_amp_map_retransmit_run_in_the_same_tick() {
     while (test_clock.now() < deadline) {
         amp_before_this_tick = count_cm_amp_map_req(sent_messages);
         machine.update();
-        if (count_qualcomm_link_status_req(sent_messages) > polls_before) {
+        if (count_cm_nw_stats_req(sent_messages) > polls_before) {
             poll_fired = true;
             break;
         }
         test_clock.advance_ms(1);
     }
-    if (!assert_true(poll_fired, test_name, "matched-state LINK_STATUS.REQ poll did not fire")) {
+    if (!assert_true(poll_fired, test_name, "matched-state CM_NW_STATS.REQ poll did not fire")) {
         return false;
     }
     if (!assert_true(amp_before_this_tick == amp_before, test_name,
@@ -3064,11 +3207,11 @@ bool test_wait_for_link_fails_at_once_for_a_vendor_without_link_status() {
     for (std::size_t i = 0; i < run_id.size(); ++i) {
         run_id[i] = static_cast<std::uint8_t>(0x50 + i);
     }
-    auto const link_requests_before = count_qualcomm_link_status_req(sent_messages);
+    auto const link_requests_before = count_cm_nw_stats_req(sent_messages);
     if (!perform_full_match_sequence(ctx, sent_messages, machine, ev_mac, run_id, SlacState::Failed, 700)) {
         return false;
     }
-    return assert_true(count_qualcomm_link_status_req(sent_messages) == link_requests_before, test_name,
+    return assert_true(count_cm_nw_stats_req(sent_messages) == link_requests_before, test_name,
                        "a link status request went out for a vendor that has none");
 }
 
@@ -3190,7 +3333,7 @@ bool test_wait_for_link_timeout_is_reported_as_the_next_deadline() {
 }
 
 int main() {
-    const auto tests = std::array<std::pair<const char*, bool (*)()>, 49>{
+    const auto tests = std::array<std::pair<const char*, bool (*)()>, 51>{
         std::make_pair("test_duplicate_cm_slac_parm_req_restarts_same_session",
                        test_duplicate_cm_slac_parm_req_restarts_same_session),
         std::make_pair("test_duplicate_cm_slac_parm_req_restarts_inflight_session",
@@ -3244,6 +3387,9 @@ int main() {
                        test_matched_link_status_rejects_only_negative_cnf),
         std::make_pair("test_matched_qualcomm_link_status_rejects_only_negative_cnf",
                        test_matched_qualcomm_link_status_rejects_only_negative_cnf),
+        std::make_pair("test_qualcomm_link_follows_the_station_list", test_qualcomm_link_follows_the_station_list),
+        std::make_pair("test_qualcomm_wait_for_link_times_out_without_the_ev",
+                       test_qualcomm_wait_for_link_times_out_without_the_ev),
         std::make_pair("test_matched_link_status_neg_debounce_tolerates_transient_flaps",
                        test_matched_link_status_neg_debounce_tolerates_transient_flaps),
         std::make_pair("test_parm_req_after_match_cnf_gets_no_cnf", test_parm_req_after_match_cnf_gets_no_cnf),

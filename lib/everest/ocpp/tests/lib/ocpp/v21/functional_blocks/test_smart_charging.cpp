@@ -48,7 +48,6 @@
 
 using ::testing::_;
 using ::testing::ByMove;
-using ::testing::Invoke;
 using ::testing::MockFunction;
 using ::testing::Return;
 using ::testing::ReturnRef;
@@ -132,6 +131,29 @@ TEST_F(SmartChargingTestV21, K01FR56_NewChargingProfileStoredTooQuicklyAfterTheP
 
     response = smart_charging.conform_validate_and_add_profile(existing_profile, DEFAULT_EVSE_ID);
     EXPECT_THAT(response.status, testing::Eq(ChargingProfileStatusEnum::Accepted));
+}
+
+TEST_F(SmartChargingTestV21, ValidationForAddAppliesTheRateLimitAndStoresNothing) {
+    const ComponentVariable update_rate_limit = ControllerComponentVariables::ChargingProfileUpdateRateLimit;
+    device_model->set_value(update_rate_limit.component, update_rate_limit.variable.value(), AttributeEnum::Actual,
+                            "5000", "test", true);
+
+    auto periods = create_charging_schedule_periods(0, 1, 1, 0.5f);
+    auto profile = create_charging_profile(
+        DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::TxDefaultProfile,
+        create_charge_schedule(ChargingRateUnitEnum::A, periods, ocpp::DateTime("2024-01-17T17:00:00")), {},
+        ChargingProfileKindEnum::Absolute, DEFAULT_STACK_LEVEL, ocpp::DateTime("2024-01-01T13:00:00"),
+        ocpp::DateTime("2024-02-01T13:00:00"));
+
+    EXPECT_EQ(smart_charging.conform_and_validate_profile_for_add(profile, DEFAULT_EVSE_ID),
+              ProfileValidationResultEnum::Valid);
+    // a validated profile counts for the rate limit even when it is not stored afterwards
+    EXPECT_EQ(smart_charging.conform_and_validate_profile_for_add(profile, DEFAULT_EVSE_ID),
+              ProfileValidationResultEnum::ChargingProfileRateLimitExceeded);
+    EXPECT_TRUE(database_handler->get_all_charging_profiles().empty());
+
+    device_model->set_value(update_rate_limit.component, update_rate_limit.variable.value(), AttributeEnum::Actual, "0",
+                            "test", true);
 }
 
 TEST_F(SmartChargingTestV21, K01FR70_PriorityChargingCanNotHaveValueForDuration) {

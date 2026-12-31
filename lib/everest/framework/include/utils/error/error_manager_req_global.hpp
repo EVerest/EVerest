@@ -18,22 +18,29 @@ struct ErrorTypeMap;
 
 class ErrorManagerReqGlobal {
 public:
-    using SubscribeGlobalAllErrorsFunc = std::function<void(const ErrorCallback&, const ErrorCallback&)>;
+    /// \brief Subscribes the given callback to every state update of every error: raised, cleared and updated
+    using SubscribeGlobalAllErrorsFunc = std::function<void(const ErrorCallback&)>;
 
     ErrorManagerReqGlobal(std::shared_ptr<ErrorTypeMap> error_type_map, std::shared_ptr<ErrorDatabase> error_database,
                           SubscribeGlobalAllErrorsFunc subscribe_global_all_errors_func);
 
-    void subscribe_global_all_errors(const ErrorCallback& callback, const ErrorCallback& clear_callback);
+    /// \param update_callback Called when an active error is updated; without it, updates are not notified
+    void subscribe_global_all_errors(const ErrorCallback& callback, const ErrorCallback& clear_callback,
+                                     const ErrorCallback& update_callback = nullptr);
 
 private:
     struct Subscription {
-        Subscription(const ErrorCallback& callback, const ErrorCallback& clear_callback);
+        Subscription(const ErrorCallback& callback, const ErrorCallback& clear_callback,
+                     const ErrorCallback& update_callback);
         ErrorCallback callback;
         ErrorCallback clear_callback;
+        ErrorCallback update_callback;
     };
 
+    void on_error_message(const Error& error);
     void on_error_raised(const Error& error);
     void on_error_cleared(const Error& error);
+    void on_error_updated(const Error& error);
 
     std::shared_ptr<ErrorTypeMap> error_type_map;
     std::shared_ptr<ErrorDatabase> database;

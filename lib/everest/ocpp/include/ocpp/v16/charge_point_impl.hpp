@@ -10,6 +10,7 @@
 #include <future>
 #include <iostream>
 #include <mutex>
+#include <ocpp/common/registration_endpoints.hpp>
 #include <ocpp/common/support_older_cpp_versions.hpp>
 #include <optional>
 #include <set>
@@ -97,6 +98,7 @@ private:
     bool InvalidCSMSCertificate_logged{false};
     std::atomic<ChargePointConnectionState> connection_state{ChargePointConnectionState::Disconnected};
     std::atomic<RegistrationStatus> registration_status{RegistrationStatus::Pending};
+    RegistrationEndpoints m_registration_endpoints;
     DiagnosticsStatus diagnostics_status{DiagnosticsStatus::Idle};
     FirmwareStatus firmware_status{FirmwareStatus::Idle};
     struct PendingFirmwareStatus {
@@ -144,6 +146,9 @@ private:
     std::unique_ptr<ChargePointStates> status;
     std::shared_ptr<ocpp::v16::DatabaseHandler> database_handler;
     std::unique_ptr<Everest::SteadyTimer> boot_notification_timer;
+    /// \brief Retry interval of the last BootNotification.conf that was not Accepted, used again when a
+    /// BootNotification.conf cannot be read
+    std::optional<std::chrono::seconds> m_last_boot_notification_retry_interval;
     std::unique_ptr<Everest::SteadyTimer> heartbeat_timer;
     std::unique_ptr<ClockAlignedTimer> clock_aligned_meter_values_timer;
     std::vector<std::unique_ptr<Everest::SteadyTimer>> status_notification_timers;
@@ -193,6 +198,7 @@ private:
     std::function<bool(std::int32_t connector)> resume_charging_callback;
     std::function<void(const std::string& id_token, std::vector<std::int32_t> referenced_connectors, bool prevalidated)>
         provide_token_callback;
+    std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)> validate_remote_start_callback;
     std::function<bool(std::int32_t connector, Reason reason)> stop_transaction_callback;
     std::function<UnlockStatus(std::int32_t connector)> unlock_connector_callback;
     std::function<bool(std::int32_t connector, std::int32_t max_current)> set_max_current_callback;
@@ -253,6 +259,7 @@ private:
 
     /// \brief This function is called after a successful connection to the Websocket
     void connected_callback();
+    void signal_charging_profiles_if_offline_purposes_ignored();
     void init_connectivity_manager();
     void init_state_machine(const std::map<int, ChargePointStatus>& connector_status_map);
     std::unique_ptr<ocpp::MessageQueue<v16::MessageType>> create_message_queue();
@@ -353,6 +360,8 @@ private:
     // core profile
     void handleBootNotificationResponse(
         CallResult<BootNotificationResponse> call_result); // TODO(kai):: async/promise based version?
+    /// \brief Converts \p json_message , scheduling another BootNotification.req if that fails while not registered
+    CallResult<BootNotificationResponse> read_boot_notification_response(const json& json_message);
     void handleChangeAvailabilityRequest(Call<ChangeAvailabilityRequest> call);
     void handleChangeConfigurationRequest(Call<ChangeConfigurationRequest> call);
     void handleClearCacheRequest(Call<ClearCacheRequest> call);
@@ -741,6 +750,14 @@ public:
     /// \param error_info Additional information related to the error
     void on_error(std::int32_t connector, const ErrorInfo& error_info);
 
+    /// \brief This function should be called if an error that was reported with \ref on_error() has changed while it
+    /// stays active. The error with the uuid of the given \p error_info takes over its fields, and a
+    /// StatusNotification.req with these fields and the present state is triggered. The error is not reported as
+    /// cleared.
+    /// \param connector
+    /// \param error_info of a previously reported error. If its uuid is not known, the event will be ignored
+    void on_error_updated(std::int32_t connector, const ErrorInfo& error_info);
+
     /// \brief This function should be called if an error with the given \p uuid has been cleared. If this leads to the
     /// fact that no other error is active anymore, this function will initiate a StatusNotification.req that reports
     /// the current state and no error
@@ -849,6 +866,14 @@ public:
     /// \brief registers a \p callback function that can be used to resume charging
     /// \param callback
     void register_resume_charging_callback(const std::function<bool(std::int32_t connector)>& callback);
+
+    /// \brief registers a \p callback function that decides whether a RemoteStartTransaction.req is accepted. It is
+    /// called after the checks of the charge point have passed and before RemoteStartTransaction.conf is sent, so it
+    /// blocks the handling of further messages until it returns. On Rejected no charging profile is installed and
+    /// the provide_token_callback is not called. Without this callback such requests are accepted.
+    /// \param callback
+    void register_validate_remote_start_callback(
+        const std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)>& callback);
 
     /// \brief registers a \p callback function that can be used to provide an \p id_token for the given \p
     /// referenced_connectors to an authorization handler. \p prevalidated signals to the authorization handler that no

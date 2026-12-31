@@ -14,6 +14,8 @@ struct ConfigStub : public ocpp_multi::ConfigInterface {
     std::string CustomErrorMappingPath{};
     std::string DatabasePath{};
     int DelayOcppStart{1};
+    int ErrorReportHoldTimeMs{500};
+    bool ReportInoperativeError{true};
     bool DelegateNetworkConfigurationToSystem{false};
     std::string Ocpp16KeyMappingsPath{};
     std::string DeviceModelConfigPath{"dm_config"};
@@ -27,6 +29,8 @@ struct ConfigStub : public ocpp_multi::ConfigInterface {
     int Ocpp16NetworkConfigSlot{1};
     std::string MessageLogPath{"log"};
     int MessageQueueResumeDelay{120};
+    bool RemoteStartValidationEnabled{false};
+    int RemoteStartValidationTimeoutMs{500};
     int RequestCompositeScheduleDurationS{600};
     std::string RequestCompositeScheduleUnit{"A"};
     int ResetStopDelay{0};
@@ -46,6 +50,12 @@ struct ConfigStub : public ocpp_multi::ConfigInterface {
     }
     [[nodiscard]] int getDelayOcppStart() const override {
         return DelayOcppStart;
+    }
+    [[nodiscard]] int getErrorReportHoldTimeMs() const override {
+        return ErrorReportHoldTimeMs;
+    }
+    [[nodiscard]] bool getReportInoperativeError() const override {
+        return ReportInoperativeError;
     }
     [[nodiscard]] std::string getDatabasePath() const override {
         return DeviceModelConfigPath;
@@ -88,6 +98,12 @@ struct ConfigStub : public ocpp_multi::ConfigInterface {
     }
     [[nodiscard]] int getMessageQueueResumeDelay() const override {
         return MessageQueueResumeDelay;
+    }
+    [[nodiscard]] bool getRemoteStartValidationEnabled() const override {
+        return RemoteStartValidationEnabled;
+    }
+    [[nodiscard]] int getRemoteStartValidationTimeoutMs() const override {
+        return RemoteStartValidationTimeoutMs;
     }
     [[nodiscard]] int getRequestCompositeScheduleDurationS() const override {
         return RequestCompositeScheduleDurationS;

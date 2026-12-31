@@ -190,6 +190,10 @@ void ChargePoint::on_error(std::int32_t connector, const ErrorInfo& error_info) 
     this->charge_point->on_error(connector, error_info);
 }
 
+void ChargePoint::on_error_updated(std::int32_t connector, const ErrorInfo& error_info) {
+    this->charge_point->on_error_updated(connector, error_info);
+}
+
 void ChargePoint::on_error_cleared(std::int32_t connector, const std::string uuid) {
     this->charge_point->on_error_cleared(connector, uuid);
 }
@@ -263,6 +267,11 @@ void ChargePoint::register_pause_charging_callback(const std::function<bool(std:
 
 void ChargePoint::register_resume_charging_callback(const std::function<bool(std::int32_t connector)>& callback) {
     this->charge_point->register_resume_charging_callback(callback);
+}
+
+void ChargePoint::register_validate_remote_start_callback(
+    const std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)>& callback) {
+    this->charge_point->register_validate_remote_start_callback(callback);
 }
 
 void ChargePoint::register_provide_token_callback(

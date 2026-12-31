@@ -51,7 +51,7 @@ FILES:chargebridge = " \
     ${bindir}/pionix_chargebridge \
     ${sysconfdir}/chargebridge/ \
     ${systemd_system_unitdir}/chargebridge.service \
-    ${systemd_system_unitdir}/everest.service.d/ \
+    ${systemd_system_unitdir}/everest.service.d/10-chargebridge.conf \
 "
 
 EXTRA_OECMAKE += " \

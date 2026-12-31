@@ -60,6 +60,14 @@ Error::Error(const ErrorType& type_, const ErrorSubType& sub_type_, const std::s
           ImplementationIdentifier(origin_module_, origin_implementation_, std::nullopt), severity_) {
 }
 
+void update_error_attributes(Error& error, const Error& update) {
+    error.message = update.message;
+    error.description = update.description;
+    error.vendor_id = update.vendor_id;
+    error.trigger_value = update.trigger_value;
+    error.caused_by = update.caused_by;
+}
+
 Error::Error() :
     Error(UTILS_ERROR_DEFAULTS_TYPE, UTILS_ERROR_DEFAULTS_SUB_TYPE, UTILS_ERROR_DEFAULTS_MESSAGE,
           UTILS_ERROR_DEFAULTS_DESCRIPTION, UTILS_ERROR_DEFAULTS_ORIGIN, UTILS_ERROR_DEFAULTS_SEVERITY) {

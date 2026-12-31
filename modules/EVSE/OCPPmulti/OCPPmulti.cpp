@@ -26,6 +26,13 @@ std::string ConfigAccess::getDatabasePath() const {
 int ConfigAccess::getDelayOcppStart() const {
     return m_config.DelayOcppStart;
 }
+
+int ConfigAccess::getErrorReportHoldTimeMs() const {
+    return m_config.ErrorReportHoldTimeMs;
+}
+bool ConfigAccess::getReportInoperativeError() const {
+    return m_config.ReportInoperativeError;
+}
 bool ConfigAccess::getDelegateNetworkConfigurationToSystem() const {
     return m_config.DelegateNetworkConfigurationToSystem;
 }
@@ -64,6 +71,12 @@ std::string ConfigAccess::getMessageLogPath() const {
 }
 int ConfigAccess::getMessageQueueResumeDelay() const {
     return m_config.MessageQueueResumeDelay;
+}
+bool ConfigAccess::getRemoteStartValidationEnabled() const {
+    return m_config.RemoteStartValidationEnabled;
+}
+int ConfigAccess::getRemoteStartValidationTimeoutMs() const {
+    return m_config.RemoteStartValidationTimeoutMs;
 }
 int ConfigAccess::getRequestCompositeScheduleDurationS() const {
     return m_config.RequestCompositeScheduleDurationS;

@@ -28,7 +28,6 @@ const static std::uint32_t NR_OF_EVSES = 2;
 
 using namespace ocpp::v2;
 using ::testing::_;
-using ::testing::Invoke;
 using ::testing::MockFunction;
 using ::testing::Return;
 
@@ -199,13 +198,13 @@ TEST_F(ReservationTest, handle_reserve_now_reservation_not_available) {
     // In the device model, reservation is set to not available. This should reject the request.
     set_reservation_available(this->device_model.get(), false);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "Reservation is not available");
-    }));
+    });
 
     EvseMock& m1 = evse_manager.get_mock(1);
     EvseMock& m2 = evse_manager.get_mock(2);
@@ -222,13 +221,13 @@ TEST_F(ReservationTest, handle_reserve_now_callback_nullptr) {
     Reservation r{*this->functional_block_context, nullptr, cancel_reservation_callback_mock.AsStdFunction(),
                   is_reservation_for_token_callback_mock.AsStdFunction()};
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "Reservation is not implemented");
-    }));
+    });
 
     EvseMock& m1 = evse_manager.get_mock(1);
     EvseMock& m2 = evse_manager.get_mock(2);
@@ -249,13 +248,13 @@ TEST_F(ReservationTest, handle_reserve_now_reservation_disabled) {
             .value_or(false);
     EXPECT_EQ(reservation_enabled_in_device_model, false);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "Reservation is not enabled");
-    }));
+    });
 
     EvseMock& m1 = evse_manager.get_mock(1);
     EvseMock& m2 = evse_manager.get_mock(2);
@@ -272,14 +271,14 @@ TEST_F(ReservationTest, handle_reserve_now_non_evse_specific_disabled) {
     // a non specific evse (no evse id given), the request should be rejected.
     set_non_evse_specific(this->device_model.get(), false);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(),
                   "No evse id was given while it should be sent in the request when NonEvseSpecific is disabled");
-    }));
+    });
 
     EvseMock& m1 = evse_manager.get_mock(1);
     EvseMock& m2 = evse_manager.get_mock(2);
@@ -293,13 +292,13 @@ TEST_F(ReservationTest, handle_reserve_now_non_evse_specific_disabled) {
 
 TEST_F(ReservationTest, handle_reserve_now_evse_not_existing) {
     // Try to make a reservation with a not existing evse id. This should reject the request.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "Evse id does not exist");
-    }));
+    });
 
     const ocpp::EnhancedMessage<MessageType> request = create_example_reserve_now_request(5);
     this->reservation->handle_message(request);
@@ -310,13 +309,13 @@ TEST_F(ReservationTest, handle_reserve_now_connector_not_existing) {
     EvseMock& m1 = evse_manager.get_mock(1);
     EXPECT_CALL(m1, does_connector_exist(ConnectorEnumStringType::Pan)).WillOnce(Return(false));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "Connector type does not exist");
-    }));
+    });
 
     const ocpp::EnhancedMessage<MessageType> request =
         create_example_reserve_now_request(1, ConnectorEnumStringType::Pan);
@@ -332,13 +331,13 @@ TEST_F(ReservationTest, handle_reserve_now_connectors_not_existing) {
     EvseMock& m2 = evse_manager.get_mock(2);
     ON_CALL(m2, does_connector_exist(ConnectorEnumStringType::cG105)).WillByDefault(Return(false));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "Could not get status info from connector");
-    }));
+    });
 
     const ocpp::EnhancedMessage<MessageType> request =
         create_example_reserve_now_request(std::nullopt, ConnectorEnumStringType::cG105);
@@ -359,10 +358,10 @@ TEST_F(ReservationTest, handle_reserve_now_one_connector_not_existing) {
 
     EXPECT_CALL(reserve_now_callback_mock, Call(_)).WillOnce(Return(ReserveNowStatusEnum::Accepted));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Accepted);
-    }));
+    });
 
     this->reservation->handle_message(request);
 }
@@ -382,10 +381,10 @@ TEST_F(ReservationTest, handle_reserve_now_all_connectors_not_available) {
 
     EXPECT_CALL(reserve_now_callback_mock, Call(_)).WillOnce(Return(ReserveNowStatusEnum::Accepted));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Accepted);
-    }));
+    });
 
     this->reservation->handle_message(request);
 }
@@ -398,15 +397,15 @@ TEST_F(ReservationTest, handle_reserve_now_non_specific_evse_successful) {
     EvseMock& m1 = evse_manager.get_mock(1);
     EXPECT_CALL(m1, does_connector_exist(ConnectorEnumStringType::cTesla)).WillOnce(Return(true));
 
-    ON_CALL(reserve_now_callback_mock, Call(_)).WillByDefault(Invoke([](const ReserveNowRequest reserve_now_request) {
+    ON_CALL(reserve_now_callback_mock, Call(_)).WillByDefault([](const ReserveNowRequest reserve_now_request) {
         EXPECT_FALSE(reserve_now_request.evseId.has_value());
         return ReserveNowStatusEnum::Accepted;
-    }));
+    });
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Accepted);
-    }));
+    });
 
     this->reservation->handle_message(request);
 }
@@ -420,16 +419,16 @@ TEST_F(ReservationTest, handle_reserve_now_specific_evse_successful) {
     EvseMock& m2 = evse_manager.get_mock(2);
     ON_CALL(m2, does_connector_exist(ConnectorEnumStringType::cTesla)).WillByDefault(Return(true));
 
-    ON_CALL(reserve_now_callback_mock, Call(_)).WillByDefault(Invoke([](const ReserveNowRequest reserve_now_request) {
+    ON_CALL(reserve_now_callback_mock, Call(_)).WillByDefault([](const ReserveNowRequest reserve_now_request) {
         EXPECT_TRUE(reserve_now_request.evseId.has_value());
         EXPECT_EQ(reserve_now_request.evseId.value(), 2);
         return ReserveNowStatusEnum::Accepted;
-    }));
+    });
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Accepted);
-    }));
+    });
 
     this->reservation->handle_message(request);
 }
@@ -445,10 +444,10 @@ TEST_F(ReservationTest, handle_reserve_now_specific_evse_occupied) {
 
     EXPECT_CALL(reserve_now_callback_mock, Call(_)).WillOnce(Return(ReserveNowStatusEnum::Occupied));
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Occupied);
-    }));
+    });
 
     this->reservation->handle_message(request);
 }
@@ -458,10 +457,10 @@ TEST_F(ReservationTest, handle_cancel_reservation_reservation_not_available) {
     // request.
     set_reservation_available(this->device_model.get(), false);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CancelReservationResponse>();
         EXPECT_EQ(response.status, CancelReservationStatusEnum::Rejected);
-    }));
+    });
 
     const ocpp::EnhancedMessage<MessageType> request = create_example_cancel_reservation_request(2);
 
@@ -472,10 +471,10 @@ TEST_F(ReservationTest, handle_cancel_reservation_reservation_not_enabled) {
     // Try to cancel a reservation, while Reservations is not enabled in the device model. This will reject the request.
     set_reservation_enabled(this->device_model.get(), false);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CancelReservationResponse>();
         EXPECT_EQ(response.status, CancelReservationStatusEnum::Rejected);
-    }));
+    });
 
     const ocpp::EnhancedMessage<MessageType> request = create_example_cancel_reservation_request(2);
 
@@ -487,10 +486,10 @@ TEST_F(ReservationTest, handle_cancel_reservation_callback_nullptr) {
     Reservation r{*this->functional_block_context, reserve_now_callback_mock.AsStdFunction(), nullptr,
                   is_reservation_for_token_callback_mock.AsStdFunction()};
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CancelReservationResponse>();
         EXPECT_EQ(response.status, CancelReservationStatusEnum::Rejected);
-    }));
+    });
 
     const ocpp::EnhancedMessage<MessageType> request = create_example_cancel_reservation_request(2);
 
@@ -499,10 +498,10 @@ TEST_F(ReservationTest, handle_cancel_reservation_callback_nullptr) {
 
 TEST_F(ReservationTest, handle_cancel_reservation_accepted) {
     // Try to cancel a reservation, which is accepted.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CancelReservationResponse>();
         EXPECT_EQ(response.status, CancelReservationStatusEnum::Accepted);
-    }));
+    });
 
     const ocpp::EnhancedMessage<MessageType> request = create_example_cancel_reservation_request(2);
 
@@ -513,10 +512,10 @@ TEST_F(ReservationTest, handle_cancel_reservation_accepted) {
 
 TEST_F(ReservationTest, handle_cancel_reservation_rejected) {
     // Try to cancel a reservation, which is rejected.
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<CancelReservationResponse>();
         EXPECT_EQ(response.status, CancelReservationStatusEnum::Rejected);
-    }));
+    });
 
     const ocpp::EnhancedMessage<MessageType> request = create_example_cancel_reservation_request(2);
 
@@ -553,13 +552,13 @@ TEST_F(ReservationTest, handle_reserve_now_no_evses) {
     const ocpp::EnhancedMessage<MessageType> request =
         create_example_reserve_now_request(std::nullopt, ConnectorEnumStringType::cTesla);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<ReserveNowResponse>();
         EXPECT_EQ(response.status, ReserveNowStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "No evse's found in charging station");
-    }));
+    });
 
     r.handle_message(request);
 }
@@ -574,12 +573,12 @@ TEST_F(ReservationTest, on_reservation_status) {
     enhanced_message.messageType = MessageType::CancelReservation;
     enhanced_message.message = call;
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce(Invoke([](const json& call, bool triggered) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool triggered) {
         auto response = call[ocpp::CALL_PAYLOAD].get<ReservationStatusUpdateRequest>();
         EXPECT_EQ(response.reservationUpdateStatus, ReservationUpdateStatusEnum::Removed);
         EXPECT_EQ(response.reservationId, 3);
         EXPECT_FALSE(triggered);
-    }));
+    });
 
     reservation->on_reservation_status(3, ReservationUpdateStatusEnum::Removed);
 }

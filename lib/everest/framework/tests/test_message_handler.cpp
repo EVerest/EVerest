@@ -87,21 +87,6 @@ ParsedMessage create_external_mqtt_message(const std::string& topic, int value =
     return msg;
 }
 
-ParsedMessage create_raise_error_message(const std::string& topic, int error_code = 0) {
-    json data = {{"error_code", error_code}};
-    ParsedMessage msg;
-    msg.topic = topic;
-    msg.data = {{"msg_type", "RaiseError"}, {"data", data}};
-    return msg;
-}
-
-ParsedMessage create_clear_error_message(const std::string& topic) {
-    ParsedMessage msg;
-    msg.topic = topic;
-    msg.data = {{"msg_type", "ClearError"}, {"data", json{}}};
-    return msg;
-}
-
 class MessageHandlerFixture {
 public:
     MessageHandlerFixture() : handler(std::make_unique<MessageHandler>()) {
@@ -760,7 +745,7 @@ TEST_CASE("MessageHandler handles ExternalMQTT with wildcard topics", "[message_
 // Test: Error Message Processing
 // ============================================================================
 
-TEST_CASE("MessageHandler processes RaiseError messages", "[message_handler][error]") {
+TEST_CASE("MessageHandler processes ErrorStateUpdate messages", "[message_handler][error]") {
     MessageHandlerFixture handler;
     ExecutionTracker tracker;
 
@@ -772,7 +757,7 @@ TEST_CASE("MessageHandler processes RaiseError messages", "[message_handler][err
 
     ParsedMessage msg;
     msg.topic = "module/impl/error/critical";
-    msg.data = {{"msg_type", "RaiseError"}, {"data", {{"error_code", 500}}}};
+    msg.data = {{"msg_type", "ErrorStateUpdate"}, {"data", {{"error_code", 500}}}};
 
     handler->add(msg);
 
@@ -783,7 +768,7 @@ TEST_CASE("MessageHandler processes RaiseError messages", "[message_handler][err
     CHECK(events[0].sequence == 500);
 }
 
-TEST_CASE("MessageHandler processes ClearError messages", "[message_handler][error]") {
+TEST_CASE("MessageHandler processes ErrorStateUpdate messages without data", "[message_handler][error]") {
     MessageHandlerFixture handler;
     ExecutionTracker tracker;
 
@@ -795,7 +780,7 @@ TEST_CASE("MessageHandler processes ClearError messages", "[message_handler][err
 
     ParsedMessage msg;
     msg.topic = "module/impl/error/critical";
-    msg.data = {{"msg_type", "ClearError"}, {"data", json{}}};
+    msg.data = {{"msg_type", "ErrorStateUpdate"}, {"data", json{}}};
 
     handler->add(msg);
 

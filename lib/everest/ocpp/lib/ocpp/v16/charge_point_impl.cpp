@@ -33,6 +33,17 @@ bool is_firmware_status_end_state(const FirmwareStatusNotification status) {
            status == FirmwareStatusNotification::InstallVerificationFailed or
            status == FirmwareStatusNotification::InvalidSignature;
 }
+
+template <size_t N> std::optional<CiString<N>> omit_empty_string(std::optional<CiString<N>> value) {
+    if (value.has_value() && value->get().empty()) {
+        value.reset();
+    }
+    return value;
+}
+
+template <size_t N> std::optional<CiString<N>> omit_empty_string(CiString<N> value) {
+    return omit_empty_string(std::optional<CiString<N>>(std::move(value)));
+}
 } // namespace
 
 const auto ISO15118_PNC_VENDOR_ID = "org.openchargealliance.iso15118pnc";
@@ -343,27 +354,50 @@ void ChargePointImpl::on_websocket_connected(const int configuration_slot,
         this->connection_state_changed_callback(true, configuration_slot, network_connection_profile);
     }
     this->publish_default_price(false);
-    const bool reconnected_while_booted = this->connection_state == ChargePointConnectionState::Booted;
+    const auto ocpp_csms_url =
+        normalised_csms_url(network_connection_profile.ocppCsmsUrl.get(), this->configuration.getChargePointId());
+    const auto registered =
+        this->m_registration_endpoints.connect(RegistrationEndpoint{configuration_slot, ocpp_csms_url});
+    const auto state_before_connect = this->connection_state.load();
+    const bool reconnected_while_booted = state_before_connect == ChargePointConnectionState::Booted;
+    const bool registration_known = reconnected_while_booted or
+                                    state_before_connect == ChargePointConnectionState::Pending or
+                                    state_before_connect == ChargePointConnectionState::Rejected;
+    // As OCPP 2.0.1 B10.FR.10 requires: another Central System may not know this charge point, so it registers again
+    // although it did not reboot. Until that BootNotification is accepted, queued messages are held. OCPP-J 1.6
+    // section 5.4 advises against a BootNotification on reconnect, so another slot towards the same Central System does
+    // not count, and it can be turned off.
+    const bool other_central_system = registered.has_value() and registered->ocpp_csms_url != ocpp_csms_url;
+    const bool register_again = other_central_system and registration_known and
+                                this->configuration.getBootNotificationAfterNetworkProfileSwitch().value_or(true);
     // Update connection state before resuming, otherwise a fast BootNotification.conf can be dropped as received while
     // disconnected
     this->connected_callback();
+    if (register_again) {
+        EVLOG_info << "Connected through configurationSlot " << configuration_slot << " ("
+                   << network_connection_profile.ocppCsmsUrl.get() << ") instead of configurationSlot "
+                   << registered->configuration_slot << " (" << registered->ocpp_csms_url
+                   << "), sending BootNotification.req to register again";
+        this->connection_state = ChargePointConnectionState::Connected;
+        this->registration_status = RegistrationStatus::Pending;
+        this->message_queue->reset_registration_status();
+        this->boot_notification_timer->stop();
+        this->boot_notification();
+    }
     this->message_queue->resume(this->message_queue_resume_delay);
-    if (reconnected_while_booted) {
+    if (reconnected_while_booted and not register_again) {
         // According to spec, a charge point should not send a BootNotification.req after a reconnect, still we send
         // StatusNotification.req for all connectors. Only after resuming: a paused queue would drop them.
         this->status->trigger_status_notifications();
+        this->connectivity_manager->record_successful_connection();
+        this->m_registration_endpoints.register_connected();
     }
 
     // There has been a successful connection so a subsequent
     // InvalidCSMSCertificate should be logged
     InvalidCSMSCertificate_logged = false;
 
-    // signal_set_charging_profiles_callback since composite schedule could have changed if
-    // IgnoredProfilePurposesOffline are configured when becoming online
-    if (this->signal_set_charging_profiles_callback != nullptr and
-        not this->configuration.getIgnoredProfilePurposesOffline().empty()) {
-        this->signal_set_charging_profiles_callback();
-    }
+    this->signal_charging_profiles_if_offline_purposes_ignored();
 }
 
 void ChargePointImpl::on_websocket_disconnected(const int configuration_slot,
@@ -382,8 +416,11 @@ void ChargePointImpl::on_websocket_disconnected(const int configuration_slot,
     if (this->v2g_certificate_timer != nullptr) {
         this->v2g_certificate_timer->stop();
     }
-    // signal_set_charging_profiles_callback since composite schedule could have changed if
-    // IgnoredProfilePurposesOffline are configured when becoming offline
+    this->signal_charging_profiles_if_offline_purposes_ignored();
+}
+
+void ChargePointImpl::signal_charging_profiles_if_offline_purposes_ignored() {
+    // With IgnoredProfilePurposesOffline the composite schedule depends on whether the charge point is online
     if (this->signal_set_charging_profiles_callback != nullptr and
         not this->configuration.getIgnoredProfilePurposesOffline().empty()) {
         this->signal_set_charging_profiles_callback();
@@ -487,15 +524,15 @@ void ChargePointImpl::heartbeat(bool initiated_by_trigger_message) {
 void ChargePointImpl::boot_notification(bool initiated_by_trigger_message) {
     EVLOG_debug << "Sending BootNotification";
     BootNotificationRequest req;
-    req.chargeBoxSerialNumber.emplace(this->configuration.getChargeBoxSerialNumber());
+    req.chargeBoxSerialNumber = omit_empty_string(this->configuration.getChargeBoxSerialNumber());
     req.chargePointModel = this->configuration.getChargePointModel();
-    req.chargePointSerialNumber = this->configuration.getChargePointSerialNumber();
+    req.chargePointSerialNumber = omit_empty_string(this->configuration.getChargePointSerialNumber());
     req.chargePointVendor = this->configuration.getChargePointVendor();
-    req.firmwareVersion.emplace(this->configuration.getFirmwareVersion());
-    req.iccid = this->configuration.getICCID();
-    req.imsi = this->configuration.getIMSI();
-    req.meterSerialNumber = this->configuration.getMeterSerialNumber();
-    req.meterType = this->configuration.getMeterType();
+    req.firmwareVersion = omit_empty_string(this->configuration.getFirmwareVersion());
+    req.iccid = omit_empty_string(this->configuration.getICCID());
+    req.imsi = omit_empty_string(this->configuration.getIMSI());
+    req.meterSerialNumber = omit_empty_string(this->configuration.getMeterSerialNumber());
+    req.meterType = omit_empty_string(this->configuration.getMeterType());
 
     const ocpp::Call<BootNotificationRequest> call(req);
     this->message_dispatcher->dispatch_call(call, initiated_by_trigger_message);
@@ -1235,7 +1272,10 @@ bool ChargePointImpl::restart(const std::map<int, ChargePointStatus>& connector_
     if (this->stopped) {
         EVLOG_info << "Restarting OCPP Chargepoint";
         this->database_handler->open_connection();
-        // instantiating new message queue on restart
+        // The new message queue holds messages that require registration until it sees an accepted
+        // BootNotification.conf, which is only handled before the charge point is Booted
+        this->connection_state = ChargePointConnectionState::Disconnected;
+        this->registration_status = RegistrationStatus::Pending;
         this->message_queue = this->create_message_queue();
         this->message_dispatcher =
             std::make_unique<MessageDispatcher>(*this->message_queue, this->configuration, this->registration_status);
@@ -1459,14 +1499,15 @@ void ChargePointImpl::connected_callback() {
         // connector status once the message queue resumed
         break;
     }
-    case ChargePointConnectionState::Pending: {
-        // in Pending state this can happen when we reconnected while the BootNotification had not been yet accepted
+    case ChargePointConnectionState::Pending:
+    case ChargePointConnectionState::Rejected: {
+        // reconnected while the BootNotification was answered Pending or Rejected: it is retried, or sent again at once
+        // when the connection moved to another Central System
         break;
     }
-    case ChargePointConnectionState::Rejected:
     case ChargePointConnectionState::Connected:
-        EVLOG_error << "Connected but not in state 'Disconnected' or 'Booted'. This can happen when the CSMS does not "
-                       "respond to the initial BootNotification.req at all or with a CALLERROR";
+        EVLOG_warning << "Connected while the BootNotification.req is not answered yet, it is sent again on this "
+                         "connection";
         break;
     }
 }
@@ -1529,7 +1570,7 @@ void ChargePointImpl::message_callback(const std::string& message) {
         }
         case ChargePointConnectionState::Connected: {
             if (enhanced_message.messageType == MessageType::BootNotificationResponse) {
-                this->handleBootNotificationResponse(json_message);
+                this->handleBootNotificationResponse(this->read_boot_notification_response(json_message));
             } else if (enhanced_message.messageTypeId == MessageTypeId::CALL) {
                 // we dont want to reply to this message
                 this->message_queue->reset_next_message_to_send();
@@ -1539,7 +1580,7 @@ void ChargePointImpl::message_callback(const std::string& message) {
         case ChargePointConnectionState::Rejected: {
             if (this->registration_status == RegistrationStatus::Rejected) {
                 if (enhanced_message.messageType == MessageType::BootNotificationResponse) {
-                    this->handleBootNotificationResponse(json_message);
+                    this->handleBootNotificationResponse(this->read_boot_notification_response(json_message));
                 } else if (enhanced_message.messageTypeId == MessageTypeId::CALL) {
                     // we dont want to reply to this message
                     this->message_queue->reset_next_message_to_send();
@@ -1550,7 +1591,7 @@ void ChargePointImpl::message_callback(const std::string& message) {
         case ChargePointConnectionState::Pending: {
             if (this->registration_status == RegistrationStatus::Pending) {
                 if (enhanced_message.messageType == MessageType::BootNotificationResponse) {
-                    this->handleBootNotificationResponse(json_message);
+                    this->handleBootNotificationResponse(this->read_boot_notification_response(json_message));
                 } else if (enhanced_message.messageType == MessageType::RemoteStartTransaction) {
                     RemoteStartTransactionResponse response;
                     response.status = RemoteStartStopStatus::Rejected;
@@ -1799,10 +1840,32 @@ void ChargePointImpl::handle_message(const EnhancedMessage<v16::MessageType>& me
     }
 }
 
+ocpp::CallResult<BootNotificationResponse> ChargePointImpl::read_boot_notification_response(const json& json_message) {
+    try {
+        ocpp::CallResult<BootNotificationResponse> call_result = json_message;
+        return call_result;
+    } catch (...) {
+        if (this->registration_status != RegistrationStatus::Accepted) {
+            // The message queue does not send a BootNotification.req again once the Central System answered it
+            const auto retry_interval = this->m_last_boot_notification_retry_interval.value_or(
+                std::chrono::seconds(DEFAULT_BOOT_NOTIFICATION_INTERVAL_S));
+            EVLOG_warning << "Could not read BootNotification.conf, sending BootNotification.req again in "
+                          << retry_interval.count() << "s";
+            this->boot_notification_timer->timeout(retry_interval);
+        }
+        throw;
+    }
+}
+
 void ChargePointImpl::handleBootNotificationResponse(ocpp::CallResult<BootNotificationResponse> call_result) {
     EVLOG_debug << "Received BootNotificationResponse: " << call_result.msg
                 << "\nwith messageId: " << call_result.uniqueId;
 
+    this->m_registration_endpoints.register_connected();
+    if (call_result.msg.status == RegistrationStatus::Accepted) {
+        // Before the dispatcher sees the acceptance: the queue refuses messages that require registration until then
+        this->message_queue->set_registration_status_accepted();
+    }
     this->registration_status = call_result.msg.status;
     this->boot_time = date::utc_clock::now();
     if (call_result.msg.interval > 0) {
@@ -1814,9 +1877,12 @@ void ChargePointImpl::handleBootNotificationResponse(ocpp::CallResult<BootNotifi
     if (call_result.msg.interval > 0) {
         boot_notification_retry_interval = call_result.msg.interval;
     }
+    if (call_result.msg.status != RegistrationStatus::Accepted) {
+        this->m_last_boot_notification_retry_interval = std::chrono::seconds(boot_notification_retry_interval);
+    }
 
     if (call_result.msg.status == RegistrationStatus::Accepted) {
-        this->message_queue->set_registration_status_accepted();
+        this->connectivity_manager->record_successful_connection();
         {
             auto handle = this->pending_firmware_status.handle();
             auto& pending = *handle;
@@ -1826,6 +1892,8 @@ void ChargePointImpl::handleBootNotificationResponse(ocpp::CallResult<BootNotifi
                 pending.reset();
             }
         }
+        // The composite schedule was signalled as offline when the connection came up before this registration
+        this->signal_charging_profiles_if_offline_purposes_ignored();
 
         if (this->set_system_time_callback != nullptr) {
             this->set_system_time_callback(call_result.msg.currentTime.to_rfc3339());
@@ -2403,22 +2471,35 @@ void ChargePointImpl::handleRemoteStartTransactionRequest(ocpp::Call<RemoteStart
 
     if (call.msg.chargingProfile) {
         // TODO(kai): A charging profile was provided, forward to the charger
-        if (call.msg.connectorId &&
-            call.msg.chargingProfile.value().chargingProfilePurpose == ChargingProfilePurposeType::TxProfile &&
-            this->smart_charging_handler->validate_profile(
+        if (!call.msg.connectorId or
+            call.msg.chargingProfile.value().chargingProfilePurpose != ChargingProfilePurposeType::TxProfile or
+            !this->smart_charging_handler->validate_profile(
                 call.msg.chargingProfile.value(), call.msg.connectorId.value(), true,
                 this->configuration.getChargeProfileMaxStackLevel(),
                 this->configuration.getMaxChargingProfilesInstalled(),
                 this->configuration.getChargingScheduleMaxPeriods(),
                 this->configuration.getChargingScheduleAllowedChargingRateUnitVector())) {
-            this->smart_charging_handler->add_tx_profile(call.msg.chargingProfile.value(),
-                                                         call.msg.connectorId.value());
-        } else {
             response.status = RemoteStartStopStatus::Rejected;
             const ocpp::CallResult<RemoteStartTransactionResponse> call_result(response, call.uniqueId);
             this->message_dispatcher->dispatch_call_result(call_result);
             return;
         }
+    }
+
+    if (this->validate_remote_start_callback != nullptr and
+        this->validate_remote_start_callback(call.msg) != RemoteStartStopStatus::Accepted) {
+        EVLOG_info << "RemoteStartTransactionRequest rejected by the validate_remote_start_callback";
+        response.status = RemoteStartStopStatus::Rejected;
+        const ocpp::CallResult<RemoteStartTransactionResponse> call_result(response, call.uniqueId);
+        this->message_dispatcher->dispatch_call_result(call_result);
+        return;
+    }
+
+    if (call.msg.chargingProfile) {
+        const auto& profile = call.msg.chargingProfile.value();
+        this->smart_charging_handler->clear_all_profiles_with_filter(profile.chargingProfileId, std::nullopt,
+                                                                     std::nullopt, std::nullopt, true);
+        this->smart_charging_handler->add_tx_profile(profile, call.msg.connectorId.value());
     }
 
     response.status = RemoteStartStopStatus::Accepted;
@@ -3019,7 +3100,7 @@ void ChargePointImpl::sign_certificate(const ocpp::CertificateSigningUseEnum& ce
 
     const auto response = this->evse_security->generate_certificate_signing_request(
         certificate_signing_use, this->configuration.getSeccLeafSubjectCountry().value_or("DE"), cpo_name.value(),
-        this->configuration.getChargeBoxSerialNumber(), use_tpm);
+        this->configuration.getSerialNumber(), use_tpm);
 
     if (response.status != GetCertificateSignRequestStatus::Accepted || !response.csr.has_value()) {
         EVLOG_error << "Create CSR (TPM=" << use_tpm << ")"
@@ -3942,10 +4023,10 @@ ocpp::v2::AuthorizeResponse ChargePointImpl::data_transfer_pnc_authorize(
             // C07.FR.08: CS shall try to validate the contract locally
             if (contract_validation_offline) {
                 EVLOG_info << "Offline: contract " << local_verify_result;
-                switch (local_verify_result) {
+                const auto status_result = map_certificate_validation_to_status(local_verify_result);
                 // C07.FR.09: CS shall lookup the eMAID in Local Auth List or Auth Cache when
                 // local validation succeeded
-                case CertificateValidationResult::Valid:
+                if (status_result.check_local_auth_list) {
                     // In C07.FR.09 LocalAuthorizeOffline is mentioned, this seems to be a generic config item
                     // that applies to Local Auth List and Auth Cache, but since there are no requirements about
                     // it, lets check it here
@@ -3954,21 +4035,12 @@ ocpp::v2::AuthorizeResponse ChargePointImpl::data_transfer_pnc_authorize(
                     } else {
                         // No requirement states what to do when ContractValidationOffline is true
                         // and LocalAuthorizeOffline is false
-                        authorize_response.idTokenInfo.status = ocpp::v2::AuthorizationStatusEnum::Unknown;
-                        authorize_response.certificateStatus = ocpp::v2::AuthorizeCertificateStatusEnum::Accepted;
+                        authorize_response.idTokenInfo.status = status_result.authorization_status;
+                        authorize_response.certificateStatus = status_result.certificate_status;
                     }
-                    break;
-                case CertificateValidationResult::Expired:
-                    authorize_response.idTokenInfo.status = ocpp::v2::AuthorizationStatusEnum::Expired;
-                    authorize_response.certificateStatus = ocpp::v2::AuthorizeCertificateStatusEnum::CertificateExpired;
-                    break;
-                case CertificateValidationResult::InvalidSignature:
-                case CertificateValidationResult::IssuerNotFound:
-                case CertificateValidationResult::InvalidLeafSignature:
-                case CertificateValidationResult::InvalidChain:
-                case CertificateValidationResult::Unknown:
-                    authorize_response.idTokenInfo.status = ocpp::v2::AuthorizationStatusEnum::Unknown;
-                    break;
+                } else {
+                    authorize_response.idTokenInfo.status = status_result.authorization_status;
+                    authorize_response.certificateStatus = status_result.certificate_status;
                 }
             } else {
                 EVLOG_warning << "Offline: ContractValidationOffline is disabled. Validation not allowed";
@@ -4050,7 +4122,7 @@ void ChargePointImpl::data_transfer_pnc_sign_certificate() {
         ocpp::CertificateSigningUseEnum::V2GCertificate, this->configuration.getSeccLeafSubjectCountry().value_or("DE"),
         this->configuration.getSeccLeafSubjectOrganization().value_or(
             this->configuration.getCpoName().value_or("DEFAULT")),
-        this->configuration.getSeccLeafSubjectCommonName().value_or(this->configuration.getChargeBoxSerialNumber()),
+        this->configuration.getSeccLeafSubjectCommonName().value_or(this->configuration.getSerialNumber()),
         this->configuration.getUseTPMSeccLeafCertificate());
 
     if (result.status != GetCertificateSignRequestStatus::Accepted || !result.csr.has_value()) {
@@ -4823,6 +4895,10 @@ void ChargePointImpl::on_error(std::int32_t connector, const ErrorInfo& error_in
     this->status->submit_error(connector, error_info);
 }
 
+void ChargePointImpl::on_error_updated(std::int32_t connector, const ErrorInfo& error_info) {
+    this->status->submit_error_updated(connector, error_info);
+}
+
 void ChargePointImpl::on_error_cleared(std::int32_t connector, const std::string uuid) {
     this->status->submit_error_cleared(connector, uuid);
 }
@@ -4948,6 +5024,11 @@ void ChargePointImpl::register_pause_charging_callback(const std::function<bool(
 
 void ChargePointImpl::register_resume_charging_callback(const std::function<bool(std::int32_t connector)>& callback) {
     this->resume_charging_callback = callback;
+}
+
+void ChargePointImpl::register_validate_remote_start_callback(
+    const std::function<RemoteStartStopStatus(const RemoteStartTransactionRequest& request)>& callback) {
+    this->validate_remote_start_callback = callback;
 }
 
 void ChargePointImpl::register_provide_token_callback(

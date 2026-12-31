@@ -156,10 +156,26 @@ TEST_F(IntegrityCheck, FailsOnMissingChargePointId) {
     EXPECT_THROW(dm()->check_integrity(1), std::runtime_error);
 }
 
-TEST_F(IntegrityCheck, FailsOnMissingChargeBoxSerialNumber) {
+TEST_F(IntegrityCheck, FailsOnMissingChargeBoxAndChargePointSerialNumber) {
     device_model->clear("Internal", "ChargeBoxSerialNumber");
+    device_model->clear("Internal", "ChargePointSerialNumber");
     createV2Config();
     EXPECT_THROW(dm()->check_integrity(1), std::runtime_error);
+}
+
+TEST_F(IntegrityCheck, FallsBackToChargePointSerialNumber) {
+    device_model->clear("Internal", "ChargeBoxSerialNumber");
+    device_model->set("Internal", "ChargePointSerialNumber", "serial");
+    createV2Config();
+    EXPECT_NO_THROW(dm()->check_integrity(1));
+    EXPECT_EQ(dm()->getSerialNumber(), "serial");
+}
+
+TEST_F(IntegrityCheck, SerialNumberPrefersChargeBoxSerialNumber) {
+    device_model->set("Internal", "ChargeBoxSerialNumber", "box");
+    device_model->set("Internal", "ChargePointSerialNumber", "serial");
+    createV2Config();
+    EXPECT_EQ(dm()->getSerialNumber(), "box");
 }
 
 TEST_F(IntegrityCheck, FailsOnMissingChargePointModel) {

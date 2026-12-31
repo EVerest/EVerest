@@ -27,6 +27,18 @@ if(EVEREST_ENABLE_COVERAGE)
     )
 endif()
 
+add_executable(secc)
+
+target_sources(secc
+    PRIVATE
+        secc.cpp
+)
+
+target_link_libraries(secc
+    PRIVATE
+        everest::iso15118
+)
+
 # The evcc test binary exercises the EV side, so it only exists when that side is built.
 if(ISO15118_BUILD_EV_SIDE)
     add_executable(evcc)

@@ -46,7 +46,6 @@
 
 using ::testing::_;
 using ::testing::ByMove;
-using ::testing::Invoke;
 using ::testing::MockFunction;
 using ::testing::Return;
 using ::testing::ReturnRef;
@@ -1700,14 +1699,14 @@ TEST_F(SmartChargingTest, K01_SetChargingProfileRequest_ValidatesAndAddsProfile)
     auto set_charging_profile_req =
         request_to_enhanced_message<SetChargingProfileRequest, MessageType::SetChargingProfile>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetChargingProfileResponse>();
         EXPECT_EQ(response.status, ChargingProfileStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().reasonCode, "TxNotFound");
         ASSERT_TRUE(response.statusInfo->additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo->additionalInfo.value(), "TxProfileEvseHasNoActiveTransaction");
-    }));
+    });
 
     smart_charging.handle_message(set_charging_profile_req);
 }
@@ -1731,10 +1730,10 @@ TEST_F(SmartChargingTest, K01FR07_SetChargingProfileRequest_TriggersCallbackWhen
 
     evse_manager->open_transaction(1, profile.transactionId.value());
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetChargingProfileResponse>();
         EXPECT_EQ(response.status, ChargingProfileStatusEnum::Accepted);
-    }));
+    });
 
     EXPECT_CALL(set_charging_profiles_callback_mock, Call);
 
@@ -1763,14 +1762,14 @@ TEST_F(SmartChargingTest, K01FR07_SetChargingProfileRequest_DoesNotTriggerCallba
     reject_response.statusInfo->additionalInfo = conversions::profile_validation_result_to_string(
         ProfileValidationResultEnum::TxProfileEvseHasNoActiveTransaction);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([reject_response](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([reject_response](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetChargingProfileResponse>();
         EXPECT_EQ(response.status, reject_response.status);
         ASSERT_TRUE(response.statusInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().reasonCode.get(), reject_response.statusInfo.value().reasonCode.get());
         EXPECT_EQ(response.statusInfo.value().additionalInfo->get(),
                   reject_response.statusInfo.value().additionalInfo->get());
-    }));
+    });
 
     EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
 
@@ -1791,13 +1790,13 @@ TEST_F(SmartChargingTest, K01FR22_SetChargingProfileRequest_RejectsChargingStati
     auto set_charging_profile_req =
         request_to_enhanced_message<SetChargingProfileRequest, MessageType::SetChargingProfile>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetChargingProfileResponse>();
         EXPECT_EQ(response.status, ChargingProfileStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo->get(),
                   "ChargingStationExternalConstraintsInSetChargingProfileRequest");
-    }));
+    });
     EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
 
     smart_charging.handle_message(set_charging_profile_req);
@@ -1834,10 +1833,10 @@ TEST_F(SmartChargingTest, K08_GetCompositeSchedule_CallsCalculateGetCompositeSch
     auto get_composite_schedule_req =
         request_to_enhanced_message<GetCompositeScheduleRequest, MessageType::GetCompositeSchedule>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetCompositeScheduleResponse>();
         EXPECT_EQ(response.status, GenericStatusEnum::Accepted);
-    }));
+    });
 
     smart_charging.handle_message(get_composite_schedule_req);
 }
@@ -1858,10 +1857,10 @@ TEST_F(SmartChargingTest, K08_GetCompositeSchedule_CallsCalculateGetCompositeSch
                                 DEFAULT_TX_ID),
     };
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetCompositeScheduleResponse>();
         EXPECT_EQ(response.status, GenericStatusEnum::Accepted);
-    }));
+    });
 
     smart_charging.handle_message(get_composite_schedule_req);
 }
@@ -1874,13 +1873,13 @@ TEST_F(SmartChargingTest, K08FR05_GetCompositeSchedule_DoesNotCalculateComposite
     auto get_composite_schedule_req =
         request_to_enhanced_message<GetCompositeScheduleRequest, MessageType::GetCompositeSchedule>(req);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetCompositeScheduleResponse>();
         EXPECT_EQ(response.status, GenericStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "EvseDoesNotExist");
-    }));
+    });
 
     smart_charging.handle_message(get_composite_schedule_req);
 }
@@ -1897,14 +1896,14 @@ TEST_F(SmartChargingTest, K08FR07_GetCompositeSchedule_DoesNotCalculateComposite
     device_model->set_value(charging_rate_unit_cv.component, charging_rate_unit_cv.variable.value(),
                             AttributeEnum::Actual, "A", "test", true);
 
-    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce(Invoke([](const json& call_result) {
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
         auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<GetCompositeScheduleResponse>();
         EXPECT_EQ(response.status, GenericStatusEnum::Rejected);
         ASSERT_TRUE(response.statusInfo.has_value());
         ASSERT_TRUE(response.statusInfo.value().additionalInfo.has_value());
         EXPECT_EQ(response.statusInfo.value().additionalInfo.value(), "ChargingScheduleChargingRateUnitUnsupported");
         EXPECT_EQ(response.statusInfo.value().reasonCode, "UnsupportedRateUnit");
-    }));
+    });
 
     smart_charging.handle_message(get_composite_schedule_req);
 }

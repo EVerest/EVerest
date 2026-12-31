@@ -65,7 +65,15 @@ config:
     type: string
     default: /tmp
   session_logging_xml:
-    description: Log full XML messages for HLC
+    description: >-
+      Include full XML messages for HLC in the console output of the session log. The session log files
+      always contain the full messages.
+    type: boolean
+    default: true
+  session_logging_console:
+    description: >-
+      Also write session log entries to the EVerest log (console). If disabled, session log entries are only
+      written to the session log files and published via MQTT.
     type: boolean
     default: true
   has_ventilation:
@@ -124,6 +132,7 @@ config:
       authorized, also with ac_enforce_hlc. A running HLC session is not affected. Each retry is one error routine
       request from the SLAC module; with its reset_instead_of_fail option one request spans two TT_EVSE_SLAC_init.
       With nominal PWM or X1 ([V2G3-A09-13]), a failed matching is not retried and the PWM stays as it is.
+      A wake-up from a pause without a PLC link within T_conn_max_comm still gets its E/F step ([V2G3-M07-27]).
       If false, every failed matching is retried with E/F until the EV is unplugged, also with nominal PWM.
     type: boolean
     default: true
@@ -248,7 +257,7 @@ config:
       Set to 0 unless you really know what you are doing.
     type: integer
     default: 0
-  welding_detection_voltage_source:
+  ev_side_voltage_source:
     description: >-
       Voltage measurement reported to the EV as EVSE present voltage during DC welding detection, from
       PowerDelivery(Stop) until SessionStop. It has to be the side B voltage at the vehicle connector with the
@@ -405,6 +414,24 @@ config:
     type: integer
     minimum: 0
     default: 5000
+  soft_over_current_max_retries:
+    description: >-
+      Number of times per plug-in a soft over current error during AC charging is cleared automatically to retry
+      charging. Once the retries are used up, the error stays active until the EV is unplugged.
+      The counter is reset on unplug and when the EVSE is disabled and enabled again. Set to 0 to disable the
+      retry, the error then always requires a replug.
+      Only basic charging sessions are retried. In an ISO 15118 session the error always stays active until unplug.
+    type: integer
+    minimum: 0
+    default: 0
+  soft_over_current_retry_timeout_s:
+    description: >-
+      Time in seconds charging stays suspended after a soft over current error before the EVSE clears the error
+      and enables PWM again for a retry. It starts when charging is suspended. Only used if
+      soft_over_current_max_retries is greater than 0.
+    type: integer
+    minimum: 3
+    default: 30
   lock_connector_in_state_b:
     description: >-
       Indicates if the connector lock should be locked in state B. If set to false, connector will remain unlocked in CP state B
@@ -446,6 +473,18 @@ config:
       immediately. The effective delay is rounded up to the next multiple of 500 ms (timer resolution).
     type: integer
     default: 500
+    minimum: 0
+  connector_lock_confirmation_timeout_ms:
+    description: >-
+      AC sockets with a connector lock only: time in ms within which the connector lock has to report lock_state
+      Locked after a lock command. An authorized session waits for Locked: no transaction is started, PWM stays as
+      it is and an ISO 15118 authorization is not yet confirmed to the EV (it keeps getting EVSEProcessing
+      Ongoing). If the lock is not confirmed in time, the error evse_manager/ConnectorLockConfirmationTimeout is
+      raised, with or without an authorization, and ends the session. It clears on unplug, or on a later Locked
+      report outside a session. Requires a connector_lock connection to a lock that publishes lock_state; without
+      a connector_lock connection a warning is logged and the check is disabled. 0 disables the check.
+    type: integer
+    default: 0
     minimum: 0
   state_F_after_fault_ms:
     description: >-
@@ -491,7 +530,8 @@ config:
     default: true
   inoperative_error_use_vendor_id:
     description: >-
-      When raising evse_manager/Inoperative use the vendor ID from the original cause
+      When raising evse_manager/Inoperative use the vendor ID from the original cause. Without effect on OCPP 1.6
+      if OCPPmulti is configured to report the cause instead of evse_manager/Inoperative (ReportInoperativeError).
     type: boolean
     default: false
   voltage_plausibility_max_spread_threshold_V:

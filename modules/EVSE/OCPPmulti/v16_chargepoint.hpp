@@ -5,6 +5,9 @@
 
 #include "generic_chargepoint_interface.hpp"
 #include "ocpp/v2/ocpp_types.hpp"
+#include "offered_limits.hpp"
+#include "v16_error_reporter.hpp"
+#include "v16_key_binder.hpp"
 #include "v16_variable_access.hpp"
 
 #include <everest/conversions/ocpp/evse_security_ocpp.hpp>
@@ -12,9 +15,12 @@
 #include <everest/util/async/monitor.hpp>
 #include <ocpp/v16/charge_point_configuration_devicemodel.hpp>
 #include <ocpp/v16/variable_resolver.hpp>
+#include <ocpp/v2/comparators.hpp>
 
 #include <functional>
 #include <optional>
+#include <set>
+#include <utility>
 
 namespace ocpp_multi {
 
@@ -23,16 +29,25 @@ private:
     std::shared_ptr<EvseSecurity> m_evse_security;
     // declared before m_variable_access, which holds a reference to the configuration's resolver
     std::unique_ptr<ocpp::v16::ChargePointConfigurationDeviceModel> m_charge_point_configuration;
+    // used by m_device_model_registrations, maps into the resolver of m_charge_point_configuration
+    std::unique_ptr<V16KeyBinder> m_key_binder;
     // With the device model of m_charge_point_configuration: end_device_model_registrations() ends them before that
     // device model is replaced or destroyed
     ocpp_module_common::device_model::DeviceModelRegistrations m_device_model_registrations;
     std::optional<V16VariableAccess> m_variable_access;
     std::unique_ptr<ocpp::v16::ChargePoint> m_charge_point;
+    // after m_charge_point: held errors are reported to it
+    V16ErrorReporter m_error_reporter{
+        [this](const Everest::error::Error& error) { return convert_error(error); },
+        [this](const Everest::error::Error& error) { return convert_blocking_error(error); }};
     ocpp_multi::GenericChargePointCallbacks* m_callbacks_ptr{nullptr};
 
     // written from command threads (register_variable_listener), read from libocpp callback thread
     everest::lib::util::monitor<listener_t> m_variable_listener;
+    // the variables passed to register_variable_listener, whose OCPP 1.6 key may be mapped only later
+    everest::lib::util::monitor<std::set<std::pair<ocpp::v2::Component, ocpp::v2::Variable>>> m_monitored_variables;
     ConnectorStructureV16 m_connector_mapping;
+    OfferedLimitsCache m_offered_limits;
 
     struct evse_connector_t {
         std::int32_t evse_id;      // EVerest EVSE id
@@ -67,12 +82,14 @@ private:
     /// listeners of the destroyed charge point.
     void end_device_model_registrations() {
         m_device_model_registrations.end();
+        m_error_reporter.reset();
         m_charge_point.reset();
     }
     void configure_callbacks();
     void configure_data_model(const config_info_t& config,
                               ocpp_module_common::device_model::EverestDeviceModel* everest_device_model,
-                              ocpp_module_common::device_model::ConfigServiceAccess* config_service);
+                              ocpp_module_common::device_model::ConfigServiceAccess* config_service,
+                              ocpp_module_common::device_model::ExternalOwners* external_owners);
     std::optional<evse_connector_t> evse_from_ocpp_connector(std::int32_t ocpp_connector_id) const;
 
     void cb_boot_notification_response(const ocpp::v16::BootNotificationResponse& boot_notification_response);
@@ -88,6 +105,7 @@ private:
                                                                     const std::string& id_token);
     void cb_provide_token(const std::string& id_token, std::vector<std::int32_t> referenced_connectors,
                           bool prevalidated);
+    ocpp::v16::RemoteStartStopStatus cb_validate_remote_start(const ocpp::v16::RemoteStartTransactionRequest& request);
     ocpp::v16::ReservationStatus cb_reserve_now(std::int32_t reservation_id, std::int32_t ocpp_connector_id,
                                                 ocpp::DateTime expiryDate, ocpp::CiString<20> idTag,
                                                 std::optional<ocpp::CiString<20>> parent_id);
@@ -162,6 +180,7 @@ public:
     on_change_availability(const ocpp::v2::ChangeAvailabilityRequest& request) override;
     void on_enabled(std::int32_t evse_id, std::int32_t connector_id) override;
     void on_ev_charging_needs(const ocpp::v2::NotifyEVChargingNeedsRequest& request) override;
+    void on_enforced_limits(std::int32_t evse_id, const types::energy::EnforcedLimits& limits) override;
     void on_event(const EventInfo& event) override;
 
     void on_event_authorised(std::int32_t evse_id, std::int32_t connector_id,
@@ -232,9 +251,16 @@ public:
 protected:
     // Access for unit tests
     ocpp::v16::ErrorInfo convert_error(const Everest::error::Error& error);
+    /// \returns the fields \p error is reported with as the fault of its EVSE: info names it as the cause unless its
+    ///          custom error mapping entry sets info
+    ocpp::v16::ErrorInfo convert_blocking_error(const Everest::error::Error& error);
     using error_raised_t = std::function<void(std::int32_t, const ocpp::v16::ErrorInfo&)>;
     using error_cleared_t = std::function<void(std::int32_t, const std::string&)>;
-    void dispatch_error_event(const EventInfo& event, const error_raised_t& raised, const error_cleared_t& cleared);
+    void dispatch_error_event(const EventInfo& event, const error_raised_t& raised, const error_raised_t& updated,
+                              const error_cleared_t& cleared);
+    /// \brief Reports the active errors again: libocpp forgets its errors when it is started
+    void replay_errors();
+    V16ErrorReporter::Mode error_report_mode() const;
 };
 
 } // namespace ocpp_multi

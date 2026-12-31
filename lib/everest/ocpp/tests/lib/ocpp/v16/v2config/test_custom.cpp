@@ -23,6 +23,7 @@ ocpp::v2::Ocpp16KeyMappings create_custom_mappings(
 // also see memory_storage.cpp
 const std::map<std::string, std::string> expected_key_value = {
     {"AuthorizeConnectorZeroOnConnectorOne", "true"},
+    {"BootNotificationAfterNetworkProfileSwitch", "true"},
     {"CentralSystemURI", "127.0.0.1:8180/steve/websocket/CentralSystemService/"},
     {"ChargeBoxSerialNumber", "cp001"},
     {"ChargePointId", "cp001"},
@@ -183,8 +184,8 @@ TEST_P(Configuration, Set) {
     EXPECT_EQ(get()->set("ConnectorPhaseRotationMaxLength", "3"), read_only_result);
     EXPECT_EQ(get()->set("MeterType", "Meter-1"), read_only_result);
     EXPECT_EQ(get()->set("UseSslDefaultVerifyPaths", "false"), read_only_result);
-    EXPECT_EQ(get()->set("CertificateStoreMaxLength", "10"), read_only_result);
     // derived by the stack
+    EXPECT_EQ(get()->set("CertificateStoreMaxLength", "10"), std::nullopt);
     EXPECT_EQ(get()->set("NumberOfConnectors", "5"), std::nullopt);
 
     // read-write key
@@ -246,6 +247,27 @@ TEST_P(Configuration, SetGetReportSuspendedEVSEReasonChange) {
     kv = get()->get("ReportSuspendedEVSEReasonChange");
     ASSERT_TRUE(kv);
     EXPECT_EQ(kv.value().value, "false");
+}
+
+TEST_P(Configuration, SetGetBootNotificationAfterNetworkProfileSwitch) {
+    using ConfigurationStatus = ocpp::v16::ConfigurationStatus;
+    ASSERT_NE(get(), nullptr);
+
+    EXPECT_EQ(get()->getBootNotificationAfterNetworkProfileSwitch(), true);
+    auto kv = get()->get("BootNotificationAfterNetworkProfileSwitch");
+    ASSERT_TRUE(kv);
+    EXPECT_EQ(kv.value().value, "true");
+    EXPECT_FALSE(kv.value().readonly);
+
+    EXPECT_EQ(get()->set("BootNotificationAfterNetworkProfileSwitch", "false"), ConfigurationStatus::Accepted);
+    EXPECT_EQ(get()->getBootNotificationAfterNetworkProfileSwitch(), false);
+
+    EXPECT_EQ(get()->set("BootNotificationAfterNetworkProfileSwitch", "NotABool"), ConfigurationStatus::Rejected);
+    EXPECT_EQ(get()->getBootNotificationAfterNetworkProfileSwitch(), false);
+
+    // restore the default, the JSON backend persists to the user config
+    get()->setBootNotificationAfterNetworkProfileSwitch(true);
+    EXPECT_EQ(get()->getBootNotificationAfterNetworkProfileSwitch(), true);
 }
 
 TEST_P(Configuration, GetAllKeyValue) {
@@ -399,9 +421,9 @@ TEST_F(Configuration, SetV2) {
 
 TEST_F(Configuration, SetV2RejectsStackDerivedKeys) {
     ASSERT_TRUE(device_model);
-    for (const auto* key :
-         {"CentralSystemURI", "ChargePointId", "ChargingScheduleAllowedChargingRateUnit", "HostName",
-          "LocalAuthListMaxLength", "NumberOfConnectors", "SupportedFeatureProfiles", "SupportedMeasurands"}) {
+    for (const auto* key : {"CentralSystemURI", "ChargePointId", "ChargingScheduleAllowedChargingRateUnit", "HostName",
+                            "LocalAuthListMaxLength", "CertificateStoreMaxLength", "NumberOfConnectors",
+                            "SupportedFeatureProfiles", "SupportedMeasurands"}) {
         const auto before = v2_config->get(key);
         EXPECT_EQ(v2_config->set(key, "ToThisValue"), std::nullopt) << key;
         const auto after = v2_config->get(key);

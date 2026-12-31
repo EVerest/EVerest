@@ -53,8 +53,8 @@
 #include "VarContainer.hpp"
 #include "bsp_capabilities_store.hpp"
 #include "cable_check/PowerSupplyMeasurementWaiter.hpp"
+#include "latest_value_forwarder.hpp"
 #include "over_voltage/OverVoltageMonitor.hpp"
-#include "pp_ampacity_forwarder.hpp"
 #include "scoped_lock_timeout.hpp"
 #include "voltage_plausibility/VoltagePlausibilityMonitor.hpp"
 #include "welding_detection/WeldingDetectionVoltage.hpp"
@@ -104,6 +104,7 @@ struct Conf {
     bool session_logging;
     std::string session_logging_path;
     bool session_logging_xml;
+    bool session_logging_console;
     bool has_ventilation;
     std::string charge_mode;
     bool supported_iso_ac_bpt;
@@ -127,7 +128,7 @@ struct Conf {
     bool cable_check_wait_below_60V_before_finish;
     bool hack_skoda_enyaq;
     int hack_present_current_offset;
-    std::string welding_detection_voltage_source;
+    std::string ev_side_voltage_source;
     bool hack_pause_imd_during_precharge;
     bool hack_allow_bpt_with_iso2;
     bool hack_simplified_mode_limit_10A;
@@ -150,9 +151,12 @@ struct Conf {
     std::string switch_3ph1ph_cp_state;
     int soft_over_current_timeout_ms;
     int soft_over_current_stale_data_warning_ms;
+    int soft_over_current_max_retries;
+    int soft_over_current_retry_timeout_s;
     bool lock_connector_in_state_b;
     bool unlock_when_deauthorized;
     int keep_cable_locked_lock_delay_ms;
+    int connector_lock_confirmation_timeout_ms;
     int state_F_after_fault_ms;
     bool fail_on_powermeter_errors;
     bool raise_mrec9;
@@ -331,7 +335,7 @@ public:
     std::atomic<std::chrono::seconds> random_delay_max_duration;
     std::atomic<std::chrono::time_point<std::chrono::steady_clock>> timepoint_ready_for_charging;
 
-    bool session_is_iso_d20_ac_bpt();
+    bool session_is_iso_d20_ac_bidirectional();
     bool session_is_iso_d20_dc_bpt();
 
     /// \brief Capabilities of the DC power supply (including external derating) for internal
@@ -395,7 +399,8 @@ private:
 
     Everest::Thread energyThreadHandle;
     BspCapabilitiesStore hw_capabilities{types::evse_board_support::HardwareCapabilities{}};
-    PpAmpacityForwarder pp_ampacity;
+    LatestValueForwarder<types::board_support_common::ProximityPilot> pp_ampacity;
+    LatestValueForwarder<types::connector_lock::LockState> connector_lock_state;
 
     types::energy::ExternalLimits external_local_energy_limits;
     const float EVSE_ABSOLUTE_MAX_CURRENT = 80.0;
@@ -500,7 +505,7 @@ private:
     // Voltage plausibility monitor
     std::unique_ptr<VoltagePlausibilityMonitor> voltage_plausibility_monitor;
 
-    // Side B voltage reported during DC welding detection, see welding_detection_voltage_source
+    // Side B voltage reported during DC welding detection, see ev_side_voltage_source
     std::unique_ptr<WeldingDetectionVoltage> welding_detection_voltage;
     std::atomic<float> present_current_A{0};
     void setup_welding_detection_voltage();

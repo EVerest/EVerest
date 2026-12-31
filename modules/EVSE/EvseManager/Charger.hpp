@@ -40,12 +40,14 @@
 #include <queue>
 #include <sigslot/signal.hpp>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "ErrorHandling.hpp"
 #include "EventQueue.hpp"
 #include "IECStateMachine.hpp"
 #include "PersistentStore.hpp"
+#include "connector_lock_confirmation.hpp"
 #include "scoped_lock_timeout.hpp"
 #include "utils.hpp"
 
@@ -86,6 +88,8 @@ public:
         std::string switch_3ph1ph_cp_state{};
         int soft_over_current_timeout_ms{0};
         int soft_over_current_stale_data_warning_ms{0};
+        int soft_over_current_max_retries{0};
+        int soft_over_current_retry_timeout_s{0};
         int state_F_after_fault_ms{0};
         int reinit_duration_ms{0};
         std::string reinit_method{};
@@ -94,6 +98,7 @@ public:
         int sleep_before_enabling_pwm_hlc_mode_ms{0};
         utils::SessionIdType session_id_type{utils::SessionIdType::UUID};
         int hlc_charge_loop_without_energy_timeout_s{0};
+        int connector_lock_confirmation_timeout_ms{0};
     };
 
     enum class EvseState {
@@ -154,6 +159,10 @@ public:
     bool get_authorized_pnc();
     bool get_authorized_eim();
 
+    ConnectorLockConfirmation& get_connector_lock_confirmation() {
+        return connector_lock_confirmation;
+    }
+
     // this indicates the charger is done with all of its t_step_XX routines and HLC can now also start charging
     bool get_authorized_eim_ready_for_hlc();
     bool get_authorized_pnc_ready_for_hlc();
@@ -198,8 +207,13 @@ public:
     void run();
 
     void request_error_sequence();
+
+    enum class ErrorSequenceCause {
+        SlacErrorRoutine,  // requested by the SLAC module: matching failed or the link was lost
+        NoLinkAfterWakeup, // [V2G3-M07-27]: no PLC link within T_conn_max_comm after a wake-up
+    };
     // request_error_sequence() without taking the state machine mutex: for the main loop itself.
-    void request_error_sequence_internal();
+    void request_error_sequence_internal(ErrorSequenceCause cause = ErrorSequenceCause::SlacErrorRoutine);
 
     void set_matching_started(bool m);
     void set_slac_matched(bool matched);
@@ -230,10 +244,10 @@ public:
     // the caller then forwards a D-LINK_ERROR rather than a D-LINK_TERMINATE to the data link layer.
     bool dlink_terminate();
 
-    // A positive SessionStopRes was sent to the EV: remember terminate/pause and arm the
-    // CP-oscillator retain timer [V2G-DC-968] (PWM off V2G_SECC_CP_OSCILLATOR_RETAIN after the Res,
-    // independent of the EV's TCP close). The later dlink_terminate()/dlink_pause() still runs as
-    // today and applies a harmless second X1.
+    // A positive SessionStopRes was sent to the EV: remember terminate/pause and arm the timer that
+    // switches to X1 after the Res, independent of the EV's TCP close: [V2G-DC-968]
+    // V2G_SECC_CP_OSCILLATOR_RETAIN, or MCS_TERMINATE_SS3_HOLD after a terminate on an MCS connector.
+    // The later dlink_terminate()/dlink_pause() applies a harmless second X1.
     void notify_session_stop_res_sent(types::iso15118::SessionStopAction action);
 
     // The EV opened a new V2G session (application protocol negotiated).
@@ -286,6 +300,11 @@ public:
         connector_type = t;
     }
 
+    // The EVSE is configured with an MCS connector (IEC 61851-23-3 timing applies).
+    void set_mcs_connector(bool mcs) {
+        mcs_connector = mcs;
+    }
+
     std::optional<types::evse_manager::StopTransactionReason> get_last_stop_transaction_reason();
 
     void cleanup_transactions_on_startup();
@@ -298,6 +317,7 @@ private:
     take_signed_meter_data(std::optional<types::units_signed::SignedMeterValue>& data);
 
     bool stop_charging_on_fatal_error_internal();
+    void handle_connector_lock_confirmation();
     std::string stop_reason_flags(bool fatal_error = false);
     float get_max_current_internal();
     float get_max_current_signalled_to_ev_internal();
@@ -317,6 +337,8 @@ private:
     bool pwm_signal_off() const;
     void note_pwm_switched_off();
     bool must_wait_in_x1_before_pwm();
+    bool stop_ends_session() const;
+    bool stop_is_evse_pause();
     bool slac_matching_in_progress() const;
     // The EV toggles B-C-B to validate the matching (CM_VALIDATE); such a state C is no charge request.
     bool state_c_may_be_validation_toggle() const;
@@ -341,6 +363,7 @@ private:
     float ampere_to_duty_cycle(float ampere);
 
     void check_soft_over_current();
+    void retry_after_over_current();
 
     bool power_available();
 
@@ -473,6 +496,10 @@ private:
         int soft_over_current_timeout_ms{7000};
         // Warn if power meter data used for soft over current checking is older than given time (0 = disabled)
         int soft_over_current_stale_data_warning_ms{5000};
+        // Retries per plug-in after a soft over current error (0 = disabled)
+        int soft_over_current_max_retries{0};
+        // Time charging stays suspended before a retry
+        int soft_over_current_retry_timeout_s{30};
         // Switch to F for configured ms after a fatal error
         int state_F_after_fault_ms{300};
         // Duration in milliseconds of the reinit state before returning to normal operation
@@ -491,6 +518,8 @@ private:
         // CurrentDemand)
         int hlc_charge_loop_without_energy_timeout_s{300};
     } config_context;
+
+    ConnectorLockConfirmation connector_lock_confirmation;
 
     // Used by different threads, but requires no complete state machine locking
     std::atomic<float> soft_over_current_tolerance_percent{10.};
@@ -528,6 +557,14 @@ private:
         bool t_step_X1_until_unmatched{false};
         std::chrono::time_point<std::chrono::steady_clock> last_over_current_event;
         bool over_current{false};
+        // The soft over current error was raised in basic charging and may be cleared for a retry
+        bool over_current_retry_pending{false};
+        // The error was cleared for a retry, which counts once charging resumes
+        bool over_current_retry_uncounted{false};
+        // Retries since plug-in
+        int over_current_retries{0};
+        bool over_current_retries_exhausted_logged{false};
+        std::optional<std::chrono::time_point<std::chrono::steady_clock>> over_current_retry_deadline{};
         // Rate limit for the stale powermeter data warning in check_soft_over_current
         std::chrono::time_point<std::chrono::steady_clock> last_stale_powermeter_warning{};
 
@@ -569,8 +606,10 @@ private:
         types::evse_manager::ChargingPausedEVSEReasons last_charging_paused_evse_reasons;
 
         // Armed by notify_session_stop_res_sent(); when it expires, the state machine switches the
-        // CP oscillator off (X1), whatever state it is in ([V2G-DC-968] retain time).
+        // CP oscillator off (X1), whatever state it is in.
         std::optional<std::chrono::time_point<std::chrono::steady_clock>> session_stop_pwm_off_deadline{};
+        // Requirement that armed session_stop_pwm_off_deadline, for the session log.
+        std::string_view session_stop_pwm_off_requirement{};
 
         // StoppingCharging was entered for a user pause (flag_paused_by_evse), even if resume_charging() has
         // cleared that flag since.
@@ -609,6 +648,7 @@ private:
     const std::unique_ptr<PersistentStore>& store;
     std::atomic<types::evse_board_support::Connector_type> connector_type{
         types::evse_board_support::Connector_type::IEC62196Type2Cable};
+    std::atomic<bool> mcs_connector{false};
     const std::string evse_id;
 
     EventQueue<ErrorHandlingEvents> error_handling_event_queue;
@@ -634,6 +674,11 @@ private:
     // in [1.5 s, 1.7 s] after the Res; with the 100 ms main-loop tick the X1 lands in
     // [deadline, deadline + 100 ms], so 1550 ms centers it with >= 50 ms margin on both sides.
     static constexpr auto V2G_SECC_CP_OSCILLATOR_RETAIN = std::chrono::milliseconds(1550);
+    // IEC 61851-23-3 Table CC.111 t109: after SessionStopRes(Terminate) the EVSE may open S S3 (X1) 5 s after
+    // sending the Res. A pause opens S S3 right after the Res (t717) and keeps V2G_SECC_CP_OSCILLATOR_RETAIN.
+    // The conformance tests of the same standard (CC.7.5.20.7 6), CC.7.5.21.7) instead expect S S3 open 2 s after
+    // the Res; if a test lab goes by those, 2000 ms is the value to use.
+    static constexpr auto MCS_TERMINATE_SS3_HOLD = std::chrono::milliseconds(5000);
     static constexpr int T_REPLUG_MS = 4000;
     // 3 seconds according to IEC61851-1
     static constexpr int T_STEP_X1 = 3000;
@@ -642,6 +687,10 @@ private:
     static constexpr int TP_MATCH_LEAVE_MS = 1000;
     // 4 seconds according to table 3 of ISO15118-3
     static constexpr int T_STEP_EF = 4000;
+    // Held on top of T_step_EF in state T_step_EF: the CP line shows state F only once the BSP has applied it, and
+    // that takes longer than the switch back to X1, so F held for exactly T_step_EF is shorter than T_step_EF at the
+    // EV ([V2G3-M07-08]: at least T_step_EF).
+    static constexpr int T_STEP_EF_MARGIN_MS = 200;
     // T_conn_max_comm, 8 s according to table 3 of ISO15118-3: after a wake-up the PLC link has to be detected
     // within it, else [V2G3-M07-27] requires state E for at least T_step_EF and a new matching process.
     static constexpr auto T_CONN_MAX_COMM = std::chrono::milliseconds(8000);

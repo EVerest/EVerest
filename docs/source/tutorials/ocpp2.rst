@@ -98,6 +98,8 @@ for further information about the device model and how it is composed.
 You should be familiar with the terms OCPP 2.x terms **Component**,
 **Variable**, **VariabeCharacteristics** and **VariableAttributes**,
 **VariableMonitoring** to be able to follow the further explanations.
+The :ref:`reference-ocpp-device-model-glossary` defines these and the
+EVerest-specific terms, such as component config and owner.
 
 OCPP 2.x does not differentiate between configuration and telemetry
 variables. This provides a lot of flexibility, but it also adds some overhead
@@ -346,7 +348,8 @@ appropriate slot's JSON file:
   appended at connect time.
 - ``SecurityProfile``: Defines the transport layer security level:
 
-  - ``0``: No security (OCPP 1.6 compatibility, disabled by default)
+  - ``0``: No authentication, over ``ws://`` or over ``wss://`` with TLS and server certificate
+    (OCPP 1.6 compatibility, disabled by default)
   - ``1``: Basic authentication over ``ws://``
   - ``2``: TLS with server certificate over ``wss://``
   - ``3``: TLS with mutual authentication (client + server certificates) over ``wss://``

@@ -125,6 +125,7 @@ async def test_security_event_delivery_after_reconnect(
 
     # Act: disconnect, send security event
     test_controller.disconnect_websocket()
+    await asyncio.sleep(2)
 
     csms_mock.on_security_event_notification.reset_mock()
     # Since on boot we expect a count of security events

@@ -1739,12 +1739,18 @@ void print_charge_bridge_config(charge_bridge_config const& c) {
         if (c.heartbeat.has_value() && CB_NUMBER_OF_UARTS >= 1) {
             std::cout << " " << to_string(c.heartbeat->cb_config.uarts[0]);
         }
+        if (not c.serial1->pty_access.empty()) {
+            std::cout << ", pty " << to_string(c.serial1->pty_access);
+        }
         std::cout << std::endl;
     }
     if (c.serial2) {
         std::cout << " * serial 2:  " << c.serial2->serial_device;
         if (c.heartbeat.has_value() && CB_NUMBER_OF_UARTS >= 2) {
             std::cout << " " << to_string(c.heartbeat->cb_config.uarts[1]);
+        }
+        if (not c.serial2->pty_access.empty()) {
+            std::cout << ", pty " << to_string(c.serial2->pty_access);
         }
         std::cout << std::endl;
     }

@@ -38,6 +38,21 @@ class event_pty : public event_pty_base {
 
 public:
     /**
+     * @brief Open a PTY whose slave keeps the owner, group and mode it is created with
+     */
+    event_pty();
+
+    /**
+     * @brief Open a PTY and set owner, group and mode of its slave
+     * @details Every PTY this client opens gets \p slave_access, the ones opened by \ref reset
+     * included, before the ready action runs. If it cannot be applied the open fails: the error
+     * handler receives \ref utilities::file_access_error::error and a description, and
+     * \ref get_slave_path is empty.
+     * @param[in] slave_access Owner, group and mode of the slave. Unset members stay as created.
+     */
+    explicit event_pty(utilities::file_access const& slave_access);
+
+    /**
      * @brief Register a callback for status RX
      * @details This handler will be called, when there are changes on settings of the slave, e.g. via
      * <a href="https://man7.org/linux/man-pages/man1/stty.1.html">stty</a>
@@ -55,7 +70,7 @@ public:
     /**
      * @brief Get the path of the slave in the filesystem
      * @details The file at this path represents the slave and is to be used by the outside world
-     * @return The path
+     * @return The path. Empty while no PTY is open, e.g. after a failed open.
      */
     std::string get_slave_path();
 

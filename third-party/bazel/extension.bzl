@@ -64,9 +64,9 @@ def _deps_impl(module_ctx):
     maybe(
         http_archive,
         name = "mosquitto",
-        url = "https://mosquitto.org/files/source/mosquitto-2.0.22.tar.gz",
-        sha256 = "2f752589ef7db40260b633fbdb536e9a04b446a315138d64a7ff3c14e2de6b68",
-        strip_prefix = "mosquitto-2.0.22",
+        url = "https://mosquitto.org/files/source/mosquitto-2.0.23.tar.gz",
+        sha256 = "dc815cbd9f27db2fa7fcb06390f7ec1d65b5300827f4c1c7402e62ce9cfd5660",
+        strip_prefix = "mosquitto-2.0.23",
         build_file = "@everest-core//third-party/bazel:BUILD.mosquitto.bazel",
     )
 

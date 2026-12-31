@@ -22,6 +22,10 @@ public:
                  AddChargingProfileSource source_of_request));
     MOCK_METHOD(ProfileValidationResultEnum, conform_and_validate_profile,
                 (ChargingProfile & profile, std::int32_t evse_id, AddChargingProfileSource source_of_request));
+    MOCK_METHOD(ProfileValidationResultEnum, conform_and_validate_profile_for_add,
+                (ChargingProfile & profile, std::int32_t evse_id, AddChargingProfileSource source_of_request));
+    MOCK_METHOD(SetChargingProfileResponse, add_profile,
+                (ChargingProfile & profile, std::int32_t evse_id, CiString<20> charging_limit_source));
     MOCK_METHOD(EnhancedCompositeScheduleResponse, get_composite_schedule,
                 (const GetCompositeScheduleRequest& request));
     MOCK_METHOD(std::optional<EnhancedCompositeSchedule>, get_composite_schedule,

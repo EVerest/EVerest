@@ -23,6 +23,11 @@ void BUOcppConsumer::ready() {
     std::cout << "Ready...\n";
 }
 
+void BUOcppConsumer::shutdown() {
+    invoke_shutdown(*p_ocpp);
+    invoke_shutdown(*p_ocpp_data_transfer);
+}
+
 void BUOcppConsumer::event(const types::ocpp::GetVariableResult& ev) {
     std::cout << "GetVariable: " << ev.component_variable.variable.name << '=' << ev.value.value_or("<none>") << " ("
               << ev.status << ")\n";

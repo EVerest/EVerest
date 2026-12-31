@@ -131,8 +131,9 @@ SCENARIO("Strict RFC 3339 parsing", "[date]") {
     }
 
     GIVEN("The first and last nanosecond of utc_clock") {
+        // date::format overflows for time points within a day of utc_clock::time_point::min()
+        const std::string first = "1677-09-21T00:12:43.145224192Z";
         // the limits end in ...192Z and ...807Z, so changing the last digit moves them by one nanosecond
-        const auto first = date::format("%FT%TZ", utc_clock::time_point::min());
         const auto last = date::format("%FT%TZ", utc_clock::time_point::max());
         auto before_first = first;
         before_first[before_first.size() - 2] -= 1;

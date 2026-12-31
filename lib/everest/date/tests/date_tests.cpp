@@ -16,18 +16,22 @@ using everest::lib::datetime::parse_rfc3339_lenient_clamped;
 using everest::lib::datetime::to_rfc3339;
 using everest::lib::datetime::utc_time_point;
 
+// The start of a day near the limits does not fit in nanoseconds, so only whole seconds are added to it
 utc_time_point utc(date::year_month_day day, std::chrono::nanoseconds time_of_day) {
-    return date::utc_clock::from_sys(date::sys_days{day} + time_of_day);
+    const auto whole_seconds = std::chrono::floor<std::chrono::seconds>(time_of_day);
+    const auto utc_seconds = date::utc_clock::from_sys(date::sys_days{day} + whole_seconds);
+    return std::chrono::time_point_cast<utc_time_point::duration>(utc_seconds) + (time_of_day - whole_seconds);
 }
 
 const date::year_month_day jan_2{date::year{2026}, date::month{1}, date::day{2}};
 
-// Formats the limits with full precision, they end in ...192Z and ...807Z, so changing the last digit moves them by
-// one nanosecond
-std::string limit_with_last_digit_moved(utc_time_point limit, int step) {
-    auto formatted = date::format("%FT%TZ", limit);
-    formatted[formatted.size() - 2] = static_cast<char>(formatted[formatted.size() - 2] + step);
-    return formatted;
+// date::format overflows for time points within a day of utc_time_point::min(), so the first one is spelled out
+const std::string first_nanosecond = "1677-09-21T00:12:43.145224192Z";
+
+// The limits end in ...192Z and ...807Z, so changing the last digit moves them by one nanosecond
+std::string with_last_digit_moved(std::string limit, int step) {
+    limit[limit.size() - 2] = static_cast<char>(limit[limit.size() - 2] + step);
+    return limit;
 }
 
 TEST(DateTest, parses_rfc3339) {
@@ -134,14 +138,13 @@ TEST(DateTest, lenient_parsing_rejects_invalid_date_times) {
 }
 
 TEST(DateTest, parses_up_to_the_first_and_last_nanosecond_of_utc_time_point) {
-    const auto first = utc_time_point::min();
-    const auto last = utc_time_point::max();
-    EXPECT_EQ(parse_rfc3339(date::format("%FT%TZ", first)), first);
-    EXPECT_EQ(parse_rfc3339(date::format("%FT%TZ", last)), last);
-    EXPECT_FALSE(parse_rfc3339(limit_with_last_digit_moved(first, -1)).has_value());
-    EXPECT_FALSE(parse_rfc3339(limit_with_last_digit_moved(last, +1)).has_value());
-    EXPECT_FALSE(parse_rfc3339_lenient(limit_with_last_digit_moved(first, -1)).has_value());
-    EXPECT_FALSE(parse_rfc3339_lenient(limit_with_last_digit_moved(last, +1)).has_value());
+    const auto last_nanosecond = date::format("%FT%TZ", utc_time_point::max());
+    EXPECT_EQ(parse_rfc3339(first_nanosecond), utc_time_point::min());
+    EXPECT_EQ(parse_rfc3339(last_nanosecond), utc_time_point::max());
+    EXPECT_FALSE(parse_rfc3339(with_last_digit_moved(first_nanosecond, -1)).has_value());
+    EXPECT_FALSE(parse_rfc3339(with_last_digit_moved(last_nanosecond, +1)).has_value());
+    EXPECT_FALSE(parse_rfc3339_lenient(with_last_digit_moved(first_nanosecond, -1)).has_value());
+    EXPECT_FALSE(parse_rfc3339_lenient(with_last_digit_moved(last_nanosecond, +1)).has_value());
 }
 
 TEST(DateTest, applies_the_utc_offset_before_checking_the_range) {

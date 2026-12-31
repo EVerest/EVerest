@@ -13,6 +13,7 @@
 #include <variant>
 
 #include <everest/exceptions.hpp>
+#include <everest/util/async/monitor.hpp>
 
 #include <utils/config.hpp>
 #include <utils/error.hpp>
@@ -208,8 +209,9 @@ public:
     /// Receiving the shutdown signal stops all module communication: after the registered handler
     /// has returned, the MQTT connection is disconnected, so no further variable publications or
     /// command calls are sent or received. Commands still waiting for their result at that point
-    /// fail with a Shutdown exception. Commands invoked from within the handler itself are still
-    /// processed normally. An empty \p handler is ignored.
+    /// fail with a Shutdown exception, as they do once this object is being destroyed. Commands
+    /// invoked from within the handler itself are still processed normally. An empty \p handler
+    /// is ignored.
     ///
     void register_on_shutdown_handler(const std::function<void()>& handler);
 
@@ -236,6 +238,9 @@ private:
     std::atomic<bool> ready_processed;
     std::atomic<bool> shutdown_received;
     std::atomic<bool> shutdown_processed;
+    // One entry per command call in progress, keyed by its call id, holding the result once it has arrived.
+    // Notified on every arriving result, when shutdown_processed is set and when a call returns.
+    everest::lib::util::monitor<std::map<std::string, std::optional<CmdResult>>> cmd_calls;
     std::chrono::seconds remote_cmd_res_timeout;
     bool validate_data_with_schema;
     std::unique_ptr<std::function<void()>> on_ready;
@@ -265,29 +270,23 @@ private:
     static bool check_arg(ArgumentType arg_types, nlohmann::json manifest_arg);
 
     ///
-    /// \brief Publishes the given \p error as a cleared error
+    /// \brief Publishes the given \p error on its topic: raised, cleared or, when it is already active, updated
     ///
-    void publish_cleared_error(const std::string& impl_id, const error::Error& error);
-
-    ///
-    /// \brief Publishes the given \p error as a raised error
-    ///
-    void publish_raised_error(const std::string& impl_id, const error::Error& error);
+    void publish_error(const std::string& impl_id, const error::Error& error);
 
     ///
     /// \brief Subscribes to an error of another module indentified by the given \p req and error type
-    /// \p error_type. The given \p raise_callback is called when a new error is raised and \p clear_callback is called
-    /// when an error is cleared
+    /// \p error_type. The given \p callback is called with every state update of such an error: raised, cleared
+    /// and updated
     ///
     void subscribe_error(const Requirement& req, const error::ErrorType& error_type,
-                         const error::ErrorCallback& raise_callback, const error::ErrorCallback& clear_callback);
+                         const error::ErrorCallback& callback);
 
     ///
-    /// \brief Subscribes globally to all errors of all modules. The given \p raise_callback is called when a new error
-    /// is raised. The given \p clear_callback is called when an error is cleared
+    /// \brief Subscribes globally to all errors of all modules. The given \p callback is called with every state
+    /// update of an error: raised, cleared and updated
     ///
-    void subscribe_global_all_errors(const error::ErrorCallback& raise_callback,
-                                     const error::ErrorCallback& clear_callback);
+    void subscribe_global_all_errors(const error::ErrorCallback& callback);
 
     ///
     /// \brief Check that external MQTT is configured - raises exception on error

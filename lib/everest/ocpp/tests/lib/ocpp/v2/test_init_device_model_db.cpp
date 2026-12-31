@@ -1216,6 +1216,9 @@ TEST_F(InitDeviceModelDbTest, patch_with_ocpp16_full_config_maps_values) {
                                     std::nullopt, AttributeEnum::Actual, "15"));
     EXPECT_TRUE(attribute_has_value("SecurityCtrlr", std::nullopt, std::nullopt, std::nullopt, "CertSigningRepeatTimes",
                                     std::nullopt, AttributeEnum::Actual, "3"));
+    // CertificateStoreMaxLength is patched into the maxLimit only; Actual counts the installed certificates
+    EXPECT_TRUE(attribute_has_value("SecurityCtrlr", std::nullopt, std::nullopt, std::nullopt, "CertificateEntries",
+                                    std::nullopt, AttributeEnum::Actual, "100"));
 
     // ============================================================================
     // PnC (Plug and Charge)

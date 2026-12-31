@@ -88,6 +88,73 @@ back out within the delay, no lock is engaged. Set it to ``0`` to lock
 immediately. The timer checks every 500 ms, so the effective delay is rounded up
 to the next multiple of 500 ms.
 
+Connector lock confirmation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ``lock`` and ``unlock`` commands of the connector lock return immediately.
+A connector lock with feedback reports the physical state in its ``lock_state``
+variable (``Unknown``, ``Unlocked`` or ``Locked``). It can retry a failing
+lock itself and then raises ``connector_lock/ConnectorLockFailedLock`` only
+after its final retry.
+
+By default the EvseManager does not check this feedback. Set
+``connector_lock_confirmation_timeout_ms`` to a value above ``0`` to require
+the connector lock to report ``Locked`` within that time after each ``lock``
+command, and to make an authorization wait for it. This requires a
+``connector_lock`` connection; without one the EvseManager logs a warning and
+does not check the lock. It only applies to AC charging.
+
+When the lock is commanded depends on the locking rules: by default in CP state
+B right after plug-in, with ``unlock_when_deauthorized`` once the session is
+authorized, and in captive cable mode once an inserted cable is seated (see
+``keep_cable_locked_lock_delay_ms``). The timeout runs from that command,
+whether or not a session is authorized. In the default case the lock is usually
+confirmed before the authorization arrives, so there is no wait at all. An
+``unlock`` command ends the check. An authorized session that has to wait while
+no timeout is running, for example because the lock reported ``Locked`` and
+later dropped back to ``Unlocked`` or ``Unknown``, starts the timeout at that
+point. A session therefore never waits longer than the timeout.
+
+An ``unlock`` command also discards the lock state known to the EvseManager, so
+a ``Locked`` reported before it does not confirm a later ``lock`` command. The
+connector lock driver therefore has to publish ``lock_state`` at startup, on
+every change, and ``Locked`` again after a ``lock`` command that finds the lock
+already locked, for example because the preceding ``unlock`` could not open it.
+Without that report nothing changes on the driver side and the check times out
+although the lock is closed.
+
+While an authorized session waits for the lock:
+
+* It stays in ``WaitingForAuthentication`` and starts no transaction.
+* Basic charging: PWM stays off, so the EV cannot request power.
+* ISO 15118 (EIM and Plug and Charge): the authorization is not yet passed to
+  the ISO stack, so the EV keeps receiving ``EVSEProcessing=Ongoing`` in
+  ``AuthorizationRes``. In AC HLC the 5 % or X1 signalling stays unchanged.
+
+Once the lock reports ``Locked``, the session continues as if the authorization
+had just arrived. If the lock does not report ``Locked`` within the timeout, the
+EvseManager raises ``evse_manager/ConnectorLockConfirmationTimeout``. Like every
+blocking error (see `Error Handling`_), it makes the EvseManager Inoperative,
+which ends a running session with an error shutdown. A session waiting in
+``WaitingForAuthentication`` moves to ``Finished``, which also terminates the
+data link and with it an ISO 15118 session waiting for authorization. If a
+session was authorized and waiting for the lock, the EvseManager also drops the
+authorization and publishes a ``Deauthorized`` session event, so no transaction
+is started and the token is released.
+
+The error clears on unplug. Outside a session, for example a captive cable
+locked without an EV plugged in, it also clears when the lock reports
+``Locked`` later. A ``Locked`` report or a new authorization after the timeout
+does not resume the session.
+
+The EvseManager keeps the last reported lock state until the next ``unlock``
+command. A lock that stays ``Locked`` between sessions, as in captive cable
+mode, therefore needs no new report for the next session to start without
+waiting. After an ``unlock`` command, only a new ``Locked`` report confirms the
+lock, even if the lock never reported ``Unlocked`` in between.
+
+The session log shows every reported lock state and a timeout.
+
 DC Configuration
 ----------------
 
@@ -131,7 +198,7 @@ ISO 15118-20; without the report it sends the response after that and logs a war
 
 The ISO module reports the phase with ``welding_detection``: ``Started`` at PowerDelivery(Stop),
 ``Finished`` at SessionStop or session teardown. In between, EvseManager reports the voltage of the
-source selected by ``welding_detection_voltage_source`` instead of the power supply measurement:
+source selected by ``ev_side_voltage_source`` instead of the power supply measurement:
 
 * ``powermeter_car_side`` (default): ``voltage_V.DC`` of the car side power meter.
 * ``over_voltage_monitor``: ``voltage_measurement_V`` of the over voltage monitor.
@@ -168,6 +235,11 @@ An EVSE-initiated stop ends the powermeter transaction as soon as the contactors
 transaction blocks the LEM DCBM 400/600 for seconds while it signs the OCMF record, during which it
 publishes no voltage, so EvseManager delays the ``stop_transaction`` until the welding detection phase
 has ended (or the EV unplugged). An EV-initiated stop keeps the transaction open until unplug anyway.
+
+After a positive ``SessionStopRes`` the CP oscillator stays on for 1.5 s (DIN SPEC 70121 [V2G-DC-968]) before X1,
+independent of the EV's TCP close. With ``connector_type: cMCS`` a terminated session holds S S3 closed
+for 5 s instead (IEC 61851-23-3 Table CC.111 t109); a pause keeps the 1.5 s (t717). A ``FAILED_*``
+response switches to X1 at once ([V2G-DC-942]).
 
 Published variables
 ===================
@@ -610,6 +682,12 @@ charging stops a running charging session and prevents new sessions from being s
 active, the EvseManager is Inoperative and raises ``evse_manager/Inoperative``. Charging is possible again, and
 ``evse_manager/Inoperative`` is cleared, when the last blocking error is cleared.
 
+``evse_manager/Inoperative`` names the errors that block charging in its ``caused_by`` attribute, see
+:doc:`the error framework </explanation/error-framework>`, ordered by the time they were raised. Its message is the
+type of the earliest of them. When the set of blocking errors changes, ``evse_manager/Inoperative`` stays active and
+is updated: it keeps its uuid and timestamp, and its message, description, vendor id and ``caused_by`` follow the
+errors that block charging now. It is only cleared when no error blocks charging any more.
+
 The EvseManager subscribes to all errors of the following requirements and re-evaluates the Inoperative state on every raise
 and clear. It does the same whenever it raises or clears one of its own ``evse_manager/*`` errors.
 
@@ -648,6 +726,8 @@ Errors raised by the EvseManager itself.
      - yes
    * - ``evse_manager/MREC9AuthorizationTimeout``
      - yes
+   * - ``evse_manager/ConnectorLockConfirmationTimeout``
+     - yes
    * - ``evse_manager/PowermeterTransactionStartFailed``
      - yes
    * - ``evse_manager/Inoperative``
@@ -660,6 +740,57 @@ Errors raised by the EvseManager itself.
      - yes
 
 ``evse_manager/Inoperative`` is the result of the evaluation, not a cause.
+
+Retry after a soft over current error
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+During AC charging the EvseManager compares the currents reported by the billing powermeter with the current it signals
+to the EV (config options ``soft_over_current_tolerance_percent``, ``soft_over_current_measurement_noise_A`` and
+``soft_over_current_timeout_ms``). If the EV draws too much, it raises ``evse_manager/MREC4OverCurrentFailure``, which
+causes an emergency shutdown: PWM is switched off (state X1) and the relays are opened. The session stays in
+``ChargingPausedEVSE`` with the transaction open.
+
+By default the error is cleared only when the EV is unplugged. With ``soft_over_current_max_retries`` greater than 0 the
+EvseManager clears the error itself ``soft_over_current_retry_timeout_s`` after charging was suspended. If no other
+blocking error is active, charging resumes as after any other cleared error: PWM is enabled again and the relays close
+once the EV requests power. A new over current starts the same sequence again. A retry counts once charging resumes, so
+a retry held back by another blocking error is not used up. After ``soft_over_current_max_retries`` retries per plug-in
+the error stays active until the EV is unplugged. The retry counter is reset on unplug and when the EVSE is disabled and
+enabled again.
+
+State F is not signalled in this sequence, whatever ``state_F_after_fault_ms`` is set to. The EV caused the over
+current and the EVSE intends to deliver energy again, so PWM is only switched off (IEC 61851-1:2017, text after Table A.5:
+without a fault condition in the EV supply equipment, state X1 and not state F signals that no energy is delivered).
+
+.. mermaid::
+
+    sequenceDiagram
+        participant EV
+        participant EVSE as EvseManager
+        participant BSP
+
+        Note over EV,BSP: Charging, state C2
+        EV->>EVSE: draws more than signalled for soft_over_current_timeout_ms
+        EVSE->>EVSE: raise evse_manager/MREC4OverCurrentFailure
+        EVSE->>BSP: PWM off (X1), open relays
+        Note over EV,BSP: ChargingPausedEVSE, state C1 or B1, transaction stays open
+        EVSE->>EVSE: wait soft_over_current_retry_timeout_s
+        alt retries left
+            EVSE->>EVSE: clear evse_manager/MREC4OverCurrentFailure
+            EVSE->>BSP: PWM on (state B2 or C2)
+            EV->>EVSE: requests power (state C2)
+            EVSE->>BSP: close relays
+            Note over EV,BSP: Charging, the retry is counted
+        else retries used up
+            Note over EV,BSP: error stays active until unplug
+        end
+
+Limitations:
+
+* Only basic charging sessions are retried. In an ISO 15118 session the emergency shutdown ends the V2G session, and the
+  error stays active until the EV is unplugged.
+* Only the error raised by the EvseManager itself is cleared. ``evse_board_support/MREC4OverCurrentFailure`` is owned by
+  the BSP driver, which decides when to clear it.
 
 evse_board_support
 ------------------

@@ -103,7 +103,7 @@ catch2:
 # everest/io library and mcs_evse_control
 mosquitto:
   git: https://github.com/eclipse-mosquitto/mosquitto
-  git_tag: v2.0.22
+  git_tag: v2.0.23
   cmake_condition: "EVEREST_BUILD_BASE OR EVEREST_BUILD_RUNTIME"
   options:
     - DOCUMENTATION OFF
@@ -171,7 +171,7 @@ date:
     ]
 libfmt:
   git: https://github.com/fmtlib/fmt.git
-  git_tag: 12.2.0
+  git_tag: 12.2.1
   cmake_condition: "EVEREST_BUILD_CORE"
   options:
     [

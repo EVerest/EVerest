@@ -76,6 +76,14 @@ Undrained data queues up to `max_buffered_tx_payloads`, then `tx()` rejects. A f
 lose data throttles its source with the flow control above, otherwise it checks the return value of
 `tx()`.
 
+`event_pty` and `pty_handler::open()` take an optional `utilities::file_access`: owner, group (names
+or numeric ids) and mode for the slave, for a process that creates the pty as root for a consumer
+running as another user. It is applied to every pty the client opens, a `reset()` included, before
+the ready action runs, so a consumer told about the slave from there never sees other permissions.
+If it cannot be applied the open fails and the error handler gets the errno and a description;
+`ENOENT` is a user or group that does not exist, `EAGAIN` a lookup the name service failed.
+`utilities::apply_file_access()` does the same for any other descriptor.
+
 ## TLS
 
 Drives the libtls (`everest::tls`) `Server` and `Client` through the same

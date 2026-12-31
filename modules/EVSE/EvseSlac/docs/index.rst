@@ -50,7 +50,10 @@ How a session unfolds
 EvseSlac is driven by the EvseManager module: when the car is plugged in
 (Control Pilot state changes from A/E/F to B/C/D), EvseManager calls
 ``enter_bcd`` and the module starts listening. From the user's perspective
-the whole procedure takes well under a second on a good connection.
+the whole procedure takes well under a second on a good connection. An
+``enter_bcd`` that arrives while the modem is still being set up, for example
+when EVerest starts with a car already plugged in, takes effect as soon as the
+module is ready.
 
 ::
 
@@ -146,6 +149,13 @@ the PLC link comes up after pairing — it asks the modem:
 * Short link dropouts, as they can occur under full DC load, can be ridden
   out with ``link_status_debounce_count``: only that many *consecutive*
   negative answers tear the session down.
+* Lumissil modems are asked for their D_LINK_STATUS. Qualcomm modems keep
+  their vendor LINK_STATUS flag set while they run their logical network
+  alone, so an EV that never joins after CM_SLAC_MATCH.CNF or leaves the
+  network later would go unnoticed. They are asked for the stations in
+  their network instead (HomePlug AV CM_NW_STATS): the link is up while at
+  least one other station is listed, and the session is torn down once the
+  EV's station has left.
 
 EV validation (BCB toggle)
 --------------------------

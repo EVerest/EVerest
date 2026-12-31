@@ -6,6 +6,8 @@
 #pragma once
 #include <cstdint>
 #include <everest/io/serial/serial.hpp>
+#include <everest/io/utilities/file_access.hpp>
+#include <string>
 #include <vector>
 
 namespace everest::lib::io::serial {
@@ -96,6 +98,18 @@ public:
     bool open();
 
     /**
+     * @brief Open the PTY and set owner, group and mode of the slave
+     * @details Same as \ref open(). \p slave_access is applied before this returns, so the slave is
+     * never usable with other permissions through \ref get_slave_path. If it cannot be applied the
+     * PTY is closed again, \ref get_error holds \ref utilities::file_access_error::error and
+     * \ref get_error_string the description. <br>
+     * Implementation for \p ClientPolicy
+     * @param[in] slave_access Owner, group and mode of the slave. Unset members stay as created.
+     * @return True on success, false otherwise.
+     */
+    bool open(utilities::file_access const& slave_access);
+
+    /**
      * @brief Get the master file descriptor
      * @details Implementation for ClientPolicy
      * @return master file descriptor
@@ -109,6 +123,14 @@ public:
      * @return The last errno. Zero if there is no error.
      */
     int get_error() const;
+
+    /**
+     * @brief Get the description of a failed \ref open
+     * @details Implementation for \p ClientPolicy
+     * @return Why the access of the slave could not be set. Empty for every other error, which
+     * \ref get_error describes.
+     */
+    std::string const& get_error_string() const;
 
     /**
      * @brief Get the current status of the PTY
@@ -126,6 +148,7 @@ public:
 private:
     pty m_dev;
     int error_id{0};
+    std::string m_error_string;
     static constexpr size_t buffer_size_limit = 1400;
 };
 

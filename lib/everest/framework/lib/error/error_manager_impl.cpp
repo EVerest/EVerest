@@ -40,12 +40,14 @@ ErrorManagerImpl::ErrorManagerImpl(std::shared_ptr<ErrorTypeMap> error_type_map_
                                    std::list<ErrorType> allowed_error_types_,
                                    ErrorManagerImpl::PublishErrorFunc publish_raised_error_,
                                    ErrorManagerImpl::PublishErrorFunc publish_cleared_error_,
-                                   const bool validate_error_types_) :
+                                   const bool validate_error_types_,
+                                   ErrorManagerImpl::PublishErrorFunc publish_updated_error_) :
     error_type_map(error_type_map_),
     database(error_database_),
     allowed_error_types(std::move(allowed_error_types_)),
     publish_raised_error(std::move(publish_raised_error_)),
     publish_cleared_error(std::move(publish_cleared_error_)),
+    publish_updated_error(std::move(publish_updated_error_)),
     validate_error_types(validate_error_types_) {
     if (validate_error_types) {
         for (const ErrorType& type : allowed_error_types) {
@@ -92,6 +94,36 @@ void ErrorManagerImpl::raise_error(const Error& error) {
     this->publish_raised_error(error);
     EVLOG_error << "Error raised, type: " << error.type << ", sub_type: " << error.sub_type
                 << ", message: " << error.message;
+}
+
+bool ErrorManagerImpl::update_error(const Error& error) {
+    Error update = error;
+    if (update.trigger_value.has_value()) {
+        auto& text_repr = update.trigger_value.value().text_repr;
+        const auto prefix_size = utf8_prefix_size(text_repr, TriggerValue::text_repr_max_length);
+        if (prefix_size < text_repr.size()) {
+            EVLOG_warning << "Trigger value of error type " << error.type << " exceeds "
+                          << TriggerValue::text_repr_max_length << " characters, truncated.";
+            text_repr.resize(prefix_size);
+        }
+    }
+
+    const std::lock_guard<std::mutex> lock(mutex);
+    const std::list<ErrorFilter> filters = {ErrorFilter(TypeFilter(error.type)),
+                                            ErrorFilter(SubTypeFilter(error.sub_type))};
+    const auto updated =
+        database->edit_errors(filters, [&update](const ErrorPtr& active) { update_error_attributes(*active, update); });
+    if (updated.empty()) {
+        EVLOG_debug << "Error can't be updated, because type " << error.type << ", sub_type " << error.sub_type
+                    << " is not active.";
+        return false;
+    }
+    if (this->publish_updated_error != nullptr) {
+        this->publish_updated_error(*updated.front());
+    }
+    EVLOG_info << "Error updated, type: " << error.type << ", sub_type: " << error.sub_type
+               << ", message: " << update.message;
+    return true;
 }
 
 std::list<ErrorPtr> ErrorManagerImpl::clear_error(const ErrorType& type) {

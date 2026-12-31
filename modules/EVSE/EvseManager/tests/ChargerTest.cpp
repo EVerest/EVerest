@@ -5,12 +5,17 @@
 #include <gtest/gtest.h>
 
 #include <Charger.hpp>
+#include <algorithm>
 #include <memory>
 #include <optional>
 
 namespace module {
 std::vector<std::string> observed_cp_state_commands;
-}
+int connector_lock_confirmation_timeouts_raised{0};
+int connector_lock_confirmation_timeouts_cleared{0};
+int observed_overcurrent_raises{0};
+int observed_overcurrent_clears{0};
+} // namespace module
 
 namespace {
 using namespace module;
@@ -1054,6 +1059,62 @@ TEST_F(ChargerWakeupLinkTest, NoLinkAfterWakeupRunsErrorSequenceWhenTConnMaxComm
     EXPECT_GT(charger->get_internal_context().t_step_EF_return_pwm, 0.f) << "5 percent again after the E/F step";
 }
 
+// [V2G3-M07-27] holds for every duty cycle: an X1 / nominal PWM session (no 5 percent, e.g. a dc100 AC charger)
+// gets the E/F step as well, although [V2G3-A09-13] rules out a SLAC retry after a failed matching there.
+TEST_F(ChargerWakeupLinkTest, NoLinkAfterWakeupAtNominalPwmStillRunsTheEfStep) {
+    setup_ev_pause(/*link_established=*/false);
+    charger->get_hlc_use_5percent_current_session() = false;
+    int slac_resets{0};
+    charger->signal_slac_reset.connect([&slac_resets] { ++slac_resets; });
+    wake_up();
+
+    expire_watchdog();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+    EXPECT_EQ(charger->get_internal_context().t_step_EF_return_state, Charger::EvseState::PrepareCharging);
+    EXPECT_EQ(charger->get_internal_context().t_step_EF_return_pwm, 0.f) << "nominal PWM after the E/F step";
+    EXPECT_EQ(slac_resets, 1) << "the E/F step lets a new matching process start";
+}
+
+TEST_F(ChargerWakeupLinkTest, LeavingPrepareChargingDisarmsTheWatchdog) {
+    setup_ev_pause(/*link_established=*/false);
+    charger->get_hlc_use_5percent_current_session() = false;
+    wake_up();
+    ASSERT_TRUE(charger->get_internal_context().wakeup_link_deadline.has_value());
+
+    // The EV charges basic at nominal PWM without a PLC link, past T_conn_max_comm.
+    charger->get_shared_context().current_state = Charger::EvseState::Charging;
+    charger->get_internal_context().wakeup_link_deadline =
+        std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_internal_context().wakeup_link_deadline.has_value());
+
+    // A later PrepareCharging, e.g. after an EVSE pause, follows no wake-up: no E/F step.
+    charger->get_shared_context().current_state = Charger::EvseState::PrepareCharging;
+    charger->run_state_machine();
+    EXPECT_NE(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
+// An EV that toggles B->C->B once more while it waits for the link passes through ChargingPausedEVSE.
+TEST_F(ChargerWakeupLinkTest, SecondToggleWithoutLinkKeepsTheWatchdog) {
+    setup_ev_pause(/*link_established=*/false);
+    // The socket caps at the cable rating, which is unset in this fixture.
+    charger->get_shared_context().max_current_cable = 32.0f;
+    charger->set_max_current(16.0f, std::chrono::steady_clock::now() + std::chrono::hours(1));
+    wake_up();
+
+    charger->process_event(CPEvent::CarRequestedPower);
+    charger->process_event(CPEvent::CarRequestedStopPower);
+    for (int i = 0; i < 5 and charger->current_state() != Charger::EvseState::PrepareCharging; ++i) {
+        charger->run_state_machine();
+    }
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_TRUE(charger->get_internal_context().wakeup_link_deadline.has_value());
+
+    expire_watchdog();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
 TEST_F(ChargerWakeupLinkTest, LinkAfterWakeupDisarmsTheWatchdog) {
     setup_ev_pause(/*link_established=*/true);
     wake_up();
@@ -1461,6 +1522,31 @@ TEST_F(ChargerDlinkErrorTest, ErrorRoutineWithoutDataLinkGoesToStepEF) {
     EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
 }
 
+// [V2G3-M07-08]: state F lasts at least T_step_EF (4 s) on the CP line. The BSP shows F later than it returns to
+// X1, so T_step_EF holds F for T_step_EF plus a margin (200 ms) before the X1 pause.
+TEST_F(ChargerDlinkErrorTest, StepEfHoldsStateFBeyondTStepEf) {
+    constexpr int t_step_ef_ms = 4000;
+    constexpr int margin_ms = 200;
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_ev_plugged_in = true;
+    charger->get_internal_context().t_step_EF_return_state = Charger::EvseState::WaitingForAuthentication;
+    charger->current_state(Charger::EvseState::T_step_EF);
+    charger->run_state_machine();
+    ASSERT_EQ(observed_cp_state_commands, std::vector<std::string>{"F"});
+
+    const auto in_state_for = [this](int ms) {
+        charger->get_internal_context().current_state_started =
+            std::chrono::system_clock::now() - std::chrono::milliseconds(ms);
+        charger->run_state_machine();
+    };
+    in_state_for(t_step_ef_ms + margin_ms / 2);
+    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"F"}) << "F still held after exactly T_step_EF";
+
+    in_state_for(t_step_ef_ms + margin_ms);
+    EXPECT_EQ(observed_cp_state_commands, (std::vector<std::string>{"F", "X1"})) << "X1 pause after the margin";
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::T_step_EF);
+}
+
 TEST_F(ChargerDlinkErrorTest, ErrorRoutineAfterLostDataLinkGoesThroughX1) {
     auto& ctx = charger->get_shared_context();
     ctx.current_state = Charger::EvseState::WaitingForAuthentication;
@@ -1620,6 +1706,81 @@ TEST_F(ChargerDlinkErrorTest, LinkLossX1DoesNotOutliveReinit) {
     charger->run_state_machine();
 
     EXPECT_EQ(slac_resets, 0);
+}
+
+// ----------------------------------------------------------------------------
+// X1 timer after a positive SessionStopRes: [V2G-DC-968] retain time, except after a terminate on an MCS
+// connector, where IEC 61851-23-3 Table CC.111 t109 lets the EVSE open S S3 only 5 s after the Res.
+
+struct ChargerSessionStopX1Test : public ChargerDlinkErrorTest {
+    std::chrono::milliseconds armed_hold() {
+        const auto& deadline = charger->get_internal_context().session_stop_pwm_off_deadline;
+        EXPECT_TRUE(deadline.has_value());
+        if (not deadline.has_value()) {
+            return std::chrono::milliseconds{0};
+        }
+        return std::chrono::ceil<std::chrono::milliseconds>(deadline.value() - std::chrono::steady_clock::now());
+    }
+
+    void expire_x1_timer() {
+        charger->get_internal_context().session_stop_pwm_off_deadline =
+            std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
+    }
+};
+
+TEST_F(ChargerSessionStopX1Test, CcsTerminateUsesRetainTime) {
+    setup_hlc_session_in(Charger::EvseState::Charging);
+    charger->notify_session_stop_res_sent(types::iso15118::SessionStopAction::Terminate);
+
+    EXPECT_GT(armed_hold(), std::chrono::milliseconds(1450));
+    EXPECT_LE(armed_hold(), std::chrono::milliseconds(1550));
+}
+
+TEST_F(ChargerSessionStopX1Test, McsTerminateHoldsSS3ForFiveSeconds) {
+    charger->set_mcs_connector(true);
+    setup_hlc_session_in(Charger::EvseState::Charging);
+    charger->notify_session_stop_res_sent(types::iso15118::SessionStopAction::Terminate);
+
+    EXPECT_GT(armed_hold(), std::chrono::milliseconds(4900));
+    EXPECT_LE(armed_hold(), std::chrono::milliseconds(5000));
+}
+
+TEST_F(ChargerSessionStopX1Test, McsPauseUsesRetainTime) {
+    charger->set_mcs_connector(true);
+    setup_hlc_session_in(Charger::EvseState::Charging);
+    charger->notify_session_stop_res_sent(types::iso15118::SessionStopAction::Pause);
+
+    EXPECT_GT(armed_hold(), std::chrono::milliseconds(1450));
+    EXPECT_LE(armed_hold(), std::chrono::milliseconds(1550));
+}
+
+TEST_F(ChargerSessionStopX1Test, McsFailedTerminationSwitchesToX1AtOnce) {
+    charger->set_mcs_connector(true);
+    setup_hlc_session_in(Charger::EvseState::Charging);
+    charger->notify_session_stop_res_sent(types::iso15118::SessionStopAction::FailedTermination);
+
+    EXPECT_FALSE(charger->get_internal_context().session_stop_pwm_off_deadline.has_value());
+    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"X1"});
+}
+
+TEST_F(ChargerSessionStopX1Test, McsTerminateKeepsSS3ClosedUntilTheHoldExpires) {
+    charger->set_mcs_connector(true);
+    setup_hlc_session_in(Charger::EvseState::Charging);
+    charger->get_shared_context().flag_ev_plugged_in = true;
+
+    charger->notify_session_stop_res_sent(types::iso15118::SessionStopAction::Terminate);
+    // The data link goes down with the EV's TCP close and the EV leaves C, long before the hold has run out.
+    EXPECT_FALSE(charger->dlink_terminate());
+    charger->current_state(Charger::EvseState::ChargingPausedEV);
+    charger->run_state_machine();
+    charger->run_state_machine();
+    EXPECT_TRUE(observed_cp_state_commands.empty());
+    EXPECT_TRUE(charger->get_shared_context().pwm_running);
+
+    expire_x1_timer();
+    charger->run_state_machine();
+    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"X1"});
+    EXPECT_FALSE(charger->get_internal_context().session_stop_pwm_off_deadline.has_value());
 }
 
 } // namespace
@@ -1793,7 +1954,7 @@ TEST_F(ChargerMinX1Test, ReplugAfterUnplugEnablesPwmImmediately) {
     EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
 }
 
-TEST_F(ChargerMinX1Test, EvPauseKeepsPwmOffForThreeSeconds) {
+TEST_F(ChargerMinX1Test, EvPauseKeepsNominalPwm) {
     // Charging with PWM on and the relays closed
     auto& ctx = charger->get_shared_context();
     ctx.pwm_running = true;
@@ -1804,38 +1965,56 @@ TEST_F(ChargerMinX1Test, EvPauseKeepsPwmOffForThreeSeconds) {
     charger->run_state_machine();
     ASSERT_EQ(charger->current_state(), Charger::EvseState::Charging);
     ASSERT_TRUE(pwm_on());
-    // charging has been running for a while, the last duty cycle update is long ago
-    charger->get_internal_context().last_pwm_update = std::chrono::steady_clock::now() - std::chrono::seconds(10);
 
-    // EV goes C->B (CPEvent::CarRequestedStopPower): stop via StoppingCharging, which switches to X1
+    // EV goes C->B (CPEvent::CarRequestedStopPower) because it is full: the PWM stays on, X1 followed by PWM would
+    // wake it up again
     ctx.iec_allow_close_contactor = false;
     charger->run_state_machine();
     EXPECT_EQ(charger->current_state(), Charger::EvseState::StoppingCharging);
-    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"X1"});
-    EXPECT_FALSE(pwm_on());
+    EXPECT_TRUE(pwm_on());
 
     // Relays are open (CPEvent::PowerOff): the pause was initiated by the EV
     ctx.contactor_open = true;
     charger->run_state_machine();
     EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
-    EXPECT_FALSE(pwm_on());
-
-    // The next tick must not enable the PWM again: the 5 s update throttle only knows the last duty cycle update
-    charger->run_state_machine();
-    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
-    EXPECT_FALSE(pwm_on());
-
-    // Just before the 3 s are over: still waiting
-    pwm_off_since(std::chrono::milliseconds(2900));
-    charger->run_state_machine();
-    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
-    EXPECT_FALSE(pwm_on());
-
-    // 3 s in X1: nominal PWM comes back so the EV can resume
-    pwm_off_since(std::chrono::milliseconds(3000));
     charger->run_state_machine();
     EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEV);
     EXPECT_TRUE(pwm_on());
+    EXPECT_TRUE(observed_cp_state_commands.empty());
+}
+
+TEST_F(ChargerMinX1Test, EvPauseSwitchesToX1WhenTheTransactionStopsBeforeTheRelaysOpen) {
+    auto& ctx = charger->get_shared_context();
+    ctx.pwm_running = true;
+    charger->get_internal_context().update_pwm_last_duty_cycle = 0.27;
+    ctx.contactor_open = false;
+    ctx.iec_allow_close_contactor = false;
+    charger->current_state(Charger::EvseState::StoppingCharging);
+    charger->run_state_machine();
+    ASSERT_TRUE(pwm_on());
+
+    ctx.flag_transaction_active = false;
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::StoppingCharging);
+    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"X1"});
+    EXPECT_FALSE(pwm_on());
+
+    ctx.contactor_open = true;
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Finished);
+    EXPECT_FALSE(pwm_on());
+}
+
+TEST_F(ChargerMinX1Test, EvseStopInStoppingChargingSwitchesToX1) {
+    auto& ctx = charger->get_shared_context();
+    ctx.pwm_running = true;
+    charger->get_internal_context().update_pwm_last_duty_cycle = 0.27;
+    ctx.contactor_open = false;
+    ctx.flag_paused_by_evse = true;
+    charger->current_state(Charger::EvseState::StoppingCharging);
+    charger->run_state_machine();
+    EXPECT_EQ(observed_cp_state_commands, std::vector<std::string>{"X1"});
+    EXPECT_FALSE(pwm_on());
 }
 
 // CP states E and F switch the PWM off as well. cp_state_E()/cp_state_F() are private, so they are reached through
@@ -1886,6 +2065,517 @@ TEST_F(ChargerMinX1Test, CpStateEArmsTheTimer) {
     EXPECT_NE(charger->current_state(), Charger::EvseState::Reinit);
     EXPECT_EQ(charger->get_internal_context().pwm_switched_off_at.value(), backdated);
     EXPECT_FALSE(pwm_on());
+}
+
+// ----------------------------------------------------------------------------
+// tests for waiting on the connector lock confirmation in WaitingForAuthentication
+
+struct ChargerConnectorLockTest : public ChargerDlinkErrorTest {
+    using LockState = types::connector_lock::LockState;
+
+    int hlc_plug_in_timeouts{0};
+    int deauthorized_events{0};
+
+    void SetUp() override {
+        ChargerDlinkErrorTest::SetUp();
+        connector_lock_confirmation_timeouts_raised = 0;
+        connector_lock_confirmation_timeouts_cleared = 0;
+        charger->signal_hlc_plug_in_timeout.connect([this]() { ++hlc_plug_in_timeouts; });
+        charger->signal_simple_event.connect([this](types::evse_manager::SessionEventEnum e) {
+            if (e == types::evse_manager::SessionEventEnum::Deauthorized) {
+                ++deauthorized_events;
+            }
+        });
+    }
+
+    ConnectorLockConfirmation& lock() {
+        return charger->get_connector_lock_confirmation();
+    }
+
+    void setup_plugged_in(int timeout_ms) {
+        auto& ctx = charger->get_shared_context();
+        auto& cfg = charger->get_config_context();
+        cfg.charge_mode = Charger::ChargeMode::AC;
+        cfg.ac_hlc_enabled = false;
+        lock().set_timeout(std::chrono::milliseconds(timeout_ms));
+        ctx.flag_ev_plugged_in = true;
+        ctx.max_current_cable = 32.0f;
+        ctx.session_active = true;
+        ctx.flag_authorized = false;
+        ctx.flag_transaction_active = false;
+        ctx.current_state = Charger::EvseState::WaitingForAuthentication;
+        charger->run_state_machine();
+    }
+
+    void authorize(bool pnc = false) {
+        auto& ctx = charger->get_shared_context();
+        ctx.flag_authorized = true;
+        ctx.authorized_pnc = pnc;
+        charger->run_state_machine();
+    }
+
+    // A lock command the lock did not confirm in time.
+    void expired_lock_command() {
+        lock().lock_commanded(std::chrono::steady_clock::now() - std::chrono::seconds(10));
+    }
+
+    void unplug_and_replug() {
+        charger->process_event(CPEvent::CarUnplugged);
+        charger->run_state_machine();
+        charger->get_shared_context().shutdown_type = ShutdownType::None;
+        charger->process_event(CPEvent::CarPluggedIn);
+        charger->run_state_machine();
+        // Idle resets the cable ampacity; the BSP stub does not report one.
+        charger->get_shared_context().max_current_cable = 32.0f;
+    }
+};
+
+TEST_F(ChargerConnectorLockTest, NoWaitWhenDisabled) {
+    setup_plugged_in(0);
+
+    authorize();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+}
+
+TEST_F(ChargerConnectorLockTest, WaitsForLockBeforeStartingTransaction) {
+    setup_plugged_in(5000);
+
+    authorize();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+    EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
+}
+
+TEST_F(ChargerConnectorLockTest, ContinuesOnceLocked) {
+    setup_plugged_in(5000);
+    authorize();
+
+    lock().lock_state_reported(LockState::Locked);
+    charger->run_state_machine();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_TRUE(charger->get_shared_context().flag_transaction_active);
+}
+
+TEST_F(ChargerConnectorLockTest, NoWaitWhenAlreadyLocked) {
+    setup_plugged_in(5000);
+    lock().lock_state_reported(LockState::Locked);
+
+    authorize();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+}
+
+TEST_F(ChargerConnectorLockTest, LockStateIsKeptAcrossSessions) {
+    setup_plugged_in(5000);
+    lock().lock_state_reported(LockState::Locked);
+    authorize();
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+
+    charger->process_event(CPEvent::CarUnplugged);
+    charger->run_state_machine();
+    charger->run_state_machine();
+
+    setup_plugged_in(5000);
+    authorize();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+}
+
+TEST_F(ChargerConnectorLockTest, LockedBeforeUnlockCommandDoesNotConfirmTheNextLock) {
+    setup_plugged_in(5000);
+    lock().lock_state_reported(LockState::Locked);
+    lock().unlock_commanded();
+    lock().lock_commanded();
+
+    authorize();
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+    EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
+}
+
+TEST_F(ChargerConnectorLockTest, PncAuthorizationWaitsForLock) {
+    setup_plugged_in(5000);
+
+    authorize(true);
+
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+    EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
+}
+
+TEST_F(ChargerConnectorLockTest, NoWaitInDcMode) {
+    Charger::SetupConfig cfg;
+    cfg.charge_mode = Charger::ChargeMode::DC;
+    cfg.connector_lock_confirmation_timeout_ms = 5000;
+    charger->setup(cfg);
+
+    EXPECT_TRUE(lock().confirmed());
+
+    cfg.charge_mode = Charger::ChargeMode::AC;
+    charger->setup(cfg);
+
+    EXPECT_FALSE(lock().confirmed());
+}
+
+TEST_F(ChargerConnectorLockTest, TimeoutEndsTheAuthorizationOnce) {
+    setup_plugged_in(5000);
+    expired_lock_command();
+
+    authorize();
+
+    EXPECT_EQ(connector_lock_confirmation_timeouts_raised, 1);
+    EXPECT_EQ(hlc_plug_in_timeouts, 0);
+    EXPECT_EQ(deauthorized_events, 1);
+    EXPECT_FALSE(charger->get_shared_context().flag_authorized);
+    EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+
+    charger->run_state_machine();
+    EXPECT_EQ(connector_lock_confirmation_timeouts_raised, 1);
+    EXPECT_EQ(deauthorized_events, 1);
+
+    // The raised error shuts the session down, so a late confirmation or a repeated authorization does not resume it.
+    charger->get_shared_context().shutdown_type = ShutdownType::ErrorShutdown;
+    lock().lock_state_reported(LockState::Locked);
+    authorize();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Finished);
+    EXPECT_FALSE(charger->get_shared_context().flag_transaction_active);
+    EXPECT_EQ(connector_lock_confirmation_timeouts_cleared, 0);
+}
+
+TEST_F(ChargerConnectorLockTest, LockCommandTimesOutWithoutAuthorization) {
+    setup_plugged_in(5000);
+    expired_lock_command();
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(connector_lock_confirmation_timeouts_raised, 1);
+    EXPECT_EQ(deauthorized_events, 0);
+}
+
+TEST_F(ChargerConnectorLockTest, SecondSessionTimesOutWithoutAuthorization) {
+    setup_plugged_in(5000);
+    expired_lock_command();
+    authorize();
+    ASSERT_EQ(connector_lock_confirmation_timeouts_raised, 1);
+    charger->get_shared_context().shutdown_type = ShutdownType::ErrorShutdown;
+    charger->run_state_machine();
+    lock().unlock_commanded();
+
+    unplug_and_replug();
+    EXPECT_GE(connector_lock_confirmation_timeouts_cleared, 1);
+    expired_lock_command();
+    charger->run_state_machine();
+
+    EXPECT_EQ(connector_lock_confirmation_timeouts_raised, 2);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+}
+
+TEST_F(ChargerConnectorLockTest, LateLockedOutsideSessionClearsTheError) {
+    setup_plugged_in(5000);
+    expired_lock_command();
+    charger->run_state_machine();
+    ASSERT_EQ(connector_lock_confirmation_timeouts_raised, 1);
+    charger->get_shared_context().session_active = false;
+
+    lock().lock_state_reported(LockState::Locked);
+    charger->run_state_machine();
+
+    EXPECT_EQ(connector_lock_confirmation_timeouts_cleared, 1);
+}
+
+TEST_F(ChargerConnectorLockTest, TimeoutOutsideSessionSurvivesTheErrorShutdown) {
+    auto& ctx = charger->get_shared_context();
+    lock().set_timeout(std::chrono::milliseconds(5000));
+    ctx.current_state = Charger::EvseState::Idle;
+    ctx.session_active = false;
+    ctx.flag_ev_plugged_in = false;
+    expired_lock_command();
+    charger->run_state_machine();
+    ASSERT_EQ(connector_lock_confirmation_timeouts_raised, 1);
+
+    // As the error handling does for the raised error: Idle initializes again.
+    ctx.shutdown_type = ShutdownType::ErrorShutdown;
+    charger->run_state_machine();
+
+    EXPECT_EQ(connector_lock_confirmation_timeouts_cleared, 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Idle);
+}
+
+TEST_F(ChargerConnectorLockTest, UnplugClearsTheError) {
+    setup_plugged_in(5000);
+    expired_lock_command();
+    charger->run_state_machine();
+    ASSERT_EQ(connector_lock_confirmation_timeouts_raised, 1);
+
+    charger->process_event(CPEvent::CarUnplugged);
+
+    EXPECT_GE(connector_lock_confirmation_timeouts_cleared, 1);
+}
+
+TEST_F(ChargerConnectorLockTest, TimeoutOutsideWaitingForAuthenticationEndsTheAuthorization) {
+    setup_plugged_in(5000);
+    auto& ctx = charger->get_shared_context();
+    ctx.flag_authorized = true;
+    // A data link error moves a waiting session through T_step_EF.
+    ctx.current_state = Charger::EvseState::T_step_EF;
+    expired_lock_command();
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(connector_lock_confirmation_timeouts_raised, 1);
+    EXPECT_EQ(deauthorized_events, 1);
+    EXPECT_FALSE(ctx.flag_authorized);
+}
+
+TEST_F(ChargerConnectorLockTest, TimeoutBeforePlugInKeepsTheAuthorization) {
+    auto& ctx = charger->get_shared_context();
+    lock().set_timeout(std::chrono::milliseconds(5000));
+    ctx.current_state = Charger::EvseState::Idle;
+    ctx.flag_ev_plugged_in = false;
+    ctx.flag_authorized = true;
+    expired_lock_command();
+
+    charger->run_state_machine();
+
+    EXPECT_EQ(connector_lock_confirmation_timeouts_raised, 1);
+    EXPECT_EQ(deauthorized_events, 0);
+    EXPECT_TRUE(ctx.flag_authorized);
+}
+
+// ----------------------------------------------------------------------------
+// Retry after a soft over current error (basic AC charging)
+// The error is cleared after soft_over_current_retry_timeout_s for at most
+// soft_over_current_max_retries times per plug-in, ChargingPausedEVSE then
+// resumes on its own.
+
+struct ChargerOverCurrentRetryTest : public ChargerMinX1Test {
+    void SetUp() override {
+        ChargerMinX1Test::SetUp();
+        observed_overcurrent_raises = 0;
+        observed_overcurrent_clears = 0;
+        charger->get_config_context().soft_over_current_max_retries = 2;
+        charger->get_config_context().soft_over_current_retry_timeout_s = 30;
+    }
+
+    // Charging with more current than signalled for longer than soft_over_current_timeout_ms
+    void raise_over_current() {
+        auto& ctx = charger->get_shared_context();
+        ctx.iec_allow_close_contactor = true;
+        ctx.contactor_open = false;
+        charger->set_current_drawn_by_vehicle(40., 40., 40.);
+        charger->get_internal_context().over_current = true;
+        charger->get_internal_context().last_over_current_event =
+            std::chrono::steady_clock::now() - std::chrono::seconds(10);
+        charger->current_state(Charger::EvseState::Charging);
+        charger->run_state_machine();
+    }
+
+    // What the error thread and the BSP do in response to the raised error
+    void shut_down_into_paused_evse() {
+        auto& ctx = charger->get_shared_context();
+        ctx.shutdown_type = ShutdownType::EmergencyShutdown;
+        charger->run_state_machine();
+        ctx.contactor_open = true;
+        ctx.iec_allow_close_contactor = false;
+        charger->set_current_drawn_by_vehicle(0., 0., 0.);
+        charger->run_state_machine();
+    }
+
+    void over_current_shutdown() {
+        raise_over_current();
+        shut_down_into_paused_evse();
+        ASSERT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    }
+
+    void expire_retry_timeout() {
+        ASSERT_TRUE(charger->get_internal_context().over_current_retry_deadline.has_value());
+        charger->get_internal_context().over_current_retry_deadline = std::chrono::steady_clock::now();
+    }
+
+    // What the error thread does once the error is cleared
+    void all_errors_cleared() {
+        charger->get_shared_context().shutdown_type = ShutdownType::None;
+    }
+};
+
+TEST_F(ChargerOverCurrentRetryTest, OverCurrentStopsChargingWithPwmOff) {
+    raise_over_current();
+    EXPECT_GE(observed_overcurrent_raises, 1);
+    EXPECT_TRUE(charger->get_internal_context().over_current_retry_pending);
+
+    shut_down_into_paused_evse();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_FALSE(pwm_on());
+    EXPECT_EQ(observed_overcurrent_clears, 0);
+}
+
+TEST_F(ChargerOverCurrentRetryTest, DisabledByDefaultErrorStaysUntilUnplug) {
+    charger->get_config_context().soft_over_current_max_retries = 0;
+    over_current_shutdown();
+
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_internal_context().over_current_retry_deadline.has_value());
+    EXPECT_EQ(observed_overcurrent_clears, 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+}
+
+TEST_F(ChargerOverCurrentRetryTest, ErrorIsClearedOnlyAfterTheRetryTimeout) {
+    over_current_shutdown();
+
+    const auto deadline = charger->get_internal_context().over_current_retry_deadline;
+    ASSERT_TRUE(deadline.has_value());
+    const auto remaining = deadline.value() - std::chrono::steady_clock::now();
+    EXPECT_GT(remaining, std::chrono::seconds(29));
+    EXPECT_LE(remaining, std::chrono::seconds(30));
+
+    charger->run_state_machine();
+    EXPECT_EQ(observed_overcurrent_clears, 0);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+
+    expire_retry_timeout();
+    charger->run_state_machine();
+    EXPECT_EQ(observed_overcurrent_clears, 1);
+    // still paused until the error handling reports that no error is left
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_FALSE(pwm_on());
+}
+
+TEST_F(ChargerOverCurrentRetryTest, RetryCountsOnceChargingResumes) {
+    over_current_shutdown();
+    expire_retry_timeout();
+    charger->run_state_machine();
+    ASSERT_EQ(observed_overcurrent_clears, 1);
+
+    // another blocking error keeps charging suspended
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_EQ(charger->get_internal_context().over_current_retries, 0);
+
+    all_errors_cleared();
+    pwm_off_since(std::chrono::seconds(30));
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_EQ(charger->get_internal_context().over_current_retries, 1);
+}
+
+// IEC 61851-1:2017 (text after Table A.5): without a fault in the EV supply equipment, X1 and not F signals that no
+// energy is delivered
+TEST_F(ChargerOverCurrentRetryTest, NoStateFIsSignalled) {
+    ASSERT_EQ(charger->get_config_context().state_F_after_fault_ms, 300);
+    over_current_shutdown();
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_internal_context().cp_state_F_active);
+
+    expire_retry_timeout();
+    charger->run_state_machine();
+    EXPECT_EQ(observed_overcurrent_clears, 1);
+
+    all_errors_cleared();
+    pwm_off_since(std::chrono::seconds(30));
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_EQ(std::count(observed_cp_state_commands.begin(), observed_cp_state_commands.end(), "F"), 0);
+}
+
+TEST_F(ChargerOverCurrentRetryTest, RetryEnablesPwmAgain) {
+    over_current_shutdown();
+    expire_retry_timeout();
+    charger->run_state_machine();
+    ASSERT_EQ(observed_overcurrent_clears, 1);
+
+    all_errors_cleared();
+    pwm_off_since(std::chrono::seconds(30));
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    EXPECT_TRUE(pwm_on());
+
+    // EV requests power again
+    charger->get_shared_context().iec_allow_close_contactor = true;
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Charging);
+}
+
+TEST_F(ChargerOverCurrentRetryTest, OverCurrentAfterRetryGetsTheFullTolerance) {
+    over_current_shutdown();
+    expire_retry_timeout();
+    charger->run_state_machine();
+    all_errors_cleared();
+    pwm_off_since(std::chrono::seconds(30));
+    charger->run_state_machine();
+    ASSERT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    const int raises_before = observed_overcurrent_raises;
+
+    // The EV draws too much again right away: soft_over_current_timeout_ms starts anew
+    charger->get_shared_context().iec_allow_close_contactor = true;
+    charger->set_current_drawn_by_vehicle(40., 40., 40.);
+    charger->run_state_machine();
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Charging);
+    EXPECT_TRUE(charger->get_internal_context().over_current);
+    EXPECT_EQ(observed_overcurrent_raises, raises_before);
+}
+
+TEST_F(ChargerOverCurrentRetryTest, StaysSuspendedOnceRetriesAreUsedUp) {
+    for (int retry = 1; retry <= 2; ++retry) {
+        over_current_shutdown();
+        expire_retry_timeout();
+        charger->run_state_machine();
+        ASSERT_EQ(observed_overcurrent_clears, retry);
+        all_errors_cleared();
+        pwm_off_since(std::chrono::seconds(30));
+        charger->run_state_machine();
+        ASSERT_EQ(charger->current_state(), Charger::EvseState::PrepareCharging);
+    }
+
+    over_current_shutdown();
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_internal_context().over_current_retry_deadline.has_value());
+    EXPECT_EQ(observed_overcurrent_clears, 2);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::ChargingPausedEVSE);
+    EXPECT_FALSE(pwm_on());
+}
+
+TEST_F(ChargerOverCurrentRetryTest, UnplugResetsTheRetryCounter) {
+    over_current_shutdown();
+    expire_retry_timeout();
+    charger->run_state_machine();
+    all_errors_cleared();
+    pwm_off_since(std::chrono::seconds(30));
+    charger->run_state_machine();
+    ASSERT_EQ(charger->get_internal_context().over_current_retries, 1);
+    over_current_shutdown();
+    ASSERT_TRUE(charger->get_internal_context().over_current_retry_deadline.has_value());
+
+    charger->current_state(Charger::EvseState::Idle);
+    charger->run_state_machine();
+    EXPECT_EQ(charger->get_internal_context().over_current_retries, 0);
+    EXPECT_FALSE(charger->get_internal_context().over_current_retry_pending);
+    EXPECT_FALSE(charger->get_internal_context().over_current_retry_deadline.has_value());
+}
+
+TEST_F(ChargerOverCurrentRetryTest, UnplugResetsTheOverCurrentDetection) {
+    charger->get_config_context().soft_over_current_max_retries = 0;
+    over_current_shutdown();
+    charger->get_internal_context().over_current = true;
+
+    charger->current_state(Charger::EvseState::Idle);
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_internal_context().over_current);
+}
+
+TEST_F(ChargerOverCurrentRetryTest, NoRetryForAnHlcSession) {
+    charger->get_shared_context().hlc_charging_active = true;
+    raise_over_current();
+    EXPECT_GE(observed_overcurrent_raises, 1);
+    EXPECT_FALSE(charger->get_internal_context().over_current_retry_pending);
+
+    charger->current_state(Charger::EvseState::ChargingPausedEVSE);
+    charger->get_shared_context().shutdown_type = ShutdownType::EmergencyShutdown;
+    charger->run_state_machine();
+    EXPECT_FALSE(charger->get_internal_context().over_current_retry_deadline.has_value());
+    EXPECT_EQ(observed_overcurrent_clears, 0);
 }
 
 // ----------------------------------------------------------------------------
@@ -1984,8 +2674,10 @@ ErrorHandling::ErrorHandling(const std::unique_ptr<evse_board_supportIntf>& r_bs
 }
 
 void ErrorHandling::raise_overcurrent_error(const std::string& description) {
+    ++observed_overcurrent_raises;
 }
 void ErrorHandling::clear_overcurrent_error() {
+    ++observed_overcurrent_clears;
 }
 
 void ErrorHandling::raise_over_voltage_error(Everest::error::Severity severity, const std::string& description) {
@@ -2001,6 +2693,13 @@ void ErrorHandling::clear_internal_error() {
 void ErrorHandling::raise_authorization_timeout_error(const std::string& description) {
 }
 void ErrorHandling::clear_authorization_timeout_error() {
+}
+
+void ErrorHandling::raise_connector_lock_confirmation_timeout_error(const std::string& description) {
+    ++connector_lock_confirmation_timeouts_raised;
+}
+void ErrorHandling::clear_connector_lock_confirmation_timeout_error() {
+    ++connector_lock_confirmation_timeouts_cleared;
 }
 
 void ErrorHandling::raise_powermeter_transaction_start_failed_error(const std::string& description) {

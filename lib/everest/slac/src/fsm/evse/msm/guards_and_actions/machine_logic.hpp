@@ -21,7 +21,25 @@ struct is_legacy_set_key_handling_mode {
     }
 };
 
+struct is_bcd_pending {
+    template <class Fsm, class Evt, class SrcT, class TarT> bool operator()(Evt const&, Fsm& fsm, SrcT&, TarT&) {
+        return fsm.bcd_pending;
+    }
+};
+
 // Actions
+struct remember_bcd {
+    template <class Fsm, class Evt, class SrcT, class TarT> void operator()(Evt const&, Fsm& fsm, SrcT&, TarT&) {
+        fsm.bcd_pending = true;
+    }
+};
+
+struct forget_bcd {
+    template <class Fsm, class Evt, class SrcT, class TarT> void operator()(Evt const&, Fsm& fsm, SrcT&, TarT&) {
+        fsm.bcd_pending = false;
+    }
+};
+
 struct on_matched_fail {
     template <class Fsm, class Evt, class SrcT, class TarT> void operator()(Evt const&, Fsm& fsm, SrcT&, TarT&) {
         auto& ctx = *fsm.ctx;

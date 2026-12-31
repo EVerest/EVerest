@@ -22,7 +22,6 @@ TEST(WebsocketUriTest, InvalidSecurityLevel) {
 }
 
 TEST(WebsocketUriTest, SecurityLevelMismatch) {
-    EXPECT_THROW(Uri::parse_and_validate("wss://test.uri.com", "cp0001", 0), std::invalid_argument);
     EXPECT_THROW(Uri::parse_and_validate("wss://test.uri.com", "cp0001", 1), std::invalid_argument);
     EXPECT_THROW(Uri::parse_and_validate("ws://test.uri.com", "cp0001", 2), std::invalid_argument);
     EXPECT_THROW(Uri::parse_and_validate("ws://test.uri.com", "cp0001", 3), std::invalid_argument);
@@ -44,4 +43,19 @@ TEST(WebsocketUriTest, SetsCorrectPortForUri) {
     auto uri_temp2 = Uri(Uri::parse_and_validate("test.uri.com/path/", "cp0001", 2));
     EXPECT_EQ(uri_temp2.string(), "wss://test.uri.com/path/cp0001");
     EXPECT_EQ(uri_temp2.get_port(), uri_default_secure_port);
+}
+
+TEST(WebsocketUriTest, SecurityLevelZeroAllowsSecureAndUnsecure) {
+    auto unsecure = Uri::parse_and_validate("ws://test.uri.com/path", "cp0001", 0);
+    EXPECT_FALSE(unsecure.get_secure());
+    EXPECT_EQ(unsecure.string(), "ws://test.uri.com/path/cp0001");
+
+    auto secure = Uri::parse_and_validate("wss://test.uri.com/path", "cp0001", 0);
+    EXPECT_TRUE(secure.get_secure());
+    EXPECT_EQ(secure.string(), "wss://test.uri.com/path/cp0001");
+}
+
+TEST(WebsocketUriTest, GetSecureMatchesScheme) {
+    EXPECT_FALSE(Uri::parse_and_validate("ws://test.uri.com", "cp0001", 1).get_secure());
+    EXPECT_TRUE(Uri::parse_and_validate("wss://test.uri.com", "cp0001", 2).get_secure());
 }

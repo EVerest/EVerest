@@ -1,24 +1,24 @@
-load("@rules_foreign_cc//foreign_cc:defs.bzl", "cmake")
+load("@rules_cc//cc:defs.bzl", "cc_library")
 
-filegroup(
-    name = "all_srcs",
-    srcs = glob(["**"]),
-    visibility = ["//visibility:public"],
-)
-
-cmake(
+cc_library(
     name = "date",
-    cache_entries = {
-        "CMAKE_INSTALL_LIBDIR": "lib",
-        "BUILD_TZ_LIB": "ON",
-        "USE_SYSTEM_TZ_DB": "ON",
-    },
-    # date-tz declares USE_OS_TZDB=1 as a PUBLIC define; struct tzdb's layout depends on it.
+    srcs = [
+        "include/date/tz_private.h",
+        "src/tz.cpp",
+    ],
+    hdrs = glob(
+        ["include/date/*.h"],
+        exclude = [
+            # Apple-only, implemented in src/ios.mm.
+            "include/date/ios.h",
+            "include/date/tz_private.h",
+        ],
+    ),
+    copts = ["-std=c++17"],
+    # Equivalent of setting `USE_SYSTEM_TZ_DB=ON` in the cmake; tz.h derives the
+    # other tz-lib defines from it. Public: struct tzdb's layout depends on it.
     # See https://github.com/HowardHinnant/date/issues/324
     defines = ["USE_OS_TZDB=1"],
-    lib_source = ":all_srcs",
-    out_static_libs = ["libdate-tz.a"],
-    visibility = [
-        "//visibility:public",
-    ],
+    includes = ["include"],
+    visibility = ["//visibility:public"],
 )

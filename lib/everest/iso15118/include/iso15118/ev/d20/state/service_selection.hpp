@@ -24,7 +24,7 @@ public:
     Result feed(Event) final;
 
 private:
-    uint16_t m_parameter_set_id;
+    [[maybe_unused]] uint16_t m_parameter_set_id;
 };
 
 // Sends the ChargeParameterDiscoveryRequest of the selected service and enters its state.

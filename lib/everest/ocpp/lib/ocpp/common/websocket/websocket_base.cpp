@@ -3,9 +3,28 @@
 #include <random>
 
 #include <everest/logging.hpp>
+#include <evse_security/evse_security.hpp>
 #include <ocpp/common/websocket/websocket_base.hpp>
-#include <websocketpp_utils/base64.hpp>
 namespace ocpp {
+
+namespace {
+std::optional<std::string> basic_auth_key(const WebsocketConnectionOptions& options) {
+    if (options.security_profile == security::SecurityProfile::UNSECURED_TRANSPORT_WITH_BASIC_AUTHENTICATION or
+        options.security_profile == security::SecurityProfile::TLS_WITH_BASIC_AUTHENTICATION) {
+        return options.authorization_key;
+    }
+    return std::nullopt;
+}
+
+void warn_if_new_basic_auth_key_short(const std::optional<std::string>& previous_key,
+                                      const WebsocketConnectionOptions& options) {
+    constexpr std::size_t min_recommended_length = 16;
+    const auto key = basic_auth_key(options);
+    if (key.has_value() and key != previous_key and key->length() < min_recommended_length) {
+        EVLOG_warning << "AuthorizationKey with only " << key->length() << " characters has been configured";
+    }
+}
+} // namespace
 
 bool should_attempt_reconnect(int attempts_made, int max_connection_attempts) {
     // -1 indicates to always attempt to reconnect
@@ -48,15 +67,7 @@ WebsocketBase::WebsocketBase() :
     reconnect_backoff_ms(0),
     shutting_down(false),
     reconnect_suppressed(false) {
-
-    set_connection_options_base(connection_options);
-
     this->ping_timer = std::make_unique<Everest::SteadyTimer>();
-    const auto auth_key = connection_options.authorization_key;
-    if (auth_key.has_value() and auth_key.value().length() < 16) {
-        EVLOG_warning << "AuthorizationKey with only " << auth_key.value().length()
-                      << " characters has been configured";
-    }
 }
 
 WebsocketBase::~WebsocketBase() {
@@ -69,7 +80,9 @@ WebsocketBase::~WebsocketBase() {
 }
 
 void WebsocketBase::set_connection_options_base(const WebsocketConnectionOptions& connection_options) {
+    const auto previous_key = basic_auth_key(this->connection_options);
     this->connection_options = connection_options;
+    warn_if_new_basic_auth_key_short(previous_key, this->connection_options);
 }
 
 void WebsocketBase::register_connected_callback(const std::function<void(OcppProtocolVersion protocol)>& callback) {
@@ -162,8 +175,8 @@ std::optional<std::string> WebsocketBase::getAuthorizationHeader() {
         const std::string plain_auth_header =
             this->connection_options.csms_uri.get_chargepoint_id() + ":" + authorization_key.value();
 
-        // TODO (ioan): replace with libevse-security usage
-        auth_header.emplace(std::string("Basic ") + ocpp::base64_encode(plain_auth_header));
+        auth_header.emplace(std::string("Basic ") + evse_security::EvseSecurity::base64_encode_from_string(
+                                                        plain_auth_header, evse_security::Base64LineBreaks::None));
     }
 
     return auth_header;
@@ -249,7 +262,9 @@ void WebsocketBase::set_websocket_ping_interval(std::int32_t ping_interval_s, st
 }
 
 void WebsocketBase::set_authorization_key(const std::string& authorization_key) {
+    const auto previous_key = basic_auth_key(this->connection_options);
     this->connection_options.authorization_key = authorization_key;
+    warn_if_new_basic_auth_key_short(previous_key, this->connection_options);
 }
 
 void WebsocketBase::on_pong_timeout(std::string msg) {

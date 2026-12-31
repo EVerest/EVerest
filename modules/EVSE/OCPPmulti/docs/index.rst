@@ -49,6 +49,13 @@ reference section of this page (taken from the module's ``manifest.yaml``). The 
 (``ChargePointConfigPath``, ``UserConfigPath``, ``EnableLegacyConfigMigration``, ``Ocpp16KeyMappingsPath``,
 ``Ocpp16NetworkConfigSlot``) are described in context in the OCPP 1.6 configuration section below.
 
+Message log directory
+^^^^^^^^^^^^^^^^^^^^^
+
+At startup, OCPPmulti creates ``MessageLogPath`` including any missing parent directories.
+If the directory cannot be created, the module logs an error and continues starting.
+File logging to that path will be unavailable while the path is inaccessible.
+
 Renamed configuration keys
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -87,13 +94,16 @@ connection attempt until the request times out, so the charge point never reache
 With the default ``false`` no request is sent and the connection is established directly (``IFace`` handling
 included).
 
+.. _handwritten_ocppmulti_device-model-component-configs:
+
 Device model configuration via component configs
 =================================================
 
-The device model is the primary entry point for configuring the OCPP stack of this module. It is built from component
-config JSON files located in the directory referenced by ``DeviceModelConfigPath`` (a relative path is resolved
+The :term:`device model` is the primary entry point for configuring the OCPP stack of this module. It is built from
+:term:`component config` JSON files located in the directory referenced by ``DeviceModelConfigPath`` (a relative path is resolved
 against the ``OCPP201`` module's share directory, i.e. ``<prefix>/share/everest/modules/OCPP201/``, where the shipped
-component configs are installed). The directory contains two subdirectories:
+component configs are installed). The terms used for the device model are defined in the
+:ref:`reference-ocpp-device-model-glossary`. The directory contains two subdirectories:
 
 * ``standardized``: components and variables standardized by the OCPP specification. Usually untouched by
   integrators.
@@ -223,9 +233,33 @@ and ``IFace`` binds the websocket as configured.
 Who contributes to the device model
 ===================================
 
-The component configuration is one of four contributors. libocpp, the EVerest modules this module is connected to
-(``EVSE``, ``Connector``, ``ConnectedEV``, the DER controllers and others) and the configuration service (one
-component per EVerest module whose configuration the OCPP module may read) add to the device model at every start.
+The :term:`component configuration` is one of five contributors, which all add to the device model at every start:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 45 30
+
+   * - Contributor
+     - What it adds
+     - When
+   * - :term:`component configuration`
+     - The components and variables the integrator defines in the JSON files, with their characteristics, attributes
+       and monitors
+     - Read at every start
+   * - libocpp
+     - The availability states of the station, its EVSEs and connectors
+     - Computed at runtime
+   * - EVerest modules this module is connected to
+     - The components EVerest provides: ``EVSE``, ``Connector``, ``ConnectedEV``, the DER controllers and others
+     - Reported at startup and whenever a value changes
+   * - Configuration service
+     - One component per EVerest module whose configuration the OCPP module may read
+     - Added at every start
+   * - :term:`External owners <external owner>`
+     - The components and variables that the modules connected to the ``device_model`` requirement register, such as
+       the :ref:`ocpp_device_model_API <everest_modules_handwritten_ocpp_device_model_API>`
+     - Registered at startup and at runtime, for as long as the owner holds them
+
 All of it is part of the device model on both protocol paths and reachable through the ``ocpp`` interface; an OCPP
 1.6 CSMS reaches only the keys that have a device model mapping. In OCPP 1.6 mode, ``monitor_variables`` on the
 ``ocpp`` interface does not report the values the module reports at runtime, such as ``Power``: the 1.6 path reports
@@ -308,6 +342,61 @@ Provides: ocpp_generic
 Provides an API to control the OCPP service and to set and get OCPP-specific data, independently of the active
 protocol version.
 
+.. _handwritten_ocppmulti_remote-start-validation:
+
+Remote start validation
+"""""""""""""""""""""""
+
+.. warning::
+
+   The remote start validation is currently **experimental**: the configuration keys
+   ``RemoteStartValidationEnabled`` and ``RemoteStartValidationTimeoutMs``, the topics of the ``ocpp_consumer_API``
+   module and the behavior described here may change without further notice. They are exempt from the stability
+   guarantees and the deprecation period of the EVerest public API until promoted to stable (see
+   :ref:`project-experimental-components`). The module logs a warning at startup when the validation is enabled.
+
+Lets another module accept or reject a remote start of the CSMS (**RemoteStartTransaction.req** in OCPP 1.6,
+**RequestStartTransactionRequest** in OCPP 2.x) before the charging station answers it. The validation is switched
+on with the configuration key ``RemoteStartValidationEnabled``:
+
+* ``false`` (default): remote starts are answered as before.
+* ``true``: every remote start that passed the checks of the charging station itself (connector available, not
+  reserved for another token, valid charging profile) is published as **remote_start_validation_request**. The
+  request names the id token and the EVSE if the CSMS named one. A module answers with the command
+  **remote_start_verdict** and the ``request_id`` of the request. Only on ``Accepted`` the charging
+  profile is installed and the token is handed to the authorization. On ``Rejected`` the CSMS receives *Rejected*;
+  in OCPP 2.x the reason given with the verdict is sent as ``statusInfo``, in OCPP 1.6 it is only logged.
+
+With the validation switched on, a remote start is rejected with the reason ``ValidationTimeout`` whenever no
+verdict arrives within ``RemoteStartValidationTimeoutMs``, also when no module listens. **remote_start_verdict**
+returns ``false`` for a verdict that is not used: its ``request_id`` is unknown, it came too late, or the request
+already has a verdict.
+
+While a remote start waits for its verdict, the thread that handles messages of the CSMS is blocked: the charging
+station handles no other message of the CSMS, including the responses to its own requests. The wait ends with the
+verdict, at the latest after ``RemoteStartValidationTimeoutMs`` (100 to 500 ms, default 500).
+
+For every remote start that was published for validation, **remote_start_result** reports what the CSMS was told,
+with the ``request_id`` of the validation request. It is *Rejected* although the verdict was *Accepted* when the
+verdict came too late or, in OCPP 2.x, when the charging profile of the request could not be stored. In OCPP 2.x it
+is published after the response was handed over for sending, in OCPP 1.6 directly after the validation.
+
+The :ref:`ocpp_consumer_API <everest_modules_handwritten_ocpp_consumer_API>` module forwards the request, the
+verdict and the result for applications outside EVerest, on ``e2m/remote_start_validation_request``,
+``m2e/remote_start_verdict`` and ``e2m/remote_start_result``. These topics are experimental. For such an
+application the following applies in addition:
+
+* It has to answer from state it already has. It must not send a command of the API, such as
+  ``data_transfer_outgoing``, and wait for its reply before it sends the verdict: that reply cannot arrive while the
+  remote start waits for its verdict.
+* A command of the application that waits for the CSMS holds back the delivery of the application's further
+  messages until it has returned, the verdict included. A remote start that has to be validated meanwhile is
+  rejected.
+* With a ``replyTo`` header on the verdict, the application is told whether the verdict was used.
+* Neither the request nor the result is cached, so they cannot be queried with a ``get`` topic.
+* The communication check of the API module has no influence on the validation: an application that is not running
+  is noticed only by the timeout of each request.
+
 Provides: session_cost
 ^^^^^^^^^^^^^^^^^^^^^^
 
@@ -384,6 +473,13 @@ EVSE. Commands used include:
 Variables received include **session_event** (drives the state machine and transaction handling), **powermeter** and
 **powermeter_public_key_ocmf**, **ev_info**, **hw_capabilities**, **supported_energy_transfer_modes**,
 **waiting_for_external_ready** and **ready**.
+
+**enforced_limits** provides the ``Current.Offered`` and ``Power.Offered`` measurands in all OCPP versions; they are
+sent when the configured measurands of the meter values include them. A current limit without a power limit, the usual
+case for AC charging, is reported as ``Power.Offered`` by multiplying it with the permitted phase count and the supply
+voltage: the ``SupplyVoltage`` configuration key in OCPP 1.6, the ``SupplyVoltage`` variable in OCPP 2.x (230 V if
+unset). The supply voltage is read when the limits change, so a changed supply voltage applies with the next changed
+limit. OCPP 1.6 reports whole amperes and watts, rounded down.
 
 Requires: extensions_15118 (0-128)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -525,7 +621,8 @@ optionally refined by a sub type as ``<type>#<sub_type>``. The file is an overla
 error is first converted as described below, then the fields its entry sets replace the converted ones. The ``v16``
 section overrides OCPP 1.6 fields and the ``v2`` section OCPP 2.x fields; every field an entry leaves out keeps its
 built-in value, so without a file errors are reported exactly as described below. **evse_manager/Inoperative**
-cannot be mapped. How to write, configure and check such a file is described in
+cannot be mapped; over OCPP 1.6 the errors that caused it can be reported as faults with their own mapping, see below.
+How to write, configure and check such a file is described in
 :ref:`Customize How Errors Reach the CSMS <howto-ocpp-custom-error-mapping>`.
 
 A misconfigured file never stops the module. An entry that breaks the schema or uses an undeclared error type is
@@ -533,12 +630,12 @@ logged as a warning and ignored, so the built-in mapping applies to its errors. 
 the OCPP field and, for OCPP 2.x, components or variables the device model does not contain are only warned about. A
 missing or malformed file is ignored as a whole.
 
-For both protocol generations, only errors of the special type **evse_manager/Inoperative** are reported as faults
-(i.e. lead to a **StatusNotification.req** with status **Faulted**); this type indicates that the EVSE is not
-available for energy transfer. The EVSE/connector an error is reported for is derived from the EVerest mapping of the
-error's origin; without a mapping, or with EVSE 0, it is reported for the whole charging station (connector 0). The
-custom error mapping file cannot change this. All other errors are reported without changing the connector status, in
-a version-specific way.
+For both protocol generations, an EVSE is reported as **Faulted** while an error of the special type
+**evse_manager/Inoperative** is active for it; this type indicates that the EVSE is not available for energy transfer.
+The EVSE/connector an error is reported for is derived from the EVerest mapping of the error's origin; without a
+mapping, or with EVSE 0, it is reported for the whole charging station (connector 0). The custom error mapping file
+cannot change this. Errors that do not make the EVSE inoperative are reported without changing the connector status.
+How errors are reported is version-specific.
 
 OCPP 1.6
 ^^^^^^^^
@@ -558,6 +655,131 @@ as follows:
 
 The ``v16`` section of the error's custom error mapping entry then replaces each of ``errorCode``, ``vendorId``,
 ``vendorErrorCode`` and ``info`` that it sets.
+
+A connector is reported as **Faulted** exactly while **evse_manager/Inoperative** is active for its EVSE. An error
+that makes the EVSE inoperative is called a blocking error below. The module config ``ReportInoperativeError``
+selects how a blocking error and the **Faulted** status reach the CSMS:
+
+* ``true`` (default): in two **StatusNotification.req**. One reports the blocking error with the status the connector
+  had, the other reports **Faulted** with the fields of **evse_manager/Inoperative**.
+* ``false``: in a single **StatusNotification.req**, which reports **Faulted** with the fields of the blocking error,
+  including those of its custom error mapping entry. **evse_manager/Inoperative** is not reported. Errors are then
+  held back for up to ``ErrorReportHoldTimeMs`` (default ``500``), see below.
+
+In both cases every other error is reported in a **StatusNotification.req** of its own, with the status the connector
+has at that moment.
+
+The examples show the **StatusNotification.req** of a connector that is **Available** when its board support module
+raises a ground fault and then an over-current, which are cleared in the same order. Both are blocking errors.
+
+**ReportInoperativeError: true (default)**
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 12 20 24 22
+
+   * - Event
+     - status
+     - errorCode
+     - vendorErrorCode
+     - info
+   * - Ground fault raised
+     - Available
+     - GroundFailure
+     - CX002
+     - message of the error
+   * -
+     - Faulted
+     - OtherError
+     - MREC2GroundFailure
+     - caused_by:evse_board_support/MREC2GroundFailure
+   * - Over-current raised
+     - Faulted
+     - OverCurrentFailure
+     - CX004
+     - message of the error
+   * -
+     - Faulted
+     - OtherError
+     - MREC2GroundFailure, MREC4OverCurrentFailure
+     - caused_by:evse_board_support/MREC2GroundFailure
+   * - Ground fault cleared
+     - Faulted
+     - OtherError
+     - MREC4OverCurrentFailure
+     - caused_by:evse_board_support/MREC4OverCurrentFailu
+   * - Over-current cleared
+     - Available
+     - NoError
+     -
+     -
+
+**evse_manager/Inoperative** is reported like any other error: ``errorCode`` is ``OtherError``, ``vendorId`` its
+vendor id, ``vendorErrorCode`` its description, which lists the blocking errors, and ``info`` is ``caused_by:``
+followed by the type of the earliest blocking error. When the blocking errors change, it is reported again with
+status **Faulted** if that changes these fields. The two messages of one event can arrive in either order.
+
+**ReportInoperativeError: false**
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 12 20 24 22
+
+   * - Event
+     - status
+     - errorCode
+     - vendorErrorCode
+     - info
+   * - Ground fault raised
+     - Faulted
+     - GroundFailure
+     - CX002
+     - caused_by:evse_board_support/MREC2GroundFailure
+   * - Over-current raised
+     - Faulted
+     - OverCurrentFailure
+     - CX004
+     - caused_by:evse_board_support/MREC4OverCurrentFailu
+   * - Ground fault cleared
+     - no message
+     -
+     -
+     -
+   * - Over-current cleared
+     - Available
+     - NoError
+     -
+     -
+
+Each blocking error is reported once, with status **Faulted**. ``errorCode``, ``vendorId`` and ``vendorErrorCode``
+are converted as described above, including the custom error mapping entry of the error. ``info`` is the ``info`` of
+that entry if it sets one, and otherwise ``caused_by:`` followed by the type of the error, cut to the 50 characters of
+the field. **evse_manager/Inoperative** is not reported.
+
+What to know about the hold time ``ErrorReportHoldTimeMs``, which only applies while ``ReportInoperativeError`` is
+``false``:
+
+* The module learns which errors are blocking from the ``caused_by`` attribute of **evse_manager/Inoperative**, see
+  :ref:`the EvseManager error handling <everest_modules_handwritten_EvseManager>`, which arrives after the error.
+  Every error is therefore held back until **evse_manager/Inoperative** names it, and for the hold time at most.
+  A blocking error is reported without waiting for the rest of the hold time; every other error reaches the CSMS
+  later by the hold time.
+* The hold time has to cover the delay between an error and the **evse_manager/Inoperative** it causes, which is one
+  pass through the EvseManager. That takes a few milliseconds on a desktop and more on a loaded embedded target, so
+  the default of ``500`` leaves a wide margin; the value can be set from ``1`` to ``5000``. A larger value only
+  delays the errors that are not blocking. A blocking error that is named only after its hold time has passed is
+  reported twice: first like any other error, then with status **Faulted**.
+* An error that is raised and cleared within the hold time is still reported: with status **Faulted** if
+  **evse_manager/Inoperative** names it, otherwise it is reported and cleared when the hold time has passed.
+* **evse_manager/Inoperative** itself is only reported, as it is by default, if the module knows none of the errors
+  it names when the hold time has passed, for example because they were raised before the module started. An error it
+  names that becomes known later takes its place.
+* ``MinimumStatusDuration`` delays every **StatusNotification.req** further and replaces a pending one by the next,
+  so with several blocking errors only the last of them is reported while it is set.
+
+When the OCPP service is started again after it was stopped, it takes over the errors that are active at that
+moment, and the **StatusNotification.req** each connector sends after the **BootNotification.req** describes its
+fault. An error that was raised and cleared in between is not reported.
 
 OCPP 1.6 limitations: individual errors cannot be cleared selectively via **StatusNotification.req**, and, deviating
 from MREC, simultaneous errors are reported in one message per error instead of a single semicolon-separated
@@ -593,6 +815,54 @@ The remaining **eventData** properties are filled as follows:
   over OCPP 2.1. It is a static value per entry, unrelated to the severity the EVerest error is raised with.
 * ``actualValue`` is ``"true"`` when the error is raised and ``"false"`` when it is cleared. The ``cleared``
   property is set accordingly.
+* ``cause`` is only set for **evse_manager/Inoperative**. It is the ``eventId`` of the event that reported the first
+  error named in its ``caused_by`` attribute, that is the earliest error that blocks charging, see
+  :ref:`the EvseManager error handling <everest_modules_handwritten_EvseManager>`. The event that clears
+  **evse_manager/Inoperative** carries the same ``cause``. ``cause`` only ever names an event the module reported: an
+  error that is already cleared is named by the event it was raised with, and an error the module has not reported
+  when **evse_manager/Inoperative** is raised is skipped in favour of the next one named. ``cause`` is left out if
+  none of the named errors was reported, for example because **evse_manager/Inoperative** reaches the module before
+  its cause, or because it names no cause.
+* An update of **evse_manager/Inoperative**, which the EvseManager makes when the set of errors that block charging
+  changes, is not reported: OCPP 2.x has no message for an event that changed. ``cause`` therefore names the earliest
+  error that blocked charging when **evse_manager/Inoperative** was raised. The errors that block charging are
+  reported as events of their own.
+
+With the module config ``ReportInoperativeError`` set to ``false``, no **NotifyEvent.req** is sent for
+**evse_manager/Inoperative**, neither when it is raised nor when it is cleared, because the errors that block charging
+are reported as events of their own. **StatusNotification.req** still reports **Faulted** and the status that
+follows it. ``ErrorReportHoldTimeMs`` is not used over OCPP 2.x. For a ground fault and an over-current, both blocking
+charging:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 35 35
+
+   * - Event
+     - ReportInoperativeError: true (default)
+     - ReportInoperativeError: false
+   * - Ground fault raised
+     - NotifyEvent (ground fault), NotifyEvent (Inoperative, ``cause``), StatusNotification Faulted
+     - NotifyEvent (ground fault), StatusNotification Faulted
+   * - Over-current raised
+     - NotifyEvent (over-current)
+     - NotifyEvent (over-current)
+   * - Over-current cleared
+     - NotifyEvent (over-current, cleared)
+     - NotifyEvent (over-current, cleared)
+   * - Ground fault cleared
+     - NotifyEvent (ground fault, cleared), NotifyEvent (Inoperative, cleared, ``cause``), StatusNotification
+       Available
+     - NotifyEvent (ground fault, cleared), StatusNotification Available
+
+What to know when setting ``ReportInoperativeError`` to ``false`` over OCPP 2.x:
+
+* No event carries ``cause`` then, so the CSMS cannot tell from the messages which of several active errors blocks
+  charging.
+* **evse_manager/Inoperative** is still reported if it names no cause, so that the **Faulted** status always has an
+  event that explains it.
+* The ``eventId`` of an **evse_manager/Inoperative** that is not reported is not used by another event, which leaves
+  gaps in the ``eventId`` sequence.
 
 The ``v2`` section of the error's custom error mapping entry then replaces each of ``techCode``, ``techInfo``,
 ``severity`` and the component and variable names and instances that it sets. Since ``actualValue`` is always ``"true"`` or
@@ -1033,16 +1303,22 @@ above prepares a spare slot first:
   ``NetworkConfigurationPriority``, are rejected with ``PriorityNetworkConf``.
   Keep at least one slot out of the priority list so there is always a slot you
   can rewrite.
+- Writes to a slot outside the priority list are stored as they are
+  (B09.FR.23), so a complete slot can be switched between ``ws://`` and
+  ``wss://`` in either order. The slot is checked when it is added to
+  ``NetworkConfigurationPriority``.
 - A ``NetworkConfigurationPriority`` write that adds a slot without a complete
   profile, or whose URL scheme does not match its security profile (``ws://``
-  needs profile < 2, ``wss://`` needs >= 2), is rejected with
-  ``InvalidNetworkConf``. OCPP 1.6 also rejects a single-variable write that
-  would make a complete slot inconsistent, see below.
+  needs profile < 2, ``wss://`` needs profile 0 or >= 2), is rejected with
+  ``InvalidNetworkConf``. Slots that are already listed are not checked
+  again, so a write that only removes slots passes these checks.
 - In OCPP 2.x, a ``NetworkConfigurationPriority`` write is also rejected with
   ``InvalidNetworkConf`` if a listed slot has a security profile above the
   confirmed one and the certificates it needs are missing: a CSMS root
   certificate for profile 2 or 3, a ChargingStationCertificate for profile 3.
-  In OCPP 2.1, a write that only removes slots is always accepted (B09.FR.20).
+  OCPP 2.1 skips this check for a write that only removes slots (B09.FR.20);
+  OCPP 2.0.1 runs it for every listed slot. OCPP 1.6 skips it; a missing
+  certificate surfaces at connect time through slot failover.
 - Lowering a slot's ``SecurityProfile`` below the confirmed one is rejected
   with ``NoSecurityDowngrade``.
 
@@ -1086,11 +1362,6 @@ Where the protocol versions differ
   listed slot and simply skips incomplete ones. See
   :ref:`Network connection profiles (OCPP 1.6) <handwritten_ocppmulti_network-profiles-ocpp16>`
   for the details.
-- **Slot consistency.** OCPP 1.6 checks URL scheme against security profile on
-  every single-variable write to a complete slot, so the variables must be
-  written in an order that keeps the slot consistent. OCPP 2.x stores writes
-  to a slot outside the priority list as they are (B09.FR.23) and checks the
-  slot when it is added to ``NetworkConfigurationPriority``.
 - **Deprecated key-only writes.** Only in OCPP 1.6 mode, the legacy
   ``SecurityProfile`` and ``AuthorizationKey`` keys can still be written
   (empty component name); they act on the active slot and bypass the validation

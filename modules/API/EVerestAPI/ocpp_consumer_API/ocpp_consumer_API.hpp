@@ -74,6 +74,7 @@ private:
     friend class LdEverest;
     void init();
     void ready();
+    void shutdown();
 
     // ev@211cfdbe-f69a-4cd6-a4ec-f8aaa3d1b6c8:v1
     // insert your private definitions here
@@ -86,6 +87,7 @@ private:
     void generate_api_cmd_monitor_and_get_variables();
     void generate_api_cmd_change_availability();
     void generate_api_cmd_security_event();
+    void generate_api_cmd_remote_start_verdict();
 
     void generate_api_var_security_event();
     void generate_api_var_connection_status();
@@ -95,6 +97,8 @@ private:
     void generate_api_var_event_data();
     void generate_api_var_charging_schedules();
     void generate_api_var_ocpp_message();
+    void generate_api_var_remote_start_validation_request();
+    void generate_api_var_remote_start_result();
 
     ev_API::CommCheckHandler<generic_errorImplBase> comm_check{"generic/CommunicationFault",
                                                                ev_API::bridge_connection_lost_message, p_generic_error};

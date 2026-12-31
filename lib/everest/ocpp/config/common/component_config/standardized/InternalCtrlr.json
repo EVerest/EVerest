@@ -886,7 +886,6 @@
       }
   },
   "required": [
-    "ChargeBoxSerialNumber",
     "ChargePointModel",
     "ChargePointVendor",
     "FirmwareVersion",

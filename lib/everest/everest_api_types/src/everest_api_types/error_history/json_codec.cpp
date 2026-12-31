@@ -4,10 +4,16 @@
 #include "error_history//json_codec.hpp"
 #include "error_history/API.hpp"
 #include "error_history/codec.hpp"
+#include "generic/json_codec.hpp"
 #include "nlohmann/json.hpp"
 #include "utilities/date_time.hpp"
+#include "utilities/json_codec_helpers.hpp"
+
+#include <cstdint>
 
 namespace everest::lib::API::V1_0::types::error_history {
+
+using utilities::json_number;
 
 void to_json(json& j, State const& k) noexcept {
     switch (k) {
@@ -114,16 +120,38 @@ void from_json(const json& j, Severity& k) {
         " could not be converted to enum of type everest::lib::API::V1_0::types::error_history::Severity");
 }
 
+void to_json(json& j, Mapping const& k) noexcept {
+    j = json{
+        {"evse", k.evse},
+    };
+    if (k.connector) {
+        j["connector"] = k.connector.value();
+    }
+}
+
+void from_json(const json& j, Mapping& k) {
+    k.evse = json_number<int32_t>(j.at("evse"));
+    if (j.contains("connector")) {
+        k.connector.emplace(json_number<int32_t>(j.at("connector")));
+    }
+}
+
 void to_json(json& j, ImplementationIdentifier const& k) noexcept {
     j = json{
         {"module_id", k.module_id},
         {"implementation_id", k.implementation_id},
     };
+    if (k.mapping) {
+        j["mapping"] = k.mapping.value();
+    }
 }
 
 void from_json(const json& j, ImplementationIdentifier& k) {
     k.module_id = j.at("module_id");
     k.implementation_id = j.at("implementation_id");
+    if (j.contains("mapping")) {
+        k.mapping.emplace(j.at("mapping").get<Mapping>());
+    }
 }
 
 void to_json(json& j, TimeperiodFilter const& k) noexcept {
@@ -189,6 +217,12 @@ void to_json(json& j, ErrorObject const& k) noexcept {
     if (k.sub_type) {
         j["sub_type"] = k.sub_type.value();
     }
+    if (k.vendor_id) {
+        j["vendor_id"] = k.vendor_id.value();
+    }
+    if (k.trigger_value) {
+        j["trigger_value"] = k.trigger_value.value();
+    }
 }
 
 void from_json(const json& j, ErrorObject& k) {
@@ -203,6 +237,12 @@ void from_json(const json& j, ErrorObject& k) {
 
     if (j.contains("sub_type")) {
         k.sub_type.emplace(j.at("sub_type"));
+    }
+    if (j.contains("vendor_id")) {
+        k.vendor_id.emplace(j.at("vendor_id"));
+    }
+    if (j.contains("trigger_value")) {
+        k.trigger_value.emplace(j.at("trigger_value").get<generic::TriggerValue>());
     }
 }
 

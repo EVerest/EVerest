@@ -24,6 +24,29 @@ inline bool ends_with(std::string_view str, std::string_view suffix) {
 
 namespace everest::lib::API {
 
+namespace {
+constexpr std::chrono::seconds request_wait_warning_threshold{5};
+constexpr std::chrono::seconds request_wait_warning_interval{10};
+
+void parse_and_publish_guarded(std::string const& topic, ApiHelper::ParseAndPublishFtor const& parse_and_publish,
+                               std::string const& data) {
+    try {
+        if (not parse_and_publish(data)) {
+            EVLOG_warning << "Invalid data: Deserialization failed.\n" << topic << "\n" << data;
+        }
+    } catch (const std::exception& e) {
+        EVLOG_warning << "Topic: '" << topic << "' failed with -> " << e.what() << "\n => " << data;
+    } catch (...) {
+        EVLOG_warning << "Invalid data: Failed to parse JSON or to get data from it.\n" << topic;
+    }
+}
+} // namespace
+
+ApiHelper::~ApiHelper() {
+    // the worker is joined when its member is destroyed and then finds nothing left to execute
+    stop_requests();
+}
+
 void ApiHelper::init(V1_0::types::entrypoint::CommunicationParameters const& comm_parameters) {
     init_entrypoint_API(comm_parameters);
     init_topics();
@@ -168,16 +191,54 @@ void ApiHelper::subscribe_api_topic(std::string const& topic, ParseAndPublishFto
 
 void ApiHelper::subscribe_mqtt_topic(std::string const& topic, ParseAndPublishFtor parse_and_publish) {
     mqtt.subscribe(topic, [topic = topic, f = std::move(parse_and_publish)](std::string const& data) {
-        try {
-            if (not f(data)) {
-                EVLOG_warning << "Invalid data: Deserialization failed.\n" << topic << "\n" << data;
-            }
-        } catch (const std::exception& e) {
-            EVLOG_warning << "Topic: '" << topic << "' failed with -> " << e.what() << "\n => " << data;
-        } catch (...) {
-            EVLOG_warning << "Invalid data: Failed to parse JSON or to get data from it.\n" << topic;
-        }
+        parse_and_publish_guarded(topic, f, data);
     });
+}
+
+void ApiHelper::subscribe_api_request_topic(std::string const& topic, ParseAndPublishFtor parse_and_publish) {
+    const auto mqtt_topic = topics.extern_to_everest(topic);
+    auto handler = std::make_shared<const ParseAndPublishFtor>(std::move(parse_and_publish));
+    if (not request_worker) {
+        request_worker = std::make_unique<util::thread_pool>(1);
+    }
+    mqtt.subscribe(mqtt_topic, [this, mqtt_topic, handler](std::string data) {
+        if (requests_stopped) {
+            return;
+        }
+        queued_requests++;
+        request_worker->run(
+            [this, mqtt_topic, handler, data = std::move(data), queued_at = std::chrono::steady_clock::now()] {
+                execute_request(mqtt_topic, *handler, data, queued_at);
+            });
+    });
+}
+
+void ApiHelper::execute_request(std::string const& topic, ParseAndPublishFtor const& parse_and_publish,
+                                std::string const& data, std::chrono::steady_clock::time_point queued_at) {
+    const auto still_queued = --queued_requests;
+    if (requests_stopped) {
+        return;
+    }
+    // A request that takes long holds back the ones after it. The client gets no other sign of that.
+    const auto now = std::chrono::steady_clock::now();
+    if (now - queued_at > request_wait_warning_threshold and
+        now - last_request_wait_warning > request_wait_warning_interval) {
+        last_request_wait_warning = now;
+        EVLOG_warning << "Request on '" << topic << "' waited "
+                      << std::chrono::duration_cast<std::chrono::seconds>(now - queued_at).count()
+                      << " s for earlier requests of the client, " << still_queued << " more are waiting";
+    }
+    parse_and_publish_guarded(topic, parse_and_publish, data);
+}
+
+void ApiHelper::stop_requests() {
+    if (requests_stopped.exchange(true)) {
+        return;
+    }
+    const auto dropped = queued_requests.load();
+    if (dropped > 0) {
+        EVLOG_info << "Dropping " << dropped << " queued request(s) of the client";
+    }
 }
 
 const Topics& ApiHelper::get_topics() const {

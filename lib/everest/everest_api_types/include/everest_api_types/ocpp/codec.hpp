@@ -57,6 +57,11 @@ create_serialize_interface(V2XFreqWattPointType);
 create_serialize_interface(MessageDirection);
 create_serialize_interface(Message);
 create_serialize_interface(ConnectionStatus);
+create_serialize_interface(OcppProtocolVersion);
+create_serialize_interface(RemoteStartValidationStatus);
+create_serialize_interface(RemoteStartValidationRequest);
+create_serialize_interface(RemoteStartValidationResponse);
+create_serialize_interface(RemoteStartResult);
 
 #undef create_serialize_interface
 

@@ -43,6 +43,12 @@ void dc_external_derate_consumer_API::ready() {
     helper.publish_ready_beacon();
 }
 
+void dc_external_derate_consumer_API::shutdown() {
+    // nothing that is still queued may be executed once the framework is shutting down
+    helper.stop_requests();
+    invoke_shutdown(*p_generic_error);
+}
+
 auto dc_external_derate_consumer_API::forward_and_cache_api_var(std::string const& var) {
     return helper.forward_and_cache_api_var(var, config.latch_variable_values, [](auto const& val) {
         using namespace API_types_ext;
@@ -56,7 +62,7 @@ void dc_external_derate_consumer_API::generate_api_var_plug_temperature_C() {
 }
 
 void dc_external_derate_consumer_API::generate_api_cmd_set_external_derating() {
-    helper.subscribe_api_topic("set_external_derating", [=](std::string const& data) {
+    helper.subscribe_api_request_topic("set_external_derating", [=](std::string const& data) {
         API_types_ext::ExternalDerating external;
         if (deserialize(data, external)) {
             r_derate->call_set_external_derating(to_internal_api(external));
