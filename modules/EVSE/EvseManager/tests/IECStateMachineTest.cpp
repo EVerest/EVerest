@@ -958,6 +958,23 @@ TEST_F(CpStateFTest, ef_to_bcd_is_signalled_promptly_after_state_f) {
     EXPECT_LT(took_ms, 150) << "processing the B report after state F must not block";
 }
 
+// The EV stays plugged in while the EVSE drives state F: Charger starts the session on EFtoBCD then
+TEST_F(CpStateFTest, state_b_after_state_f_is_no_second_plug_in) {
+    auto sm = create_state_machine();
+    std::vector<module::CPEvent> events;
+    sm->signal_event.connect([&](module::CPEvent event) { events.push_back(event); });
+
+    bsp.raise_event(Event::A);
+    bsp.raise_event(Event::B);
+    sm->set_cp_state_F();
+    bsp.raise_event(Event::F);
+    sm->set_cp_state_X1();
+    bsp.raise_event(Event::B);
+
+    EXPECT_EQ(events, (std::vector<module::CPEvent>{module::CPEvent::CarPluggedIn, module::CPEvent::BCDtoEF,
+                                                    module::CPEvent::EFtoBCD}));
+}
+
 TEST_F(CpStateFTest, pwm_request_reenables_automatic_reset) {
     auto sm = create_state_machine();
 

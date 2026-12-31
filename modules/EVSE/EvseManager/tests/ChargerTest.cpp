@@ -812,6 +812,42 @@ TEST_F(ChargerTest, DisableDuringIdle) {
     EXPECT_EQ(last_event, SessionEventEnum::Disabled);
 }
 
+// The plug-in is reported just after a fault made the EVSE drive state F, e.g. by a half-inserted plug that
+// can not be locked, or at startup with an EV plugged in
+TEST_F(ChargerTest, NoSessionStartsInStateF) {
+    charger->get_shared_context().shutdown_type = ShutdownType::ErrorShutdown;
+    charger->run_state_machine();
+    ASSERT_EQ(observed_cp_state_commands.back(), "F");
+
+    charger->process_event(CPEvent::CarPluggedIn);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Idle);
+    EXPECT_FALSE(charger->get_shared_context().session_active);
+    EXPECT_EQ(observed_cp_state_commands.back(), "F");
+
+    // unplugged before the fault clears: the EVSE sees it once it has left state F
+    charger->get_shared_context().shutdown_type = ShutdownType::None;
+    charger->run_state_machine();
+    ASSERT_EQ(observed_cp_state_commands.back(), "X1");
+    charger->process_event(CPEvent::CarUnplugged);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Idle);
+
+    charger->process_event(CPEvent::CarPluggedIn);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+}
+
+TEST_F(ChargerTest, SessionStartsWhenTheEvIsDetectedAfterStateF) {
+    charger->get_shared_context().shutdown_type = ShutdownType::ErrorShutdown;
+    charger->run_state_machine();
+    charger->process_event(CPEvent::CarPluggedIn);
+    charger->get_shared_context().shutdown_type = ShutdownType::None;
+    charger->run_state_machine();
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::Idle);
+
+    charger->process_event(CPEvent::EFtoBCD);
+    EXPECT_EQ(charger->current_state(), Charger::EvseState::WaitingForAuthentication);
+    EXPECT_TRUE(charger->get_shared_context().session_active);
+}
+
 // ----------------------------------------------------------------------------
 // tests for dlink_error()
 // A D-LINK_ERROR normally restarts SLAC matching according to the ISO 15118-3
