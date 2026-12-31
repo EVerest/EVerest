@@ -776,6 +776,41 @@ TEST_F(ChargePointConstructorTestFixtureV2, CreateChargePoint_InitializeInCorrec
     charge_point.stop();
 }
 
+// A profile that was stored with numberPhases 0 is read as if numberPhases was not given, so the cleanup of invalid
+// profiles at start keeps it. The second profile has more phases than the supply (K01.FR.45) and is cleared.
+TEST_F(ChargePointConstructorTestFixtureV2, CreateChargePoint_StartKeepsStoredProfileWithZeroNumberPhases) {
+    database_handler->open_connection();
+    configure_callbacks_with_mocks();
+    auto message_queue = create_message_queue(database_handler);
+
+    auto zero_phases_periods = create_charging_schedule_periods({0});
+    zero_phases_periods.at(0).limit = 16.0F;
+    zero_phases_periods.at(0).numberPhases = 0;
+    auto zero_phases = create_charging_profile(
+        DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::TxDefaultProfile,
+        create_charge_schedule(ChargingRateUnitEnum::A, zero_phases_periods, ocpp::DateTime("2024-01-17T17:00:00")));
+    database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, zero_phases);
+
+    auto four_phases_periods = create_charging_schedule_periods({0});
+    four_phases_periods.at(0).limit = 16.0F;
+    four_phases_periods.at(0).numberPhases = 4;
+    auto four_phases = create_charging_profile(
+        DEFAULT_PROFILE_ID + 1, ChargingProfilePurposeEnum::TxDefaultProfile,
+        create_charge_schedule(ChargingRateUnitEnum::A, four_phases_periods, ocpp::DateTime("2024-01-17T17:00:00")), {},
+        ChargingProfileKindEnum::Absolute, DEFAULT_STACK_LEVEL + 1);
+    database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, four_phases);
+
+    ocpp::v2::ChargePoint charge_point(evse_connector_structure, device_model, database_handler, message_queue, "/tmp",
+                                       evse_security, callbacks);
+
+    charge_point.start(BootReasonEnum::PowerUp);
+    charge_point.stop();
+
+    const auto profiles = database_handler->get_all_charging_profiles();
+    ASSERT_EQ(profiles.size(), 1);
+    EXPECT_EQ(profiles.at(0).id, DEFAULT_PROFILE_ID);
+}
+
 TEST_F(ChargePointConstructorTestFixtureV2,
        CreateChargePoint_EVSEConnectorStructureDefinedBadly_ThrowsDeviceModelError) {
     configure_callbacks_with_mocks();

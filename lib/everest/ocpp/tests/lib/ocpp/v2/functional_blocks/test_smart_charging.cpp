@@ -741,6 +741,102 @@ TEST_F(SmartChargingTest,
     EXPECT_THAT(sut, testing::Eq(ProfileValidationResultEnum::ChargingSchedulePeriodUnsupportedNumberPhases));
 }
 
+TEST_F(SmartChargingTest, K01FR50_IfNumberPhasesIsZeroForACEVSE_ThenNewProfileIsInvalid) {
+    auto periods = create_charging_schedule_periods(0, 0);
+    auto profile = create_charging_profile(
+        DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::TxDefaultProfile,
+        create_charge_schedule(ChargingRateUnitEnum::A, periods, ocpp::DateTime("2024-01-17T17:00:00")));
+
+    auto sut = smart_charging.conform_and_validate_profile_for_add(profile, DEFAULT_EVSE_ID);
+
+    EXPECT_THAT(sut, testing::Eq(ProfileValidationResultEnum::ChargingSchedulePeriodUnsupportedNumberPhases));
+}
+
+TEST_F(SmartChargingTest, K01FR50_IfNumberPhasesIsNegativeForACEVSE_ThenNewProfileIsInvalid) {
+    auto periods = create_charging_schedule_periods(0, -1);
+    auto profile = create_charging_profile(
+        DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::TxDefaultProfile,
+        create_charge_schedule(ChargingRateUnitEnum::A, periods, ocpp::DateTime("2024-01-17T17:00:00")));
+
+    auto sut = smart_charging.conform_and_validate_profile_for_add(profile, DEFAULT_EVSE_ID);
+
+    EXPECT_THAT(sut, testing::Eq(ProfileValidationResultEnum::ChargingSchedulePeriodUnsupportedNumberPhases));
+}
+
+TEST_F(SmartChargingTest, K01FR50_IfNumberPhasesIsZeroForACChargingStation_ThenNewProfileIsInvalid) {
+    auto periods = create_charging_schedule_periods(0, 0);
+    auto profile = create_charging_profile(
+        DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::ChargingStationMaxProfile,
+        create_charge_schedule(ChargingRateUnitEnum::A, periods, ocpp::DateTime("2024-01-17T17:00:00")));
+
+    auto sut = smart_charging.conform_and_validate_profile_for_add(profile, STATION_WIDE_ID);
+
+    EXPECT_THAT(sut, testing::Eq(ProfileValidationResultEnum::ChargingSchedulePeriodUnsupportedNumberPhases));
+}
+
+TEST_F(SmartChargingTest, K01FR50_SetChargingProfileRequest_RejectsZeroNumberPhases) {
+    auto periods = create_charging_schedule_periods(0, 0, std::nullopt, 11000.0F);
+    auto profile = create_charging_profile(
+        DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::TxDefaultProfile,
+        create_charge_schedule(ChargingRateUnitEnum::W, periods, ocpp::DateTime("2024-01-17T17:00:00")));
+
+    SetChargingProfileRequest req;
+    req.evseId = DEFAULT_EVSE_ID;
+    req.chargingProfile = profile;
+
+    auto set_charging_profile_req =
+        request_to_enhanced_message<SetChargingProfileRequest, MessageType::SetChargingProfile>(req);
+
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_)).WillOnce([](const json& call_result) {
+        auto response = call_result[ocpp::CALLRESULT_PAYLOAD].get<SetChargingProfileResponse>();
+        EXPECT_EQ(response.status, ChargingProfileStatusEnum::Rejected);
+        ASSERT_TRUE(response.statusInfo.has_value());
+        EXPECT_EQ(response.statusInfo.value().reasonCode, "InvalidSchedule");
+        ASSERT_TRUE(response.statusInfo->additionalInfo.has_value());
+        EXPECT_EQ(response.statusInfo->additionalInfo.value(), "ChargingSchedulePeriodUnsupportedNumberPhases");
+    });
+
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call).Times(0);
+
+    smart_charging.handle_message(set_charging_profile_req);
+}
+
+TEST_F(SmartChargingTest, K01FR50_IfStoredProfileHasZeroNumberPhases_ThenNumberPhasesIsReadAsNotGiven) {
+    auto periods = create_charging_schedule_periods(0, 0);
+    auto profile = create_charging_profile(
+        DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::TxDefaultProfile,
+        create_charge_schedule(ChargingRateUnitEnum::A, periods, ocpp::DateTime("2024-01-17T17:00:00")));
+
+    // the validation that stored profiles go through when the charge point starts and for a composite schedule
+    auto sut = smart_charging.conform_and_validate_profile(profile, DEFAULT_EVSE_ID);
+
+    auto numberPhases = profile.chargingSchedule[0].chargingSchedulePeriod[0].numberPhases;
+
+    EXPECT_THAT(sut, testing::Eq(ProfileValidationResultEnum::Valid));
+    EXPECT_THAT(numberPhases, testing::Eq(3));
+}
+
+TEST_F(SmartChargingTest, K01FR50_IfStoredProfileHasZeroNumberPhases_ThenCompositeScheduleKeepsItsLimit) {
+    auto periods = create_charging_schedule_periods(0, 0, std::nullopt, 11000.0F);
+    auto profile = create_charging_profile(
+        DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::TxDefaultProfile,
+        create_charge_schedule(ChargingRateUnitEnum::W, periods, ocpp::DateTime("2024-01-17T17:00:00")));
+    // stored without validation, as a profile that was accepted before numberPhases below 1 was rejected
+    smart_charging.add_profile(profile, DEFAULT_EVSE_ID);
+
+    const auto start_time = ocpp::DateTime();
+    const auto end_time = ocpp::DateTime(start_time.to_time_point() + std::chrono::hours(1));
+    const auto sut = smart_charging.calculate_composite_schedule(start_time, end_time, DEFAULT_EVSE_ID,
+                                                                 ChargingRateUnitEnum::A, false, true);
+
+    ASSERT_THAT(sut.chargingSchedulePeriod.size(), testing::Eq(1));
+    const auto& period = sut.chargingSchedulePeriod[0];
+    ASSERT_TRUE(period.limit.has_value());
+    EXPECT_FLOAT_EQ(period.limit.value(), 11000.0F / (LOW_VOLTAGE * DEFAULT_AND_MAX_NUMBER_PHASES));
+    EXPECT_THAT(period.numberPhases, testing::Eq(3));
+    EXPECT_THAT(database_handler->get_all_charging_profiles().size(), testing::Eq(1));
+}
+
 TEST_F(SmartChargingTest, K01FR49_IfNumberPhasesMissingForACEVSE_ThenSetNumberPhasesToThree) {
     auto mock_evse = testing::NiceMock<EvseMock>();
     ON_CALL(mock_evse, get_current_phase_type).WillByDefault(testing::Return(CurrentPhaseType::AC));

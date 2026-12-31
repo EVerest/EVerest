@@ -55,6 +55,18 @@ void conform_schedule_number_phases(std::int32_t profile_id, ChargingSchedulePer
     }
 }
 
+/// \brief whether a charging schedule period of the given \p profile has a numberPhases below 1.
+bool has_number_phases_below_one(const ChargingProfile& profile) {
+    for (const auto& schedule : profile.chargingSchedule) {
+        for (const auto& period : schedule.chargingSchedulePeriod) {
+            if (period.numberPhases.has_value() && period.numberPhases.value() < 1) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 ///
 /// \brief sets attributes of the given \p profile according to the specification.
 /// 2.10. ChargingProfileType validFrom if absent set to current date
@@ -700,6 +712,10 @@ SetChargingProfileResponse SmartCharging::conform_validate_and_add_profile(Charg
 ProfileValidationResultEnum
 SmartCharging::conform_and_validate_profile_for_add(ChargingProfile& profile, std::int32_t evse_id,
                                                     AddChargingProfileSource source_of_request) {
+    // K01.FR.50: a new profile whose numberPhases is below 1 is rejected. Looked up here because
+    // validate_profile_schedules reads such a value as not given, so that stored profiles keep limiting.
+    const bool number_phases_below_one = has_number_phases_below_one(profile);
+
     auto result = this->conform_and_validate_profile(profile, evse_id, source_of_request);
 
     if (result == ProfileValidationResultEnum::Valid) {
@@ -708,6 +724,10 @@ SmartCharging::conform_and_validate_profile_for_add(ChargingProfile& profile, st
 
     if (result == ProfileValidationResultEnum::Valid) {
         result = validate_phase_conflict(profile);
+    }
+
+    if (result == ProfileValidationResultEnum::Valid && number_phases_below_one) {
+        result = ProfileValidationResultEnum::ChargingSchedulePeriodUnsupportedNumberPhases;
     }
 
     if (result == ProfileValidationResultEnum::Valid) {
@@ -1227,6 +1247,14 @@ ProfileValidationResultEnum SmartCharging::validate_profile_schedules(ChargingPr
                     // K01.FR.54
                     // TODO(mlitre): How to notify that this should be used for AC grid connection?
                 }
+            }
+
+            // K01.FR.50: the conversion between W and A cannot use a numberPhases below 1. A profile that was stored
+            // with such a value is read as if numberPhases was not given. New profiles with such a value are
+            // rejected in conform_and_validate_profile_for_add.
+            if (charging_schedule_period.numberPhases.has_value() &&
+                charging_schedule_period.numberPhases.value() < 1) {
+                charging_schedule_period.numberPhases.reset();
             }
 
             if (phase_type == CurrentPhaseType::AC) {
