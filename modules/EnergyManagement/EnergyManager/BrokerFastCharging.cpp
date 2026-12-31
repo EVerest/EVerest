@@ -115,7 +115,7 @@ void BrokerFastCharging::tradeImpl() {
                         }
 
                         if (number_of_phases.value == min_phases_import.value and time_slot_is_active) {
-                            context.ts_1ph_optimal = date::utc_clock::now();
+                            context.ts_1ph_optimal = std::chrono::steady_clock::now();
                         }
 
                         if (config.time_hysteresis_s > 0 and time_slot_is_active) {
@@ -125,8 +125,10 @@ void BrokerFastCharging::tradeImpl() {
                             // This should only be done in the currently active time slot. Ignore time hysteresis in
                             // other slots in the future or past.
                             // Only allow an actual change to 3ph if the time exceeds the configured hysteresis limit.
+                            // Measured on the steady clock, so that a change of the system time does not
+                            // stretch or cut the wait.
                             const auto stable_3ph = std::chrono::duration_cast<std::chrono::seconds>(
-                                                        globals.start_time - context.ts_1ph_optimal)
+                                                        std::chrono::steady_clock::now() - context.ts_1ph_optimal)
                                                         .count();
 
                             if (stable_3ph < config.time_hysteresis_s and

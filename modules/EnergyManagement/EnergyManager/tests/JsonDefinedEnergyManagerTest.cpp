@@ -5,7 +5,9 @@
 #include "EnergyManagerConfigJson.hpp"
 #include "everest/logging.hpp"
 
+#include <chrono>
 #include <fstream>
+#include <thread>
 
 namespace module {
 
@@ -93,5 +95,73 @@ void JsonDefinedEnergyManagerTest::run_test(std::vector<date::utc_clock::time_po
 
 //     run_test();
 // }
+
+namespace {
+
+// The number of phases the optimizer allows the first EVSE of the result
+int allowed_phases(const std::vector<types::energy::EnforcedLimits>& limits) {
+    return limits.at(0).limits_root_side.ac_max_phase_count.value().value;
+}
+
+} // namespace
+
+// The wait before going back to three phases (switch_3ph1ph_time_hysteresis_s) is a duration. The time of day
+// handed to run_optimizer must not stretch or cut it.
+class PhaseSwitchWaitTest : public JsonDefinedEnergyManagerTest {
+protected:
+    // 11 kW are available the whole time, so three phases are wanted from the first run on
+    void load_three_phases_wanted(int time_hysteresis_s) {
+        load_test(std::string(JSON_TESTS_LOCATION) + "/5_ac_phase_switching.json");
+        request.children.at(0).schedule_import.resize(1);
+        config.switch_3ph1ph_time_hysteresis_s = time_hysteresis_s;
+        impl.reset(
+            new EnergyManagerImpl(config, [](const std::vector<types::energy::EnforcedLimits>& limits) { return; }));
+    }
+};
+
+TEST_F(PhaseSwitchWaitTest, ThreePhasesAfterTheWait) {
+    load_three_phases_wanted(1);
+    EXPECT_EQ(allowed_phases(impl->run_optimizer(request, date::utc_clock::now())), 1);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    EXPECT_EQ(allowed_phases(impl->run_optimizer(request, date::utc_clock::now())), 3);
+}
+
+TEST_F(PhaseSwitchWaitTest, SystemTimeSetBackDoesNotStretchTheWait) {
+    load_three_phases_wanted(1);
+    EXPECT_EQ(allowed_phases(impl->run_optimizer(request, date::utc_clock::now())), 1);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    // the wait is over, and the system time was set back one hour in between
+    EXPECT_EQ(allowed_phases(impl->run_optimizer(request, date::utc_clock::now() - std::chrono::hours(1))), 3);
+}
+
+TEST_F(PhaseSwitchWaitTest, SystemTimeSetForwardDoesNotCutTheWait) {
+    load_three_phases_wanted(30);
+    EXPECT_EQ(allowed_phases(impl->run_optimizer(request, date::utc_clock::now())), 1);
+
+    // no time has passed, and the system time was set forward one hour in between
+    EXPECT_EQ(allowed_phases(impl->run_optimizer(request, date::utc_clock::now() + std::chrono::hours(1))), 1);
+}
+
+TEST_F(PhaseSwitchWaitTest, WaitStartsWhenOnePhaseWasLastWanted) {
+    load_three_phases_wanted(30);
+    auto& evse = request.children.at(0).children.at(0);
+    auto& available_power = request.children.at(0).schedule_import.at(0).limits_to_root.total_power_W;
+
+    // no wait for the first decision after plugging in
+    evse.evse_state = types::energy::EvseState::Unplugged;
+    impl->run_optimizer(request, date::utc_clock::now());
+    evse.evse_state = types::energy::EvseState::Charging;
+    EXPECT_EQ(allowed_phases(impl->run_optimizer(request, date::utc_clock::now())), 3);
+
+    // 2 kW are too little for three phases
+    available_power.value().value = 2000.0;
+    EXPECT_EQ(allowed_phases(impl->run_optimizer(request, date::utc_clock::now())), 1);
+
+    // 11 kW are back, and the wait has only just begun
+    available_power.value().value = 11000.0;
+    EXPECT_EQ(allowed_phases(impl->run_optimizer(request, date::utc_clock::now())), 1);
+}
 
 } // namespace module
