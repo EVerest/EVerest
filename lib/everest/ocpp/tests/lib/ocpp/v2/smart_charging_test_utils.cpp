@@ -21,6 +21,8 @@ bool operator==(const ChargingSchedulePeriod& a, const ChargingSchedulePeriod& b
     auto diff = std::abs(a.startPeriod - b.startPeriod);
     bool bRes = diff < 10; // allow for a small difference
     bRes = bRes && (a.limit == b.limit);
+    bRes = bRes && (a.limit_L2 == b.limit_L2);
+    bRes = bRes && (a.limit_L3 == b.limit_L3);
     bRes = bRes && (a.numberPhases == b.numberPhases);
     bRes = bRes && (a.phaseToUse == b.phaseToUse);
     bRes = bRes && (a.setpoint == b.setpoint);
@@ -50,6 +52,8 @@ bool operator==(const EnhancedChargingSchedulePeriod& a, const EnhancedChargingS
     auto diff = std::abs(a.startPeriod - b.startPeriod);
     bool bRes = diff < 10; // allow for a small difference
     bRes = bRes && (a.limit == b.limit);
+    bRes = bRes && (a.limit_L2 == b.limit_L2);
+    bRes = bRes && (a.limit_L3 == b.limit_L3);
     bRes = bRes && (a.numberPhases == b.numberPhases);
     bRes = bRes && (a.phaseToUse == b.phaseToUse);
     bRes = bRes && (a.setpoint == b.setpoint);
