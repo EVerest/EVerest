@@ -133,6 +133,18 @@ public:
     /// Returns without database work; consumers are notified when profile validity changes.
     virtual void on_connection_lost() = 0;
 
+    /// \brief Marks the current offline period as longer than the connectivity manager reports, by an unknown amount,
+    /// for example after a restart with a clock that cannot be trusted. While offline, profiles with maxOfflineDuration
+    /// are not valid, and those with invalidAfterOfflineDuration are deleted once the known part of the period exceeds
+    /// their maxOfflineDuration. If the duration is still unknown when the connection is restored, those with
+    /// invalidAfterOfflineDuration are deleted, because the period may have exceeded it, and the others become valid
+    /// again. Call it after on_connection_lost(). Notifies consumers asynchronously.
+    virtual void on_offline_duration_unknown() = 0;
+
+    /// \brief Ends the unknown duration set by on_offline_duration_unknown(), because the duration of the offline
+    /// period has become known. Call it right before on_connection_restored() with that duration.
+    virtual void on_offline_duration_known() = 0;
+
     /// \brief Schedules cleanup of profiles invalidated by the completed \p offline_duration.
     /// Must be called while the connectivity manager still reports this outage's disconnect time.
     /// Returns without database work and notifies consumers once, asynchronously, when profiles
@@ -227,8 +239,20 @@ private:
         std::chrono::steady_clock::time_point restored{};
         std::optional<std::chrono::steady_clock::duration> pending_reconnect;
         std::set<std::int32_t> processed_profiles;
+        // Profiles set after the connection was restored, before the reconnect cleanup completed, with the longest
+        // offline period that has affected them since
+        std::map<std::int32_t, std::optional<std::chrono::steady_clock::duration>> added_during_reconnect;
         bool notify_pending = false;
+        bool duration_unknown = false;
         std::chrono::seconds retry_delay{1};
+
+        std::optional<std::chrono::steady_clock::duration> pending_reconnect_for(std::int32_t profile_id) const {
+            if (!this->pending_reconnect.has_value()) {
+                return std::nullopt;
+            }
+            const auto added = this->added_during_reconnect.find(profile_id);
+            return added == this->added_during_reconnect.end() ? this->pending_reconnect : added->second;
+        }
     };
     everest::lib::util::monitor<OfflineState> m_offline_state;
     // Destroy and join the timer before the state, dynamic tracking, callbacks and context it uses.
@@ -255,6 +279,8 @@ public:
     ~SmartCharging() override = default;
 
     void on_connection_lost() override;
+    void on_offline_duration_unknown() override;
+    void on_offline_duration_known() override;
     void on_connection_restored(std::chrono::steady_clock::duration offline_duration) override;
 
     void handle_message(const ocpp::EnhancedMessage<MessageType>& message) override;

@@ -250,5 +250,87 @@ TEST(WebsocketReconnectSuppression, ExhaustedBudgetStopsRegardlessOfFlag) {
     EXPECT_FALSE(ws.should_reconnect());
 }
 
+// ---------------------------------------------------------------------------
+// restore_time_disconnected (K01.FR.101 offline time across restarts)
+// ---------------------------------------------------------------------------
+
+class NoNetworkProfilesConfiguration : public ConnectivityManagerConfiguration {
+public:
+    std::string get_network_configuration_priority() override {
+        return "";
+    }
+    void set_network_configuration_priority(const std::string& /*priority*/, const std::string& /*source*/) override {
+    }
+    std::optional<ocpp::v2::NetworkConnectionProfile> read_network_connection_profile(std::int32_t /*slot*/) override {
+        return std::nullopt;
+    }
+    bool write_network_connection_profile(std::int32_t /*slot*/, const ocpp::v2::NetworkConnectionProfile& /*profile*/,
+                                          const std::string& /*source*/) override {
+        return false;
+    }
+    void clear_network_connection_profile(std::int32_t /*slot*/) override {
+    }
+    bool get_allow_security_level_zero_connections() override {
+        return false;
+    }
+    std::int32_t get_security_profile() override {
+        return 1;
+    }
+    std::optional<std::int32_t> get_network_config_timeout() override {
+        return std::nullopt;
+    }
+    std::optional<WebsocketConnectionOptions> get_websocket_connection_options(std::int32_t /*slot*/) override {
+        return std::nullopt;
+    }
+    void set_active_security_profile(std::int32_t /*security_profile*/, const std::string& /*source*/) override {
+    }
+    void set_active_network_profile_slot(std::int32_t /*slot*/, const std::string& /*source*/) override {
+    }
+    std::optional<std::int32_t> get_active_network_profile_slot() override {
+        return std::nullopt;
+    }
+    void set_per_slot_ocpp_version(std::int32_t /*slot*/, const std::string& /*version*/,
+                                   const std::string& /*source*/) override {
+    }
+    void set_security_ctrl_security_profile(std::int32_t /*security_profile*/, const std::string& /*source*/) override {
+    }
+    void set_security_ctrl_identity(const std::string& /*identity*/, const std::string& /*source*/) override {
+    }
+    void set_active_message_timeout(std::int32_t /*message_timeout_s*/, const std::string& /*source*/) override {
+    }
+};
+
+TEST(RestoreTimeDisconnected, SetsTimeWhileNoDisconnectionIsRecorded) {
+    NoNetworkProfilesConfiguration configuration;
+    ConnectivityManager connectivity_manager{configuration, nullptr};
+    ASSERT_EQ(connectivity_manager.get_time_disconnected().time_since_epoch(), std::chrono::seconds(0));
+
+    // An offline period longer than the uptime starts before the epoch of the steady clock
+    const auto restored = std::chrono::steady_clock::now() - std::chrono::hours(24 * 365);
+    connectivity_manager.restore_time_disconnected(restored);
+
+    EXPECT_EQ(connectivity_manager.get_time_disconnected(), restored);
+}
+
+TEST(RestoreTimeDisconnected, KeepsRecordedTime) {
+    NoNetworkProfilesConfiguration configuration;
+    ConnectivityManager connectivity_manager{configuration, nullptr};
+    const auto first = std::chrono::steady_clock::now() - std::chrono::minutes(5);
+    connectivity_manager.restore_time_disconnected(first);
+
+    connectivity_manager.restore_time_disconnected(first - std::chrono::minutes(5));
+
+    EXPECT_EQ(connectivity_manager.get_time_disconnected(), first);
+}
+
+TEST(RestoreTimeDisconnected, IgnoresUnsetTime) {
+    NoNetworkProfilesConfiguration configuration;
+    ConnectivityManager connectivity_manager{configuration, nullptr};
+
+    connectivity_manager.restore_time_disconnected(std::chrono::steady_clock::time_point{});
+
+    EXPECT_EQ(connectivity_manager.get_time_disconnected().time_since_epoch(), std::chrono::seconds(0));
+}
+
 } // namespace
 } // namespace ocpp

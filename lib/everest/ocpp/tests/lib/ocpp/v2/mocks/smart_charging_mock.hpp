@@ -13,6 +13,8 @@ class SmartChargingMock : public SmartChargingInterface {
 public:
     MOCK_METHOD(void, handle_message, (const ocpp::EnhancedMessage<MessageType>& message));
     MOCK_METHOD(void, on_connection_lost, ());
+    MOCK_METHOD(void, on_offline_duration_unknown, ());
+    MOCK_METHOD(void, on_offline_duration_known, ());
     MOCK_METHOD(void, on_connection_restored, (std::chrono::steady_clock::duration offline_duration));
     MOCK_METHOD(std::vector<EnhancedCompositeSchedule>, get_all_composite_schedules,
                 (const std::int32_t duration, const ChargingRateUnitEnum& unit));

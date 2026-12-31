@@ -98,6 +98,8 @@ public:
                 get_der_control_pending_supersede_activations, (const DateTime& now), (override));
     MOCK_METHOD(std::vector<std::string>, get_der_controls_needing_start_notify, (const DateTime& now), (override));
     MOCK_METHOD(void, mark_der_control_started_notified, (const std::string& control_id), (override));
+    MOCK_METHOD(void, set_offline_since, (const std::optional<DateTime>& offline_since), (override));
+    MOCK_METHOD(std::optional<DateTime>, get_offline_since, (), (override));
 
     MOCK_METHOD(std::unique_ptr<everest::db::sqlite::StatementInterface>, new_statement, (const std::string& sql));
 

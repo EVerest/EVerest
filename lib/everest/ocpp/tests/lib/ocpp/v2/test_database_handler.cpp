@@ -167,6 +167,23 @@ TEST_F(DatabaseHandlerTest, TransactionDeleteNotFound) {
     EXPECT_NO_THROW(this->database_handler.transaction_delete("txIdNotFound"));
 }
 
+TEST_F(DatabaseHandlerTest, OfflineSinceNotStored) {
+    EXPECT_FALSE(this->database_handler.get_offline_since().has_value());
+}
+
+TEST_F(DatabaseHandlerTest, OfflineSinceSetGetAndClear) {
+    const DateTime offline_since{"2024-07-15T08:01:02.345Z"};
+    this->database_handler.set_offline_since(offline_since);
+    EXPECT_EQ(this->database_handler.get_offline_since(), std::optional<DateTime>{offline_since});
+
+    const DateTime later{"2024-07-15T09:00:00Z"};
+    this->database_handler.set_offline_since(later);
+    EXPECT_EQ(this->database_handler.get_offline_since(), std::optional<DateTime>{later});
+
+    this->database_handler.set_offline_since(std::nullopt);
+    EXPECT_FALSE(this->database_handler.get_offline_since().has_value());
+}
+
 TEST_F(DatabaseHandlerTest, KO1_FR27_DatabaseWithNoData_InsertProfile) {
     ChargingProfile profile;
     profile.id = 1;

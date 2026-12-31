@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <sqlite3.h>
 #include <string>
 #include <thread>
@@ -1483,6 +1484,305 @@ TEST_F(SmartChargingTestV21, OfflineDuration_TimerDeletesAtDeadline) {
 
     ASSERT_EQ(notification.wait_for(std::chrono::seconds(4)), std::future_status::ready);
     EXPECT_TRUE(database_handler->get_all_charging_profiles().empty());
+}
+
+// K01.FR.101: an offline period that started before a restart, and before the epoch of the steady clock
+TEST_F(SmartChargingTestV21, OfflineDuration_PeriodStartedBeforeSteadyClockEpochDeletesAtOnce) {
+    auto profile = SmartChargingTestUtils::get_charging_profile_from_file(
+        "offline_duration/invalid_after_offline_duration/TxProfile_invalid_after_offline_duration.json");
+    profile.maxOfflineDuration = 600;
+    profile.invalidAfterOfflineDuration = true;
+    database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    const auto now = std::chrono::steady_clock::now();
+    const auto disconnected = now - now.time_since_epoch() - std::chrono::hours(1);
+    ON_CALL(connectivity_manager, get_time_disconnected()).WillByDefault(testing::Return(disconnected));
+
+    auto notified = std::make_shared<std::promise<void>>();
+    auto notification = notified->get_future();
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call()).Times(1).WillOnce([this, notified] {
+        EXPECT_TRUE(database_handler->get_all_charging_profiles().empty());
+        notified->set_value();
+    });
+    smart_charging.on_connection_lost();
+
+    ASSERT_EQ(notification.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_TRUE(database_handler->get_all_charging_profiles().empty());
+}
+
+namespace {
+std::int32_t stack_level_of_composite_schedule(TestSmartCharging& smart_charging) {
+    const auto schedule = smart_charging.calculate_composite_schedule(
+        ocpp::DateTime{"2024-01-17T18:00:00"}, ocpp::DateTime{"2024-01-18T06:00:00"}, DEFAULT_EVSE_ID,
+        ChargingRateUnitEnum::W, false, false);
+    EXPECT_EQ(schedule.chargingSchedulePeriod.size(), 1);
+    return schedule.chargingSchedulePeriod.empty() ? -1 : schedule.chargingSchedulePeriod.front().stackLevel;
+}
+} // namespace
+
+// After a restart with a clock that cannot be trusted, the offline period lasts at least since startup
+TEST_F(SmartChargingTestV21, OfflineDuration_UnknownDurationInvalidatesWithoutDeleting) {
+    for (const auto& profile : SmartChargingTestUtils::get_charging_profiles_from_directory(
+             BASE_JSON_PATH_V2 + "/offline_duration/invalid_after_offline_duration/")) {
+        database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    }
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+    ON_CALL(connectivity_manager, get_time_disconnected())
+        .WillByDefault(testing::Return(std::chrono::steady_clock::now()));
+    smart_charging.on_connection_lost();
+    EXPECT_EQ(stack_level_of_composite_schedule(smart_charging), 2);
+
+    auto notified = std::make_shared<std::promise<void>>();
+    auto notification = notified->get_future();
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call()).Times(1).WillOnce([this, notified] {
+        EXPECT_EQ(stack_level_of_composite_schedule(smart_charging), 1);
+        notified->set_value();
+    });
+    smart_charging.on_offline_duration_unknown();
+
+    ASSERT_EQ(notification.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_EQ(database_handler->get_charging_profiles_for_evse(DEFAULT_EVSE_ID).size(), 2);
+}
+
+namespace {
+// Reconnects after an outage of unknown duration whose known part is shorter than maxOfflineDuration. With
+// \p known_offline_duration, the duration has become known at reconnect.
+void reconnect_after_unknown_duration(TestSmartCharging& smart_charging,
+                                      testing::MockFunction<void()>& set_charging_profiles_callback_mock,
+                                      testing::NiceMock<ConnectivityManagerMock>& connectivity_manager,
+                                      std::int32_t expected_stack_level_after_reconnect,
+                                      std::optional<std::chrono::seconds> known_offline_duration = std::nullopt) {
+    ON_CALL(connectivity_manager, get_time_disconnected())
+        .WillByDefault(testing::Return(std::chrono::steady_clock::now() - std::chrono::seconds(10)));
+
+    auto invalidated = std::make_shared<std::promise<void>>();
+    auto reconnected = std::make_shared<std::promise<void>>();
+    auto invalidated_notification = invalidated->get_future();
+    auto reconnected_notification = reconnected->get_future();
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call())
+        .Times(2)
+        .WillOnce([invalidated] { invalidated->set_value(); })
+        .WillOnce([&smart_charging, reconnected, expected_stack_level_after_reconnect] {
+            EXPECT_EQ(stack_level_of_composite_schedule(smart_charging), expected_stack_level_after_reconnect);
+            reconnected->set_value();
+        });
+    smart_charging.on_connection_lost();
+    smart_charging.on_offline_duration_unknown();
+    ASSERT_EQ(invalidated_notification.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_EQ(stack_level_of_composite_schedule(smart_charging), 1);
+
+    if (known_offline_duration.has_value()) {
+        smart_charging.on_offline_duration_known();
+        smart_charging.on_connection_restored(known_offline_duration.value());
+    } else {
+        smart_charging.on_connection_restored(std::chrono::seconds(10));
+    }
+
+    ASSERT_EQ(reconnected_notification.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_EQ(stack_level_of_composite_schedule(smart_charging), expected_stack_level_after_reconnect);
+}
+} // namespace
+
+// K01.FR.102: a profile with invalidAfterOfflineDuration that was invalid while offline is not reactivated
+TEST_F(SmartChargingTestV21, OfflineDuration_UnknownDurationDeletesFlaggedProfilesOnReconnect) {
+    for (const auto& profile : SmartChargingTestUtils::get_charging_profiles_from_directory(
+             BASE_JSON_PATH_V2 + "/offline_duration/invalid_after_offline_duration/")) {
+        database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    }
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+
+    reconnect_after_unknown_duration(smart_charging, set_charging_profiles_callback_mock, connectivity_manager, 1);
+
+    const auto profiles = database_handler->get_charging_profiles_for_evse(DEFAULT_EVSE_ID);
+    ASSERT_EQ(profiles.size(), 1);
+    EXPECT_FALSE(profiles.front().maxOfflineDuration.has_value());
+}
+
+// K01.FR.102: a profile without invalidAfterOfflineDuration that was invalid while offline becomes valid again
+TEST_F(SmartChargingTestV21, OfflineDuration_UnknownDurationReactivatesUnflaggedProfilesOnReconnect) {
+    for (auto profile : SmartChargingTestUtils::get_charging_profiles_from_directory(
+             BASE_JSON_PATH_V2 + "/offline_duration/invalid_after_offline_duration/")) {
+        profile.invalidAfterOfflineDuration = false;
+        database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    }
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+
+    reconnect_after_unknown_duration(smart_charging, set_charging_profiles_callback_mock, connectivity_manager, 2);
+
+    EXPECT_EQ(database_handler->get_charging_profiles_for_evse(DEFAULT_EVSE_ID).size(), 2);
+}
+
+namespace {
+// Profile 1 without maxOfflineDuration, profile 3 with invalidAfterOfflineDuration, profile 4 without it
+void insert_flagged_and_reusable_profiles(DatabaseHandler& database_handler) {
+    for (const auto& profile : SmartChargingTestUtils::get_charging_profiles_from_directory(
+             BASE_JSON_PATH_V2 + "/offline_duration/invalid_after_offline_duration/")) {
+        database_handler.insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    }
+    auto reusable = SmartChargingTestUtils::get_charging_profile_from_file(
+        "offline_duration/invalid_after_offline_duration/TxProfile_invalid_after_offline_duration.json");
+    reusable.id = 4;
+    reusable.stackLevel = 3;
+    reusable.invalidAfterOfflineDuration = false;
+    database_handler.insert_or_update_charging_profile(DEFAULT_EVSE_ID, reusable);
+}
+
+std::set<std::int32_t> profile_ids(DatabaseHandler& database_handler) {
+    std::set<std::int32_t> ids;
+    for (const auto& profile : database_handler.get_charging_profiles_for_evse(DEFAULT_EVSE_ID)) {
+        ids.insert(profile.id);
+    }
+    return ids;
+}
+} // namespace
+
+TEST_F(SmartChargingTestV21, OfflineDuration_UnknownDurationDeletesOnlyFlaggedProfilesOnReconnect) {
+    insert_flagged_and_reusable_profiles(*database_handler);
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+
+    reconnect_after_unknown_duration(smart_charging, set_charging_profiles_callback_mock, connectivity_manager, 3);
+
+    EXPECT_EQ(profile_ids(*database_handler), (std::set<std::int32_t>{1, 4}));
+}
+
+// K01.FR.102: after an offline period longer than maxOfflineDuration, only the reusable profile becomes valid again
+TEST_F(SmartChargingTestV21, OfflineDuration_UnknownDurationKnownAtReconnectDeletesOnlyFlaggedProfilesAfterLongOutage) {
+    insert_flagged_and_reusable_profiles(*database_handler);
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+
+    reconnect_after_unknown_duration(smart_charging, set_charging_profiles_callback_mock, connectivity_manager, 3,
+                                     std::chrono::seconds(900));
+
+    EXPECT_EQ(profile_ids(*database_handler), (std::set<std::int32_t>{1, 4}));
+}
+
+// Q12: after an offline period that turns out to be shorter than maxOfflineDuration, the profile is kept and valid
+TEST_F(SmartChargingTestV21, OfflineDuration_UnknownDurationKnownAtReconnectKeepsFlaggedProfilesAfterShortOutage) {
+    for (const auto& profile : SmartChargingTestUtils::get_charging_profiles_from_directory(
+             BASE_JSON_PATH_V2 + "/offline_duration/invalid_after_offline_duration/")) {
+        database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    }
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+
+    reconnect_after_unknown_duration(smart_charging, set_charging_profiles_callback_mock, connectivity_manager, 2,
+                                     std::chrono::seconds(60));
+
+    EXPECT_EQ(database_handler->get_charging_profiles_for_evse(DEFAULT_EVSE_ID).size(), 2);
+}
+
+TEST_F(SmartChargingTestV21, OfflineDuration_UnknownDurationKnownAtReconnectDeletesFlaggedProfilesAfterLongOutage) {
+    for (const auto& profile : SmartChargingTestUtils::get_charging_profiles_from_directory(
+             BASE_JSON_PATH_V2 + "/offline_duration/invalid_after_offline_duration/")) {
+        database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    }
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+
+    reconnect_after_unknown_duration(smart_charging, set_charging_profiles_callback_mock, connectivity_manager, 1,
+                                     std::chrono::seconds(900));
+
+    EXPECT_EQ(database_handler->get_charging_profiles_for_evse(DEFAULT_EVSE_ID).size(), 1);
+}
+
+TEST_F(SmartChargingTestV21, OfflineDuration_UnknownDurationEndsWithReconnect) {
+    for (const auto& profile : SmartChargingTestUtils::get_charging_profiles_from_directory(
+             BASE_JSON_PATH_V2 + "/offline_duration/invalid_after_offline_duration/")) {
+        database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    }
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+    reconnect_after_unknown_duration(smart_charging, set_charging_profiles_callback_mock, connectivity_manager, 1);
+    // The reconnect cleanup may still be completing
+    auto profile = SmartChargingTestUtils::get_charging_profile_from_file(
+        "offline_duration/invalid_after_offline_duration/TxProfile_invalid_after_offline_duration.json");
+    ASSERT_EQ(smart_charging.add_profile(profile, DEFAULT_EVSE_ID).status, ChargingProfileStatusEnum::Accepted);
+
+    // A later outage shorter than maxOfflineDuration keeps the profile valid
+    ON_CALL(connectivity_manager, get_time_disconnected())
+        .WillByDefault(testing::Return(std::chrono::steady_clock::now() - std::chrono::seconds(5)));
+    smart_charging.on_connection_lost();
+    EXPECT_EQ(stack_level_of_composite_schedule(smart_charging), 2);
+    smart_charging.on_connection_restored(std::chrono::seconds(5));
+    EXPECT_EQ(stack_level_of_composite_schedule(smart_charging), 2);
+    EXPECT_EQ(database_handler->get_charging_profiles_for_evse(DEFAULT_EVSE_ID).size(), 2);
+}
+
+TEST_F(SmartChargingTestV21, OfflineDuration_UnknownDurationStillDeletesWhenKnownPartExceedsMaxOfflineDuration) {
+    for (const auto& profile : SmartChargingTestUtils::get_charging_profiles_from_directory(
+             BASE_JSON_PATH_V2 + "/offline_duration/invalid_after_offline_duration/")) {
+        database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    }
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+    ON_CALL(connectivity_manager, get_time_disconnected())
+        .WillByDefault(testing::Return(std::chrono::steady_clock::now() - std::chrono::seconds(900)));
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call()).Times(testing::AnyNumber());
+    smart_charging.on_connection_lost();
+    smart_charging.on_offline_duration_unknown();
+
+    EXPECT_EQ(stack_level_of_composite_schedule(smart_charging), 1);
+    EXPECT_EQ(database_handler->get_charging_profiles_for_evse(DEFAULT_EVSE_ID).size(), 1);
+}
+
+// A change that needs a notification can happen while the previous notification runs
+TEST_F(SmartChargingTestV21, OfflineDuration_DurationKnownDuringNotificationNotifiesAgain) {
+    for (const auto& profile : SmartChargingTestUtils::get_charging_profiles_from_directory(
+             BASE_JSON_PATH_V2 + "/offline_duration/invalid_after_offline_duration/")) {
+        database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    }
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+    ON_CALL(connectivity_manager, get_time_disconnected())
+        .WillByDefault(testing::Return(std::chrono::steady_clock::now() - std::chrono::seconds(10)));
+
+    auto notified_again = std::make_shared<std::promise<void>>();
+    auto notification = notified_again->get_future();
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call())
+        .Times(2)
+        .WillOnce([this] {
+            this->smart_charging.on_offline_duration_known();
+            this->smart_charging.on_connection_restored(std::chrono::seconds(60));
+        })
+        .WillOnce([notified_again] { notified_again->set_value(); });
+    smart_charging.on_connection_lost();
+    smart_charging.on_offline_duration_unknown();
+
+    ASSERT_EQ(notification.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_EQ(stack_level_of_composite_schedule(smart_charging), 2);
+    EXPECT_EQ(database_handler->get_charging_profiles_for_evse(DEFAULT_EVSE_ID).size(), 2);
+}
+
+// K01.FR.102 applies to the offline period a profile was set in, not to one that ended before it was set
+TEST_F(SmartChargingTestV21, OfflineDuration_ProfileSetBeforeReconnectCleanupCompletedIsKept) {
+    for (const auto& profile : SmartChargingTestUtils::get_charging_profiles_from_directory(
+             BASE_JSON_PATH_V2 + "/offline_duration/invalid_after_offline_duration/")) {
+        database_handler->insert_or_update_charging_profile(DEFAULT_EVSE_ID, profile);
+    }
+    evse_manager->open_transaction(DEFAULT_EVSE_ID, TX_ID);
+    ON_CALL(connectivity_manager, get_time_disconnected())
+        .WillByDefault(testing::Return(std::chrono::steady_clock::now() - std::chrono::seconds(10)));
+    auto added = SmartChargingTestUtils::get_charging_profile_from_file(
+        "offline_duration/invalid_after_offline_duration/TxProfile_invalid_after_offline_duration.json");
+    added.id = 5;
+    added.stackLevel = 3;
+
+    auto invalidated = std::make_shared<std::promise<void>>();
+    auto reconnected = std::make_shared<std::promise<void>>();
+    auto invalidated_notification = invalidated->get_future();
+    auto reconnected_notification = reconnected->get_future();
+    EXPECT_CALL(set_charging_profiles_callback_mock, Call())
+        .Times(2)
+        .WillOnce([invalidated] { invalidated->set_value(); })
+        .WillOnce([this, added, reconnected]() mutable {
+            // The CSMS sets the profile while the reconnect cleanup is still in progress
+            EXPECT_EQ(this->smart_charging.add_profile(added, DEFAULT_EVSE_ID).status,
+                      ChargingProfileStatusEnum::Accepted);
+            EXPECT_EQ(stack_level_of_composite_schedule(this->smart_charging), 3);
+            reconnected->set_value();
+        });
+    smart_charging.on_connection_lost();
+    smart_charging.on_offline_duration_unknown();
+    ASSERT_EQ(invalidated_notification.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    smart_charging.on_connection_restored(std::chrono::seconds(10));
+
+    ASSERT_EQ(reconnected_notification.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_EQ(stack_level_of_composite_schedule(smart_charging), 3);
+    EXPECT_EQ(profile_ids(*database_handler), (std::set<std::int32_t>{1, 5}));
 }
 
 TEST_F(SmartChargingTestV21, OfflineDuration_TimerKeepsReusableProfile) {
