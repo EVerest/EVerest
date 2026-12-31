@@ -44,6 +44,7 @@ public:
     /// @brief Returns true if this certificate may be used to issue other certificates
     bool is_ca() const;
 
+public:
     /// @brief Gets x509 raw handle
     inline X509Handle* get() const {
         return x509.get();

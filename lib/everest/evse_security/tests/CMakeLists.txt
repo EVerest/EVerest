@@ -25,6 +25,16 @@ if(USING_TPM2)
     )
 endif()
 
+if(LIBEVSE_SECURITY_CTL)
+    target_sources(${TEST_TARGET_NAME} PRIVATE
+        ctl_tests.cpp
+        sync_tests.cpp
+    )
+    target_link_libraries(${TEST_TARGET_NAME} PRIVATE
+        evse_security_ctl
+    )
+endif()
+
 if(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
     add_compile_definitions(LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
 endif()
@@ -89,4 +99,16 @@ file(COPY
 file(COPY
     "${CMAKE_CURRENT_SOURCE_DIR}/openssl-pki.conf"
     DESTINATION "${LIBEVSE_SECURITY_TEST_DIR}/tests"
+)
+
+file(COPY
+    "${CMAKE_CURRENT_SOURCE_DIR}/configs"
+    DESTINATION "${LIBEVSE_SECURITY_TEST_DIR}/tests"
+    FILES_MATCHING PATTERN "*.cnf"
+)
+
+file(COPY
+    "${CMAKE_CURRENT_SOURCE_DIR}/CTL"
+    DESTINATION "${LIBEVSE_SECURITY_TEST_DIR}/tests"
+    FILES_MATCHING PATTERN "*"
 )

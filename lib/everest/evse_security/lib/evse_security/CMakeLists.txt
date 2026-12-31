@@ -1,4 +1,3 @@
-
 add_library(evse_security)
 add_library(everest::evse_security ALIAS evse_security)
 
@@ -23,6 +22,7 @@ if (LIBEVSE_CRYPTO_SUPPLIER_OPENSSL)
             crypto/openssl/openssl_crypto_supplier.cpp
             crypto/openssl/openssl_iso20.cpp
             crypto/openssl/openssl_provider.cpp
+
     )
 endif()
 
