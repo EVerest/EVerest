@@ -129,7 +129,7 @@ EnergyManagerImpl::run_optimizer(const types::energy::EnergyFlowRequest& request
             m->energy_flow_request.evse_state == types::energy::EvseState::Finished) {
             contexts[m->energy_flow_request.uuid].clear();
             contexts[m->energy_flow_request.uuid].ts_1ph_optimal =
-                globals.start_time - std::chrono::seconds(config.switch_3ph1ph_time_hysteresis_s);
+                std::chrono::steady_clock::now() - std::chrono::seconds(config.switch_3ph1ph_time_hysteresis_s);
         }
 
         // FIXME: check for actual optimizer_targets and create correct broker for this evse
