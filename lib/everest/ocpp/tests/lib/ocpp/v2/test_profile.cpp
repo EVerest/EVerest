@@ -834,4 +834,110 @@ TEST(MergeTxWithDefaultTest, TxProfileWithOnlyOperationModeWins) {
     EXPECT_TRUE(is_equal(merged[0].current_limit.limit, NO_LIMIT_SPECIFIED));
 }
 
+// phaseToUse is the phase a single-phase EV is to be connected on (K01.FR.46).
+// Only the schedule period carries it, so each step between the charging
+// profile and the composite schedule has to pass it on.
+IntermediatePeriod make_single_phase_period(std::int32_t start_period,
+                                            std::optional<std::int32_t> phase_to_use = std::nullopt) {
+    IntermediatePeriod p = make_default_period(start_period);
+    p.current_limit = {16.0F, NO_LIMIT_SPECIFIED, NO_LIMIT_SPECIFIED};
+    p.stack_level_current = 0;
+    p.stack_level_power = 0;
+    p.numberPhases = 1;
+    p.phaseToUse = phase_to_use;
+    return p;
+}
+
+TEST(PhaseToUseTest, PeriodEntryInitReadsPhaseToUse) {
+    ChargingSchedulePeriod period;
+    period.startPeriod = 0;
+    period.limit = 16.0F;
+    period.numberPhases = 1;
+    period.phaseToUse = 2;
+
+    ChargingSchedule schedule;
+    schedule.id = 1;
+    schedule.chargingRateUnit = ChargingRateUnitEnum::A;
+    schedule.chargingSchedulePeriod = {period};
+
+    ChargingProfile profile;
+    profile.id = 1;
+    profile.stackLevel = 0;
+    profile.chargingProfilePurpose = ChargingProfilePurposeEnum::TxProfile;
+    profile.chargingProfileKind = ChargingProfileKindEnum::Absolute;
+    profile.chargingSchedule = {schedule};
+
+    period_entry_t entry;
+    entry.init(ocpp::DateTime("2024-01-01T12:00:00Z"), 3600, period, profile);
+    EXPECT_EQ(entry.number_phases, 1);
+    EXPECT_EQ(entry.phase_to_use, 2);
+}
+
+TEST(PhaseToUseTest, TxProfilePhaseToUseSurvivesMergeWithTxDefault) {
+    IntermediateProfile tx = {make_single_phase_period(0, 2)};
+    IntermediateProfile tx_default = {make_default_period(0)};
+    tx_default[0].current_limit = {32.0F, NO_LIMIT_SPECIFIED, NO_LIMIT_SPECIFIED};
+
+    auto merged = merge_tx_profile_with_tx_default_profile(tx, tx_default);
+    ASSERT_EQ(merged.size(), 1);
+    EXPECT_EQ(merged[0].numberPhases, 1);
+    EXPECT_EQ(merged[0].phaseToUse, 2);
+}
+
+TEST(PhaseToUseTest, PhaseToUseSurvivesMergeByLowestLimit) {
+    IntermediateProfile no_limit = {make_default_period(0)};
+    IntermediateProfile tx = {make_single_phase_period(0, 2)};
+
+    auto merged = merge_profiles_by_lowest_limit({no_limit, tx, no_limit}, OcppProtocolVersion::v201);
+    ASSERT_EQ(merged.size(), 1);
+    EXPECT_EQ(merged[0].numberPhases, 1);
+    EXPECT_EQ(merged[0].phaseToUse, 2);
+}
+
+// Profiles whose phaseToUse values conflict should be rejected when they are
+// set (OCPP 2.0.1 Edition 4 Part 2, K 3.7 "Avoiding Phase Conflicts"). Until
+// that check exists the first contributor wins, as it does for operationMode.
+TEST(PhaseToUseTest, MergeByLowestLimitConflictKeepsFirstContributor) {
+    IntermediateProfile a = {make_single_phase_period(0, 1)};
+    IntermediateProfile b = {make_single_phase_period(0, 3)};
+
+    auto merged = merge_profiles_by_lowest_limit({a, b}, OcppProtocolVersion::v201);
+    ASSERT_EQ(merged.size(), 1);
+    EXPECT_EQ(merged[0].phaseToUse, 1);
+}
+
+// Two adjacent periods that differ only in phaseToUse are two periods: the EV
+// is moved from one phase to another.
+TEST(PhaseToUseTest, AdjacentPeriodsWithDifferentPhaseToUseNotCollapsed) {
+    IntermediateProfile profile = {make_single_phase_period(0, 1), make_single_phase_period(1800, 3)};
+
+    auto merged = merge_profiles_by_lowest_limit({profile}, OcppProtocolVersion::v201);
+    ASSERT_EQ(merged.size(), 2);
+    EXPECT_EQ(merged[0].phaseToUse, 1);
+    EXPECT_EQ(merged[1].phaseToUse, 3);
+
+    auto schedule = convert_intermediate_into_schedule(merged, ChargingRateUnitEnum::A, 48.0F, 3, 230.0F);
+    ASSERT_EQ(schedule.size(), 2);
+    EXPECT_EQ(schedule[0].startPeriod, 0);
+    EXPECT_EQ(schedule[0].numberPhases, 1);
+    EXPECT_EQ(schedule[0].phaseToUse, 1);
+    EXPECT_EQ(schedule[1].startPeriod, 1800);
+    EXPECT_EQ(schedule[1].numberPhases, 1);
+    EXPECT_EQ(schedule[1].phaseToUse, 3);
+}
+
+// Without phaseToUse nothing changes: the station picks the phase (K01.FR.47).
+TEST(PhaseToUseTest, OmittedPhaseToUseStaysUnset) {
+    IntermediateProfile profile = {make_single_phase_period(0), make_single_phase_period(1800)};
+
+    auto merged = merge_profiles_by_lowest_limit({profile}, OcppProtocolVersion::v201);
+    ASSERT_EQ(merged.size(), 1);
+    EXPECT_FALSE(merged[0].phaseToUse.has_value());
+
+    auto schedule = convert_intermediate_into_schedule(merged, ChargingRateUnitEnum::A, 48.0F, 3, 230.0F);
+    ASSERT_EQ(schedule.size(), 1);
+    EXPECT_EQ(schedule[0].numberPhases, 1);
+    EXPECT_FALSE(schedule[0].phaseToUse.has_value());
+}
+
 } // namespace

@@ -122,6 +122,7 @@ void period_entry_t::init(const DateTime& in_start, int in_duration, const Charg
     start = DateTime(start_tp + seconds(in_period.startPeriod));
     end = DateTime(start_tp + seconds(in_duration));
     number_phases = in_period.numberPhases;
+    phase_to_use = in_period.phaseToUse;
     stack_level = in_profile.stackLevel;
     charging_rate_unit = in_profile.chargingSchedule.front().chargingRateUnit;
     limit.limit = in_period.limit.value_or(NO_LIMIT_SPECIFIED);
@@ -572,6 +573,7 @@ IntermediateProfile combine_list_of_profiles(const std::vector<IntermediateProfi
             (period.current_setpoint != combined.back().current_setpoint) ||
             (period.power_setpoint != combined.back().power_setpoint) ||
             (period.numberPhases != combined.back().numberPhases) ||
+            (period.phaseToUse != combined.back().phaseToUse) ||
             (period.stack_level_current != combined.back().stack_level_current) ||
             (period.stack_level_power != combined.back().stack_level_power) ||
             (effective_mode(period.operationMode) != effective_mode(combined.back().operationMode))) {
@@ -646,6 +648,7 @@ IntermediateProfile merge_tx_profile_with_tx_default_profile(const IntermediateP
                 period.current_setpoint = it->current_setpoint;
                 period.power_setpoint = it->power_setpoint;
                 period.numberPhases = it->numberPhases;
+                period.phaseToUse = it->phaseToUse;
                 period.operationMode = it->operationMode;
                 period.stack_level_current = it->stack_level_current;
                 period.stack_level_power = it->stack_level_power;
@@ -738,6 +741,18 @@ IntermediateProfile merge_profiles_by_lowest_limit(const std::vector<Intermediat
                                   << ", saw "
                                   << conversions::operation_mode_enum_to_string(new_period.operationMode.value())
                                   << " (SetpointPriority not yet implemented).";
+                }
+            }
+
+            // phaseToUse is only valid together with numberPhases = 1 (K01.FR.19). Profiles whose
+            // values conflict should have been rejected when they were set, so the first
+            // contributor that names a phase is kept.
+            if (new_period.phaseToUse.has_value()) {
+                if (!period.phaseToUse.has_value()) {
+                    period.phaseToUse = new_period.phaseToUse;
+                } else if (period.phaseToUse != new_period.phaseToUse) {
+                    EVLOG_warning << "Conflicting phaseToUse: keeping " << period.phaseToUse.value() << ", saw "
+                                  << new_period.phaseToUse.value() << ".";
                 }
             }
         }
@@ -854,6 +869,7 @@ convert_intermediate_into_schedule(const IntermediateProfile& profile, ChargingR
         EnhancedChargingSchedulePeriod period_out{};
         period_out.startPeriod = period.startPeriod;
         period_out.numberPhases = period.numberPhases;
+        period_out.phaseToUse = period.phaseToUse;
 
         if (is_equal(period.current_limit.limit, NO_LIMIT_SPECIFIED) &&
             is_equal(period.power_limit.limit, NO_LIMIT_SPECIFIED)) {
@@ -919,7 +935,8 @@ convert_intermediate_into_schedule(const IntermediateProfile& profile, ChargingR
         period_out.operationMode = period.operationMode;
 
         if (output.empty() || (period_out.limit != output.back().limit) ||
-            (period_out.numberPhases != output.back().numberPhases) || period_out.setpoint != output.back().setpoint ||
+            (period_out.numberPhases != output.back().numberPhases) ||
+            (period_out.phaseToUse != output.back().phaseToUse) || period_out.setpoint != output.back().setpoint ||
             period_out.dischargeLimit != output.back().dischargeLimit ||
             period_out.operationMode != output.back().operationMode) {
             output.push_back(period_out);
