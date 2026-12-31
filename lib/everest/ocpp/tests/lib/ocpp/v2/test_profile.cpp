@@ -754,7 +754,8 @@ namespace {
 // Used by tests that need to differentiate periods solely by operationMode.
 IntermediatePeriod make_default_period(std::int32_t start_period,
                                        std::optional<OperationModeEnum> op_mode = std::nullopt) {
-    IntermediatePeriod p;
+    // value-initialize so the members not set below (stack_level_current and stack_level_power) don't hold garbage
+    IntermediatePeriod p{};
     p.startPeriod = start_period;
     p.current_limit = {NO_LIMIT_SPECIFIED, NO_LIMIT_SPECIFIED, NO_LIMIT_SPECIFIED};
     p.power_limit = {NO_LIMIT_SPECIFIED, NO_LIMIT_SPECIFIED, NO_LIMIT_SPECIFIED};
