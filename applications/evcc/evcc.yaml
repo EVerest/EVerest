@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright Pionix GmbH and Contributors to EVerest
+interval: 10s
+mqtt:
+  broker: 127.0.0.1:1883
+  topic: evcc
+
+chargers:
+  - name: everest
+    type: custom
+    status:
+      source: mqtt
+      topic: evcc_bridge/status
+      timeout: 10s
+    enabled:
+      source: mqtt
+      topic: evcc_bridge/enabled
+      timeout: 10s
+    enable:
+      source: sequence
+      set:
+        - source: mqtt
+          topic: evcc_bridge/set/enable
+        - source: script
+          cmd: '/usr/bin/python3 -B /usr/libexec/everest-evcc/settle.py enable ${enable}'
+          timeout: 11s
+    maxcurrent:
+      source: sequence
+      set:
+        - source: mqtt
+          topic: evcc_bridge/set/current
+        - source: script
+          cmd: '/usr/bin/python3 -B /usr/libexec/everest-evcc/settle.py current ${maxcurrent}'
+          timeout: 11s
+    maxcurrentmillis:
+      source: sequence
+      set:
+        - source: mqtt
+          topic: evcc_bridge/set/current
+        - source: script
+          cmd: '/usr/bin/python3 -B /usr/libexec/everest-evcc/settle.py current ${maxcurrentmillis}'
+          timeout: 11s
+    power:
+      source: mqtt
+      topic: evcc_bridge/power
+      timeout: 10s
+    energy:
+      source: mqtt
+      topic: evcc_bridge/energy
+      timeout: 10s
+    currents:
+      - source: mqtt
+        topic: evcc_bridge/L1
+        timeout: 10s
+      - source: mqtt
+        topic: evcc_bridge/L2
+        timeout: 10s
+      - source: mqtt
+        topic: evcc_bridge/L3
+        timeout: 10s
+    voltages:
+      - source: mqtt
+        topic: evcc_bridge/voltage/L1
+        timeout: 10s
+      - source: mqtt
+        topic: evcc_bridge/voltage/L2
+        timeout: 10s
+      - source: mqtt
+        topic: evcc_bridge/voltage/L3
+        timeout: 10s
+
+loadpoints:
+  - title: EVerest
+    charger: everest
+    mode: 'off'
