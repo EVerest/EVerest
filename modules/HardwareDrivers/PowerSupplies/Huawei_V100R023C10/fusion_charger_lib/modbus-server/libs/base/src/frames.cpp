@@ -32,7 +32,7 @@ std::string GenericPDU::to_string() const {
     ret += "GenericPDU(fn_code: " + std::to_string(function_code) + ", data: [";
 
     size_t data_size = data.size();
-    for (int i = 0; i < data_size; i++) {
+    for (size_t i = 0; i < data_size; i++) {
         ret += std::to_string(data[i]);
         if (i != data_size - 1) {
             ret += ", ";

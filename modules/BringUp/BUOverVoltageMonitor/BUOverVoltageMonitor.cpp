@@ -70,7 +70,7 @@ void BUOverVoltageMonitor::ready() {
         auto vars = Table(table_content);
 
         vars.SelectColumn(0).Border(LIGHT);
-        for (int i = 0; i < table_content.size(); i++) {
+        for (int i = 0; i < static_cast<int>(table_content.size()); i++) {
             vars.SelectRow(i).Border(LIGHT);
         }
 

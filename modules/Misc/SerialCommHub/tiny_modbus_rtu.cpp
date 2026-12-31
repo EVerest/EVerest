@@ -490,7 +490,7 @@ std::vector<uint16_t> TinyModbusRTU::txrx_impl(uint8_t device_address, FunctionC
         rxtx_gpio.set(false);
 
         uint8_t* buffer = req.data();
-        ssize_t written = 0;
+        size_t written = 0;
 
         while (written < req.size()) {
             ssize_t c = write(fd, &buffer[written], req.size() - written);

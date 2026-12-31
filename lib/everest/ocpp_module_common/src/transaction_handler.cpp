@@ -64,7 +64,7 @@ bool TransactionHandler::is_ev_connect_timeout(const int32_t evse_id, const std:
 
 void TransactionHandler::add_transaction_data(const int32_t evse_id,
                                               const std::shared_ptr<TransactionData>& transaction_data) {
-    if (evse_id <= 0 or evse_id > this->tx_start_stop_conditions.size()) {
+    if (evse_id <= 0 or static_cast<std::size_t>(evse_id) > this->tx_start_stop_conditions.size()) {
         throw std::out_of_range("Can not add transaction data for evse_id <= 0 or > nr_of_evses");
     }
     this->evse_id_transaction_data_map[evse_id] = transaction_data;

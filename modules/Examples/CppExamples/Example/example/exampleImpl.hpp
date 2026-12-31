@@ -77,9 +77,9 @@ public:
 
     // ev@8ea32d28-373f-4c90-ae5e-b4fcc74e2a61:v1
     // insert your public definitions here
-    Everest::config::ConfigChangeResult on_current_changed(const double& new_current);
-    Everest::config::ConfigChangeResult on_enum_test_changed(const std::string& new_value);
-    Everest::config::ConfigChangeResult on_enum_test2_changed(const int& new_value);
+    Everest::config::ConfigChangeResult on_current_changed(const double& new_current) override;
+    Everest::config::ConfigChangeResult on_enum_test_changed(const std::string& new_value) override;
+    Everest::config::ConfigChangeResult on_enum_test2_changed(const int& new_value) override;
     // ev@8ea32d28-373f-4c90-ae5e-b4fcc74e2a61:v1
 
 protected:

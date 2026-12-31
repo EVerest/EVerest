@@ -32,7 +32,7 @@ auth_token_validatorImpl::handle_validate_token(types::authorization::ProvidedId
                 break;
             }
         }
-    } catch (std::ifstream::failure e) {
+    } catch (const std::ifstream::failure&) {
         EVLOG_error << "Error opening/reading file " + mod->config.allowlist_file;
     }
 

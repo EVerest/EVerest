@@ -144,7 +144,7 @@ int SerialDevice::rx(std::vector<std::uint8_t>& rxbuf, std::optional<int> initia
             break;
         } else { // received more bytes, add them to buffer
             // do we have space in the rx buffer left?
-            if (bytes_read_total >= rxbuf.capacity()) {
+            if (static_cast<size_t>(bytes_read_total) >= rxbuf.capacity()) {
                 // no buffer space left, but more to read.
                 EVLOG_info
                     << R"(No buffer space left, but more to read. (Did you mean to set "ignore_echo" to "false"?))";

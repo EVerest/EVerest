@@ -53,7 +53,7 @@ constexpr void update_position(std::uint8_t*& ptr, std::int32_t& remaining, std:
 template <typename T>
 constexpr bool struct_copy(T& dest, const std::uint8_t*& ptr, std::int32_t& remaining, const std::string& err_message) {
     bool bResult{false};
-    if (remaining < sizeof(T)) {
+    if (remaining < 0 || static_cast<std::size_t>(remaining) < sizeof(T)) {
         log_warning(err_message);
     } else {
         std::memcpy(&dest, ptr, sizeof(T));
@@ -76,7 +76,7 @@ constexpr bool struct_copy(T& dest, const std::uint8_t*& ptr, std::int32_t& rema
 template <typename T>
 constexpr bool struct_copy(std::uint8_t*& ptr, const T& src, std::int32_t& remaining, const std::string& err_message) {
     bool bResult{false};
-    if (remaining < sizeof(T)) {
+    if (remaining < 0 || static_cast<std::size_t>(remaining) < sizeof(T)) {
         log_warning(err_message);
     } else {
         std::memcpy(ptr, &src, sizeof(T));
@@ -99,7 +99,7 @@ constexpr bool struct_copy(std::uint8_t*& ptr, const T& src, std::int32_t& remai
 inline bool der_copy(std::uint8_t*& ptr, const openssl::DER& src, std::int32_t& remaining,
                      const std::string& err_message) {
     bool bResult{false};
-    if (remaining < src.size()) {
+    if (remaining < 0 || static_cast<std::size_t>(remaining) < src.size()) {
         log_warning(err_message + ' ' + std::to_string(remaining) + '/' + std::to_string(src.size()));
     } else {
         std::memcpy(ptr, src.get(), src.size());

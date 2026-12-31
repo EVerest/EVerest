@@ -74,56 +74,55 @@ ErrorHandling::ErrorHandling(const std::unique_ptr<evse_board_supportIntf>& _r_b
     inoperative_error_use_vendor_id(_inoperative_error_use_vendor_id) {
 
     // Subscribe to bsp driver to receive Errors from the bsp hardware
-    r_bsp->subscribe_all_errors([this](const Everest::error::Error& error) { process_error(); },
-                                [this](const Everest::error::Error& error) { process_error(); });
+    r_bsp->subscribe_all_errors([this](const Everest::error::Error&) { process_error(); },
+                                [this](const Everest::error::Error&) { process_error(); });
 
     // Subscribe to HLC to receive errors from ISO15118 charger module
     if (r_hlc.size() > 0) {
-        r_hlc[0]->subscribe_all_errors([this](const Everest::error::Error& error) { process_error(); },
-                                       [this](const Everest::error::Error& error) { process_error(); });
+        r_hlc[0]->subscribe_all_errors([this](const Everest::error::Error&) { process_error(); },
+                                       [this](const Everest::error::Error&) { process_error(); });
     }
 
     // Subscribe to connector lock to receive errors from connector lock hardware
     if (r_connector_lock.size() > 0) {
-        r_connector_lock[0]->subscribe_all_errors([this](const Everest::error::Error& error) { process_error(); },
-                                                  [this](const Everest::error::Error& error) { process_error(); });
+        r_connector_lock[0]->subscribe_all_errors([this](const Everest::error::Error&) { process_error(); },
+                                                  [this](const Everest::error::Error&) { process_error(); });
     }
 
     // Subscribe to ac_rcd to receive errors from AC RCD hardware
     if (r_ac_rcd.size() > 0) {
-        r_ac_rcd[0]->subscribe_all_errors([this](const Everest::error::Error& error) { process_error(); },
-                                          [this](const Everest::error::Error& error) { process_error(); });
+        r_ac_rcd[0]->subscribe_all_errors([this](const Everest::error::Error&) { process_error(); },
+                                          [this](const Everest::error::Error&) { process_error(); });
     }
 
     // Subscribe to ac_rcd to receive errors from IMD hardware
     if (r_imd.size() > 0) {
-        r_imd[0]->subscribe_all_errors([this](const Everest::error::Error& error) { process_error(); },
-                                       [this](const Everest::error::Error& error) { process_error(); });
+        r_imd[0]->subscribe_all_errors([this](const Everest::error::Error&) { process_error(); },
+                                       [this](const Everest::error::Error&) { process_error(); });
     }
 
     // Subscribe to powersupply to receive errors from DC powersupply hardware
     if (r_powersupply.size() > 0) {
-        r_powersupply[0]->subscribe_all_errors([this](const Everest::error::Error& error) { process_error(); },
-                                               [this](const Everest::error::Error& error) { process_error(); });
+        r_powersupply[0]->subscribe_all_errors([this](const Everest::error::Error&) { process_error(); },
+                                               [this](const Everest::error::Error&) { process_error(); });
     }
 
     // Subscribe to powermeter to receive errors from powermeter hardware
     if (r_powermeter.size() > 0) {
-        r_powermeter[0]->subscribe_all_errors([this](const Everest::error::Error& error) { process_error(); },
-                                              [this](const Everest::error::Error& error) { process_error(); });
+        r_powermeter[0]->subscribe_all_errors([this](const Everest::error::Error&) { process_error(); },
+                                              [this](const Everest::error::Error&) { process_error(); });
     }
 
     // Subscribe to slac to receive errors from SLAC module
     if (r_slac.size() > 0) {
-        r_slac[0]->subscribe_all_errors([this](const Everest::error::Error& error) { process_error(); },
-                                        [this](const Everest::error::Error& error) { process_error(); });
+        r_slac[0]->subscribe_all_errors([this](const Everest::error::Error&) { process_error(); },
+                                        [this](const Everest::error::Error&) { process_error(); });
     }
 
     // Subscribe to over_voltage_monitor to receive errors from over voltage monitor hardware
     if (r_over_voltage_monitor.size() > 0) {
-        r_over_voltage_monitor[0]->subscribe_all_errors(
-            [this](const Everest::error::Error& error) { process_error(); },
-            [this](const Everest::error::Error& error) { process_error(); });
+        r_over_voltage_monitor[0]->subscribe_all_errors([this](const Everest::error::Error&) { process_error(); },
+                                                        [this](const Everest::error::Error&) { process_error(); });
     }
 }
 

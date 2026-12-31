@@ -262,7 +262,6 @@ public:
 private:
     MQTTAbstraction& m_mqtt_abstraction;
     std::shared_ptr<TypedHandler> m_get_config_token;
-    ConfigServiceInterface& m_config_svc;
     std::function<void()> m_unregister_config_update_handler;
 };
 

@@ -72,9 +72,9 @@ pdu::GenericPDU PDUCorrelationLayer::request_response(const pdu::GenericPDU& req
 
         // check if we have a response
         ssize_t index = -1;
-        for (ssize_t i = 0; i < this->listening_for_response.size(); i++) {
+        for (std::size_t i = 0; i < this->listening_for_response.size(); i++) {
             if (this->listening_for_response[i].context == context) {
-                index = i;
+                index = static_cast<ssize_t>(i);
             }
         }
 

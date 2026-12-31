@@ -56,7 +56,7 @@ struct StubConfigService : ::Everest::config::ConfigServiceInterface {
                                       std::optional<int> slot_id) override {
         return {};
     }
-    bool set_description(int, const std::string&) {
+    bool set_description(int, const std::string&) override {
         return true;
     }
     GetConfigurationResult get_configuration_v(int, bool) override {

@@ -13,7 +13,7 @@
 namespace Everest {
 namespace error {
 
-struct ErrorTypeMap;
+class ErrorTypeMap;
 
 class ErrorFactory {
 public:

@@ -45,8 +45,6 @@ TEST(DataProviderHoldingUnsolicitated, basic_positive_test) {
 }
 
 TEST(DataProviderUnsolicitatedEvent, basic_positive_test) {
-    bool unsolicitated_report = true;
-
     DataProviderUnsolicitatedEvent<std::uint16_t> data_provider(0x1234);
     modbus::registers::data_providers::DataProviderHolding<std::uint16_t>& data_provider_base = data_provider;
     modbus::registers::complex_registers::ElementaryRegister<std::uint16_t> reg(

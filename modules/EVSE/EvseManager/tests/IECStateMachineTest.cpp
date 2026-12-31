@@ -226,7 +226,7 @@ TEST(IECStateMachine, deadlock_test) {
 
     std::uint8_t signal_lock_count = 0;
 
-    state_machine.signal_lock.connect([&signal_lock_count, &bsp]() {
+    state_machine.signal_lock.connect([&signal_lock_count]() {
         signal_lock_count++;
         std::cout << "signal_lock" << std::endl;
         // bsp.events.push(BspStubDeadlock::events_t::signal_lock);
@@ -292,7 +292,7 @@ TEST(IECStateMachine, deadlock_fix) {
 
     std::uint8_t signal_lock_count = 0;
 
-    state_machine.signal_lock.connect([&signal_lock_count, &bsp]() {
+    state_machine.signal_lock.connect([&signal_lock_count]() {
         signal_lock_count++;
         std::cout << "signal_lock" << std::endl;
         // bsp.events.push(BspStubDeadlock::events_t::signal_lock);

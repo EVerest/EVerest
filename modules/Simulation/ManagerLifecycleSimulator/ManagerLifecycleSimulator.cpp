@@ -16,7 +16,7 @@ constexpr auto BLOCKED_SHUTDOWN_SLEEP_DURATION = std::chrono::milliseconds(10000
 void ManagerLifecycleSimulator::init() {
     const std::string EXIT_TOPIC = "everest_api/" + this->info.id + "/cmd/exit";
     EVLOG_info << "ManagerLifecycleSimulator: subscribing to exit command on topic: " << EXIT_TOPIC;
-    this->mqtt.subscribe(EXIT_TOPIC, [this](const std::string& payload) {
+    this->mqtt.subscribe(EXIT_TOPIC, [](const std::string& payload) {
         int exit_code = EXIT_SUCCESS;
         if (!payload.empty()) {
             try {

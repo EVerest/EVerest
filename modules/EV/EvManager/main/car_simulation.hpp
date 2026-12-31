@@ -20,12 +20,12 @@ public:
                   const std::vector<std::unique_ptr<ISO15118_evIntf>>& r_ev_,
                   const std::vector<std::unique_ptr<ev_slacIntf>>& r_slac_,
                   const std::unique_ptr<ev_managerImplBase>& p_ev_manager_, const module::Conf& config_) :
+        config(config_),
+        timepoint_last_update(std::chrono::steady_clock::now()),
         r_ev_board_support(r_ev_board_support_),
         r_ev(r_ev_),
         r_slac(r_slac_),
-        p_ev_manager(p_ev_manager_),
-        config(config_),
-        timepoint_last_update(std::chrono::steady_clock::now()){};
+        p_ev_manager(p_ev_manager_){};
     ~CarSimulation() = default;
 
     // Reset an idle vehicle's commands and battery while preserving its presence, its measured

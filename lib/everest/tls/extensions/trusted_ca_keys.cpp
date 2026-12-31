@@ -281,7 +281,7 @@ trusted_ca_keys_t convert(const std::uint8_t* extension_data, const std::size_t 
     if ((extension_data != nullptr) && (len <= std::numeric_limits<std::uint16_t>::max()) && (len >= 2)) {
         std::int32_t remaining = uint16(extension_data);
         extension_data += 2;
-        if (remaining != (len - 2)) {
+        if (static_cast<std::size_t>(remaining) != (len - 2)) {
             log_warning("trusted_ca_keys extension: TrustedAuthorities decode error");
         } else {
             bResult = true;

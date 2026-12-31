@@ -8,7 +8,7 @@
 
 namespace {
 inline std::uint16_t get_u16(const std::vector<std::uint8_t>& vec, std::uint8_t start_index) {
-    if (vec.size() < start_index + 1)
+    if (vec.size() < start_index + 2U)
         return 0;
     return (static_cast<std::uint16_t>(vec[start_index + 1]) << 8) | static_cast<std::uint16_t>(vec[start_index]);
 }
@@ -18,7 +18,7 @@ inline std::uint16_t get_u16(const std::vector<std::uint8_t>& vec) {
 }
 
 inline std::uint32_t get_u32(const std::vector<std::uint8_t>& vec, std::uint8_t start_index) {
-    if (vec.size() < start_index + 3)
+    if (vec.size() < start_index + 4U)
         return 0;
     return (static_cast<std::uint32_t>(vec[start_index + 3]) << 24) |
            (static_cast<std::uint32_t>(vec[start_index + 2]) << 16) |
@@ -30,7 +30,7 @@ inline std::uint32_t get_u32(const std::vector<std::uint8_t>& vec) {
 }
 
 inline std::uint64_t get_u64(const std::vector<std::uint8_t>& vec, std::uint8_t start_index) {
-    if (vec.size() < start_index + 7)
+    if (vec.size() < start_index + 8U)
         return 0;
     return (static_cast<std::uint64_t>(vec[start_index + 7]) << 56) |
            (static_cast<std::uint64_t>(vec[start_index + 6]) << 48) |
@@ -447,8 +447,9 @@ ast_app_layer::CommandResult powermeterImpl::process_response(const std::vector<
 
     // split into multiple command responses
     std::uint8_t dest_addr = response_message.at(0);
-    std::uint16_t i = 1;
-    while ((i + 4) <= response_size) {
+    constexpr std::size_t part_header_len = 5; // command, length and status
+    std::size_t i = 1;
+    while ((i + part_header_len) <= response_size) {
         std::uint16_t part_cmd = (static_cast<std::uint16_t>(response_message.at(i + 1)) << 8) | response_message.at(i);
         std::uint16_t part_len =
             (static_cast<std::uint16_t>(response_message.at(i + 3)) << 8) | response_message.at(i + 2);
@@ -460,7 +461,7 @@ ast_app_layer::CommandResult powermeterImpl::process_response(const std::vector<
             response_status = part_status;
         }
 
-        if ((i + part_len - 1) <= response_size) {
+        if ((part_len >= part_header_len) && ((i + part_len) <= response_size)) {
             std::vector<std::uint8_t> part_data((response_message.begin() + i + 5),
                                                 (response_message.begin() + i + part_len));
 
@@ -904,6 +905,7 @@ ast_app_layer::CommandResult powermeterImpl::process_response(const std::vector<
 
         } else {
             EVLOG_error << "Error: Malformed data.";
+            break;
         }
         i += part_len;
     }

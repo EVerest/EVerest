@@ -47,7 +47,6 @@ namespace defs = everest::lib::slac::defs;
 namespace messages = everest::lib::slac::messages;
 
 constexpr std::uint16_t SET_KEY_REQ = defs::MMTYPE_CM_SET_KEY | defs::MMTYPE_MODE_REQ;
-constexpr std::uint16_t AMP_MAP_REQ = defs::MMTYPE_CM_AMP_MAP | defs::MMTYPE_MODE_REQ;
 constexpr std::uint16_t SLAC_PARM_CNF = defs::MMTYPE_CM_SLAC_PARAM | defs::MMTYPE_MODE_CNF;
 constexpr std::uint16_t ATTEN_CHAR_IND = defs::MMTYPE_CM_ATTEN_CHAR | defs::MMTYPE_MODE_IND;
 

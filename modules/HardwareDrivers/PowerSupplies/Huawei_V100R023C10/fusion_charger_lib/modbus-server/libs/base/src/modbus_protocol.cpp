@@ -90,7 +90,7 @@ modbus_server::ModbusTCPProtocol::try_receive() {
 
     auto data = this->transport->read_bytes(length - 1);
 
-    if (data.size() != length - 1) {
+    if (data.size() != length - 1U) {
         throw std::runtime_error("Transport returned less data than requested");
     }
 

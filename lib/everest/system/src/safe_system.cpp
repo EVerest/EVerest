@@ -15,8 +15,6 @@
 #include <stdexcept>
 
 namespace {
-constexpr int STRERROR_BUF_SIZE = 128;
-
 inline void kill_and_wait(int pid_fd) {
     syscall(SYS_pidfd_send_signal, pid_fd, SIGKILL, NULL, 0);
     siginfo_t status_info;

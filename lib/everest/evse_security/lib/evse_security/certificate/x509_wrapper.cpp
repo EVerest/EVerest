@@ -60,10 +60,10 @@ X509Wrapper::X509Wrapper(X509Handle_ptr&& x509, const fs::path& file) : x509(std
 }
 
 X509Wrapper::X509Wrapper(const X509Wrapper& other) :
-    x509(std::move(CryptoSupplier::x509_duplicate_unique(other.get()))),
-    file(other.file),
+    x509(CryptoSupplier::x509_duplicate_unique(other.get())),
     valid_in(other.valid_in),
-    valid_to(other.valid_to) {
+    valid_to(other.valid_to),
+    file(other.file) {
 #ifdef DEBUG_MODE_EVSE_SECURITY
     debug_common_name = other.debug_common_name;
 #endif

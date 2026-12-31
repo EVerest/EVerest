@@ -255,7 +255,8 @@ TEST(FixedVectorTest, CopyAssignmentEdgeCases) {
     // Case 4: Self-assignment
     fixed_vector<int, 5> self_assign;
     self_assign.push_back(123);
-    self_assign = self_assign;
+    const auto& self_reference = self_assign;
+    self_assign = self_reference;
     EXPECT_EQ(self_assign.size(), 1);
     EXPECT_EQ(self_assign[0], 123);
 }

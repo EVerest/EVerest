@@ -641,7 +641,7 @@ void ConfigServiceClient::mqtt_config_update(const nlohmann::json& data) {
 
 MqttConfigServiceHandler::MqttConfigServiceHandler(MQTTAbstraction& mqtt_abstraction,
                                                    ConfigServiceInterface& config_svc) :
-    m_mqtt_abstraction(mqtt_abstraction), m_config_svc(config_svc) {
+    m_mqtt_abstraction(mqtt_abstraction) {
 
     // TODO: thread-safe?
 

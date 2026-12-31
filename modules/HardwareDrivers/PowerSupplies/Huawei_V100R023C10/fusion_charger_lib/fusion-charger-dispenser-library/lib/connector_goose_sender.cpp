@@ -4,12 +4,12 @@
 
 ConnectorGooseSender::ConnectorGooseSender(std::shared_ptr<goose_ethernet::EthernetInterfaceIntf> intf, bool secure,
                                            logs::LogIntf log) :
-    secure(secure),
-    logs(log),
     goose_sender(std::chrono::milliseconds(1000),
                  std::vector<std::chrono::milliseconds>{std::chrono::milliseconds(2), std::chrono::milliseconds(2),
                                                         std::chrono::milliseconds(4), std::chrono::milliseconds(8)},
-                 intf, log) {
+                 intf, log),
+    logs(log),
+    secure(secure) {
     for (int i = 0; i < 6; i++) {
         destination_mac_address[i] = 0;
     }

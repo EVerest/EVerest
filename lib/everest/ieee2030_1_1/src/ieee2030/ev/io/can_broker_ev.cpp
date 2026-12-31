@@ -19,7 +19,7 @@ static void throw_with_error(const std::string& msg) {
 
 namespace ieee2030::ev::io {
 
-CanBrokerEv::CanBrokerEv(const std::string& interface_name) : tx_active(false), rx_active{false} {
+CanBrokerEv::CanBrokerEv(const std::string& interface_name) : rx_active{false}, tx_active(false) {
     can_fd = socket(PF_CAN, SOCK_RAW, CAN_RAW);
 
     if (can_fd == -1) {

@@ -45,7 +45,7 @@ types::authorization::ProvidedIdToken create_autocharge_token(std::string token,
     types::authorization::ProvidedIdToken autocharge_token;
     autocharge_token.authorization_type = types::authorization::AuthorizationType::Autocharge;
     trim_colons_from_string(token);
-    autocharge_token.id_token = {"VID:" + token, types::authorization::IdTokenType::MacAddress};
+    autocharge_token.id_token = {"VID:" + token, types::authorization::IdTokenType::MacAddress, std::nullopt};
     autocharge_token.connectors.emplace({connector_id});
     return autocharge_token;
 }
@@ -869,14 +869,6 @@ void EvseManager::ready() {
 
             r_hlc[0]->subscribe_d20_dc_dynamic_charge_mode(
                 [this](types::iso15118::DcChargeDynamicModeValues const& values) {
-                    static bool last_is_actually_exporting_to_grid{false};
-
-                    const auto energy_flow_changed =
-                        is_actually_exporting_to_grid != last_is_actually_exporting_to_grid;
-                    last_is_actually_exporting_to_grid = is_actually_exporting_to_grid;
-
-                    bool target_changed{false};
-
                     double ev_min_power{0.0};
                     double ev_max_power{0.0};
                     double max_charge_power{0.0};
@@ -1495,12 +1487,13 @@ void EvseManager::ready() {
                 const auto phase_count =
                     ampere < 0.0f ? hw_caps.max_phase_count_export : hw_caps.max_phase_count_import;
 
-                types::units::Power target_power = {ampere * static_cast<float>(config.ac_nominal_voltage) *
-                                                    phase_count};
+                types::iso15118::AcTargetValues target_values;
+                target_values.target_active_power.total =
+                    ampere * static_cast<float>(config.ac_nominal_voltage) * phase_count;
 
                 // TODO(SL): Adding target frequency
                 // TODO(SL): Adding reactive power
-                r_hlc[0]->call_update_ac_target_values({target_power});
+                r_hlc[0]->call_update_ac_target_values(target_values);
             }
         }
     });
@@ -1542,7 +1535,7 @@ void EvseManager::ready() {
 
     charger->signal_session_started_event.connect(
         [this](types::evse_manager::StartSessionReason start_reason,
-               const std::optional<types::authorization::ProvidedIdToken>& provided_id_token) {
+               const std::optional<types::authorization::ProvidedIdToken>& /*provided_id_token*/) {
             // Reset EV information on Session start and end
             ev_info = types::evse_manager::EVInfo();
             p_evse->publish_ev_info(ev_info);
@@ -1882,15 +1875,15 @@ void EvseManager::setup_AC_mode(bool ac_hlc_enabled) {
 void EvseManager::setup_v2h_mode() {
 
     const auto timestamp = Everest::Date::to_rfc3339(date::utc_clock::now());
+    const auto source = info.id + "/setup_v2h_mode";
     types::energy::ExternalLimits external_limits;
     types::energy::ScheduleReqEntry target_entry;
     target_entry.timestamp = timestamp;
-    target_entry.limits_to_leaves.total_power_W = {powersupply_capabilities.max_import_power_W.value_or(0.),
-                                                   info.id + "/setup_v2h_mode"};
+    target_entry.limits_to_leaves.total_power_W = {powersupply_capabilities.max_import_power_W.value_or(0.), source};
 
     types::energy::ScheduleReqEntry zero_entry;
     zero_entry.timestamp = timestamp;
-    zero_entry.limits_to_leaves.total_power_W = {0};
+    zero_entry.limits_to_leaves.total_power_W = {0, source};
 
     external_limits.schedule_export = std::vector<types::energy::ScheduleReqEntry>(1, target_entry);
     external_limits.schedule_import = std::vector<types::energy::ScheduleReqEntry>(1, zero_entry);

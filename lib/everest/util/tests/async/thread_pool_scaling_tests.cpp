@@ -240,7 +240,7 @@ TEST(ThreadPoolScalingTest, FullIdleResetToMinimum) {
     thread_pool_scaling<GreedyScaling> pool(min, max, timeout);
 
     std::vector<std::promise<void>> promises(max);
-    for (int i = 0; i < max; ++i) {
+    for (size_t i = 0; i < max; ++i) {
         pool.run([&promises, i]() { promises[i].get_future().wait(); });
     }
 

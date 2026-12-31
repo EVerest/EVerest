@@ -178,8 +178,6 @@ TEST(ModbusBasicServer, not_registered_cb_sends_illegal_function) {
     auto correlation_layer = std::make_shared<DummyPDUCorrelationLayer>();
     ModbusBasicServer server(correlation_layer);
 
-    std::uint8_t callback_called = 0;
-
     pdu::ReadHoldingRegistersRequest req;
     req.register_start = 0x1234;
     req.register_count = 0x0002;
@@ -196,8 +194,6 @@ TEST(ModbusBasicServer, not_registered_cb_sends_illegal_function) {
 TEST(ModbusBasicServer, unknown_function_code_sends_illegal_function) {
     auto correlation_layer = std::make_shared<DummyPDUCorrelationLayer>();
     ModbusBasicServer server(correlation_layer);
-
-    std::uint8_t callback_called = 0;
 
     pdu::GenericPDU req(0x7f, {0x00});
 

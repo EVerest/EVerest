@@ -42,7 +42,6 @@ static constexpr MigrationFile migration_file_down_4_valid{"4_down-drop_table.sq
 static constexpr std::string_view table1{"TEST_TABLE1"};
 static constexpr std::string_view table2{"TEST_TABLE2"};
 static constexpr std::string_view table3{"TEST_TABLE3"};
-static constexpr std::string_view table4{"TEST_TABLE3"};
 
 class DatabaseSchemaUpdaterTest : public DatabaseTestingUtils {
 

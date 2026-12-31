@@ -6,7 +6,7 @@ using namespace goose::sender;
 
 Sender::Sender(std::chrono::milliseconds t0, std::vector<std::chrono::milliseconds> ts,
                std::shared_ptr<goose_ethernet::EthernetInterfaceIntf> intf, logs::LogIntf log) :
-    t0(t0), ts(ts), intf(intf), st_num(0), sq_num(0), current_ts_index(0), current_packet(std::nullopt), log(log) {
+    t0(t0), ts(ts), current_ts_index(0), intf(intf), current_packet(std::nullopt), st_num(0), sq_num(0), log(log) {
 }
 
 void Sender::send(SendPacketIntf* packet) {

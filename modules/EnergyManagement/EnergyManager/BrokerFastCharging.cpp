@@ -30,8 +30,6 @@ void BrokerFastCharging::tradeImpl() {
         // If not specified, assume worst case (3ph being active)
         const auto ac_number_of_active_phases_import =
             offer->import_offer[i].limits_to_root.ac_number_of_active_phases.value_or(3);
-        const auto ac_number_of_active_phases_export =
-            offer->export_offer[i].limits_to_root.ac_number_of_active_phases.value_or(3);
 
         const types::energy::IntegerWithSource three = {3, "BrokerFastCharging_Fallback"};
 

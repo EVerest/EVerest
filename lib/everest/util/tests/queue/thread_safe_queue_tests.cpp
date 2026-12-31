@@ -117,7 +117,7 @@ TEST_F(ThreadSafeQueueIntTest, ConcurrentEmplaceConsistency) {
 
     // Spin up concurrent emplace operations
     for (int i = 0; i < num_producers; ++i) {
-        producers.emplace_back([this, i, items_per_producer, &running_total_size] {
+        producers.emplace_back([this, i, &running_total_size] {
             int base_val = i * items_per_producer;
             for (int j = 0; j < items_per_producer; ++j) {
                 // Pass constructor arguments perfectly across threads
@@ -239,7 +239,7 @@ TEST_F(ThreadSafeQueueIntTest, ConcurrentPushConsistency) {
     std::set<int> expected_values;
 
     for (int i = 0; i < num_producers; ++i) {
-        producers.emplace_back([this, i, items_per_producer] {
+        producers.emplace_back([this, i] {
             int start_value = i * items_per_producer;
             for (int j = 0; j < items_per_producer; ++j) {
                 this->queue.push(start_value + j);
@@ -282,7 +282,7 @@ TEST_F(ThreadSafeQueueIntTest, ConcurrentPopNoDuplicate) {
     std::atomic<int> pop_count = 0;
 
     for (int i = 0; i < num_consumers; ++i) {
-        consumers.emplace_back([this, &result_mtx, &retrieved_values, &pop_count, total_items] {
+        consumers.emplace_back([this, &result_mtx, &retrieved_values, &pop_count] {
             while (pop_count.load() < total_items) {
                 // Use try_pop so threads don't block indefinitely waiting for a push
                 // that won't come until the other threads finish.
@@ -329,7 +329,7 @@ TEST_F(ThreadSafeQueueMoveOnlyTest, HandlesConcurrentMoveOnlyTypes) {
     // Start 5 threads: 3 producers, 2 consumers
     for (int i = 0; i < num_threads; ++i) {
         if (i < 3) { // Producers
-            threads.emplace_back([this, i, total_items] {
+            threads.emplace_back([this, i] {
                 int start_value = i * total_items;
                 for (int j = 0; j < total_items; ++j) {
                     // Requires thread_safe_queue::push(T&&)
@@ -337,7 +337,7 @@ TEST_F(ThreadSafeQueueMoveOnlyTest, HandlesConcurrentMoveOnlyTypes) {
                 }
             });
         } else { // Consumers
-            threads.emplace_back([this, &pop_count, &result_mtx, &retrieved_values, total_items] {
+            threads.emplace_back([this, &pop_count, &result_mtx, &retrieved_values] {
                 int pops = 0;
                 while (pops < total_items * 3 / 2) { // Try to pop 1500 times
                     // Requires thread_safe_queue::try_pop()

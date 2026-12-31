@@ -26,7 +26,7 @@ void WriteMultipleRegistersRequest::from_generic(const GenericPDU& generic) {
         throw DecodingError(generic, "WriteMultipleRegistersRequest", "Byte count does not match register count");
     }
 
-    if (generic.data.size() != 5 + register_count * 2) {
+    if (generic.data.size() != 5U + register_count * 2U) {
         throw DecodingError(generic, "WriteMultipleRegistersRequest", "Invalid data size");
     }
 

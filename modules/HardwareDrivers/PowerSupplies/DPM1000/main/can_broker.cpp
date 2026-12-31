@@ -210,7 +210,7 @@ void CanBroker::handle_can_input(const struct can_frame& frame) {
         request.state = CanRequest::State::FAILED;
     } else {
         // this is ugly
-        for (auto i = 0; i < request.response.size(); ++i) {
+        for (std::size_t i = 0; i < request.response.size(); ++i) {
             request.response[i] = frame.data[7 - i];
         }
         request.state = CanRequest::State::COMPLETED;

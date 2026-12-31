@@ -94,8 +94,6 @@ private:
     DeviceData device_data_obj{};
     DeviceDiagnostics device_diagnostics_obj{};
     Logging logging_obj{};
-    app_layer::ErrorCategory category_requested{};
-    app_layer::ErrorSource source_requested{};
     uint8_t error_diagnostics_target{0};
     std::string last_ocmf_str{};
 

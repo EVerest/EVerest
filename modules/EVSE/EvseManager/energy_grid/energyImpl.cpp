@@ -69,10 +69,10 @@ void energyImpl::clear_import_request_schedule() {
         Everest::Date::to_rfc3339(date::floor<std::chrono::hours>(tpnow) + date::get_leap_second_info(tpnow).elapsed);
 
     entry_import.timestamp = tp;
-    entry_import.limits_to_root.ac_max_phase_count = {hw_caps.max_phase_count_import};
-    entry_import.limits_to_root.ac_min_phase_count = {hw_caps.min_phase_count_import};
-    entry_import.limits_to_root.ac_max_current_A = {hw_caps.max_current_A_import};
-    entry_import.limits_to_root.ac_min_current_A = {hw_caps.min_current_A_import};
+    entry_import.limits_to_root.ac_max_phase_count = {hw_caps.max_phase_count_import, source_bsp_caps};
+    entry_import.limits_to_root.ac_min_phase_count = {hw_caps.min_phase_count_import, source_bsp_caps};
+    entry_import.limits_to_root.ac_max_current_A = {hw_caps.max_current_A_import, source_bsp_caps};
+    entry_import.limits_to_root.ac_min_current_A = {hw_caps.min_current_A_import, source_bsp_caps};
     entry_import.limits_to_root.ac_supports_changing_phases_during_charging =
         hw_caps.supports_changing_phases_during_charging;
     entry_import.limits_to_root.ac_number_of_active_phases = mod->ac_nr_phases_active;

@@ -1049,7 +1049,6 @@ bool AuthHandler::call_reserved(const int reservation_id, const std::optional<in
 void AuthHandler::call_reservation_cancelled(const int32_t reservation_id,
                                              const types::reservation::ReservationEndReason reason,
                                              const std::optional<int>& evse_id, const bool send_reservation_update) {
-    std::optional<int32_t> evse_index;
     if (evse_id.has_value() && evse_id.value() > 0) {
         EVLOG_info << "Cancel reservation for evse id " << evse_id.value();
     }

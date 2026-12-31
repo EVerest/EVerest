@@ -953,7 +953,7 @@ ocpp::v2::EVEnergyOffer to_ocpp_ev_energy_offer(const types::iso15118::EVEnergyO
             entry.duration = iso_entry.duration;
             entry.evPriceRule.reserve(iso_entry.ev_price_rule.size());
             // TODO(mlitre): Transform float to rational number
-            for (const auto& iso_rule : iso_entry.ev_price_rule) {
+            for ([[maybe_unused]] const auto& iso_rule : iso_entry.ev_price_rule) {
                 ocpp::v2::PriceRule rule;
                 // rule.energyFee = iso_rule.energy_fee;
                 // rule.powerRangeStart = iso_rule.power_range_start;

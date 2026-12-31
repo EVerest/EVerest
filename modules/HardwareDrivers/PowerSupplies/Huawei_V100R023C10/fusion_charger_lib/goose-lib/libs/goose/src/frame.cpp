@@ -272,9 +272,6 @@ GooseFrameIntf::GooseFrameIntf(const goose_ethernet::EthernetFrame& ethernet_fra
         throw std::runtime_error("GooseFrame: length does not fit the payload");
     }
 
-    std::uint16_t reserve1 = (ethernet_frame.payload[4] << 8) | ethernet_frame.payload[5];
-    std::uint16_t reserve2 = (ethernet_frame.payload[6] << 8) | ethernet_frame.payload[7];
-
     // goose pdu
     goose::frame::GoosePDU pdu(
         std::vector<std::uint8_t>(ethernet_frame.payload.data() + 8, ethernet_frame.payload.data() + length));

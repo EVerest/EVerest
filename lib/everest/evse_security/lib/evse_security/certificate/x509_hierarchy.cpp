@@ -302,7 +302,7 @@ void X509CertificateHierarchy::insert(X509Wrapper&& inserted_certificate) {
         // and trying to add them to the newly inserted root certificate, if that is possible
 
         // Only iterate until last (not including) since the last is the new node
-        for (int i = 0; i < (hierarchy.size() - 1); ++i) {
+        for (int i = 0; i < static_cast<int>(hierarchy.size()) - 1; ++i) {
             auto& node = hierarchy[i];
             auto& state = node.state;
 
@@ -341,7 +341,7 @@ void X509CertificateHierarchy::prune() {
         return;
     }
 
-    for (int i = 0; i < hierarchy.size(); ++i) {
+    for (int i = 0; i < static_cast<int>(hierarchy.size()); ++i) {
         // Possible orphan
         auto& orphan = hierarchy[i];
 

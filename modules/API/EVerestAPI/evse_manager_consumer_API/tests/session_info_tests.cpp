@@ -172,7 +172,8 @@ protected:
         session_event.timestamp = Everest::Date::to_rfc3339(t0 + at);
         session_event.event = event;
         if (event == SessionEventEnum::TransactionStarted) {
-            session_event.transaction_started = types::evse_manager::TransactionStarted{{}, meter(energy_Wh.value())};
+            session_event.transaction_started =
+                types::evse_manager::TransactionStarted{{}, meter(energy_Wh.value()), std::nullopt, std::nullopt};
         } else if (event == SessionEventEnum::TransactionFinished) {
             types::evse_manager::TransactionFinished finished;
             finished.meter_value = meter(energy_Wh.value());

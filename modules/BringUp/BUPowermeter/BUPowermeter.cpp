@@ -118,20 +118,6 @@ void BUPowermeter::ready() {
     Component start_transaction_button = Button(
         "Start transaction",
         [&] {
-            types::powermeter::OCMFUserIdentificationStatus
-                identification_status; ///< OCMF Identification Status (IS): General status for user assignment
-            std::vector<types::powermeter::OCMFIdentificationFlags>
-                identification_flags; ///< OCMF Identification Flags (IF): Detailed statements about the user
-                                      ///< assignment, represented by one or more identifiers
-            types::powermeter::OCMFIdentificationType
-                identification_type; ///< OCMF Identification Type (IT): Type of identification data
-            std::optional<types::powermeter::OCMFIdentificationLevel>
-                identification_level; ///< OCMF Identification Level (IL): Encoded overall status of the user assignment
-            std::optional<std::string>
-                identification_data; ///< OCMF Identification Data (ID): The actual identification data e.g. a hex-coded
-                                     ///< UID according to ISO 14443.
-            std::optional<std::string> tariff_text; ///< Tariff text
-
             last_command = "Start transaction";
             last_command_duration = "";
             screen.Post(Event::Custom);
@@ -215,7 +201,6 @@ void BUPowermeter::ready() {
             "{} ms",
             std::chrono::duration_cast<std::chrono::milliseconds>(event_received - last_event_received).count());
         types::units::Energy ed = {};
-        types::units::Power pd = {};
         types::units::Voltage vd = {};
         types::units_signed::SignedMeterValue svd = {};
         types::units::Current cd = {};
@@ -272,6 +257,14 @@ void BUPowermeter::ready() {
         optional_add(table_content, "Powermeter: user defined meter ID", powermeter.meter_id);
         optional_add(table_content, "Powermeter: 3 phase rotation error (ccw)", powermeter.phase_seq_error);
 
+        if (powermeter.power_W.has_value()) {
+            const auto& power = powermeter.power_W.value();
+            optional_add(table_content, "Powermeter: power in W, total", std::to_string(power.total));
+            optional_add(table_content, "Powermeter: power in W: L1", power.L1);
+            optional_add(table_content, "Powermeter: power in W: L2", power.L2);
+            optional_add(table_content, "Powermeter: power in W: L3", power.L3);
+        }
+
         optional_add(table_content, "Powermeter: voltage in V, DC", powermeter.voltage_V.value_or(vd).DC);
         optional_add(table_content, "Powermeter: voltage in V: L1", powermeter.voltage_V.value_or(vd).L1);
         optional_add(table_content, "Powermeter: voltage in V: L2", powermeter.voltage_V.value_or(vd).L2);
@@ -283,11 +276,6 @@ void BUPowermeter::ready() {
         optional_add(table_content, "Powermeter: frequency in Hz: L1", powermeter.frequency_Hz.value_or(fd).L1);
         optional_add(table_content, "Powermeter: frequency in Hz: L2", powermeter.frequency_Hz.value_or(fd).L2);
         optional_add(table_content, "Powermeter: frequency in Hz: L3", powermeter.frequency_Hz.value_or(fd).L3);
-        int i = 1;
-        for (const auto& sensor : *powermeter.temperatures) {
-            std::string label = "Temperature sensor" + std::to_string(i++);
-            optional_add(table_content, label, sensor.temperature);
-        }
         optional_add(table_content, "Public key", public_key);
 
         size_t max_width = 120;
@@ -295,7 +283,7 @@ void BUPowermeter::ready() {
         auto vars = Table(std::move(formatted_content));
 
         vars.SelectColumn(0).Border(LIGHT);
-        for (int i = 0; i < table_content.size(); i++) {
+        for (int i = 0; i < static_cast<int>(table_content.size()); i++) {
             vars.SelectRow(i).Border(LIGHT);
         }
 

@@ -27,7 +27,7 @@ constexpr auto CAN_RECOVERY_TIMER_INTERVAL = 1000ms;
 constexpr auto CAN_POLL_STATUS_TIMER_INTERVAL = 1000ms;
 } // namespace
 
-CanBus::CanBus() : rx_thread_online{true}, can_bus(nullptr) {
+CanBus::CanBus() : can_bus(nullptr), rx_thread_online{true} {
 }
 
 CanBus::~CanBus() {

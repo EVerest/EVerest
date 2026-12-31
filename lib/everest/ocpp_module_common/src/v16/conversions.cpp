@@ -235,7 +235,7 @@ ocpp::Powermeter to_ocpp_power_meter(const types::powermeter::Powermeter& powerm
 
 std::vector<ocpp::Temperature> to_ocpp_temperatures(const std::vector<types::temperature::Temperature>& temperatures) {
     std::vector<ocpp::Temperature> ocpp_temperatures;
-    for (const auto temperature : temperatures) {
+    for (const auto& temperature : temperatures) {
         ocpp::Temperature ocpp_temperature;
         ocpp_temperature.value = temperature.temperature;
         if (temperature.location.has_value()) {

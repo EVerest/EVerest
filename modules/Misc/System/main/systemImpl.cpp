@@ -189,9 +189,7 @@ systemImpl::handle_standard_firmware_update(const types::system::FirmwareUpdateR
             const auto retrieve_timestamp =
                 Everest::Date::from_rfc3339(firmware_update_request.retrieve_timestamp.value());
             this->standard_update_firmware_timer.at(
-                [this, retrieve_timestamp, firmware_update_request]() {
-                    this->standard_firmware_update(firmware_update_request);
-                },
+                [this, firmware_update_request]() { this->standard_firmware_update(firmware_update_request); },
                 retrieve_timestamp);
             EVLOG_info << "Download for firmware scheduled for: " << Everest::Date::to_rfc3339(retrieve_timestamp);
         } else {
@@ -244,9 +242,7 @@ systemImpl::handle_signed_fimware_update(const types::system::FirmwareUpdateRequ
         Everest::Date::from_rfc3339(firmware_update_request.retrieve_timestamp.value()) > date::utc_clock::now()) {
         const auto retrieve_timestamp = Everest::Date::from_rfc3339(firmware_update_request.retrieve_timestamp.value());
         this->signed_firmware_update_download_timer.at(
-            [this, retrieve_timestamp, firmware_update_request]() {
-                this->download_signed_firmware(firmware_update_request);
-            },
+            [this, firmware_update_request]() { this->download_signed_firmware(firmware_update_request); },
             retrieve_timestamp);
         EVLOG_info << "Download for firmware scheduled for: " << Everest::Date::to_rfc3339(retrieve_timestamp);
         types::system::FirmwareUpdateStatus firmware_update_status;

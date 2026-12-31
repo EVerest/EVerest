@@ -34,7 +34,6 @@ struct Sent {
     }
 };
 
-constexpr uint16_t REG_DC_VOLTAGE = 0x1001;
 constexpr uint16_t REG_ON_OFF = 0x1110;
 constexpr uint16_t REG_WALK_IN = 0x1122;
 constexpr uint16_t REG_OUTPUT_MODE = 0x1126;

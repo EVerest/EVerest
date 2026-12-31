@@ -103,7 +103,6 @@ RpcHandler::RpcHandler(std::vector<std::shared_ptr<server::TransportInterface>> 
                        DataStoreCharger& dataobj,
                        std::unique_ptr<request_interface::RequestHandlerInterface> request_handler, int precision) :
     m_transport_interfaces(std::move(transport_interfaces)),
-    m_data_store(dataobj),
     m_methods_api(dataobj),
     m_methods_chargepoint(dataobj),
     m_methods_evse(dataobj, std::move(request_handler)),

@@ -48,7 +48,7 @@ types::charger_information::ChargerInformation charger_informationImpl::handle_g
     // iterate over all linked key-value stores and merge all items,
     // when a key exists in more than one kvs then the last one wins
     for (const auto& kvs : mod->r_kvs) {
-        for (const auto k : keys) {
+        for (const auto& k : keys) {
             if (kvs->call_exists(k)) {
                 const auto v = kvs->call_load(k);
                 info[k] = std::get<std::string>(v);

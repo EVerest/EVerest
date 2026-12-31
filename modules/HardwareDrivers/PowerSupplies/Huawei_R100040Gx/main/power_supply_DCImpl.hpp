@@ -53,8 +53,6 @@ private:
     std::mutex settings_mutex;
     double export_voltage{0.};
     double export_current_limit{0.};
-    double minImportVoltage{0.};
-    double importCurrentLimit{0.};
     types::power_supply_DC::Capabilities caps;
 
     // Output switched off while a current below the minimum is requested, see power_supply_DC guideline 5.
@@ -64,7 +62,6 @@ private:
     bool output_enabled() const;
     void set_below_minimum(bool below);
 
-    types::power_supply_DC::Mode last_publish_mode{types::power_supply_DC::Mode::Off};
     bool comm_fault_error_raised{false};
     // ev@3370e4dd-95f4-47a9-aaec-ea76f34a66c9:v1
 };
