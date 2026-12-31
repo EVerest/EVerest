@@ -105,7 +105,6 @@ const std::map<std::string, std::string> expected_key_value = {
 };
 
 TEST_P(Configuration, CustomKey) {
-    using ConfigurationStatus = ocpp::v16::ConfigurationStatus;
     ASSERT_NE(get(), nullptr);
 
     const std::string key{"GTCustom"};
@@ -118,7 +117,6 @@ TEST_P(Configuration, CustomKey) {
 }
 
 TEST_P(Configuration, Get) {
-    using ConfigurationStatus = ocpp::v16::ConfigurationStatus;
     ASSERT_NE(get(), nullptr);
 
     // non-existent key

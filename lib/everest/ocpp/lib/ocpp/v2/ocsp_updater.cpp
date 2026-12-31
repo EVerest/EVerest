@@ -16,12 +16,12 @@ namespace ocpp::v2 {
 OcspUpdater::OcspUpdater(std::shared_ptr<EvseSecurity> evse_security, cert_status_func get_cert_status_from_csms,
                          std::chrono::seconds ocsp_cache_update_interval,
                          std::chrono::seconds ocsp_cache_update_retry_interval) :
-    evse_security(std::move(evse_security)),
-    get_cert_status_from_csms(std::move(get_cert_status_from_csms)),
     update_deadline(std::chrono::steady_clock::now()),
+    evse_security(std::move(evse_security)),
+    running(false),
+    get_cert_status_from_csms(std::move(get_cert_status_from_csms)),
     ocsp_cache_update_interval(ocsp_cache_update_interval),
-    ocsp_cache_update_retry_interval(ocsp_cache_update_retry_interval),
-    running(false) {
+    ocsp_cache_update_retry_interval(ocsp_cache_update_retry_interval) {
 }
 
 void OcspUpdater::start() {

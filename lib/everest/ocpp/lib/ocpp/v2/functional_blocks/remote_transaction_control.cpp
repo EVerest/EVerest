@@ -328,7 +328,8 @@ void RemoteTransactionControl::handle_trigger_message(Call<TriggerMessageRequest
     case MessageTriggerEnum::StatusNotification:
         if (msg.evse.has_value() and msg.evse.value().connectorId.has_value()) {
             const std::int32_t connector_id = msg.evse.value().connectorId.value();
-            if (evse_ptr != nullptr and connector_id > 0 and connector_id <= evse_ptr->get_number_of_connectors()) {
+            if (evse_ptr != nullptr and connector_id > 0 and
+                static_cast<std::uint32_t>(connector_id) <= evse_ptr->get_number_of_connectors()) {
                 response.status = TriggerMessageStatusEnum::Accepted;
             }
         } else {

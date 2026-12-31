@@ -61,9 +61,9 @@ Evse::Evse(const std::int32_t evse_id, const std::int32_t number_of_connectors, 
     device_model(device_model),
     transaction_meter_value_req(transaction_meter_value_req),
     pause_charging_callback(pause_charging_callback),
+    transaction(nullptr),
     database_handler(database_handler),
-    component_state_manager(component_state_manager),
-    transaction(nullptr) {
+    component_state_manager(component_state_manager) {
     for (int connector_id = 1; connector_id <= number_of_connectors; connector_id++) {
         this->id_connector_map.insert(
             std::make_pair(connector_id, std::make_unique<Connector>(evse_id, connector_id, component_state_manager)));
@@ -688,7 +688,7 @@ OperationalStatusEnum Evse::get_effective_operational_status() {
 }
 
 Connector* Evse::get_connector(std::int32_t connector_id) const {
-    if (connector_id <= 0 or connector_id > this->get_number_of_connectors()) {
+    if (connector_id <= 0 or static_cast<std::uint32_t>(connector_id) > this->get_number_of_connectors()) {
         std::stringstream err_msg;
         err_msg << "ConnectorID " << connector_id << " out of bounds for EVSE " << this->evse_id;
         throw std::logic_error(err_msg.str());

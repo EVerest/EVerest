@@ -146,9 +146,7 @@ std::optional<std::int32_t> Transaction::get_reservation_id() {
 }
 
 TransactionHandler::TransactionHandler(std::int32_t number_of_connectors) :
-    number_of_connectors(number_of_connectors),
-    gen(std::random_device{}()),
-    distr(std::numeric_limits<int>::min(), -1) {
+    gen(std::random_device{}()), distr(std::numeric_limits<int>::min(), -1) {
     for (std::int32_t i = 0; i < number_of_connectors + 1; i++) {
         this->active_transactions.push_back(nullptr);
     }

@@ -299,7 +299,7 @@ EnhancedChargingSchedule SmartChargingHandler::calculate_enhanced_composite_sche
     std::vector<IntermediateProfile> combined_profiles{};
 
     if (evse_id == STATION_WIDE_ID) {
-        auto nr_of_evses = this->connectors.size() - 1;
+        const auto nr_of_evses = static_cast<int>(this->connectors.size()) - 1;
 
         // Get the ChargingStationExternalConstraints and Combined Tx(Default)Profiles per evse
         std::vector<IntermediateProfile> evse_schedules{};

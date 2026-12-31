@@ -16,8 +16,6 @@
 
 #include "smart_charging_test_utils.hpp"
 
-constexpr ocpp::CompositeScheduleDefaultLimits DEFAULT_LIMITS = {48, 33120, 3};
-
 namespace {
 using namespace ocpp::v2;
 using namespace ocpp;
@@ -498,7 +496,6 @@ TEST(OCPPTypesTest, CalculateProfile_AbsoluteLimited) {
 
     ASSERT_EQ(1, period_entries_just_before_start.size());
     EXPECT_TRUE(SmartChargingTestUtils::validate_profile_result(period_entries_just_before_start));
-    auto bla = gen_pe(dt("12:02"), dt("12:32"), absolute_profile, 0);
     ASSERT_EQ(gen_pe(dt("12:02"), dt("12:32"), absolute_profile, 0), period_entries_just_before_start.front());
 
     // During start expecting 2 periods

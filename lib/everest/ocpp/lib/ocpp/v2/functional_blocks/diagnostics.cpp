@@ -215,7 +215,7 @@ void Diagnostics::handle_customer_information_req(Call<CustomerInformationReques
             this->context.device_model
                 .get_optional_value<int>(ControllerComponentVariables::MaxCustomerInformationDataLength)
                 .value_or(DEFAULT_MAX_CUSTOMER_INFORMATION_DATA_LENGTH);
-        if (data.length() > max_customer_information_data_length) {
+        if (data.length() > static_cast<std::size_t>(max_customer_information_data_length)) {
             EVLOG_warning << "NotifyCustomerInformation.req data field is too large. Cropping it down to: "
                           << max_customer_information_data_length << "characters";
             data.erase(max_customer_information_data_length);
@@ -302,13 +302,13 @@ void Diagnostics::handle_set_variable_monitoring_req(const EnhancedMessage<Messa
         this->context.device_model.get_value<int>(ControllerComponentVariables::BytesPerMessageSetVariableMonitoring);
 
     // N04.FR.09
-    if (msg.setMonitoringData.size() > max_items_per_message) {
+    if (msg.setMonitoringData.size() > static_cast<std::size_t>(max_items_per_message)) {
         const auto call_error = CallError(call.uniqueId, "OccurrenceConstraintViolation", "", json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
         return;
     }
 
-    if (message.message_size > max_bytes_message) {
+    if (message.message_size > static_cast<std::size_t>(max_bytes_message)) {
         const auto call_error = CallError(call.uniqueId, "FormatViolation", "", json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
         return;
@@ -333,7 +333,7 @@ void Diagnostics::handle_get_monitoring_report_req(Call<GetMonitoringReportReque
         this->context.device_model.get_value<int>(ControllerComponentVariables::ItemsPerMessageGetReport);
 
     // N02.FR.07
-    if (component_variables.size() > max_variable_components_per_message) {
+    if (component_variables.size() > static_cast<std::size_t>(max_variable_components_per_message)) {
         const auto call_error = CallError(call.uniqueId, "OccurrenceConstraintViolation", "", json({}));
         this->context.message_dispatcher.dispatch_call_error(call_error);
         return;

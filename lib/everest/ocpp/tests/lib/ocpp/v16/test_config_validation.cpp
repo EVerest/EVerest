@@ -108,7 +108,7 @@ TEST_F(SchemaTest, ValidationObjErr) {
 }
 
 TEST(SchemaObj, Success) {
-    ocpp::Schemas schema(std::move(json::parse(test_schema)));
+    ocpp::Schemas schema(json::parse(test_schema));
     auto validator = schema.get_validator();
     json model;
     model["ConnectorType"] = "cType2";
@@ -116,7 +116,7 @@ TEST(SchemaObj, Success) {
 }
 
 TEST(SchemaObj, Fail) {
-    ocpp::Schemas schema(std::move(json::parse(test_schema)));
+    ocpp::Schemas schema(json::parse(test_schema));
     auto validator = schema.get_validator();
     json model;
     model["ConnectorType"] = "cType3";

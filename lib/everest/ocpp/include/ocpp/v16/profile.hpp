@@ -11,9 +11,9 @@
 #include <ocpp/common/types.hpp>
 
 namespace ocpp::v16 {
-class ChargingProfile;
-class EnhancedChargingSchedulePeriod;
-class ChargingSchedulePeriod;
+struct ChargingProfile;
+struct EnhancedChargingSchedulePeriod;
+struct ChargingSchedulePeriod;
 
 constexpr float no_limit_specified = -1.0;
 

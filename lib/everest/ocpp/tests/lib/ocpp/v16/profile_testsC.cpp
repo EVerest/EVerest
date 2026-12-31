@@ -28,7 +28,6 @@ using namespace ocpp::v16;
 using namespace std::chrono;
 
 constexpr std::int32_t default_stack_level{0};
-constexpr std::int32_t default_numberPhases{3};
 constexpr float default_limit_A{48.0};
 constexpr float default_limit_W{33120.0};
 

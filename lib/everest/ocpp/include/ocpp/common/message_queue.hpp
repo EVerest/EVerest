@@ -464,16 +464,16 @@ private:
     }
 
     void check_queue_sizes() {
-        if (this->transaction_message_queue.size() + this->normal_message_queue.size() <=
-            this->config.queues_total_size_threshold) {
+        // A negative threshold becomes a huge one, so the queues are never trimmed
+        const auto threshold = static_cast<std::size_t>(this->config.queues_total_size_threshold);
+        if (this->transaction_message_queue.size() + this->normal_message_queue.size() <= threshold) {
             return;
         }
         EVLOG_warning << "Queue sizes exceed threshold (" << this->config.queues_total_size_threshold << ") with "
                       << this->transaction_message_queue.size() << " transaction and "
                       << this->normal_message_queue.size() << " normal messages in queue";
 
-        while (this->transaction_message_queue.size() + this->normal_message_queue.size() >
-                   this->config.queues_total_size_threshold &&
+        while (this->transaction_message_queue.size() + this->normal_message_queue.size() > threshold &&
                !this->normal_message_queue.empty()) {
             auto size_before = this->normal_message_queue.size();
             this->drop_messages_from_normal_message_queue();
@@ -482,8 +482,7 @@ private:
             }
         }
 
-        while (this->transaction_message_queue.size() + this->normal_message_queue.size() >
-                   this->config.queues_total_size_threshold &&
+        while (this->transaction_message_queue.size() + this->normal_message_queue.size() > threshold &&
                this->drop_update_messages_from_transactional_message_queue()) {
         }
     }
@@ -587,17 +586,17 @@ public:
         const std::function<void(const std::string& new_message_id, const std::string& old_message_id)>&
             start_transaction_message_retry_callback =
                 [](const std::string& new_message_id, const std::string& old_message_id) {}) :
-        database_handler(std::move(database_handler)),
         config(config),
+        database_handler(std::move(database_handler)),
+        in_flight(nullptr),
+        send_callback(send_callback),
         external_notify(external_notify),
         paused(true),
         resuming(false),
         running(true),
         new_message(false),
         is_registration_status_accepted(false),
-        start_transaction_message_retry_callback(start_transaction_message_retry_callback),
-        send_callback(send_callback),
-        in_flight(nullptr) {
+        start_transaction_message_retry_callback(start_transaction_message_retry_callback) {
     }
 
     MessageQueue(const std::function<bool(json message)>& send_callback, const MessageQueueConfig<M>& config,

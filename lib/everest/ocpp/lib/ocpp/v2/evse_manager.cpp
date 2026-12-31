@@ -30,14 +30,14 @@ EvseManager::EvseIterator EvseManager::end() {
 }
 
 EvseInterface& EvseManager::get_evse(std::int32_t id) {
-    if (id <= 0 or id > this->evses.size()) {
+    if (id <= 0 or static_cast<std::size_t>(id) > this->evses.size()) {
         throw EvseOutOfRangeException(id);
     }
     return *this->evses.at(id - 1);
 }
 
 const EvseInterface& EvseManager::get_evse(const std::int32_t id) const {
-    if (id <= 0 or id > this->evses.size()) {
+    if (id <= 0 or static_cast<std::size_t>(id) > this->evses.size()) {
         throw EvseOutOfRangeException(id);
     }
     return *this->evses.at(id - 1);
@@ -62,7 +62,7 @@ bool EvseManager::does_evse_exist(const std::int32_t id) const {
 bool EvseManager::are_all_connectors_effectively_inoperative() const {
     // Check that all connectors on all EVSEs are inoperative
     for (const auto& evse : this->evses) {
-        for (int connector_id = 1; connector_id <= evse->get_number_of_connectors(); connector_id++) {
+        for (int connector_id = 1; connector_id <= static_cast<int>(evse->get_number_of_connectors()); connector_id++) {
             const OperationalStatusEnum connector_status =
                 evse->get_connector_effective_operational_status(connector_id);
             if (connector_status == OperationalStatusEnum::Operative) {
@@ -104,7 +104,7 @@ bool EvseManager::any_transaction_active(const std::optional<EVSE>& evse) const 
 bool EvseManager::is_valid_evse(const EVSE& evse) const {
     return this->does_evse_exist(evse.id) and
            (!evse.connectorId.has_value() or
-            this->get_evse(evse.id).get_number_of_connectors() >= evse.connectorId.value());
+            this->get_evse(evse.id).get_number_of_connectors() >= static_cast<std::uint32_t>(evse.connectorId.value()));
 }
 
 // Free functions

@@ -39,21 +39,21 @@ public:
     }
 
     EvseInterface& get_evse(std::int32_t id) override {
-        if (id > this->evses.size()) {
+        if (static_cast<std::size_t>(id) > this->evses.size()) {
             throw EvseOutOfRangeException(id);
         }
         return *this->evses.at(id - 1);
     }
 
     const EvseInterface& get_evse(std::int32_t id) const override {
-        if (id > this->evses.size()) {
+        if (static_cast<std::size_t>(id) > this->evses.size()) {
             throw EvseOutOfRangeException(id);
         }
         return *this->evses.at(id - 1);
     }
 
     virtual bool does_connector_exist(const std::int32_t evse_id, const CiString<20> connector_type) const override {
-        if (evse_id > this->evses.size()) {
+        if (static_cast<std::size_t>(evse_id) > this->evses.size()) {
             return false;
         }
 
@@ -61,12 +61,13 @@ public:
     }
 
     bool does_evse_exist(std::int32_t id) const override {
-        return id <= this->evses.size();
+        return static_cast<std::size_t>(id) <= this->evses.size();
     }
 
     bool are_all_connectors_effectively_inoperative() const override {
         for (const auto& evse : this->evses) {
-            for (int connector_id = 1; connector_id <= evse->get_number_of_connectors(); connector_id++) {
+            for (int connector_id = 1; connector_id <= static_cast<int>(evse->get_number_of_connectors());
+                 connector_id++) {
                 OperationalStatusEnum connector_status = evse->get_connector_effective_operational_status(connector_id);
                 if (connector_status == OperationalStatusEnum::Operative) {
                     return false;

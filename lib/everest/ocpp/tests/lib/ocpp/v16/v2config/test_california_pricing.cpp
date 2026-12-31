@@ -173,8 +173,6 @@ TEST_P(Configuration, DefaultPrice) {
 }
 
 TEST_P(Configuration, DefaultPriceText) {
-    using ConfigurationStatus = ocpp::v16::ConfigurationStatus;
-
     ASSERT_NE(get(), nullptr);
     EXPECT_FALSE(get()->getDefaultPriceText("en").has_value());
     auto kv = get()->getDefaultPriceTextKeyValue("en");

@@ -193,10 +193,6 @@ TEST_F(SmartChargingTest, K01FR33_IfTxProfileTransactionIsNotOnEvse_ThenProfileI
 }
 
 TEST_F(SmartChargingTest, K01FR09_IfTxProfileEvseHasNoActiveTransaction_ThenProfileIsInvalid) {
-    auto connector_id = 1;
-    auto meter_start = MeterValue();
-    auto id_token = IdToken();
-    auto date_time = ocpp::DateTime("2024-01-17T17:00:00");
     auto profile = create_charging_profile(DEFAULT_PROFILE_ID, ChargingProfilePurposeEnum::TxProfile,
                                            create_charge_schedule(ChargingRateUnitEnum::A), DEFAULT_TX_ID);
     auto sut = smart_charging.validate_tx_profile(profile, DEFAULT_EVSE_ID);

@@ -663,7 +663,6 @@ TEST_P(Configuration, LogMessagesFormat) {
 }
 
 TEST_P(Configuration, IgnoredProfilePurposesOffline) {
-    using ChargingProfilePurposeType = ocpp::v16::ChargingProfilePurposeType;
     ASSERT_NE(get(), nullptr);
     // No initial value set - hence set() doesn't work
 
@@ -997,7 +996,6 @@ TEST_P(Configuration, PublicKey) {
 }
 
 TEST_P(Configuration, SupportedMessageTypesSending) {
-    using MessageType = ocpp::v16::MessageType;
     ASSERT_NE(get(), nullptr);
     // initial values are from the JSON unit test config files
 
@@ -1017,7 +1015,6 @@ TEST_P(Configuration, SupportedMessageTypesSending) {
 }
 
 TEST_P(Configuration, SupportedMessageTypesReceiving) {
-    using MessageType = ocpp::v16::MessageType;
     ASSERT_NE(get(), nullptr);
     // initial values are from the JSON unit test config files
 

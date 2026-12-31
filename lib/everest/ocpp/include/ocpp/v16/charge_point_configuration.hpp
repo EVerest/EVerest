@@ -503,7 +503,7 @@ public:
 
     // California Pricing Requirements
     bool getCustomDisplayCostAndPriceEnabled() override;
-    std::optional<KeyValue> getCustomDisplayCostAndPriceEnabledKeyValue();
+    std::optional<KeyValue> getCustomDisplayCostAndPriceEnabledKeyValue() override;
     ConfigurationStatus setCustomDisplayCostAndPrice(const bool& value);
 
     std::optional<std::uint32_t> getPriceNumberOfDecimalsForCostValues() override;

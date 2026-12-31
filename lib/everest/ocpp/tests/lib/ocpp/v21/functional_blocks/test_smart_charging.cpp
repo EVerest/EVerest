@@ -392,7 +392,7 @@ TEST_F(SmartChargingTestV21, Q10FR05_IdleEvseSleepUnsupported_NotRejected) {
     auto mock_evse = testing::NiceMock<EvseMock>();
     ON_CALL(mock_evse, get_id).WillByDefault(testing::Return(1));
 
-    auto periods = create_charging_schedule_periods({0});
+    auto periods = create_charging_schedule_periods(0);
     ASSERT_GE(periods.size(), 1);
     periods.at(0).operationMode = OperationModeEnum::Idle;
     periods.at(0).evseSleep = true;

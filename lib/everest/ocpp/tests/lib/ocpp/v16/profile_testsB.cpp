@@ -585,6 +585,7 @@ TEST_F(ProfileTestsB, single_absolute) {
     auto nProfiles = valid_profiles.size();
 
     // std::cout << "profiles:" << valid_profiles << std::endl;
+    ASSERT_EQ(nProfiles, 2);
 
     auto enhanced_schedule =
         handler.calculate_enhanced_composite_schedule(start_time, end_time, 1, ChargingRateUnit::A, false, true);
