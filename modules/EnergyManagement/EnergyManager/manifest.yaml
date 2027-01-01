@@ -18,11 +18,19 @@ config:
     type: integer
     default: 1
   slice_ampere:
-    description: Ampere slice for trading. Lower values will give more even distribution but increase processing time [A].
+    description: >-
+      Ampere slice for trading. Lower values will give more even distribution but increase processing time [A].
+      An update has at most 1000 trading rounds, and in each round an EVSE buys at most one slice per time slot.
+      Where an EVSE has a minimum current above zero, the first round buys that minimum, so one update cannot
+      give it more than 999 slices above the minimum (499.5 A with the default). With no minimum current it
+      cannot get more than 1000 slices (500 A with the default).
     type: number
     default: 0.5
   slice_watt:
-    description: Watt slice for trading. Lower values will give more even distribution but increase processing time [W].
+    description: >-
+      Watt slice for trading. Lower values will give more even distribution but increase processing time [W].
+      An EVSE that has only a watt limit buys at most 1000 slices per time slot in one update (500 kW with
+      the default).
     type: number
     default: 500
   debug:
