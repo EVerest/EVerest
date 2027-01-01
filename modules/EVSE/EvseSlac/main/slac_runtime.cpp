@@ -273,7 +273,7 @@ void SlacRuntime::configure_fsm_context() {
             fsm_ctx->slac_config.amp_map_data = amp_map->data;
             amp_enabled = true;
             log(LogLevel::Info, fmt::format("CM_AMP_MAP initiation enabled with {} carriers{}", amp_map->len,
-                                            config.amp_map_file.empty() ? " (built-in all-maximum-TX map, no reduction)"
+                                            config.amp_map_file.empty() ? " (built-in map, no reduction)"
                                                                         : " from '" + config.amp_map_file + "'"));
         } else {
             // Fail closed: the map limits transmit power. Without the operator's map the SECC must

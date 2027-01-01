@@ -95,7 +95,7 @@ struct EvseSlacConfig {
     // amp_map_data holds them pre-packed (2 per byte); an empty map with
     // amp_map_len == 0 disables the transmit direction even if the flag is set.
     // The map is populated by the module from an operator-provided YAML file
-    // (default: all carriers at maximum TX). The SECC always answers an incoming
+    // (0 = no reduction, 15 = carrier off; default: no reduction). The SECC always answers an incoming
     // CM_AMP_MAP.REQ with CM_AMP_MAP.CNF(result=0x00) regardless of this flag.
     bool initiate_amp_map{false};
     std::uint16_t amp_map_len{0};

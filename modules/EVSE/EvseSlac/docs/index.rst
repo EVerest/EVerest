@@ -183,10 +183,14 @@ once the network is established. The map is described in a small YAML file
 .. code-block:: yaml
 
    carriers: 1155          # number of OFDM carriers
-   default_amplitude: 15   # 15 = full power, 0 = maximum reduction
+   default_amplitude: 0    # 0 = no reduction, 15 = carrier off
    overrides:              # optional per-carrier values
-     100: 4
-     101: 4
+     100: 14               # -28 dB
+     101: 14
+
+Each value is a power reduction in steps of 2 dB, relative to the reference
+level of -50 dBm/Hz (ISO 15118-3 A.9.6): 0 is no reduction, 14 is -28 dB and
+15 switches the carrier off.
 
 Incoming CM_AMP_MAP requests are always answered, regardless of this
 option.

@@ -11,7 +11,7 @@
 namespace module::main {
 
 AmpMap default_amp_map() {
-    return pack_amp_map(AMP_MAP_DEFAULT_CARRIERS, AMP_MAP_MAX_AMPLITUDE, {});
+    return pack_amp_map(AMP_MAP_DEFAULT_CARRIERS, AMP_MAP_NO_REDUCTION, {});
 }
 
 AmpMap pack_amp_map(int carriers, int default_amplitude, std::map<int, int> const& overrides) {
@@ -57,7 +57,7 @@ std::optional<AmpMap> amp_map_from_json(nlohmann::json const& root, std::string&
         return std::nullopt;
     }
     int carriers = AMP_MAP_DEFAULT_CARRIERS;
-    int default_amplitude = AMP_MAP_MAX_AMPLITUDE;
+    int default_amplitude = AMP_MAP_NO_REDUCTION;
     std::map<int, int> overrides;
     for (auto const& [key, value] : root.items()) {
         if (key == "carriers") {

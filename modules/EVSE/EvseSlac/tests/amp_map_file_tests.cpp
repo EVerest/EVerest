@@ -22,15 +22,23 @@ using module::main::default_amp_map;
 using module::main::pack_amp_map;
 using json = nlohmann::json;
 
-TEST(AmpMapFile, DefaultMapIsAllMaximumTx) {
+TEST(AmpMapFile, DefaultMapIsNoReduction) {
     auto const map = default_amp_map();
     EXPECT_EQ(map.len, module::main::AMP_MAP_DEFAULT_CARRIERS);
     ASSERT_EQ(map.data.size(), 578U);
-    for (std::size_t i = 0; i + 1 < map.data.size(); ++i) {
-        EXPECT_EQ(map.data[i], 0xFF) << "byte " << i;
+    // ISO 15118-3 A.9.6: the value is a reduction, 0 = none, 15 = carrier off.
+    for (std::size_t i = 0; i < map.data.size(); ++i) {
+        EXPECT_EQ(map.data[i], 0x00) << "byte " << i;
     }
-    // 1155 carriers: the last byte holds carrier 1154 in its low nibble and a zero padding nibble.
-    EXPECT_EQ(map.data.back(), 0x0F);
+}
+
+TEST(AmpMapFile, CarriersWithoutAValueAreNotReduced) {
+    std::string error;
+    auto const map = amp_map_from_json(json{{"carriers", 4}, {"overrides", {{"1", 15}}}}, error);
+    ASSERT_TRUE(map.has_value()) << error;
+    ASSERT_EQ(map->data.size(), 2U);
+    EXPECT_EQ(map->data[0], 0xF0);
+    EXPECT_EQ(map->data[1], 0x00);
 }
 
 TEST(AmpMapFile, PacksTwoCarriersPerByteEvenInLowNibble) {

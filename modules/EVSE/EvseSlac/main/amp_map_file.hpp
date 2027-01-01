@@ -27,9 +27,12 @@ constexpr int AMP_MAP_DEFAULT_CARRIERS = 1155;
 constexpr int AMP_MAP_MAX_CARRIERS =
     2 * static_cast<int>(sizeof(everest::lib::slac::messages::homeplug_message::payload) -
                          sizeof(everest::lib::slac::messages::homeplug_fragmentation_part) - sizeof(std::uint16_t));
+// Each value is a reduction in steps of 2 dB below the reference level of -50 dBm/Hz: 0 = no reduction,
+// 14 = -28 dB, 15 = carrier off.
+constexpr int AMP_MAP_NO_REDUCTION = 0x00;
 constexpr int AMP_MAP_MAX_AMPLITUDE = 0x0F;
 
-// All carriers at maximum amplitude: the map that means "no reduction".
+// Every carrier at AMP_MAP_NO_REDUCTION.
 AmpMap default_amp_map();
 
 // Pack a map. `overrides` maps carrier index to amplitude; callers validate the ranges first.
@@ -37,7 +40,7 @@ AmpMap pack_amp_map(int carriers, int default_amplitude, std::map<int, int> cons
 
 // Operator file schema:
 //   carriers: <int>              # number of carriers, 1..AMP_MAP_MAX_CARRIERS = 2986 (default 1155)
-//   default_amplitude: <0..15>   # amplitude for carriers without an override (default 15)
+//   default_amplitude: <0..15>   # reduction for carriers without an override (default 0 = no reduction)
 //   overrides: { <carrier>: <0..15>, ... }   # optional per-carrier amplitudes
 // Strict: an unknown key, a value out of range, a non-numeric or out-of-range carrier index all
 // reject the whole map. The map limits transmit power for EMC reasons, so nothing is clamped or
