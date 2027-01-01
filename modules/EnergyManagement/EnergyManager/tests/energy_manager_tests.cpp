@@ -33,6 +33,140 @@ int main(int argc, char** argv) {
     return RUN_ALL_TESTS();
 }
 
+namespace module {
+
+// One EVSE (2_0_one_external_limit.json, whose config has the defaults of manifest.yaml) and one update of a newly
+// made energy manager
+class SliceConfigTest : public JsonDefinedEnergyManagerTest {
+protected:
+    struct Update {
+        nlohmann::json limits; // what the EVSE gets
+        std::string log;       // everything logged since the energy manager was made
+    };
+
+    void SetUp() override {
+        load_test(std::string(JSON_TESTS_LOCATION) + "/2_0_one_external_limit.json");
+    }
+
+    // the same current limit at every level of the tree
+    void limit_current(double ampere) {
+        nlohmann::json r = request;
+        for (auto* node : {&r, &r["children"][0], &r["children"][0]["children"][0]}) {
+            auto& entry = (*node)["schedule_import"][0];
+            entry["limits_to_leaves"]["ac_max_current_A"]["value"] = ampere;
+            entry["limits_to_root"]["ac_max_current_A"]["value"] = ampere;
+        }
+        request = r;
+    }
+
+    // the same watt limit at every level of the tree, and no current limit
+    void limit_power_only(double watt) {
+        nlohmann::json r = request;
+        for (auto* node : {&r, &r["children"][0], &r["children"][0]["children"][0]}) {
+            auto& entry = (*node)["schedule_import"][0];
+            entry["limits_to_leaves"] = nlohmann::json::object();
+            entry["limits_to_root"] = {{"total_power_W", {{"value", watt}, {"source", "SliceConfigTest"}}}};
+        }
+        request = r;
+    }
+
+    Update update_with(double slice_ampere, double slice_watt) {
+        auto changed = config;
+        changed.slice_ampere = slice_ampere;
+        changed.slice_watt = slice_watt;
+
+        testing::internal::CaptureStderr();
+        testing::internal::CaptureStdout();
+        EnergyManagerImpl manager(changed, [](const std::vector<types::energy::EnforcedLimits>&) {});
+        const auto limits = manager.run_optimizer(request, start_times.front());
+        const auto log = testing::internal::GetCapturedStderr() + testing::internal::GetCapturedStdout();
+
+        return {nlohmann::json(limits.at(0)).at("limits_root_side"), log};
+    }
+
+    static bool fallback_logged(const Update& update, const std::string& setting) {
+        return update.log.find(setting + " has to be greater than 0") != std::string::npos;
+    }
+};
+
+TEST_F(SliceConfigTest, SliceAmpereOfZeroOrLessFallsBackToDefault) {
+    limit_current(63.);
+    const auto with_default = update_with(config.slice_ampere, config.slice_watt);
+
+    // 1e-50 is 0 as the float the trading uses
+    for (const double slice_ampere : {0., -config.slice_ampere, 1e-50}) {
+        const auto update = update_with(slice_ampere, config.slice_watt);
+        EXPECT_EQ(update.limits, with_default.limits) << "slice_ampere " << slice_ampere;
+        EXPECT_TRUE(fallback_logged(update, "slice_ampere")) << "slice_ampere " << slice_ampere;
+        EXPECT_FALSE(fallback_logged(update, "slice_watt")) << "slice_ampere " << slice_ampere;
+    }
+}
+
+TEST_F(SliceConfigTest, SliceWattOfZeroOrLessFallsBackToDefault) {
+    limit_power_only(100000.);
+    const auto with_default = update_with(config.slice_ampere, config.slice_watt);
+
+    for (const double slice_watt : {0., -config.slice_watt, 1e-50}) {
+        const auto update = update_with(config.slice_ampere, slice_watt);
+        EXPECT_EQ(update.limits, with_default.limits) << "slice_watt " << slice_watt;
+        EXPECT_TRUE(fallback_logged(update, "slice_watt")) << "slice_watt " << slice_watt;
+        EXPECT_FALSE(fallback_logged(update, "slice_ampere")) << "slice_watt " << slice_watt;
+    }
+}
+
+TEST_F(SliceConfigTest, BothSlicesFallBackTogether) {
+    for (const bool power_only : {false, true}) {
+        if (power_only) {
+            limit_power_only(100000.);
+        } else {
+            limit_current(63.);
+        }
+        const auto with_default = update_with(config.slice_ampere, config.slice_watt);
+        const auto update = update_with(0., -config.slice_watt);
+        EXPECT_EQ(update.limits, with_default.limits) << "power_only " << power_only;
+        EXPECT_TRUE(fallback_logged(update, "slice_ampere")) << "power_only " << power_only;
+        EXPECT_TRUE(fallback_logged(update, "slice_watt")) << "power_only " << power_only;
+    }
+}
+
+// The watt slice is only used where an EVSE has a watt limit and no current limit
+TEST_F(SliceConfigTest, UnusedSliceWattOfZeroOrLessChangesNoLimit) {
+    limit_current(32.);
+    const auto with_default = update_with(config.slice_ampere, config.slice_watt);
+    EXPECT_EQ(with_default.limits.at("ac_max_current_A").at("value"), 32.);
+
+    for (const double slice_watt : {0., -config.slice_watt}) {
+        const auto update = update_with(config.slice_ampere, slice_watt);
+        EXPECT_EQ(update.limits, with_default.limits) << "slice_watt " << slice_watt;
+    }
+}
+
+TEST_F(SliceConfigTest, ValidSlicesAreUsedAsConfigured) {
+    for (const bool power_only : {false, true}) {
+        // far more than one update can give
+        if (power_only) {
+            limit_power_only(1e9);
+        } else {
+            limit_current(1e6);
+        }
+        const auto with_default = update_with(config.slice_ampere, config.slice_watt);
+        const auto with_twice = update_with(2. * config.slice_ampere, 2. * config.slice_watt);
+        const auto with_half = update_with(0.5 * config.slice_ampere, 0.5 * config.slice_watt);
+
+        // a larger slice gets further in the same number of rounds
+        const auto limit = power_only ? "total_power_W" : "ac_max_current_A";
+        EXPECT_GT(with_twice.limits.at(limit).at("value"), with_default.limits.at(limit).at("value"));
+        EXPECT_LT(with_half.limits.at(limit).at("value"), with_default.limits.at(limit).at("value"));
+
+        for (const auto& update : {with_default, with_twice, with_half}) {
+            EXPECT_FALSE(fallback_logged(update, "slice_ampere")) << "power_only " << power_only;
+            EXPECT_FALSE(fallback_logged(update, "slice_watt")) << "power_only " << power_only;
+        }
+    }
+}
+
+} // namespace module
+
 TEST(FreeFunctionTests, GetWattFreqTable) {
     std::vector<types::energy::FrequencyWattPoint> table{{49., -7000}, {50., 0}, {51., 7000}};
 

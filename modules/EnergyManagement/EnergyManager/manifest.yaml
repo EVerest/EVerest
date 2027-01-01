@@ -18,11 +18,15 @@ config:
     type: integer
     default: 1
   slice_ampere:
-    description: Ampere slice for trading. Lower values will give more even distribution but increase processing time [A].
+    description: >-
+      Ampere slice for trading. Lower values will give more even distribution but increase processing time [A].
+      A value of zero or less is logged as an error and the default is used instead.
     type: number
     default: 0.5
   slice_watt:
-    description: Watt slice for trading. Lower values will give more even distribution but increase processing time [W].
+    description: >-
+      Watt slice for trading. Lower values will give more even distribution but increase processing time [W].
+      A value of zero or less is logged as an error and the default is used instead.
     type: number
     default: 500
   debug:

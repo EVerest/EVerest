@@ -46,6 +46,21 @@ static BrokerFastCharging::EnergyManagerConfig to_broker_fast_charging_config(co
     return broker_conf;
 }
 
+// The defaults of slice_ampere and slice_watt in manifest.yaml
+constexpr double default_slice_ampere = 0.5;
+constexpr double default_slice_watt = 500.;
+
+// A slice of zero never lets the trading come to rest, and a negative slice is sold as a negative limit.
+// The trading uses the slice as a float, so the float is what is checked here.
+static double slice_or_default(const std::string& name, double slice, double default_slice) {
+    if (static_cast<float>(slice) <= 0.f) {
+        EVLOG_error << fmt::format("{} has to be greater than 0, but is {}! Falling back to default: {}", name, slice,
+                                   default_slice);
+        return default_slice;
+    }
+    return slice;
+}
+
 // Check if any node set the priority request flag
 bool is_priority_request(const types::energy::EnergyFlowRequest& e) {
     bool prio = e.priority_request.has_value() and e.priority_request.value();
@@ -69,6 +84,8 @@ EnergyManagerImpl::EnergyManagerImpl(
     const EnergyManagerConfig& config,
     const std::function<void(const std::vector<types::energy::EnforcedLimits>& limits)>& enforced_limits_callback) :
     config(config), enforced_limits_callback(enforced_limits_callback) {
+    this->config.slice_ampere = slice_or_default("slice_ampere", config.slice_ampere, default_slice_ampere);
+    this->config.slice_watt = slice_or_default("slice_watt", config.slice_watt, default_slice_watt);
     this->energy_flow_request.node_type = types::energy::NodeType::Undefined;
 }
 
