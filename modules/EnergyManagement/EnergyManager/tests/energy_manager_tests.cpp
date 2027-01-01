@@ -214,3 +214,49 @@ TEST(FreeFunctionTests, ApplySetpoints) {
     EXPECT_EQ(exp[2].limits_to_root.total_power_W.value().value, 2200);
     EXPECT_EQ(exp[2].limits_to_root.total_power_W.value().source, source2);
 }
+
+namespace module {
+
+// One EVSE (2_0_one_external_limit.json) with the same current limit at every level of the tree
+class TradingRoundsTest : public JsonDefinedEnergyManagerTest {
+protected:
+    struct Update {
+        double limit_A;
+        bool rounds_error_logged;
+    };
+
+    Update update_with_limit(double ampere) {
+        start_times.clear();
+        expected_results.clear();
+        load_test(std::string(JSON_TESTS_LOCATION) + "/2_0_one_external_limit.json");
+
+        nlohmann::json r = request;
+        for (auto* node : {&r, &r["children"][0], &r["children"][0]["children"][0]}) {
+            auto& entry = (*node)["schedule_import"][0];
+            entry["limits_to_leaves"]["ac_max_current_A"]["value"] = ampere;
+            entry["limits_to_root"]["ac_max_current_A"]["value"] = ampere;
+        }
+        request = r;
+
+        testing::internal::CaptureStderr();
+        testing::internal::CaptureStdout();
+        const auto limits = impl->run_optimizer(request, start_times.front());
+        const auto output = testing::internal::GetCapturedStderr() + testing::internal::GetCapturedStdout();
+
+        return {limits.at(0).limits_root_side.ac_max_current_A.value().value,
+                output.find("Maximum number of trading rounds reached") != std::string::npos};
+    }
+};
+
+TEST_F(TradingRoundsTest, NoErrorWhenTradingEndsInTheLastRound) {
+    // far more than one update can give: the loop runs out of rounds and says so
+    const auto most = update_with_limit(100000.);
+    EXPECT_TRUE(most.rounds_error_logged);
+
+    // one slice less: the EVSE gets all of it and the last round has no trade left
+    const auto one_slice_less = update_with_limit(most.limit_A - config.slice_ampere);
+    EXPECT_EQ(one_slice_less.limit_A, most.limit_A - config.slice_ampere);
+    EXPECT_FALSE(one_slice_less.rounds_error_logged);
+}
+
+} // namespace module
