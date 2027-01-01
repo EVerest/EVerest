@@ -142,7 +142,8 @@ EnergyManagerImpl::run_optimizer(const types::energy::EnergyFlowRequest& request
     // for each evse: create a custom offer at their local market place and ask the broker to buy a slice.
     // continue until no one wants to buy/sell anything anymore.
 
-    int max_number_of_trading_rounds = 100;
+    constexpr int trading_rounds_limit = 1000;
+    int max_number_of_trading_rounds = trading_rounds_limit;
     time_probe offer_tp;
     time_probe broker_tp;
 
@@ -173,8 +174,8 @@ EnergyManagerImpl::run_optimizer(const types::energy::EnergyFlowRequest& request
     if (globals.debug) {
         EVLOG_info << fmt::format("\033[1;44m---------------- End energy optimizer ({} rounds, offer {}ms market {}ms "
                                   "broker {}ms total {}ms) ---------------- \033[1;0m",
-                                  100 - max_number_of_trading_rounds, offer_tp.stop(), market_tp.stop(),
-                                  broker_tp.stop(), optimizer_start.stop());
+                                  trading_rounds_limit - max_number_of_trading_rounds, offer_tp.stop(),
+                                  market_tp.stop(), broker_tp.stop(), optimizer_start.stop());
     }
 
     std::vector<types::energy::EnforcedLimits> optimized_values;
