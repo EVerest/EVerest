@@ -166,7 +166,9 @@ EnergyManagerImpl::run_optimizer(const types::energy::EnergyFlowRequest& request
             break;
     }
 
-    if (max_number_of_trading_rounds <= 0) {
+    // the loop's test counts down once more when it runs out of rounds: 0 here means that the last round
+    // had no trade, so trading ended by itself
+    if (max_number_of_trading_rounds < 0) {
         EVLOG_error << "Trading: Maximum number of trading rounds reached.";
     }
 
