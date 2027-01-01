@@ -8,7 +8,7 @@ import os
 import socket
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -325,6 +325,58 @@ async def test_L01_secure_firmware_update_keep_connectors_available(
         "FirmwareStatusNotification",
         {"status": "Installed", "requestId": 1},
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.ocpp_version("ocpp2.0.1")
+@pytest.mark.everest_core_config("everest-config-ocpp201.yaml")
+@pytest.mark.everest_config_adaptions(DisableResetAfterUpdateStrategy())
+@pytest.mark.xdist_group(name="FTP")
+async def test_L01_secure_firmware_update_scheduled(
+    test_config: OcppTestConfiguration,
+    charge_point_v201: ChargePoint201,
+    test_controller: TestController,
+    test_utility: TestUtility,
+    ftp_server,
+):
+    """L01 - Secure Firmware Update with retrieveDateTime and installDateTime in the future"""
+    logging.info("######### test_L01_secure_firmware_update_scheduled #########")
+
+    os.system(
+        f"curl -T {Path(__file__).parent.parent / test_config.firmware_info.update_file_keep_connectors_available} ftp://{getpass.getuser()}:12345@localhost:{ftp_server.port}"
+    )
+
+    retrieve_date_time = datetime.now(timezone.utc) + timedelta(seconds=3)
+    install_date_time = retrieve_date_time + timedelta(seconds=7)
+    firmware = FirmwareType(
+        location=f"ftp://{getpass.getuser()}:12345@localhost:{ftp_server.port}/firmware_update_keep_connectors_available.pnx",
+        retrieve_date_time=retrieve_date_time.isoformat(),
+        install_date_time=install_date_time.isoformat(),
+        signing_certificate=open(test_config.certificate_info.mf_root_ca).read(),
+        signature=open(
+            test_config.firmware_info.update_file_keep_connectors_available_signature).read(),
+    )
+
+    await charge_point_v201.update_firmware(request_id=1, firmware=firmware)
+    assert await wait_for_and_validate(
+        test_utility, charge_point_v201, "UpdateFirmware",
+        call_result201.UpdateFirmware(status=UpdateFirmwareStatusEnumType.accepted),
+    )
+
+    for status, not_before in [
+        ("DownloadScheduled", None),
+        ("Downloading", retrieve_date_time),
+        ("SignatureVerified", None),
+        ("InstallScheduled", None),
+        ("Installing", install_date_time),
+        ("Installed", None),
+    ]:
+        assert await wait_for_and_validate(
+            test_utility, charge_point_v201, "FirmwareStatusNotification",
+            {"status": status, "requestId": 1}, timeout=30,
+        ), status
+        if not_before is not None:
+            assert datetime.now(timezone.utc) >= not_before, status
 
 
 @pytest.mark.asyncio

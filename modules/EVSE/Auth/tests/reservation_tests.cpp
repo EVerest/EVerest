@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <utils/date.hpp>
@@ -970,6 +979,79 @@ TEST_F(ReservationHandlerTest, reservation_timer) {
     EXPECT_EQ(evse_id.value(), 0);
 }
 
+TEST_F(ReservationHandlerTest, reservations_expire_in_the_order_of_their_expiry) {
+    using namespace std::chrono_literals;
+    for (int evse_id = 1; evse_id <= 4; ++evse_id) {
+        add_connector(evse_id, 0, types::evse_manager::ConnectorTypeEnum::cCCS2, this->evses);
+    }
+
+    std::vector<int32_t> expired;
+    std::promise<void> two_expired;
+    r.register_reservation_cancelled_callback(
+        [&](const std::optional<uint32_t>&, const int32_t reservation_id, const ReservationEndReason, const bool) {
+            expired.push_back(reservation_id);
+            if (expired.size() == 2) {
+                two_expired.set_value();
+            }
+        });
+
+    const auto now = date::utc_clock::now();
+    const auto reserve = [&](uint32_t evse_id, std::chrono::milliseconds expires_in) {
+        auto reservation = create_reservation(types::evse_manager::ConnectorTypeEnum::cCCS2);
+        reservation.expiry_time = Everest::Date::to_rfc3339(now + expires_in);
+        EXPECT_EQ(r.make_reservation(evse_id, reservation), ReservationResult::Accepted);
+        return reservation.reservation_id;
+    };
+    const auto last = reserve(1, 1h);
+    const auto second = reserve(2, 1000ms);
+    const auto first = reserve(3, 800ms);
+    const auto cancelled = reserve(4, 600ms);
+    EXPECT_TRUE(r.cancel_reservation(cancelled, false, ReservationEndReason::Cancelled).first);
+
+    ASSERT_EQ(two_expired.get_future().wait_for(10s), std::future_status::ready);
+    const std::lock_guard<std::recursive_mutex> lock(r.event_mutex);
+    EXPECT_EQ(expired, (std::vector<int32_t>{first, second}));
+    EXPECT_TRUE(r.is_evse_reserved(1, last));
+}
+
+TEST_F(ReservationHandlerTest, expiry_does_not_cancel_a_reservation_that_replaced_the_expired_one) {
+    using namespace std::chrono_literals;
+    add_connector(1, 0, types::evse_manager::ConnectorTypeEnum::cCCS2, this->evses);
+    auto reservation = create_reservation(types::evse_manager::ConnectorTypeEnum::cCCS2);
+    {
+        // The callback of the expired reservation waits for the lock while the reservation is replaced.
+        const std::lock_guard<std::recursive_mutex> lock(r.event_mutex);
+        reservation.expiry_time = Everest::Date::to_rfc3339(date::utc_clock::now() + 200ms);
+        ASSERT_EQ(r.make_reservation(1, reservation), ReservationResult::Accepted);
+        std::this_thread::sleep_for(500ms);
+        reservation.expiry_time = Everest::Date::to_rfc3339(date::utc_clock::now() + 1h);
+        ASSERT_EQ(r.make_reservation(1, reservation), ReservationResult::Accepted);
+    }
+    std::this_thread::sleep_for(200ms);
+    EXPECT_TRUE(r.is_evse_reserved(1, reservation.reservation_id));
+}
+
+TEST_F(ReservationHandlerTest, destruction_waits_for_a_running_expiry) {
+    using namespace std::chrono_literals;
+    add_connector(1, 0, types::evse_manager::ConnectorTypeEnum::cCCS2, this->evses);
+    auto handler = std::make_unique<ReservationHandler>(this->evses, "reservation_kvs", &kvs);
+    std::promise<void> started;
+    std::atomic_bool finished{false};
+    handler->register_reservation_cancelled_callback(
+        [&](const std::optional<uint32_t>&, const int32_t, const ReservationEndReason, const bool) {
+            started.set_value();
+            std::this_thread::sleep_for(200ms);
+            finished = true;
+        });
+
+    auto reservation = create_reservation(types::evse_manager::ConnectorTypeEnum::cCCS2);
+    reservation.expiry_time = Everest::Date::to_rfc3339(date::utc_clock::now() + 100ms);
+    ASSERT_EQ(handler->make_reservation(1, reservation), ReservationResult::Accepted);
+    ASSERT_EQ(started.get_future().wait_for(10s), std::future_status::ready);
+    handler.reset();
+    EXPECT_TRUE(finished);
+}
+
 TEST_F(ReservationHandlerTest, cancel_reservation) {
     // Cancel reservation and check if a new reservation can be made after an old one is cancelled.
     add_connector(0, 0, types::evse_manager::ConnectorTypeEnum::cCCS2, this->evses);
@@ -1215,21 +1297,21 @@ TEST_F(ReservationHandlerTest, store_load_reservations) {
 
     EXPECT_EQ(r.evse_reservations.size(), 1);
     EXPECT_EQ(r.global_reservations.size(), 1);
-    EXPECT_EQ(r.reservation_id_to_reservation_timeout_timer_map.size(), 2);
+    EXPECT_EQ(r.reservation_expiries.size(), 2);
 
     r.evse_reservations.clear();
     r.global_reservations.clear();
-    r.reservation_id_to_reservation_timeout_timer_map.clear();
+    r.reservation_expiries.clear();
 
     EXPECT_TRUE(r.evse_reservations.empty());
     EXPECT_TRUE(r.global_reservations.empty());
-    EXPECT_TRUE(r.reservation_id_to_reservation_timeout_timer_map.empty());
+    EXPECT_TRUE(r.reservation_expiries.empty());
 
     r.load_reservations();
 
     EXPECT_EQ(r.evse_reservations.size(), 1);
     EXPECT_EQ(r.global_reservations.size(), 1);
-    EXPECT_EQ(r.reservation_id_to_reservation_timeout_timer_map.size(), 2);
+    EXPECT_EQ(r.reservation_expiries.size(), 2);
 }
 
 TEST_F(ReservationHandlerTest, store_load_evse_specific_reservation_without_global) {
@@ -1254,14 +1336,14 @@ TEST_F(ReservationHandlerTest, store_load_evse_specific_reservation_without_glob
 
     // Simulate a restart: drop in-memory state and reload from storage.
     r.evse_reservations.clear();
-    r.reservation_id_to_reservation_timeout_timer_map.clear();
+    r.reservation_expiries.clear();
     EXPECT_TRUE(r.evse_reservations.empty());
 
     r.load_reservations();
 
     // The EVSE-specific reservation must be restored from storage.
     EXPECT_EQ(r.evse_reservations.size(), 1);
-    EXPECT_EQ(r.reservation_id_to_reservation_timeout_timer_map.size(), 1);
+    EXPECT_EQ(r.reservation_expiries.size(), 1);
 }
 
 TEST_F(ReservationHandlerTest, cancelled_reservation_not_resurrected_after_reload) {
@@ -1289,7 +1371,7 @@ TEST_F(ReservationHandlerTest, cancelled_reservation_not_resurrected_after_reloa
     // Simulate a restart: drop in-memory state and reload from storage.
     r.evse_reservations.clear();
     r.global_reservations.clear();
-    r.reservation_id_to_reservation_timeout_timer_map.clear();
+    r.reservation_expiries.clear();
 
     r.load_reservations();
 
@@ -1310,7 +1392,7 @@ TEST_F(ReservationHandlerTest, restored_reservation_taken_once) {
 
     r.evse_reservations.clear();
     r.global_reservations.clear();
-    r.reservation_id_to_reservation_timeout_timer_map.clear();
+    r.reservation_expiries.clear();
     r.load_reservations();
 
     EXPECT_EQ(r.take_restored_reservation(1), reservation.reservation_id);
@@ -1325,7 +1407,7 @@ TEST_F(ReservationHandlerTest, restored_reservation_cancelled_before_taken) {
     EXPECT_EQ(r.make_reservation(1, reservation), ReservationResult::Accepted);
 
     r.evse_reservations.clear();
-    r.reservation_id_to_reservation_timeout_timer_map.clear();
+    r.reservation_expiries.clear();
     r.load_reservations();
 
     EXPECT_TRUE(r.cancel_reservation(reservation.reservation_id, false, ReservationEndReason::Cancelled).first);
@@ -1343,7 +1425,7 @@ TEST_F(ReservationHandlerTest, restored_reservation_replaced_before_taken) {
     EXPECT_EQ(r.make_reservation(1, reservation), ReservationResult::Accepted);
 
     r.evse_reservations.clear();
-    r.reservation_id_to_reservation_timeout_timer_map.clear();
+    r.reservation_expiries.clear();
     r.load_reservations();
 
     // Removed without going through cancel_reservation.
@@ -1384,15 +1466,15 @@ TEST_F(ReservationHandlerTest, store_load_reservations_connector_unavailable) {
 
     EXPECT_EQ(r.evse_reservations.size(), 1);
     EXPECT_EQ(r.global_reservations.size(), 1);
-    EXPECT_EQ(r.reservation_id_to_reservation_timeout_timer_map.size(), 2);
+    EXPECT_EQ(r.reservation_expiries.size(), 2);
 
     r.evse_reservations.clear();
     r.global_reservations.clear();
-    r.reservation_id_to_reservation_timeout_timer_map.clear();
+    r.reservation_expiries.clear();
 
     EXPECT_TRUE(r.evse_reservations.empty());
     EXPECT_TRUE(r.global_reservations.empty());
-    EXPECT_TRUE(r.reservation_id_to_reservation_timeout_timer_map.empty());
+    EXPECT_TRUE(r.reservation_expiries.empty());
 
     this->evses[1]->connectors.at(0).submit_event(ConnectorEvent::FAULTED);
     r.on_connector_state_changed(this->evses[1]->connectors.at(0).get_state(), 3, 0);
@@ -1403,7 +1485,7 @@ TEST_F(ReservationHandlerTest, store_load_reservations_connector_unavailable) {
 
     EXPECT_EQ(r.evse_reservations.size(), 0);
     EXPECT_EQ(r.global_reservations.size(), 1);
-    EXPECT_EQ(r.reservation_id_to_reservation_timeout_timer_map.size(), 1);
+    EXPECT_EQ(r.reservation_expiries.size(), 1);
 }
 
 TEST_F(ReservationHandlerTest, check_evses_to_reserve_scenario_1) {

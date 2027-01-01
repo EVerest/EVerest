@@ -17,7 +17,7 @@
 // ev@4bf81b14-a215-475c-a1d3-0a484ae48918:v1
 #include "derating/derating_curve.hpp"
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 
 #include <chrono>
 #include <mutex>
@@ -123,7 +123,7 @@ private:
     // Periodically re-evaluates limits so staleness/fallback are enforced even when a provider
     // stops publishing (no subscription callback would otherwise fire). Declared last so it is
     // destroyed first and its callback cannot run while other members are torn down.
-    Everest::SteadyTimer m_reevaluate_timer;
+    everest::lib::timer::Timer m_reevaluate_timer;
     // ev@211cfdbe-f69a-4cd6-a4ec-f8aaa3d1b6c8:v1
 };
 

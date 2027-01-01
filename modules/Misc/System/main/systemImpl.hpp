@@ -18,7 +18,7 @@
 #include <filesystem>
 #include <memory>
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <everest/util/async/monitor.hpp>
 // ev@75ac1216-19eb-4182-a85c-820f1fc2c091:v1
 
@@ -91,12 +91,15 @@ private:
     std::thread update_firmware_thread;
     std::thread upload_logs_thread;
 
-    Everest::SteadyTimer standard_update_firmware_timer;
-    Everest::SteadyTimer signed_firmware_update_download_timer;
-    Everest::SteadyTimer signed_firmware_update_install_timer;
-
     std::string boot_reason_key;
     std::string pending_installed_request_id_key;
+
+    // Destroyed before the members their callbacks use. The callbacks hand long work to a thread of its own, so they
+    // never hold up each other.
+    everest::lib::timer::TimerThread timer_thread;
+    everest::lib::timer::Timer standard_update_firmware_timer{&timer_thread};
+    everest::lib::timer::Timer signed_firmware_update_download_timer{&timer_thread};
+    everest::lib::timer::Timer signed_firmware_update_install_timer{&timer_thread};
 
     /**
      * @brief Executes a standard firmware update using the given \p firmware_update_request

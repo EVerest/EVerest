@@ -6,6 +6,7 @@
 #include "generated/types/system.hpp"
 
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
@@ -192,7 +193,7 @@ systemImpl::handle_standard_firmware_update(const types::system::FirmwareUpdateR
                 [this, retrieve_timestamp, firmware_update_request]() {
                     this->standard_firmware_update(firmware_update_request);
                 },
-                retrieve_timestamp);
+                date::utc_clock::to_sys(retrieve_timestamp));
             EVLOG_info << "Download for firmware scheduled for: " << Everest::Date::to_rfc3339(retrieve_timestamp);
         } else {
             // start download immediately
@@ -244,10 +245,12 @@ systemImpl::handle_signed_fimware_update(const types::system::FirmwareUpdateRequ
         Everest::Date::from_rfc3339(firmware_update_request.retrieve_timestamp.value()) > date::utc_clock::now()) {
         const auto retrieve_timestamp = Everest::Date::from_rfc3339(firmware_update_request.retrieve_timestamp.value());
         this->signed_firmware_update_download_timer.at(
-            [this, retrieve_timestamp, firmware_update_request]() {
-                this->download_signed_firmware(firmware_update_request);
+            [this, firmware_update_request]() {
+                std::thread([this, firmware_update_request]() {
+                    this->download_signed_firmware(firmware_update_request);
+                }).detach();
             },
-            retrieve_timestamp);
+            date::utc_clock::to_sys(retrieve_timestamp));
         EVLOG_info << "Download for firmware scheduled for: " << Everest::Date::to_rfc3339(retrieve_timestamp);
         types::system::FirmwareUpdateStatus firmware_update_status;
         firmware_update_status.request_id = firmware_update_request.request_id;
@@ -433,9 +436,11 @@ void systemImpl::initialize_firmware_installation(const types::system::FirmwareU
         const auto install_timestamp = Everest::Date::from_rfc3339(firmware_update_request.install_timestamp.value());
         this->signed_firmware_update_install_timer.at(
             [this, firmware_update_request, firmware_file_path]() {
-                this->install_signed_firmware(firmware_update_request, firmware_file_path);
+                std::thread([this, firmware_update_request, firmware_file_path]() {
+                    this->install_signed_firmware(firmware_update_request, firmware_file_path);
+                }).detach();
             },
-            install_timestamp);
+            date::utc_clock::to_sys(install_timestamp));
         EVLOG_info << "Installation for firmware scheduled for: " << Everest::Date::to_rfc3339(install_timestamp);
         types::system::FirmwareUpdateStatus firmware_update_status;
         firmware_update_status.request_id = firmware_update_request.request_id;

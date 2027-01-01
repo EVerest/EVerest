@@ -324,9 +324,6 @@ private:
     bool stop_transaction_on_reswipe;
     bool deauthorize_on_reswipe;
     bool reject_tokens_while_waiting_for_plug_in{false};
-    ReservationHandler reservation_handler;
-
-    std::map<int, std::unique_ptr<EVSEContext>> evses;
 
     std::list<int> plug_in_queue;
     std::map<IdToken, TokenInProcess> tokens_in_process;
@@ -353,6 +350,12 @@ private:
     std::function<void(const ProvidedIdToken& token, TokenValidationStatus status,
                        const std::vector<MessageContent>& tariff_messages)>
         publish_token_validation_status_callback;
+
+    // Runs the EVSE timeout timers and the reservation expiry timer. The members below are declared after the members
+    // their timer callbacks use, so they are destroyed first.
+    everest::lib::timer::TimerThread timer_thread;
+    std::map<int, std::unique_ptr<EVSEContext>> evses;
+    ReservationHandler reservation_handler;
 
     void publish_token_validation_status(const ProvidedIdToken& token, TokenValidationStatus status,
                                          const std::vector<MessageContent>& tariff_messages = {});

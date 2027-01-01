@@ -754,6 +754,27 @@ TEST_F(AuthTest, test_two_plugins) {
     ASSERT_TRUE(this->auth_receiver->get_authorization(1));
 }
 
+/// \brief Test if the auth handler can be destroyed while a plug in timeout is handled
+TEST_F(AuthTest, test_destruction_during_plug_in_timeout) {
+    this->auth_handler->init_evse(3, 2, {Connector(1, types::evse_manager::ConnectorTypeEnum::sType2)});
+
+    std::promise<void> timeout_started;
+    std::atomic_bool timeout_handled{false};
+    this->auth_handler->register_withdraw_authorization_callback([&](int32_t) {
+        timeout_started.set_value();
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        timeout_handled = true;
+    });
+
+    this->auth_handler->handle_session_event(1, get_session_started_event(StartSessionReason::EVConnected));
+    ASSERT_EQ(timeout_started.get_future().wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    this->auth_handler.reset();
+    EXPECT_TRUE(timeout_handled);
+
+    // TearDown uses the handler
+    this->init_auth_handler(SelectionAlgorithm::PlugEvents);
+}
+
 /// \brief Test if a connector receives authorization after subsequent plug-in and plug-out events
 TEST_F(AuthTest, test_authorization_after_plug_in_and_plug_out) {
     TokenHandlingResult result1;

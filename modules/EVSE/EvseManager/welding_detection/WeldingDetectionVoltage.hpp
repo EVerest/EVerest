@@ -8,7 +8,7 @@
 #include <optional>
 #include <string>
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <everest/util/async/monitor.hpp>
 
 namespace module {
@@ -116,7 +116,7 @@ private:
 
     mutable everest::lib::util::monitor<State> m_state;
     // Last member: destroyed first, so no timer callback outlives the state.
-    Everest::SteadyTimer m_timer;
+    everest::lib::timer::Timer m_timer;
 };
 
 } // namespace module
