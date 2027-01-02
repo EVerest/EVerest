@@ -10,6 +10,7 @@ from typing import Any
 from copy import deepcopy
 from pathlib import Path
 from typing import Union, Callable
+from urllib.parse import urlsplit
 
 
 class OCPPConfigAdjustmentStrategy(ABC):
@@ -114,10 +115,9 @@ class _OCPP2XNetworkConnectionProfileAdjustment(OCPPConfigAdjustmentStrategy):
         for network_connection_profile in network_connection_profiles:
             selected_security_profile = network_connection_profile["connectionData"][
                 "securityProfile"] if self._security_profile is None else self._security_profile
-            selected_central_system_port = network_connection_profile["connectionData"][
-                "ocppCsmsUrl"] if self._central_system_port is None else self._central_system_port
-            selected_central_system_host = network_connection_profile["connectionData"][
-                "ocppCsmsUrl"] if self._central_system_host is None else self._central_system_host
+            configured_url = urlsplit(network_connection_profile["connectionData"]["ocppCsmsUrl"])
+            selected_central_system_port = configured_url.port if self._central_system_port is None else self._central_system_port
+            selected_central_system_host = configured_url.hostname if self._central_system_host is None else self._central_system_host
             protocol = "ws" if selected_security_profile == 1 else "wss"
             network_connection_profile["connectionData"][
                 "ocppCsmsUrl"] = f"{protocol}://{selected_central_system_host}:{selected_central_system_port}"
