@@ -1859,13 +1859,15 @@ TEST_F(EvseSecurityTestsMulti, verify_with_invalid_cert_fails) {
     ASSERT_EQ(result, CertificateValidationResult::Unknown);
 }
 
-// Key and certificate that sign a firmware file the way OCPP describes it, created in memory
+// Key and self-signed certificate, which signs firmware files the way OCPP describes it or other certificates
 struct FirmwareSigner {
     std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key;
     std::unique_ptr<X509, decltype(&X509_free)> certificate{X509_new(), &X509_free};
 
     FirmwareSigner(const char* curve, const char* common_name) :
-        key(EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", curve), &EVP_PKEY_free) {
+        key(is_ml_dsa(curve) ? EVP_PKEY_Q_keygen(nullptr, nullptr, curve)
+                             : EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", curve),
+            &EVP_PKEY_free) {
         X509_set_version(certificate.get(), X509_VERSION_3);
         ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), 1);
         X509_gmtime_adj(X509_getm_notBefore(certificate.get()), -3600);
@@ -1878,12 +1880,34 @@ struct FirmwareSigner {
         auto* constraints = X509V3_EXT_conf_nid(nullptr, nullptr, NID_basic_constraints, "critical,CA:TRUE");
         X509_add_ext(certificate.get(), constraints, -1);
         X509_EXTENSION_free(constraints);
-        X509_sign(certificate.get(), key.get(), EVP_sha384());
+        X509_sign(certificate.get(), key.get(), is_ml_dsa(curve) ? nullptr : EVP_sha384());
+    }
+
+    static bool is_ml_dsa(const std::string& key_type) {
+        return key_type.rfind("ML-DSA", 0) == 0;
+    }
+
+    /// Certificate for \p subject_key that is signed by this ML-DSA signer
+    std::string issue(EVP_PKEY* subject_key, const X509_NAME* subject) const {
+        const std::unique_ptr<X509, decltype(&X509_free)> issued(X509_new(), &X509_free);
+        X509_set_version(issued.get(), X509_VERSION_3);
+        ASN1_INTEGER_set(X509_get_serialNumber(issued.get()), 2);
+        X509_gmtime_adj(X509_getm_notBefore(issued.get()), -3600);
+        X509_gmtime_adj(X509_getm_notAfter(issued.get()), 3600);
+        X509_set_pubkey(issued.get(), subject_key);
+        X509_set_subject_name(issued.get(), subject);
+        X509_set_issuer_name(issued.get(), X509_get_subject_name(certificate.get()));
+        X509_sign(issued.get(), key.get(), nullptr);
+        return to_pem(issued.get());
     }
 
     std::string pem() const {
+        return to_pem(certificate.get());
+    }
+
+    static std::string to_pem(X509* x509) {
         const std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new(BIO_s_mem()), &BIO_free);
-        PEM_write_bio_X509(bio.get(), certificate.get());
+        PEM_write_bio_X509(bio.get(), x509);
         char* data = nullptr;
         const auto length = BIO_get_mem_data(bio.get(), &data);
         return std::string(data, length);
@@ -1949,6 +1973,53 @@ TEST_F(EvseSecurityTests, iso15118_keys_ignore_the_csms_key_type) {
         EXPECT_EQ(iso20.curve, "secp521r1");
     }
     EXPECT_FALSE(this->evse_security->csms_csr_curve_warning_logged);
+}
+
+TEST_F(EvseSecurityTests, quantum_safe_csms_leaf_next_to_the_classical_one) {
+    const auto csr = this->evse_security->generate_certificate_signing_request(LeafCertificateType::CSMS_PQC, "DE",
+                                                                               "Pionix", "station");
+    const std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> probe(EVP_PKEY_Q_keygen(nullptr, nullptr, "ML-DSA-65"),
+                                                                    &EVP_PKEY_free);
+    if (probe == nullptr) {
+        EXPECT_EQ(csr.status, GetCertificateSignRequestStatus::KeyGenError);
+        GTEST_SKIP() << "OpenSSL lacks ML-DSA";
+    }
+    ASSERT_EQ(csr.status, GetCertificateSignRequestStatus::Accepted);
+
+    const std::unique_ptr<BIO, decltype(&BIO_free)> bio(
+        BIO_new_mem_buf(csr.csr->data(), static_cast<int>(csr.csr->size())), &BIO_free);
+    const std::unique_ptr<X509_REQ, decltype(&X509_REQ_free)> req(
+        PEM_read_bio_X509_REQ(bio.get(), nullptr, nullptr, nullptr), &X509_REQ_free);
+    ASSERT_NE(req, nullptr);
+    auto* key = X509_REQ_get0_pubkey(req.get());
+    EXPECT_EQ(std::string(EVP_PKEY_get0_type_name(key)), "ML-DSA-65");
+    EXPECT_EQ(X509_REQ_verify(req.get(), key), 1);
+
+    // The CSMS answers with a chain from a quantum-safe CA
+    const FirmwareSigner ca("ML-DSA-65", "PQC Root");
+    const fs::path bundle = "certs/pqc_root.pem";
+    fsstd::ofstream(bundle) << ca.pem();
+    this->evse_security->ca_bundle_path_map[CaCertificateType::CSMS] = bundle;
+    const auto leaf = ca.issue(key, X509_REQ_get_subject_name(req.get()));
+
+    const auto classical_before =
+        this->evse_security->get_leaf_certificate_info(LeafCertificateType::CSMS, EncodingFormat::PEM, false);
+    EXPECT_EQ(this->evse_security->update_leaf_certificate(leaf, LeafCertificateType::CSMS),
+              InstallCertificateResult::InvalidFormat);
+    EXPECT_EQ(this->evse_security->update_leaf_certificate(leaf, LeafCertificateType::CSMS_PQC),
+              InstallCertificateResult::Accepted);
+
+    const auto quantum_safe =
+        this->evse_security->get_leaf_certificate_info(LeafCertificateType::CSMS_PQC, EncodingFormat::PEM, false);
+    ASSERT_EQ(quantum_safe.status, GetCertificateInfoStatus::Accepted);
+    EXPECT_NE(quantum_safe.info->key.string().find("CSMS_LEAF_PQC_"), std::string::npos);
+
+    const auto classical_after =
+        this->evse_security->get_leaf_certificate_info(LeafCertificateType::CSMS, EncodingFormat::PEM, false);
+    ASSERT_EQ(classical_after.status, classical_before.status);
+    if (classical_before.info.has_value()) {
+        EXPECT_EQ(classical_after.info->key, classical_before.info->key);
+    }
 }
 
 TEST_F(EvseSecurityTests, firmware_signature_with_sha256_and_sha384) {

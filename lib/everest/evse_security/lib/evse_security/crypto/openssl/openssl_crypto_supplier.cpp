@@ -68,6 +68,8 @@ const EVP_MD* to_evp_md(HashAlgorithm algorithm) {
 
 const EVP_MD* csr_digest(CryptoKeyType key_type) {
     switch (key_type) {
+    case CryptoKeyType::ML_DSA_65: // hashes the message itself
+        return nullptr;
     case CryptoKeyType::EC_secp521r1: // ecdsa-with-SHA512 per ISO 15118-20
         return EVP_sha512();
     case CryptoKeyType::EC_secp384r1:
@@ -210,6 +212,7 @@ bool s_generate_key(const KeyGenerationInfo& key_info, KeyHandle_ptr& out_key, E
 
     bool bResult = true;
     bool bEC = true;
+    const bool is_ml_dsa = key_info.key_type == CryptoKeyType::ML_DSA_65;
 
     OpenSSLProvider provider;
     if (key_info.generate_on_custom) {
@@ -234,6 +237,9 @@ bool s_generate_key(const KeyGenerationInfo& key_info, KeyHandle_ptr& out_key, E
         bits = 7680;
         bEC = false;
         break;
+    case CryptoKeyType::ML_DSA_65:
+        bEC = false;
+        break;
     case CryptoKeyType::EC_prime256v1:
         group = group_256.data();
         group_sz = group_256.length();
@@ -254,7 +260,11 @@ bool s_generate_key(const KeyGenerationInfo& key_info, KeyHandle_ptr& out_key, E
 
     std::array<OSSL_PARAM, 2> params = {};
 
-    if (bEC) {
+    if (is_ml_dsa) {
+        params[0] = OSSL_PARAM_construct_end();
+        EVLOG_info << "Key parameters: ML-DSA-65";
+        ctx = EVP_PKEY_CTX_ptr(EVP_PKEY_CTX_new_from_name(nullptr, "ML-DSA-65", nullptr));
+    } else if (bEC) {
         params[0] = OSSL_PARAM_construct_utf8_string("group", group, group_sz);
         EVLOG_info << "Key parameters: EC";
         ctx = EVP_PKEY_CTX_ptr(EVP_PKEY_CTX_new_from_name(nullptr, kt_ec, nullptr));

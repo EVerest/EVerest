@@ -483,6 +483,31 @@ void ConnectivityManager::set_security_policy_changed_callback(SecurityPolicyCha
     this->security_policy_changed_callback = std::move(callback);
 }
 
+bool ConnectivityManager::is_client_certificate_missing(int security_profile, SecurityPolicy policy) {
+    return security_profile == security::SecurityProfile::TLS_WITH_CLIENT_SIDE_CERTIFICATES and
+           this->evse_security->get_leaf_certificate_info(client_certificate_type(policy)).status !=
+               GetCertificateInfoStatus::Accepted;
+}
+
+void ConnectivityManager::end_security_policy_change(SecurityPolicy policy, bool successful) {
+    const auto requested = this->configuration.get_security_policy().requested;
+    this->configuration.set_security_policy(policy, VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL);
+
+    std::lock_guard<std::mutex> lock(this->connection_callbacks_mutex);
+    if (!this->connection_callbacks_disarmed and this->security_policy_changed_callback.has_value()) {
+        this->security_policy_changed_callback.value()(requested, successful);
+    }
+}
+
+void ConnectivityManager::cancel_security_policy_change() {
+    const auto policy = this->configuration.get_security_policy();
+    if (policy.change_pending()) {
+        EVLOG_warning << "Keeping security policy " << conversions::security_policy_to_string(policy.active)
+                      << ", could not change to " << conversions::security_policy_to_string(policy.requested);
+        this->end_security_policy_change(policy.active, false);
+    }
+}
+
 bool ConnectivityManager::finish_security_policy_change(SecurityPolicy dialed, bool connected) {
     const auto policy = this->configuration.get_security_policy();
     if (!policy.change_pending() or dialed != policy.requested or !this->is_tls_used()) {
@@ -490,17 +515,9 @@ bool ConnectivityManager::finish_security_policy_change(SecurityPolicy dialed, b
     }
     if (connected) {
         EVLOG_info << "Connected with security policy " << conversions::security_policy_to_string(policy.requested);
+        this->end_security_policy_change(policy.requested, true);
     } else {
-        EVLOG_warning << "Could not connect with security policy "
-                      << conversions::security_policy_to_string(policy.requested) << ", falling back to "
-                      << conversions::security_policy_to_string(policy.active);
-    }
-    this->configuration.set_security_policy(connected ? policy.requested : policy.active,
-                                            VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL);
-
-    std::lock_guard<std::mutex> lock(this->connection_callbacks_mutex);
-    if (!this->connection_callbacks_disarmed and this->security_policy_changed_callback.has_value()) {
-        this->security_policy_changed_callback.value()(policy.requested, connected);
+        this->cancel_security_policy_change();
     }
     return !connected;
 }
@@ -527,6 +544,11 @@ ConnectivityManager::get_ws_connection_options(const std::int32_t configuration_
     if (opts.has_value()) {
         if (auto version = this->read_everest_version(); version.has_value()) {
             opts->everest_version = std::move(*version);
+        }
+        const auto policy = this->configuration.get_security_policy();
+        if (policy.change_pending() and this->is_client_certificate_missing(opts->security_profile, policy.requested)) {
+            // The certificate is requested over a connection with the active policy
+            opts->security_policy = policy.active;
         }
     }
     return opts;

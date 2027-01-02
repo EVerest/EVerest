@@ -248,6 +248,7 @@ ocpp::CaCertificateType to_ocpp(types::evse_security::CaCertificateType other) {
 ocpp::LeafCertificateType to_ocpp(types::evse_security::LeafCertificateType other) {
     switch (other) {
     case types::evse_security::LeafCertificateType::CSMS:
+    case types::evse_security::LeafCertificateType::CSMS_PQC:
         return ocpp::LeafCertificateType::CSMS;
     case types::evse_security::LeafCertificateType::V2G:
         return ocpp::LeafCertificateType::V2G;
@@ -473,6 +474,8 @@ types::evse_security::LeafCertificateType from_ocpp(ocpp::CertificateSigningUseE
         return types::evse_security::LeafCertificateType::MF;
     case ocpp::CertificateSigningUseEnum::V2G20Certificate:
         return types::evse_security::LeafCertificateType::V2G20;
+    case ocpp::CertificateSigningUseEnum::ChargingStationPqcCertificate:
+        return types::evse_security::LeafCertificateType::CSMS_PQC;
     }
     throw std::out_of_range(
         "Could not convert ocpp::CertificateSigningUseEnum to types::evse_security::LeafCertificateType");

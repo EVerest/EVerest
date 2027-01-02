@@ -96,6 +96,8 @@ LeafCertificateType_Internal to_internal_api(LeafCertificateType_External const&
         return TarT::MO;
     case SrcT::V2G20:
         return TarT::V2G20;
+    case SrcT::CSMS_PQC:
+        return TarT::CSMS_PQC;
     }
     throw std::out_of_range(
         "Unexpected value for everest::lib::API::V1_0::types::evse_security::LeafCertificateType_External");
@@ -115,6 +117,8 @@ LeafCertificateType_External to_external_api(LeafCertificateType_Internal const&
         return TarT::MO;
     case SrcT::V2G20:
         return TarT::V2G20;
+    case SrcT::CSMS_PQC:
+        return TarT::CSMS_PQC;
     }
     throw std::out_of_range(
         "Unexpected value for everest::lib::API::V1_0::types::evse_security::LeafCertificateType_Internal");

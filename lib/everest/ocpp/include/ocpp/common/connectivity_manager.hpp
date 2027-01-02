@@ -199,6 +199,9 @@ public:
     /// \brief Reconnects to apply a newly requested security policy, if the current connection uses TLS
     virtual void on_security_policy_changed() = 0;
 
+    /// \brief Gives up a pending security policy change and keeps the active policy
+    virtual void cancel_security_policy_change() = 0;
+
     /// \brief Set the \p callback for the outcome of a security policy change
     virtual void set_security_policy_changed_callback(SecurityPolicyChangedCallback callback) = 0;
 
@@ -324,9 +327,16 @@ public:
     void on_network_disconnected(ocpp::v2::OCPPInterfaceEnum ocpp_interface) override;
     void on_charging_station_certificate_changed() override;
     void on_security_policy_changed() override;
+    void cancel_security_policy_change() override;
     void set_security_policy_changed_callback(SecurityPolicyChangedCallback callback) override;
     void confirm_successful_connection() override;
     void record_successful_connection() override;
+
+    /// \brief Get the current websocket connection options for the given slot.
+    /// Delegates to configuration and appends the local everest version string.
+    /// \return the current websocket connection options, or nullopt on failure.
+    ///
+    std::optional<WebsocketConnectionOptions> get_ws_connection_options(const std::int32_t configuration_slot);
 
     /// \brief Ends a pending security policy change after the connection was established or its attempts were exhausted
     /// \param dialed Policy of the connection attempt. The change stays pending if this is not the requested one
@@ -356,15 +366,15 @@ private:
     /// \return true if the security profile of the active slot uses TLS
     bool is_tls_used() const;
 
+    /// \return true if \p security_profile needs a client certificate that is not installed for \p policy
+    bool is_client_certificate_missing(int security_profile, SecurityPolicy policy);
+
+    /// \brief Makes \p policy the active policy, which ends a pending change with the outcome \p successful
+    void end_security_policy_change(SecurityPolicy policy, bool successful);
+
     /// \brief Initializes the websocket and tries to connect
     ///
     void try_connect_websocket();
-
-    /// \brief Get the current websocket connection options for the given slot.
-    /// Delegates to configuration and appends the local everest version string.
-    /// \return the current websocket connection options, or nullopt on failure.
-    ///
-    std::optional<WebsocketConnectionOptions> get_ws_connection_options(const std::int32_t configuration_slot);
 
     /// \brief Read the everest version string from the deployed version_information.txt,
     ///        next to the binary. Returns nullopt if the file is missing or contains no usable line.

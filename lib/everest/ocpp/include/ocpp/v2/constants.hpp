@@ -13,5 +13,9 @@ namespace v2 {
 /// 17000 is the minimum value from OCPP 2.1
 constexpr std::size_t ISO15118_GET_EV_CERTIFICATE_EXI_RESPONSE_SIZE = 17000;
 
+/// \brief Size of CSRs, certificates and certificate chains, large enough for quantum-safe signatures. The OCA Security
+/// Operations Guide suggests it
+constexpr std::size_t CERTIFICATE_FIELD_SIZE = 80000;
+
 } // namespace v2
 } // namespace ocpp

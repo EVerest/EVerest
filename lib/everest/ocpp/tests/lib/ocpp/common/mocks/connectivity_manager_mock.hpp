@@ -37,6 +37,7 @@ public:
     MOCK_METHOD(void, on_network_disconnected, (ocpp::v2::OCPPInterfaceEnum ocpp_interface));
     MOCK_METHOD(void, on_charging_station_certificate_changed, ());
     MOCK_METHOD(void, on_security_policy_changed, ());
+    MOCK_METHOD(void, cancel_security_policy_change, ());
     MOCK_METHOD(void, set_security_policy_changed_callback, (SecurityPolicyChangedCallback callback));
     MOCK_METHOD(void, confirm_successful_connection, ());
     MOCK_METHOD(void, record_successful_connection, ());

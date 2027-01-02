@@ -41,7 +41,8 @@ enum class LeafCertificateType {
          ///< unless its key is secp521r1 / ED448
     MF,
     MO,
-    V2G20, ///< ISO 15118-20 SECC leaf (TLS 1.3, secp521r1 / ED448), same directories and V2G root bundle as V2G
+    V2G20,    ///< ISO 15118-20 SECC leaf (TLS 1.3, secp521r1 / ED448), same directories and V2G root bundle as V2G
+    CSMS_PQC, ///< CSMS client leaf with a quantum-safe key, same directories and CSMS root bundle as CSMS
 };
 
 enum class CertificateType {

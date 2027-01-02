@@ -1003,11 +1003,14 @@ In OCPP 2.0.1 and 2.1 the CSMS can select the TLS settings of its connection to 
        exchange with one of the first two
    * - ``OCPP-TLS13-2025``
      - TLS 1.3 only. Otherwise like ``OCPP-TLS12-2025``, and also ``ffdhe3072``
+   * - ``OCPP-PQC-2026``
+     - TLS 1.3 with AES-256-GCM, hybrid post-quantum key exchange and quantum-safe certificates only. Needs OpenSSL 3.5
+       or newer, otherwise the station rejects the policy
 
 The policies of 2025 ignore **SupportedCiphers12** and **SupportedCiphers13**. They require at least RSA-2048 or 224 bit
 elliptic curves, refuse a CSMS certificate without the extended key usage ``serverAuth``, and resume TLS sessions when
 the station reconnects after a lost connection. With TLS 1.2, they also require the Extended Master Secret extension
-and secure renegotiation. All policies accept P-256. Whether it is preferred depends on ``csms_prefer_p256`` of the
+and secure renegotiation. The policies of 2020 and 2025 accept P-256. Whether it is preferred depends on ``csms_prefer_p256`` of the
 :ref:`EvseSecurity module <everest_modules_EvseSecurity>`.
 
 When the CSMS changes **SecurityPolicy**, the station reconnects with the requested policy right away:
@@ -1019,6 +1022,24 @@ When the CSMS changes **SecurityPolicy**, the station reconnects with the reques
 
 A change that was interrupted by a restart is continued afterwards. Without TLS, which means with security profile 1,
 the requested policy is used from the next TLS connection on.
+
+With ``OCPP-PQC-2026``, every certificate of the CSMS chain needs an ML-DSA or SLH-DSA key, and the CSMS itself an ML-DSA
+key. With security profile 3, the station also needs a client certificate with an ML-DSA-65 key. If it has none when the
+CSMS requests the policy, it sends a ``SignCertificate.req`` over the current connection and changes the policy once the
+CSMS has returned the certificate. The request needs the same variables as any other, including
+**ISO15118Ctrlr.CountryName**. If one of them is missing, the station rejects the policy. If the CSMS does not sign the
+certificate, or the key has to be created in a TPM that does not support ML-DSA, the station keeps the previous policy
+and sends ``SecurityPolicyUpdateFailed``. Classical and quantum-safe client certificates are stored side by side, so the
+CSMS can also change back.
+
+Certificates and CSRs with these keys exceed the field lengths of the OCPP schemas. The station reports the lengths it
+supports in **OCPPCommCtrlr.FieldLength**.
+
+.. warning::
+
+   ``OCPP-PQC-2026`` also asks for firmware signatures that combine a quantum-safe with a classical algorithm. OCA has
+   not defined their format yet, so the station keeps verifying firmware with classical signatures only and logs a
+   warning about it.
 
 The policies do not apply to ISO 15118, to file transfers or to OCPP 1.6.
 

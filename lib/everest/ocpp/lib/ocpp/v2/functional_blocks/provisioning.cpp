@@ -12,6 +12,7 @@
 #include <ocpp/common/connectivity_manager.hpp>
 #include <ocpp/common/constants.hpp>
 #include <ocpp/common/evse_security.hpp>
+#include <ocpp/common/websocket/tls_policy.hpp>
 #include <ocpp/v2/component_state_manager.hpp>
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <ocpp/v2/evse_manager.hpp>
@@ -674,12 +675,8 @@ void Provisioning::handle_variable_changed(const SetVariableData& set_variable_d
         // slot so reads fall back to the new SecurityCtrlr global per B09.FR.16.
         this->clear_active_slot_variable(NetworkConfigurationComponentVariables::BasicAuthPassword, "B09.FR.27");
     }
-    if (component_variable == ControllerComponentVariables::SecurityPolicy and
-        this->context.device_model.get_security_policy().change_pending()) {
-        this->message_queue.run_when_idle([this]() {
-            this->context.connectivity_manager.on_security_policy_changed();
-            return this->context.connectivity_manager.is_websocket_connected();
-        });
+    if (component_variable == ControllerComponentVariables::SecurityPolicy) {
+        this->security.apply_security_policy();
     }
     if (component_variable == ControllerComponentVariables::SecurityCtrlrIdentity) {
         // B09.FR.26: Clear the per-slot Identity override on the active NetworkConfiguration slot so
@@ -868,10 +865,10 @@ Provisioning::validate_network_profile_security_preconditions(const int32_t conf
         return std::nullopt;
     }
 
-    if (profile.securityProfile == 3 and
-        this->context.evse_security
-                .get_leaf_certificate_info(ocpp::CertificateSigningUseEnum::ChargingStationCertificate)
-                .status != ocpp::GetCertificateInfoStatus::Accepted) {
+    if (profile.securityProfile == 3 and this->context.evse_security
+                                                 .get_leaf_certificate_info(client_certificate_type(
+                                                     this->context.device_model.get_security_policy().requested))
+                                                 .status != ocpp::GetCertificateInfoStatus::Accepted) {
         EVLOG_warning << "SecurityProfile of configurationSlot: " << configuration_slot
                       << " is 3 but no CSMS Leaf Certificate is installed";
         return "InvalidNetworkConf";
@@ -897,6 +894,31 @@ Provisioning::validate_network_configuration_priority(const SetVariableData& set
         });
 }
 
+std::optional<std::string> Provisioning::validate_security_policy(const std::string& name) {
+    const auto policy = ocpp::conversions::string_to_security_policy(name);
+    if (!policy.has_value()) {
+        return std::nullopt; // rejected by the device model
+    }
+    if (!tls::is_policy_supported(policy.value())) {
+        EVLOG_warning << "Rejecting security policy " << name << ", which needs a newer version of OpenSSL";
+        return "UnsupportedParam";
+    }
+
+    const auto security_profile =
+        this->context.device_model.get_value<int>(ControllerComponentVariables::SecurityProfile);
+    const auto certificate =
+        this->context.evse_security.get_leaf_certificate_info(client_certificate_type(policy.value()));
+    if (security_profile == 3 and certificate.status != ocpp::GetCertificateInfoStatus::Accepted) {
+        const auto obstacle =
+            this->security.is_sign_certificate_possible(ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
+        if (obstacle.has_value()) {
+            EVLOG_warning << "Rejecting security policy " << name << ", its client certificate cannot be requested";
+            return obstacle->reasonCode.get();
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<std::string> Provisioning::validate_set_variable(const SetVariableData& set_variable_data) {
     const ComponentVariable cv = {set_variable_data.component, set_variable_data.variable, std::nullopt};
 
@@ -910,6 +932,10 @@ std::optional<std::string> Provisioning::validate_set_variable(const SetVariable
 
     if (cv == ControllerComponentVariables::NetworkConfigurationPriority) {
         return this->validate_network_configuration_priority(set_variable_data);
+    }
+
+    if (cv == ControllerComponentVariables::SecurityPolicy) {
+        return this->validate_security_policy(set_variable_data.attributeValue.get());
     }
 
     return std::nullopt;

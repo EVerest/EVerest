@@ -745,13 +745,18 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
 
     this->build_der_control_if_enabled();
 
-    Variable field_length = {"FieldLength"};
-    field_length.instance = "Get15118EVCertificateResponse.exiResponse";
-    if (this->device_model->set_value(ControllerComponents::OCPPCommCtrlr, field_length, AttributeEnum::Actual,
-                                      std::to_string(ISO15118_GET_EV_CERTIFICATE_EXI_RESPONSE_SIZE),
-                                      VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL,
-                                      true) != SetVariableStatusEnum::Accepted) {
-        EVLOG_warning << "Could not set " << ControllerComponents::OCPPCommCtrlr << "." << field_length;
+    for (const auto& [field, length] :
+         {std::pair{"Get15118EVCertificateResponse.exiResponse", ISO15118_GET_EV_CERTIFICATE_EXI_RESPONSE_SIZE},
+          std::pair{"SignCertificateRequest.csr", CERTIFICATE_FIELD_SIZE},
+          std::pair{"CertificateSignedRequest.certificateChain", CERTIFICATE_FIELD_SIZE},
+          std::pair{"InstallCertificateRequest.certificate", CERTIFICATE_FIELD_SIZE}}) {
+        Variable field_length = {"FieldLength"};
+        field_length.instance = field;
+        if (this->device_model->set_value(ControllerComponents::OCPPCommCtrlr, field_length, AttributeEnum::Actual,
+                                          std::to_string(length), VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL,
+                                          true) != SetVariableStatusEnum::Accepted) {
+            EVLOG_warning << "Could not set " << ControllerComponents::OCPPCommCtrlr << "." << field_length;
+        }
     }
 }
 
@@ -1415,6 +1420,9 @@ void ChargePoint::on_websocket_connection_failed(ConnectionFailedReason reason) 
 }
 
 void ChargePoint::on_security_policy_changed(SecurityPolicy policy, bool successful) {
+    if (successful and policy == SecurityPolicy::Pqc_2026) {
+        EVLOG_warning << PQC_FIRMWARE_SIGNATURE_WARNING;
+    }
     const auto& security_event =
         successful ? ocpp::security_events::SECURITYPOLICYUPDATED : ocpp::security_events::SECURITYPOLICYUPDATEFAILED;
     this->security->security_event_notification_req(

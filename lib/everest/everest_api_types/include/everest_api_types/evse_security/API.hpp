@@ -23,6 +23,7 @@ enum class LeafCertificateType {
     MF,
     MO,
     V2G20,
+    CSMS_PQC,
 };
 
 enum class EncodingFormat {

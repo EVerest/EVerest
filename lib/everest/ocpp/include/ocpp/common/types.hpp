@@ -692,7 +692,8 @@ enum class CertificateSigningUseEnum {
     ChargingStationCertificate,
     V2GCertificate,
     ManufacturerCertificate,
-    V2G20Certificate
+    V2G20Certificate,
+    ChargingStationPqcCertificate ///< ChargingStationCertificate with a quantum-safe key
 };
 
 namespace conversions {

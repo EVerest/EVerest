@@ -45,6 +45,9 @@ public:
     /// \brief Whether the ISO 15118-20 SECC leaf (OCPP 2.1 V2G20Certificate) is maintained next to the ISO 15118-2
     /// one: OCPP 2.1 connection and V2GCertificateInstallationEnabled
     virtual bool v2g20_certificate_installation_enabled() const = 0;
+    /// \brief Reconnects with a newly requested security policy. If it needs another client certificate, this
+    /// certificate is requested first and the connection is changed once it is installed
+    virtual void apply_security_policy() = 0;
     virtual void init_certificate_expiration_check_timers() = 0;
     virtual void stop_certificate_expiration_check_timers() = 0;
 
@@ -74,6 +77,8 @@ public:
     std::optional<StatusInfo>
     is_sign_certificate_possible(const ocpp::CertificateSigningUseEnum& certificate_signing_use) const override;
 
+    void apply_security_policy() override;
+
 private:
     /// \brief CSR device-model inputs, read together at a single point (see \ref get_csr_inputs).
     struct CsrInputs {
@@ -90,6 +95,16 @@ private:
     /// \return false when nothing was sent: another request is outstanding, or the CSR could not be built
     bool send_sign_certificate_req(const ocpp::CertificateSigningUseEnum& certificate_signing_use,
                                    const bool initiated_by_trigger_message = false);
+
+    /// \brief The type evse_security uses for \p certificate_signing_use, where the client certificate depends on the
+    /// requested security policy
+    ocpp::CertificateSigningUseEnum to_leaf_type(const ocpp::CertificateSigningUseEnum& certificate_signing_use) const;
+
+    /// \return true if security profile 3 is used and the requested security policy lacks its client certificate
+    bool is_client_certificate_missing() const;
+
+    /// \brief Gives up a pending security policy change if the client certificate it needs cannot be obtained
+    void cancel_security_policy_change_without_certificate();
 
     /// \brief Forgets the last SignCertificate.req, once the CSMS has answered or rejected it.
     void reset_certificate_signing_state();
@@ -115,6 +130,8 @@ private:
     int csr_attempt;
     /// \brief Type of the last SignCertificate.req. A CertificateSigned.req answers it until the next one is sent.
     std::optional<ocpp::CertificateSigningUseEnum> requested_certificate_signing_use;
+    /// \brief Leaf type of the key that was generated for the last SignCertificate.req
+    std::optional<ocpp::CertificateSigningUseEnum> requested_leaf_type;
     /// \brief requestId of the last SignCertificate.req (OCPP 2.1, A02.FR.24). A CertificateSigned.req that carries
     /// a different requestId is rejected (A02.FR.26). Not set on OCPP 2.0.1, whose schema lacks the field.
     std::optional<std::int32_t> sign_certificate_request_id;

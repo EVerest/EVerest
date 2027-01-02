@@ -71,6 +71,9 @@ void to_json(json& j, LeafCertificateType const& k) noexcept {
     case LeafCertificateType::V2G20:
         j = "V2G20";
         return;
+    case LeafCertificateType::CSMS_PQC:
+        j = "CSMS_PQC";
+        return;
     }
     j = "INVALID_VALUE__everest::lib::API::V1_0::types::evse_security::LeafCertificateType";
 }
@@ -95,6 +98,10 @@ void from_json(const json& j, LeafCertificateType& k) {
     }
     if (s == "V2G20") {
         k = LeafCertificateType::V2G20;
+        return;
+    }
+    if (s == "CSMS_PQC") {
+        k = LeafCertificateType::CSMS_PQC;
         return;
     }
     throw std::out_of_range(

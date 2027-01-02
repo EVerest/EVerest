@@ -101,17 +101,26 @@ bool is_v2g20_key_algorithm(const std::string& public_key_algorithm) {
     return public_key_algorithm == "secp521r1" || public_key_algorithm == "ED448";
 }
 
+/// @brief The signature schemes FIPS 204 and FIPS 205 define
+bool is_quantum_safe_key_algorithm(const std::string& public_key_algorithm) {
+    return public_key_algorithm.rfind("ML-DSA-", 0) == 0 || public_key_algorithm.rfind("SLH-DSA-", 0) == 0;
+}
+
 constexpr auto P256_ADVISORY =
     "See OCA-SecAdv-2026-001: "
     "https://openchargealliance.org/oca-security-advisory-phase-out-of-p-256-in-ocpp-implementations/";
 
-/// @brief whether a leaf in the SECC store belongs to the requested leaf type
+/// @brief whether a leaf in the SECC or CSMS store belongs to the requested leaf type
 bool leaf_matches_type(LeafCertificateType certificate_type, const X509Wrapper& leaf) {
     switch (certificate_type) {
     case LeafCertificateType::V2G:
         return !is_v2g20_key_algorithm(leaf.get_public_key_algorithm());
     case LeafCertificateType::V2G20:
         return is_v2g20_key_algorithm(leaf.get_public_key_algorithm());
+    case LeafCertificateType::CSMS:
+        return !is_quantum_safe_key_algorithm(leaf.get_public_key_algorithm());
+    case LeafCertificateType::CSMS_PQC:
+        return is_quantum_safe_key_algorithm(leaf.get_public_key_algorithm());
     default:
         return true;
     }
@@ -119,6 +128,10 @@ bool leaf_matches_type(LeafCertificateType certificate_type, const X509Wrapper& 
 
 bool is_secc_leaf_type(LeafCertificateType certificate_type) {
     return certificate_type == LeafCertificateType::V2G || certificate_type == LeafCertificateType::V2G20;
+}
+
+bool is_csms_leaf_type(LeafCertificateType certificate_type) {
+    return certificate_type == LeafCertificateType::CSMS || certificate_type == LeafCertificateType::CSMS_PQC;
 }
 
 std::optional<fs::path> get_private_key_path_of_certificate(const X509Wrapper& certificate,
@@ -720,14 +733,14 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
     fs::path cert_path;
     fs::path key_path;
 
-    if (certificate_type == LeafCertificateType::CSMS) {
+    if (is_csms_leaf_type(certificate_type)) {
         cert_path = this->directories.csms_leaf_cert_directory;
         key_path = this->directories.csms_leaf_key_directory;
     } else if (is_secc_leaf_type(certificate_type)) {
         cert_path = this->directories.secc_leaf_cert_directory;
         key_path = this->directories.secc_leaf_key_directory;
     } else {
-        EVLOG_error << "Attempt to update leaf certificate for non CSMS/V2G/V2G20 certificate!";
+        EVLOG_error << "Attempt to update leaf certificate for non CSMS/V2G certificate!";
         return InstallCertificateResult::WriteError;
     }
 
@@ -755,6 +768,12 @@ InstallCertificateResult EvseSecurity::update_leaf_certificate(const std::string
                           << " leaf with key algorithm " << leaf_certificate.get_public_key_algorithm()
                           << ", which is the profile of the other SECC leaf type (ISO 15118-2: prime256v1, "
                              "ISO 15118-20: secp521r1 / ED448); it will be served as that type";
+        }
+        if (is_csms_leaf_type(certificate_type) && !leaf_matches_type(certificate_type, leaf_certificate)) {
+            EVLOG_warning << "Refusing to install a leaf with key algorithm "
+                          << leaf_certificate.get_public_key_algorithm() << " as "
+                          << conversions::leaf_certificate_type_to_string(certificate_type) << " leaf";
+            return InstallCertificateResult::InvalidFormat;
         }
 
         // Check if a private key belongs to the provided certificate
@@ -1395,12 +1414,12 @@ GetCertificateSignRequestResult EvseSecurity::generate_certificate_signing_reque
                                                                                       : KEY_EXTENSION.string());
 
     fs::path key_path;
-    if (certificate_type == LeafCertificateType::CSMS) {
+    if (is_csms_leaf_type(certificate_type)) {
         key_path = this->directories.csms_leaf_key_directory / file_name;
     } else if (is_secc_leaf_type(certificate_type)) {
         key_path = this->directories.secc_leaf_key_directory / file_name;
     } else {
-        EVLOG_error << "Generate CSR for non CSMS/V2G/V2G20 leafs!";
+        EVLOG_error << "Generate CSR for non CSMS/V2G leafs!";
 
         GetCertificateSignRequestResult result{};
         result.status = GetCertificateSignRequestStatus::InvalidRequestedType;
@@ -1433,6 +1452,9 @@ GetCertificateSignRequestResult EvseSecurity::generate_certificate_signing_reque
     switch (certificate_type) {
     case LeafCertificateType::CSMS:
         info.key_info.key_type = this->csms_key_type;
+        break;
+    case LeafCertificateType::CSMS_PQC:
+        info.key_info.key_type = CryptoKeyType::ML_DSA_65;
         break;
     case LeafCertificateType::V2G20:
         info.key_info.key_type = CryptoKeyType::EC_secp521r1;
@@ -1549,7 +1571,7 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
     fs::path cert_dir;
     CaCertificateType root_type; // NOLINT(cppcoreguidelines-init-variables): initialized below, or return before use
 
-    if (certificate_type == LeafCertificateType::CSMS) {
+    if (is_csms_leaf_type(certificate_type)) {
         key_dir = this->directories.csms_leaf_key_directory;
         cert_dir = this->directories.csms_leaf_cert_directory;
         root_type = CaCertificateType::CSMS;
@@ -1558,7 +1580,7 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
         cert_dir = this->directories.secc_leaf_cert_directory;
         root_type = CaCertificateType::V2G;
     } else {
-        EVLOG_warning << "Rejected attempt to retrieve non CSMS/V2G/V2G20 key pair";
+        EVLOG_warning << "Rejected attempt to retrieve non CSMS/V2G key pair";
         result.status = GetCertificateInfoStatus::Rejected;
         return result;
     }
@@ -1598,7 +1620,8 @@ EvseSecurity::get_full_leaf_certificate_info_internal(const CertificateQueryPara
                         is_valid |= chain.at(0).is_valid_in_future();
                     }
 
-                    // V2G and V2G20 share the SECC store; keep only the leafs of the requested profile
+                    // V2G and V2G20 share the SECC store, CSMS and CSMS_PQC the CSMS store; keep only the leafs of
+                    // the requested type
                     if (!params.all_key_algorithms && !leaf_matches_type(params.certificate_type, chain.at(0))) {
                         return true;
                     }
@@ -2150,6 +2173,7 @@ EvseSecurity::verify_certificate_internal(const std::string& certificate_chain,
 
         switch (cert_type) {
         case LeafCertificateType::CSMS:
+        case LeafCertificateType::CSMS_PQC:
             ca_certificate_types.insert(CaCertificateType::CSMS);
             break;
         case LeafCertificateType::V2G:

@@ -1103,6 +1103,8 @@ std::string certificate_signing_use_enum_to_string(CertificateSigningUseEnum e) 
         return "ManufacturerCertificate";
     case CertificateSigningUseEnum::V2G20Certificate:
         return "V2G20Certificate";
+    case CertificateSigningUseEnum::ChargingStationPqcCertificate:
+        return "ChargingStationPqcCertificate";
     }
 
     throw EnumToStringException{e, "CertificateSigningUseEnum"};
@@ -1120,6 +1122,9 @@ CertificateSigningUseEnum string_to_certificate_signing_use_enum(const std::stri
     }
     if (s == "V2G20Certificate") {
         return CertificateSigningUseEnum::V2G20Certificate;
+    }
+    if (s == "ChargingStationPqcCertificate") {
+        return CertificateSigningUseEnum::ChargingStationPqcCertificate;
     }
 
     throw StringToEnumException{s, "CertificateSigningUseEnum"};

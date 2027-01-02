@@ -45,6 +45,8 @@ std::string leaf_certificate_type_to_string(LeafCertificateType e) {
         return "MO";
     case LeafCertificateType::V2G20:
         return "V2G20";
+    case LeafCertificateType::CSMS_PQC:
+        return "CSMS_PQC";
     default:
         throw std::out_of_range("Could not convert LeafCertificateType to string");
     }
@@ -62,6 +64,8 @@ std::string leaf_certificate_type_to_filename(LeafCertificateType e) {
         return "MO_LEAF_";
     case LeafCertificateType::V2G20:
         return "SECC_LEAF_20_";
+    case LeafCertificateType::CSMS_PQC:
+        return "CSMS_LEAF_PQC_";
     default:
         throw std::out_of_range("Could not convert LeafCertificateType to string");
     }

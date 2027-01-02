@@ -2287,3 +2287,99 @@ TEST_F(SecurityWithoutCertSigningRepeatTimesTest, sign_certificate_response_does
 
     security.sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate, false);
 }
+
+class SecurityPolicyCertificateTest : public SecurityTest {
+protected:
+    static constexpr auto PQC_LEAF = ocpp::CertificateSigningUseEnum::ChargingStationPqcCertificate;
+
+    void SetUp() override {
+        set_charging_station_csr_inputs();
+        set_security_profile(device_model, 3);
+        const auto& policy = ControllerComponentVariables::SecurityPolicy;
+        ASSERT_EQ(device_model->set_value(policy.component, policy.variable.value(), AttributeEnum::Actual,
+                                          "OCPP-PQC-2026", "test"),
+                  SetVariableStatusEnum::Accepted);
+        set_pqc_leaf_status(GetCertificateInfoStatus::NotFound);
+    }
+
+    void set_pqc_leaf_status(GetCertificateInfoStatus status) {
+        ocpp::GetCertificateInfoResult result;
+        result.status = status;
+        ON_CALL(evse_security, get_leaf_certificate_info(PQC_LEAF, _)).WillByDefault(Return(result));
+        EXPECT_CALL(evse_security, get_leaf_certificate_info(PQC_LEAF, _)).Times(::testing::AnyNumber());
+    }
+
+    void expect_csr(GetCertificateSignRequestStatus status) {
+        ocpp::GetCertificateSignRequestResult result;
+        result.status = status;
+        result.csr = std::string(7400, 'x'); // the size of a CSR for ML-DSA-65
+        EXPECT_CALL(evse_security, generate_certificate_signing_request(PQC_LEAF, _, _, _, _)).WillOnce(Return(result));
+    }
+};
+
+TEST_F(SecurityPolicyCertificateTest, RequestsTheMissingCertificateBeforeReconnecting) {
+    expect_csr(GetCertificateSignRequestStatus::Accepted);
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([](const json& call, bool) {
+        const auto request = call[ocpp::CALL_PAYLOAD].get<SignCertificateRequest>();
+        EXPECT_EQ(request.certificateType, ocpp::v2::CertificateSigningUseEnum::ChargingStationCertificate);
+        EXPECT_EQ(request.csr.get().size(), 7400);
+    });
+    EXPECT_CALL(connectivity_manager, on_security_policy_changed()).Times(0);
+    security.apply_security_policy();
+
+    EXPECT_CALL(connectivity_manager, cancel_security_policy_change()).Times(0);
+    EXPECT_CALL(evse_security, update_leaf_certificate("chain", PQC_LEAF))
+        .WillOnce(Return(ocpp::InstallCertificateResult::Accepted));
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_));
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).Times(::testing::AnyNumber());
+    EXPECT_CALL(security_event_callback_mock, Call(_, _)).Times(::testing::AnyNumber());
+    security.handle_message(create_example_certificate_signed_request(
+        "chain", ocpp::v2::CertificateSigningUseEnum::ChargingStationCertificate));
+}
+
+TEST_F(SecurityPolicyCertificateTest, IsCancelledWhenTheCsmsRejectsTheRequest) {
+    expect_csr(GetCertificateSignRequestStatus::Accepted);
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _));
+    security.apply_security_policy();
+
+    EXPECT_CALL(connectivity_manager, cancel_security_policy_change());
+    security.handle_message(create_example_sign_certificate_response(GenericStatusEnum::Rejected));
+}
+
+TEST_F(SecurityPolicyCertificateTest, IsCancelledWhenNoKeyCanBeGenerated) {
+    expect_csr(GetCertificateSignRequestStatus::KeyGenError);
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).Times(::testing::AnyNumber());
+    EXPECT_CALL(security_event_callback_mock, Call(_, _)).Times(::testing::AnyNumber());
+    EXPECT_CALL(connectivity_manager, cancel_security_policy_change());
+    security.apply_security_policy();
+}
+
+TEST_F(SecurityPolicyCertificateTest, IsCancelledWhenTheCertificateIsInvalid) {
+    expect_csr(GetCertificateSignRequestStatus::Accepted);
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).Times(::testing::AnyNumber());
+    EXPECT_CALL(security_event_callback_mock, Call(_, _)).Times(::testing::AnyNumber());
+    security.apply_security_policy();
+
+    EXPECT_CALL(evse_security, update_leaf_certificate("classical", PQC_LEAF))
+        .WillOnce(Return(ocpp::InstallCertificateResult::InvalidFormat));
+    EXPECT_CALL(mock_dispatcher, dispatch_call_result(_));
+    EXPECT_CALL(connectivity_manager, cancel_security_policy_change());
+    security.handle_message(create_example_certificate_signed_request("classical"));
+}
+
+TEST_F(SecurityPolicyCertificateTest, ReconnectsIfTheCertificateIsInstalled) {
+    set_pqc_leaf_status(GetCertificateInfoStatus::Accepted);
+    std::promise<void> reconnected;
+    EXPECT_CALL(connectivity_manager, on_security_policy_changed()).WillOnce([&reconnected]() {
+        reconnected.set_value();
+    });
+    EXPECT_CALL(connectivity_manager, is_websocket_connected()).Times(::testing::AnyNumber());
+    EXPECT_CALL(evse_security, generate_certificate_signing_request(_, _, _, _, _)).Times(0);
+
+    message_queue.start();
+    message_queue.set_registration_status_accepted();
+    message_queue.resume(std::chrono::seconds(0));
+    security.apply_security_policy();
+    EXPECT_EQ(reconnected.get_future().wait_for(std::chrono::seconds(1)), std::future_status::ready);
+    message_queue.stop();
+}

@@ -9,6 +9,7 @@
 #include <optional>
 
 #include <ocpp/common/types.hpp>
+#include <ocpp/v2/constants.hpp>
 #include <ocpp/v2/ocpp_enums.hpp>
 #include <ocpp/v2/ocpp_types.hpp>
 
@@ -17,7 +18,7 @@ namespace v2 {
 
 /// \brief Contains a OCPP CertificateSigned message
 struct CertificateSignedRequest : public ocpp::Message {
-    CiString<10000> certificateChain;
+    CiString<CERTIFICATE_FIELD_SIZE> certificateChain;
     std::optional<CertificateSigningUseEnum> certificateType;
     std::optional<std::int32_t> requestId;
     std::optional<CustomData> customData;

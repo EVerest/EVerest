@@ -55,8 +55,9 @@ struct CertificateQueryParams {
     /// being first
     bool include_future_valid{false};
     /// V2G and V2G20 share the SECC store and are told apart by key algorithm (secp521r1 / ED448
-    /// is V2G20, anything else V2G). If true that filter is skipped and every SECC leaf is
-    /// returned regardless of certificate_type, e.g. for OCSP data or listing installed leafs
+    /// is V2G20, anything else V2G). CSMS and CSMS_PQC share the CSMS store the same way. If true that
+    /// filter is skipped and every leaf of the store is returned regardless of certificate_type, e.g.
+    /// for OCSP data or listing installed leafs
     bool all_key_algorithms{false};
     /// if true, will remove all duplicates found, since we can find a leaf for example
     /// in 2 files, one in 'leaf_single' and one in 'leaf_chain'. For delete routines
@@ -401,6 +402,7 @@ private:
     FRIEND_TEST(EvseSecurityTests, csms_key_is_p384_unless_configured);
     FRIEND_TEST(EvseSecurityTests, iso15118_keys_ignore_the_csms_key_type);
     FRIEND_TEST(EvseSecurityTests, firmware_certificate_curve_warning_is_logged_once_per_certificate);
+    FRIEND_TEST(EvseSecurityTests, quantum_safe_csms_leaf_next_to_the_classical_one);
     FRIEND_TEST(EvseSecurityTestsExpired, verify_expired_leaf_deletion);
 #endif
 };

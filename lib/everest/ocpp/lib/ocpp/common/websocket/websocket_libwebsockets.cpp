@@ -719,8 +719,8 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
         std::string path_chain;
 
         if (this->connection_options.security_profile == 3) {
-            const auto certificate_response =
-                this->evse_security->get_leaf_certificate_info(CertificateSigningUseEnum::ChargingStationCertificate);
+            const auto certificate_response = this->evse_security->get_leaf_certificate_info(
+                client_certificate_type(this->connection_options.security_policy));
 
             if (certificate_response.status != ocpp::GetCertificateInfoStatus::Accepted or
                 !certificate_response.info.has_value()) {

@@ -2,6 +2,8 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include <ocpp/common/websocket/tls_curves.hpp>
 #include <ocpp/common/websocket/tls_policy.hpp>
 
@@ -143,6 +145,70 @@ TEST_P(TlsPolicy, SessionsAreKeptFrom2025On) {
     ASSERT_TRUE(connection.handshake());
     connection.process_post_handshake_messages();
     EXPECT_EQ(state.session.empty(), !is_2025());
+}
+
+class TlsPqcPolicy : public ::testing::Test {
+protected:
+    static constexpr auto POLICY = SecurityPolicy::Pqc_2026;
+
+    void SetUp() override {
+        if (!is_policy_supported(POLICY)) {
+            GTEST_SKIP() << "OpenSSL lacks quantum-safe algorithms";
+        }
+    }
+
+    static Ptr<SSL_CTX> make_client(const Chain& csms) {
+        auto client = make_client_ctx(csms);
+        EXPECT_TRUE(apply_policy(*client, POLICY, false));
+        return client;
+    }
+};
+
+TEST_F(TlsPqcPolicy, NameIsConvertedBothWays) {
+    EXPECT_EQ(conversions::security_policy_to_string(POLICY), "OCPP-PQC-2026");
+    EXPECT_EQ(conversions::string_to_security_policy("OCPP-PQC-2026"), POLICY);
+}
+
+TEST_F(TlsPqcPolicy, MutualAuthenticationWithMlDsa) {
+    const Chain csms("csms", Role::Server, {"ML-DSA-65", "ML-DSA-65", "ML-DSA-87"});
+    const Chain station("station", Role::Client, {"ML-DSA-65", "ML-DSA-65"});
+
+    for (const std::string group : {"SecP384r1MLKEM1024", "SecP256r1MLKEM768", "X25519MLKEM768"}) {
+        const auto client = make_client(csms);
+        station.use_in(*client);
+        const auto server = make_server_ctx(csms);
+        station.trust_in(*server);
+        SSL_CTX_set1_groups_list(server.get(), group.c_str());
+
+        Connection connection(*client, *server);
+        ASSERT_TRUE(connection.handshake()) << group;
+        EXPECT_EQ(std::string(SSL_get_cipher_name(connection.client.get())), "TLS_AES_256_GCM_SHA384");
+        EXPECT_FALSE(find_policy_violation(*connection.client, POLICY).has_value());
+        EXPECT_TRUE(find_weak_curves(*connection.client).empty());
+    }
+}
+
+TEST_F(TlsPqcPolicy, ClassicalServersAreRefused) {
+    const Chain classical("csms", Role::Server, {"P-384", "P-384"});
+    const auto client = make_client(classical);
+    Connection with_classical_certificate(*client, *make_server_ctx(classical));
+    EXPECT_FALSE(with_classical_certificate.handshake());
+
+    const Chain quantum_safe("csms", Role::Server, {"ML-DSA-65", "ML-DSA-65"});
+    const auto server = make_server_ctx(quantum_safe);
+    SSL_CTX_set1_groups_list(server.get(), "P-384:X25519");
+    Connection with_classical_key_exchange(*make_client(quantum_safe), *server);
+    EXPECT_FALSE(with_classical_key_exchange.handshake());
+}
+
+TEST_F(TlsPqcPolicy, ClassicalCaIsRefused) {
+    const Chain csms("csms", Role::Server, {"ML-DSA-65", "P-384"});
+    Connection connection(*make_client(csms), *make_server_ctx(csms));
+    if (connection.handshake()) {
+        const auto violation = find_policy_violation(*connection.client, POLICY);
+        ASSERT_TRUE(violation.has_value());
+        EXPECT_EQ(violation->reason, ConnectionFailedReason::InvalidCSMSCertificate);
+    }
 }
 
 } // namespace ocpp::tls

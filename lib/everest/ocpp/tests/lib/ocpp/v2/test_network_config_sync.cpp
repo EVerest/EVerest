@@ -1009,6 +1009,38 @@ TEST_F(SecurityPolicyChangeTest, LimitsUnlimitedAttemptsWhilePending) {
     EXPECT_GT(dm->get_websocket_connection_options(1)->max_connection_attempts, 0);
 }
 
+TEST_F(SecurityPolicyChangeTest, KeepsTheActivePolicyUntilTheClientCertificateIsInstalled) {
+    use_security_profile(3);
+    request("OCPP-PQC-2026");
+    GetCertificateInfoResult leaf;
+    leaf.status = GetCertificateInfoStatus::NotFound;
+    EXPECT_CALL(*evse_security,
+                get_leaf_certificate_info(ocpp::CertificateSigningUseEnum::ChargingStationPqcCertificate, ::testing::_))
+        .WillRepeatedly([&leaf](const auto&, bool) { return leaf; });
+
+    EXPECT_EQ(cm->get_ws_connection_options(1)->security_policy, SecurityPolicy::Tls12_2020);
+    EXPECT_FALSE(cm->finish_security_policy_change(SecurityPolicy::Tls12_2020, true));
+    EXPECT_EQ(dm->get_security_policy().active, SecurityPolicy::Tls12_2020);
+    EXPECT_TRUE(dm->get_security_policy().change_pending());
+    EXPECT_TRUE(outcomes.empty());
+
+    leaf.status = GetCertificateInfoStatus::Accepted;
+    EXPECT_EQ(cm->get_ws_connection_options(1)->security_policy, SecurityPolicy::Pqc_2026);
+    EXPECT_FALSE(cm->finish_security_policy_change(SecurityPolicy::Pqc_2026, true));
+    EXPECT_EQ(dm->get_security_policy().active, SecurityPolicy::Pqc_2026);
+    EXPECT_EQ(outcomes, (std::vector{std::pair{SecurityPolicy::Pqc_2026, true}}));
+}
+
+TEST_F(SecurityPolicyChangeTest, CanBeCancelled) {
+    cm->cancel_security_policy_change();
+    EXPECT_TRUE(outcomes.empty());
+
+    request("OCPP-TLS13-2025");
+    cm->cancel_security_policy_change();
+    EXPECT_FALSE(dm->get_security_policy().change_pending());
+    EXPECT_EQ(outcomes, (std::vector{std::pair{SecurityPolicy::Tls13_2025, false}}));
+}
+
 // Modifying a profile in the DM + reload_network_profiles() updates the cache
 TEST_F(ConnectivityManagerCacheTest, ReloadAfterDmUpdateRefreshesCache) {
     // Directly write a new profile to the DM (bypassing ConnectivityManager)
@@ -1298,6 +1330,7 @@ public:
                 (const, override));
     MOCK_METHOD(void, stop_certificate_signed_timer, (), (override));
     MOCK_METHOD(bool, v2g20_certificate_installation_enabled, (), (const, override));
+    MOCK_METHOD(void, apply_security_policy, (), (override));
     MOCK_METHOD(void, init_certificate_expiration_check_timers, (), (override));
     MOCK_METHOD(void, stop_certificate_expiration_check_timers, (), (override));
     MOCK_METHOD(Get15118EVCertificateResponse, on_get_15118_ev_certificate_request,

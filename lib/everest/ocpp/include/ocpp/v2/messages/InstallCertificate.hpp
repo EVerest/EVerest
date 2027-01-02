@@ -9,6 +9,7 @@
 #include <optional>
 
 #include <ocpp/common/types.hpp>
+#include <ocpp/v2/constants.hpp>
 #include <ocpp/v2/ocpp_enums.hpp>
 #include <ocpp/v2/ocpp_types.hpp>
 
@@ -18,7 +19,7 @@ namespace v2 {
 /// \brief Contains a OCPP InstallCertificate message
 struct InstallCertificateRequest : public ocpp::Message {
     InstallCertificateUseEnum certificateType;
-    CiString<10000> certificate;
+    CiString<CERTIFICATE_FIELD_SIZE> certificate;
     std::optional<CustomData> customData;
 
     /// \brief Provides the type of this InstallCertificate message as a human readable string

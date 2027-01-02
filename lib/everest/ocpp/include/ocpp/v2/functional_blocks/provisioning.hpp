@@ -144,6 +144,10 @@ private:
     /// \brief Validate a SetVariable request
     /// \param set_variable_data The variable data to validate
     /// \return std::nullopt if valid, or a reason code string if rejected
+    /// \brief Checks if the station can change to the security policy \p name
+    /// \return the reason code to reject it with, otherwise std::nullopt
+    std::optional<std::string> validate_security_policy(const std::string& name);
+
     std::optional<std::string> validate_set_variable(const SetVariableData& set_variable_data);
     std::optional<std::string> validate_set_network_configuration_slot(const SetVariableData& set_variable_data,
                                                                        const ComponentVariable& cv);

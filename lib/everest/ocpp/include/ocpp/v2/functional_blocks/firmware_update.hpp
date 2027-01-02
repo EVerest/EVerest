@@ -109,6 +109,9 @@ public:
     void on_registration_accepted() override;
     void on_all_connectors_unavailable() override;
 
+    // The last signing certificate that PQC_FIRMWARE_SIGNATURE_WARNING was logged for
+    std::string warned_signing_certificate;
+
 private: // Functions
     // Functional Block L: Firmware management
     void handle_firmware_update_req(Call<UpdateFirmwareRequest> call);

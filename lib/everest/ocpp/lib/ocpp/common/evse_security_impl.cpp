@@ -408,6 +408,8 @@ evse_security::LeafCertificateType from_ocpp(CertificateSigningUseEnum other) {
         return evse_security::LeafCertificateType::MF;
     case CertificateSigningUseEnum::V2G20Certificate:
         return evse_security::LeafCertificateType::V2G20;
+    case CertificateSigningUseEnum::ChargingStationPqcCertificate:
+        return evse_security::LeafCertificateType::CSMS_PQC;
     }
     throw EnumConversionException("Could not convert CertificateSigningUseEnum to evse_security::LeafCertificateType");
 }

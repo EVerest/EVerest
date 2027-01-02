@@ -22,6 +22,7 @@
 
 #include <ocpp/common/message_queue.hpp>
 #include <ocpp/common/types.hpp>
+#include <ocpp/common/websocket/tls_policy.hpp>
 #include <ocpp/v2/device_model.hpp>
 #include <ocpp/v2/functional_blocks/availability.hpp>
 #include <ocpp/v2/functional_blocks/diagnostics.hpp>
@@ -81,6 +82,7 @@ public:
                 (const, override));
     MOCK_METHOD(void, stop_certificate_signed_timer, (), (override));
     MOCK_METHOD(bool, v2g20_certificate_installation_enabled, (), (const, override));
+    MOCK_METHOD(void, apply_security_policy, (), (override));
     MOCK_METHOD(void, init_certificate_expiration_check_timers, (), (override));
     MOCK_METHOD(void, stop_certificate_expiration_check_timers, (), (override));
     MOCK_METHOD(Get15118EVCertificateResponse, on_get_15118_ev_certificate_request,
@@ -468,26 +470,41 @@ protected:
     }
 };
 
-TEST_F(ProvisioningSecurityPolicyTest, ReconnectsWithARequestedPolicy) {
-    std::promise<void> reconnected;
-    EXPECT_CALL(connectivity_manager, on_security_policy_changed()).WillOnce([&reconnected]() {
-        reconnected.set_value();
-    });
+TEST_F(ProvisioningSecurityPolicyTest, AppliesARequestedPolicy) {
+    EXPECT_CALL(security, apply_security_policy());
     EXPECT_EQ(set_security_policy("OCPP-TLS13-2025"), SetVariableStatusEnum::Accepted);
-    EXPECT_EQ(reconnected.get_future().wait_for(std::chrono::seconds(1)), std::future_status::ready);
     EXPECT_EQ(dm->get_security_policy().requested, SecurityPolicy::Tls13_2025);
     EXPECT_EQ(dm->get_security_policy().active, SecurityPolicy::Tls12_2020);
 }
 
-TEST_F(ProvisioningSecurityPolicyTest, KeepsTheConnectionForTheActivePolicy) {
-    EXPECT_CALL(connectivity_manager, on_security_policy_changed()).Times(0);
-    EXPECT_EQ(set_security_policy("OCPP-TLS12-2020"), SetVariableStatusEnum::Accepted);
-}
-
 TEST_F(ProvisioningSecurityPolicyTest, RejectsAnUnknownPolicy) {
-    EXPECT_CALL(connectivity_manager, on_security_policy_changed()).Times(0);
+    EXPECT_CALL(security, apply_security_policy()).Times(0);
     EXPECT_EQ(set_security_policy("OCPP-TLS11-2010"), SetVariableStatusEnum::Rejected);
     EXPECT_FALSE(dm->get_security_policy().change_pending());
+}
+
+TEST_F(ProvisioningSecurityPolicyTest, RejectsPqcWithoutSupportInOpenssl) {
+    const auto expected = tls::is_policy_supported(SecurityPolicy::Pqc_2026) ? SetVariableStatusEnum::Accepted
+                                                                             : SetVariableStatusEnum::Rejected;
+    EXPECT_EQ(set_security_policy("OCPP-PQC-2026"), expected);
+}
+
+TEST_F(ProvisioningSecurityPolicyTest, RejectsAPolicyWhoseClientCertificateCannotBeRequested) {
+    const auto& security_profile = ControllerComponentVariables::SecurityProfile;
+    dm->set_value(security_profile.component, security_profile.variable.value(), AttributeEnum::Actual, "3", "test",
+                  true);
+    GetCertificateInfoResult missing;
+    missing.status = GetCertificateInfoStatus::NotFound;
+    ON_CALL(evse_security, get_leaf_certificate_info(::testing::_, ::testing::_))
+        .WillByDefault(::testing::Return(missing));
+    StatusInfo obstacle;
+    obstacle.reasonCode = "MissingDevModelInfo";
+    EXPECT_CALL(security, is_sign_certificate_possible(ocpp::CertificateSigningUseEnum::ChargingStationCertificate))
+        .WillOnce(::testing::Return(obstacle))
+        .WillOnce(::testing::Return(std::nullopt));
+
+    EXPECT_EQ(set_security_policy("OCPP-TLS13-2025"), SetVariableStatusEnum::Rejected);
+    EXPECT_EQ(set_security_policy("OCPP-TLS13-2025"), SetVariableStatusEnum::Accepted);
 }
 
 class ProvisioningSetVariablesTest : public ProvisioningResetTest {

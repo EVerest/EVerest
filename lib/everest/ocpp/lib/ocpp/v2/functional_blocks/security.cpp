@@ -241,6 +241,44 @@ Security::is_sign_certificate_possible(const ocpp::CertificateSigningUseEnum& ce
     return std::nullopt;
 }
 
+ocpp::CertificateSigningUseEnum
+Security::to_leaf_type(const ocpp::CertificateSigningUseEnum& certificate_signing_use) const {
+    return (certificate_signing_use == ocpp::CertificateSigningUseEnum::ChargingStationCertificate)
+               ? client_certificate_type(this->context.device_model.get_security_policy().requested)
+               : certificate_signing_use;
+}
+
+bool Security::is_client_certificate_missing() const {
+    return this->context.device_model.get_value<int>(ControllerComponentVariables::SecurityProfile) == 3 and
+           this->context.evse_security
+                   .get_leaf_certificate_info(
+                       this->to_leaf_type(ocpp::CertificateSigningUseEnum::ChargingStationCertificate))
+                   .status != GetCertificateInfoStatus::Accepted;
+}
+
+void Security::cancel_security_policy_change_without_certificate() {
+    if (this->context.device_model.get_security_policy().change_pending() and this->is_client_certificate_missing()) {
+        this->context.connectivity_manager.cancel_security_policy_change();
+    }
+}
+
+void Security::apply_security_policy() {
+    if (!this->context.device_model.get_security_policy().change_pending()) {
+        return;
+    }
+    if (this->is_client_certificate_missing()) {
+        EVLOG_info << "Requesting a client certificate for the new security policy";
+        if (!this->send_sign_certificate_req(ocpp::CertificateSigningUseEnum::ChargingStationCertificate)) {
+            this->cancel_security_policy_change_without_certificate();
+        }
+        return;
+    }
+    this->message_queue.run_when_idle([this]() {
+        this->context.connectivity_manager.on_security_policy_changed();
+        return this->context.connectivity_manager.is_websocket_connected();
+    });
+}
+
 void Security::sign_certificate_req(const ocpp::CertificateSigningUseEnum& certificate_signing_use,
                                     const bool initiated_by_trigger_message) {
     this->send_sign_certificate_req(certificate_signing_use, initiated_by_trigger_message);
@@ -291,9 +329,9 @@ bool Security::send_sign_certificate_req(const ocpp::CertificateSigningUseEnum& 
         }
     }
 
+    const auto leaf_type = this->to_leaf_type(certificate_signing_use);
     const auto result = this->context.evse_security.generate_certificate_signing_request(
-        certificate_signing_use, csr_inputs->country, csr_inputs->organization, csr_inputs->common_name,
-        should_use_tpm);
+        leaf_type, csr_inputs->country, csr_inputs->organization, csr_inputs->common_name, should_use_tpm);
 
     if (result.status != GetCertificateSignRequestStatus::Accepted or !result.csr.has_value()) {
         EVLOG_error << "CSR generation was unsuccessful for sign request: "
@@ -319,6 +357,7 @@ bool Security::send_sign_certificate_req(const ocpp::CertificateSigningUseEnum& 
     }
 
     this->requested_certificate_signing_use = certificate_signing_use;
+    this->requested_leaf_type = leaf_type;
     this->sign_certificate_request_id = req.requestId;
     this->awaiting_certificate_signed = true;
 
@@ -383,13 +422,16 @@ void Security::handle_certificate_signed_req(Call<CertificateSignedRequest> call
         return;
     }
 
+    const bool is_requested_type = requested_signing_use == cert_signing_use and this->requested_leaf_type.has_value();
+    const auto leaf_type = is_requested_type ? this->requested_leaf_type.value() : this->to_leaf_type(cert_signing_use);
+
     this->reset_certificate_signing_state();
     this->certificate_signed_timer.stop();
 
     const bool is_secc_leaf = (cert_signing_use == ocpp::CertificateSigningUseEnum::V2GCertificate) or
                               (cert_signing_use == ocpp::CertificateSigningUseEnum::V2G20Certificate);
 
-    const auto result = this->context.evse_security.update_leaf_certificate(certificate_chain, cert_signing_use);
+    const auto result = this->context.evse_security.update_leaf_certificate(certificate_chain, leaf_type);
 
     if (result == ocpp::InstallCertificateResult::Accepted) {
         response.status = CertificateSignedStatusEnum::Accepted;
@@ -413,6 +455,9 @@ void Security::handle_certificate_signed_req(Call<CertificateSignedRequest> call
         this->security_event_notification_req("InvalidChargingStationCertificate",
                                               ocpp::conversions::install_certificate_result_to_string(result), true,
                                               true);
+        if (cert_signing_use == ocpp::CertificateSigningUseEnum::ChargingStationCertificate) {
+            this->cancel_security_policy_change_without_certificate();
+        }
     }
 
     // reconnect with new certificate if valid and security profile is 3
@@ -463,6 +508,10 @@ void Security::handle_sign_certificate_response(CallResult<SignCertificateRespon
         if (this->csr_attempt > cert_signing_repeat_times.value()) {
             this->certificate_signed_timer.stop();
             this->stop_awaiting_certificate_signed();
+            if (this->requested_certificate_signing_use ==
+                ocpp::CertificateSigningUseEnum::ChargingStationCertificate) {
+                this->cancel_security_policy_change_without_certificate();
+            }
             return;
         }
         const int retry_backoff_seconds = clamp_to<int>(
@@ -480,12 +529,20 @@ void Security::handle_sign_certificate_response(CallResult<SignCertificateRespon
                 if (!this->send_sign_certificate_req(certificate_signing_use)) {
                     // not sent: the previous request stays the one a CertificateSigned.req answers
                     this->csr_attempt = 1;
+                    if (certificate_signing_use == ocpp::CertificateSigningUseEnum::ChargingStationCertificate) {
+                        this->cancel_security_policy_change_without_certificate();
+                    }
                 }
             },
             std::chrono::seconds(retry_backoff_seconds));
     } else {
+        const bool client_certificate_rejected =
+            this->requested_certificate_signing_use == ocpp::CertificateSigningUseEnum::ChargingStationCertificate;
         this->reset_certificate_signing_state();
         EVLOG_warning << "SignCertificate.req has not been accepted by CSMS";
+        if (client_certificate_rejected) {
+            this->cancel_security_policy_change_without_certificate();
+        }
         this->request_queued_secc_renewal();
     }
 }
@@ -544,6 +601,7 @@ Security::get_secc_root_certificate_hash(const ocpp::CertificateSigningUseEnum& 
 
 void Security::reset_certificate_signing_state() {
     this->requested_certificate_signing_use = std::nullopt;
+    this->requested_leaf_type = std::nullopt;
     this->sign_certificate_request_id = std::nullopt;
     this->stop_awaiting_certificate_signed();
 }
@@ -686,7 +744,7 @@ std::optional<StatusInfo> Security::check_certificate_install_allowed(InstallCer
 void Security::scheduled_check_client_certificate_expiration() {
     EVLOG_info << "Checking if CSMS client certificate has expired";
     const int expiry_days_count = this->context.evse_security.get_leaf_expiry_days_count(
-        ocpp::CertificateSigningUseEnum::ChargingStationCertificate);
+        this->to_leaf_type(ocpp::CertificateSigningUseEnum::ChargingStationCertificate));
     if (expiry_days_count < 30) {
         EVLOG_info << "CSMS client certificate is invalid in " << expiry_days_count
                    << " days. Requesting new certificate with certificate signing request";

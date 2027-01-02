@@ -9,6 +9,7 @@ in the repository.
 
 import asyncio
 import ssl
+import subprocess
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -22,8 +23,10 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
-from ocpp.v201 import call
+from ocpp.routing import on
+from ocpp.v201 import call, call_result
 from ocpp.v201.datatypes import ComponentType, GetVariableDataType, SetVariableDataType, VariableType
+from ocpp.v201.enums import Action
 
 from everest.testing.core_utils._configuration.everest_configuration_strategies.everest_configuration_strategy import (
     EverestConfigAdjustmentStrategy,
@@ -38,8 +41,14 @@ from everest.testing.ocpp_utils.central_system import LocalCentralSystem, inject
 TLS12_2020 = "OCPP-TLS12-2020"
 TLS12_2025 = "OCPP-TLS12-2025"
 TLS13_2025 = "OCPP-TLS13-2025"
+PQC_2026 = "OCPP-PQC-2026"
 
 SECURITY_PROFILE_2 = _OCPP2XNetworkConnectionProfileAdjustment(None, None, 2)
+SECURITY_PROFILE_3 = _OCPP2XNetworkConnectionProfileAdjustment(None, None, 3)
+# The station needs a country name for its CSR, which the default configuration lacks
+COUNTRY_NAME = GenericOCPP2XConfigAdjustment(
+    [(OCPP2XConfigVariableIdentifier("ISO15118Ctrlr", "ISO15118CtrlrCountryName"), "DE")]
+)
 
 
 @dataclass
@@ -236,4 +245,152 @@ class TestCsmsCurves:
 
     @pytest.mark.everest_config_adaptions(EvseSecurityOptions({"csms_prefer_p256": True}))
     async def test_every_chain_is_accepted_when_p256_is_preferred(self, charge_point):
+        assert await get_policies(charge_point) == (TLS12_2020, TLS12_2020)
+
+
+def openssl(*args):
+    subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True)
+
+
+def is_pqc_supported() -> bool:
+    """The openssl tool, Python and the station need to support ML-DSA"""
+    if ssl.OPENSSL_VERSION_INFO < (3, 5):
+        return False
+    algorithms = subprocess.run(["openssl", "list", "-signature-algorithms"], capture_output=True, text=True).stdout
+    return "ML-DSA-65" in algorithms
+
+
+@dataclass
+class PqcPki:
+    """PKI with classical and quantum-safe certificates, created with the openssl tool in a directory"""
+
+    directory: Path
+
+    def path(self, name) -> Path:
+        return self.directory / f"{name}.pem"
+
+    def create_root(self, name, *key_type):
+        key = self.directory / f"{name}.key"
+        openssl("req", "-x509", "-newkey", *key_type, "-noenc", "-keyout", key, "-out", self.path(name), "-days", 1,
+                "-subj", f"/CN={name}", "-addext", "keyUsage=critical,keyCertSign")  # fmt: skip
+
+    def create_leaf(self, name, root, common_name, usage, *key_type):
+        key, csr = self.directory / f"{name}.key", self.directory / f"{name}.csr"
+        name_type = "IP" if usage == "serverAuth" else "DNS"
+        openssl("req", "-newkey", *key_type, "-noenc", "-keyout", key, "-out", csr, "-subj", f"/CN={common_name}",
+                "-addext", f"extendedKeyUsage={usage}",
+                "-addext", f"subjectAltName={name_type}:{common_name}")  # fmt: skip
+        self.sign(csr, root, self.path(name))
+
+    def sign(self, csr, root, certificate):
+        openssl("x509", "-req", "-in", csr, "-CA", self.path(root), "-CAkey", self.directory / f"{root}.key",
+                "-days", 365, "-copy_extensions", "copy", "-out", certificate)  # fmt: skip
+
+
+@pytest.mark.asyncio
+@pytest.mark.ocpp_version("ocpp2.0.1")
+@pytest.mark.everest_core_config("everest-config-ocpp201.yaml")
+@pytest.mark.use_temporary_persistent_store
+@pytest.mark.skipif(not is_pqc_supported(), reason="needs OpenSSL 3.5")
+class TestPqcPolicy:
+    @pytest.fixture
+    def pki(self, tmp_path) -> PqcPki:
+        pki = PqcPki(tmp_path)
+        p384 = ("ec", "-pkeyopt", "ec_paramgen_curve:P-384")
+        for name, key_type in (("classical", p384), ("pqc", ("ML-DSA-65",))):
+            pki.create_root(f"{name}-root", *key_type)
+            pki.create_leaf(f"{name}-csms", f"{name}-root", "127.0.0.1", "serverAuth", *key_type)
+        station = tmp_path / "station"
+        station.mkdir()
+        pki.create_leaf("station/CSMS_LEAF", "classical-root", "station", "clientAuth", *p384)
+        return pki
+
+    @pytest.fixture
+    def everest_config_strategies(self, everest_config_strategies, pki) -> list:
+        roots = pki.path("roots")
+        roots.write_text("".join(pki.path(f"{name}-root").read_text() for name in ("classical", "pqc")))
+        station = str(pki.directory / "station")
+        options = {
+            "csms_ca_bundle": str(roots),
+            "csms_leaf_cert_directory": station,
+            "csms_leaf_key_directory": station,
+        }
+        return [*everest_config_strategies, EvseSecurityOptions(options)]
+
+    @pytest.fixture
+    def csms_ssl_context(self, pki, everest_config_strategies) -> ssl.SSLContext:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        for name in ("classical", "pqc"):
+            context.load_cert_chain(pki.path(f"{name}-csms"), pki.directory / f"{name}-csms.key")
+        context.load_verify_locations(pki.path("roots"))
+        context.verify_mode = ssl.CERT_OPTIONAL
+        return context
+
+    @pytest.fixture
+    def signing_requests(self, central_system) -> asyncio.Queue:
+        """CSRs of the station, which exceed the length that the OCPP schema allows"""
+        requests = asyncio.Queue()
+
+        @on(Action.sign_certificate, skip_schema_validation=True)
+        def on_sign_certificate(**kwargs):
+            requests.put_nowait(kwargs["csr"])
+            return call_result.SignCertificate(status="Accepted")
+
+        central_system.function_overrides.append(("on_sign_certificate", on_sign_certificate))
+        return requests
+
+    @staticmethod
+    def client_certificate_size(charge_point) -> int:
+        der = charge_point._connection.transport.get_extra_info("ssl_object").getpeercert(binary_form=True)
+        return len(der or b"")
+
+    @pytest.mark.ocpp_config_adaptions(SECURITY_PROFILE_2)
+    async def test_switch_with_security_profile_2(self, central_system, charge_point):
+        assert await set_policy(charge_point, PQC_2026) == "Accepted"
+        await wait_for_event(central_system, "SecurityPolicyUpdated", PQC_2026)
+        charge_point = await central_system.wait_for_chargepoint(wait_for_bootnotification=False)
+        assert await get_policies(charge_point) == (PQC_2026, PQC_2026)
+
+        assert await set_policy(charge_point, TLS13_2025) == "Accepted"
+        await wait_for_event(central_system, "SecurityPolicyUpdated", TLS13_2025)
+        charge_point = await central_system.wait_for_chargepoint(wait_for_bootnotification=False)
+        assert await get_policies(charge_point) == (TLS13_2025, TLS13_2025)
+
+    @pytest.mark.ocpp_config_adaptions(SECURITY_PROFILE_3, COUNTRY_NAME)
+    async def test_switch_with_security_profile_3(self, signing_requests, central_system, charge_point, pki):
+        """The station requests the quantum-safe client certificate before it changes the policy"""
+        assert 0 < self.client_certificate_size(charge_point) < 1000
+        assert await set_policy(charge_point, PQC_2026) == "Accepted"
+
+        csr = pki.directory / "request.csr"
+        csr.write_text(await asyncio.wait_for(signing_requests.get(), 30))
+        assert await get_policies(charge_point) == (PQC_2026, TLS12_2020)
+        assert policy_events(central_system) == []
+
+        pki.sign(csr, "pqc-root", pki.path("signed"))
+        response = await charge_point.call(
+            call.CertificateSigned(
+                certificate_chain=pki.path("signed").read_text(), certificate_type="ChargingStationCertificate"
+            ),
+            skip_schema_validation=True,
+        )
+        assert response.status == "Accepted"
+
+        await wait_for_event(central_system, "SecurityPolicyUpdated", PQC_2026)
+        charge_point = await central_system.wait_for_chargepoint(wait_for_bootnotification=False)
+        assert self.client_certificate_size(charge_point) > 5000
+        assert await get_policies(charge_point) == (PQC_2026, PQC_2026)
+
+    @pytest.mark.ocpp_config_adaptions(SECURITY_PROFILE_3, COUNTRY_NAME)
+    async def test_classical_certificate_is_refused(self, signing_requests, central_system, charge_point, pki):
+        assert await set_policy(charge_point, PQC_2026) == "Accepted"
+        await asyncio.wait_for(signing_requests.get(), 30)
+        response = await charge_point.call(
+            call.CertificateSigned(
+                certificate_chain=pki.path("station/CSMS_LEAF").read_text(),
+                certificate_type="ChargingStationCertificate",
+            )
+        )
+        assert response.status == "Rejected"
+        await wait_for_event(central_system, "SecurityPolicyUpdateFailed", PQC_2026)
         assert await get_policies(charge_point) == (TLS12_2020, TLS12_2020)

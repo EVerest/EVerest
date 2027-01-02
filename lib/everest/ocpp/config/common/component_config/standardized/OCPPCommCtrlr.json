@@ -360,6 +360,54 @@
       "instance": "Get15118EVCertificateResponse.exiResponse",
       "description": "This variable is used to report the length of <field> in <message> when it is larger than the length that is defined in the standard OCPP message schema.",
       "type": "integer"
+    },
+    "FieldLengthSignCertificateRequestCsr": {
+      "variable_name": "FieldLength",
+      "characteristics": {
+        "supportsMonitoring": true,
+        "dataType": "integer"
+      },
+      "attributes": [
+        {
+          "type": "Actual",
+          "mutability": "ReadOnly"
+        }
+      ],
+      "instance": "SignCertificateRequest.csr",
+      "description": "This variable is used to report the length of <field> in <message> when it is larger than the length that is defined in the standard OCPP message schema.",
+      "type": "integer"
+    },
+    "FieldLengthCertificateSignedRequestCertificateChain": {
+      "variable_name": "FieldLength",
+      "characteristics": {
+        "supportsMonitoring": true,
+        "dataType": "integer"
+      },
+      "attributes": [
+        {
+          "type": "Actual",
+          "mutability": "ReadOnly"
+        }
+      ],
+      "instance": "CertificateSignedRequest.certificateChain",
+      "description": "This variable is used to report the length of <field> in <message> when it is larger than the length that is defined in the standard OCPP message schema.",
+      "type": "integer"
+    },
+    "FieldLengthInstallCertificateRequestCertificate": {
+      "variable_name": "FieldLength",
+      "characteristics": {
+        "supportsMonitoring": true,
+        "dataType": "integer"
+      },
+      "attributes": [
+        {
+          "type": "Actual",
+          "mutability": "ReadOnly"
+        }
+      ],
+      "instance": "InstallCertificateRequest.certificate",
+      "description": "This variable is used to report the length of <field> in <message> when it is larger than the length that is defined in the standard OCPP message schema.",
+      "type": "integer"
     }
   },
   "required": [

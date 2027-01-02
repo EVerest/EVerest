@@ -24,6 +24,9 @@ struct ClientState {
 /// \return false if OpenSSL rejects the settings
 bool apply_policy(SSL_CTX& ctx, SecurityPolicy policy, bool prefer_p256);
 
+/// \return false if the OpenSSL library lacks algorithms that \p policy requires
+bool is_policy_supported(SecurityPolicy policy);
+
 /// \brief Records the handshakes of \p ctx in \p state, which must outlive \p ctx. Sessions are only kept for policies
 /// that require session resumption
 void track_handshakes(SSL_CTX& ctx, SecurityPolicy policy, ClientState& state);

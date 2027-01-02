@@ -311,6 +311,7 @@ components:
       - V2G
       - MF
       - MO
+      - CSMS_PQC
     EncodingFormat:
       description: Enum specifies the encoding of certificates or keys
       type: string

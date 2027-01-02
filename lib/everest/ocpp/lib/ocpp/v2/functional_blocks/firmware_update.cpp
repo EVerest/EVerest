@@ -291,6 +291,13 @@ void FirmwareUpdate::handle_firmware_update_req(Call<UpdateFirmwareRequest> call
         cert_valid_or_not_set = false;
     }
 
+    if (cert_valid_or_not_set and msg.firmware.signingCertificate.has_value() and
+        this->context.device_model.get_security_policy().active == SecurityPolicy::Pqc_2026 and
+        this->warned_signing_certificate != msg.firmware.signingCertificate->get()) {
+        EVLOG_warning << PQC_FIRMWARE_SIGNATURE_WARNING;
+        this->warned_signing_certificate = msg.firmware.signingCertificate->get();
+    }
+
     bool download_deferred = false;
     if (cert_valid_or_not_set) {
         bool deferral_required = this->is_download_deferral_required();

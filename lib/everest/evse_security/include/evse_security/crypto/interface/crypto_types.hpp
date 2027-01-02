@@ -21,6 +21,7 @@ enum class CryptoKeyType {
     RSA_TPM20 = RSA_2048, // Default TPM RSA, only option allowed for TPM (universal support), 2048 bits
     RSA_3072,             // Default RSA. Protection lifetime: ~2030
     RSA_7680,             // Protection lifetime: >2031. Very long generation time 8-40s on 16 core PC
+    ML_DSA_65,            // Quantum-safe signatures, needs OpenSSL 3.5 or newer
 };
 
 enum class KeyValidationResult {

@@ -303,6 +303,10 @@ def parse_property(prop_name: str, prop: Dict, depends_on: List[str], ob_name=No
                 prop_type = 'CiString<{}>'.format(prop['maxLength'])
                 if ob_name == 'Get15118EVCertificateResponse' and prop_name == 'exiResponse':
                     prop_type = 'CiString<ISO15118_GET_EV_CERTIFICATE_EXI_RESPONSE_SIZE>'
+                if (ob_name, prop_name) in (('SignCertificateRequest', 'csr'),
+                                            ('CertificateSignedRequest', 'certificateChain'),
+                                            ('InstallCertificateRequest', 'certificate')):
+                    prop_type = 'CiString<CERTIFICATE_FIELD_SIZE>'
             else:
                 if 'format' in prop:
                     if prop['format'] in format_types:
@@ -528,7 +532,7 @@ def parse_schemas(version: str, schema_dir: Path = Path('schemas/json/'),
                 message_needs_types = needs_types(sorted_types)
             if not message_needs_json_number:
                 message_needs_json_number = needs_json_number(sorted_types)
-            if action == 'Get15118EVCertificate':
+            if action in ('CertificateSigned', 'Get15118EVCertificate', 'InstallCertificate', 'SignCertificate'):
                 message_needs_constants = True
 
         for (type_name, type_key) in (('Request', 'req'), ('Response', 'res'), ('', 'send')):

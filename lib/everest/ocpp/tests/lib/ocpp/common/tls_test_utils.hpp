@@ -50,7 +50,7 @@ inline void require(bool condition, const char* what) {
     }
 }
 
-/// \param key_type "RSA", "ED25519" or the name of an EC group
+/// \param key_type "RSA", "ED25519", "ML-DSA-65", "ML-DSA-87" or the name of an EC group
 inline Ptr<EVP_PKEY> make_key(const std::string& key_type) {
     EVP_PKEY* key = nullptr;
     if (key_type == "RSA") {
@@ -98,10 +98,9 @@ inline Certificate make_certificate(const std::string& name, const std::string& 
         add_extension(NID_subject_alt_name, "DNS:" + name);
     }
 
-    int default_digest = NID_undef;
-    const bool no_digest =
-        EVP_PKEY_get_default_digest_nid(signer.key.get(), &default_digest) == 2 and default_digest == NID_undef;
-    require(X509_sign(x509, signer.key.get(), no_digest ? nullptr : EVP_sha384()) != 0, "signing failed");
+    // Ed25519 and ML-DSA sign the message without a separate digest
+    const bool uses_digest = EVP_PKEY_is_a(signer.key.get(), "RSA") == 1 or EVP_PKEY_is_a(signer.key.get(), "EC") == 1;
+    require(X509_sign(x509, signer.key.get(), uses_digest ? EVP_sha384() : nullptr) != 0, "signing failed");
     return result;
 }
 
