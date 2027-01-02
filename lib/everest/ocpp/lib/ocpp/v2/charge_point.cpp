@@ -575,6 +575,8 @@ void ChargePoint::initialize(const std::map<std::int32_t, std::int32_t>& evse_co
             });
         this->connectivity_manager->set_websocket_connection_failed_callback(
             std::bind(&ChargePoint::on_websocket_connection_failed, this, std::placeholders::_1));
+        this->connectivity_manager->set_security_policy_changed_callback(
+            [this](SecurityPolicy policy, bool successful) { this->on_security_policy_changed(policy, successful); });
     }
     this->connectivity_manager->set_logging(this->logging);
 
@@ -1347,6 +1349,7 @@ void ChargePoint::on_websocket_connected(const int configuration_slot,
 
     // We have a connection again so next time it fails we should send the notification again
     this->skip_invalid_csms_certificate_notifications = false;
+    this->skip_tls_negotiation_notifications = false;
 
     if (this->callbacks.connection_state_changed_callback.has_value()) {
         this->callbacks.connection_state_changed_callback.value()(true, configuration_slot, network_connection_profile,
@@ -1391,6 +1394,17 @@ void ChargePoint::on_websocket_connection_failed(ConnectionFailedReason reason) 
                                                         utils::is_critical(security_event));
         break;
     }
+    case ConnectionFailedReason::InvalidTLSVersion:
+    case ConnectionFailedReason::InvalidTLSCipherSuite:
+        if (!this->skip_tls_negotiation_notifications) {
+            const auto& security_event = (reason == ConnectionFailedReason::InvalidTLSVersion)
+                                             ? ocpp::security_events::INVALIDTLSVERSION
+                                             : ocpp::security_events::INVALIDTLSCIPHERSUITE;
+            this->security->security_event_notification_req(CiString<50>(security_event), std::nullopt, true,
+                                                            utils::is_critical(security_event));
+            this->skip_tls_negotiation_notifications = true;
+        }
+        break;
     default: {
         const auto& security_event = "WebsocketConnectionFailedWithUnknownReason";
         EVLOG_error << "Websocket connection failed with unknown reason";
@@ -1398,6 +1412,13 @@ void ChargePoint::on_websocket_connection_failed(ConnectionFailedReason reason) 
         break;
     }
     }
+}
+
+void ChargePoint::on_security_policy_changed(SecurityPolicy policy, bool successful) {
+    const auto& security_event =
+        successful ? ocpp::security_events::SECURITYPOLICYUPDATED : ocpp::security_events::SECURITYPOLICYUPDATEFAILED;
+    this->security->security_event_notification_req(
+        CiString<50>(security_event), CiString<255>(ocpp::conversions::security_policy_to_string(policy)), true, true);
 }
 
 void ChargePoint::update_dm_availability_state(const std::int32_t evse_id, const std::int32_t connector_id,

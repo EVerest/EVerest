@@ -457,6 +457,39 @@ TEST_F(ProvisioningBasicAuthPasswordTest, PasswordAppliedAfterCallInFlightIsAnsw
     EXPECT_EQ(key_set_future.get(), "0123456789abcdef");
 }
 
+class ProvisioningSecurityPolicyTest : public ProvisioningBasicAuthPasswordTest {
+protected:
+    SetVariableStatusEnum set_security_policy(const std::string& policy) {
+        SetVariableData data;
+        data.component = ControllerComponentVariables::SecurityPolicy.component;
+        data.variable = ControllerComponentVariables::SecurityPolicy.variable.value();
+        data.attributeValue = policy;
+        return provisioning->set_variables({data}, "test").at(data).attributeStatus;
+    }
+};
+
+TEST_F(ProvisioningSecurityPolicyTest, ReconnectsWithARequestedPolicy) {
+    std::promise<void> reconnected;
+    EXPECT_CALL(connectivity_manager, on_security_policy_changed()).WillOnce([&reconnected]() {
+        reconnected.set_value();
+    });
+    EXPECT_EQ(set_security_policy("OCPP-TLS13-2025"), SetVariableStatusEnum::Accepted);
+    EXPECT_EQ(reconnected.get_future().wait_for(std::chrono::seconds(1)), std::future_status::ready);
+    EXPECT_EQ(dm->get_security_policy().requested, SecurityPolicy::Tls13_2025);
+    EXPECT_EQ(dm->get_security_policy().active, SecurityPolicy::Tls12_2020);
+}
+
+TEST_F(ProvisioningSecurityPolicyTest, KeepsTheConnectionForTheActivePolicy) {
+    EXPECT_CALL(connectivity_manager, on_security_policy_changed()).Times(0);
+    EXPECT_EQ(set_security_policy("OCPP-TLS12-2020"), SetVariableStatusEnum::Accepted);
+}
+
+TEST_F(ProvisioningSecurityPolicyTest, RejectsAnUnknownPolicy) {
+    EXPECT_CALL(connectivity_manager, on_security_policy_changed()).Times(0);
+    EXPECT_EQ(set_security_policy("OCPP-TLS11-2010"), SetVariableStatusEnum::Rejected);
+    EXPECT_FALSE(dm->get_security_policy().change_pending());
+}
+
 class ProvisioningSetVariablesTest : public ProvisioningResetTest {
 protected:
     static constexpr auto heartbeat_interval_before = "900";

@@ -236,3 +236,15 @@
     - asyncapi/ocpp_consumer_API/*/send_request_remote_start_verdict
     - asyncapi/ocpp_consumer_API/*/receive_reply_remote_start_verdict
     - asyncapi/ocpp_consumer_API/*/receive_remote_start_result
+
+- id: ocppmulti-security-policies
+  component: |-
+    OCPP variables ``SecurityPolicy`` and ``ActiveCSMSSecurityPolicy`` of the
+    component ``SecurityCtrlr`` in the
+    :ref:`OCPPmulti module <everest_modules_OCPPmulti>`
+  since: 2027.04.0
+  notes: |-
+    Let the CSMS select the TLS settings of its connection to the charging
+    station, see :ref:`handwritten_ocppmulti_security-policies`. OCA announced
+    the variables and policies as an upcoming change of the specification, so
+    they may change without further notice.

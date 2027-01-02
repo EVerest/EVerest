@@ -53,6 +53,8 @@ using WebsocketConnectionCallback =
     std::function<void(int configuration_slot, const ocpp::v2::NetworkConnectionProfile& network_connection_profile,
                        const OcppProtocolVersion version)>;
 using WebsocketConnectionFailedCallback = std::function<void(ConnectionFailedReason reason)>;
+/// \brief Called when the change to \p policy succeeded, or failed and the previous policy was restored
+using SecurityPolicyChangedCallback = std::function<void(SecurityPolicy policy, bool successful)>;
 using ConfigureNetworkConnectionProfileCallback = std::function<std::future<ConfigNetworkResult>(
     const std::int32_t configuration_slot, const ocpp::v2::NetworkConnectionProfile& network_connection_profile)>;
 
@@ -194,6 +196,12 @@ public:
     ///
     virtual void on_charging_station_certificate_changed() = 0;
 
+    /// \brief Reconnects to apply a newly requested security policy, if the current connection uses TLS
+    virtual void on_security_policy_changed() = 0;
+
+    /// \brief Set the \p callback for the outcome of a security policy change
+    virtual void set_security_policy_changed_callback(SecurityPolicyChangedCallback callback) = 0;
+
     /// \brief Confirms the connection is successful so the security profile requirements can be handled
     virtual void confirm_successful_connection() = 0;
 
@@ -234,6 +242,8 @@ private:
     std::optional<WebsocketConnectionCallback> websocket_disconnected_callback;
     /// \brief Callback that is called when the websocket could not connect with a specific reason
     std::optional<WebsocketConnectionFailedCallback> websocket_connection_failed_callback;
+    /// \brief Callback that is called when a security policy change succeeded or failed
+    std::optional<SecurityPolicyChangedCallback> security_policy_changed_callback;
     /// \brief Callback that is called to configure a network connection profile when none is configured
     std::optional<ConfigureNetworkConnectionProfileCallback> configure_network_connection_profile_callback;
 
@@ -274,6 +284,10 @@ private:
         /// Backoff (milliseconds) computed for the most recent reconnect cycle; base that get_reconnect_backoff_ms
         /// doubles for the next cycle. Reset to 0 on success.
         long reconnect_backoff_ms{0};
+        /// Security policy of the most recent connection attempt
+        SecurityPolicy dialed_security_policy{SecurityPolicy::Tls12_2020};
+        /// True if the websocket was closed to dial the same slot again with another security policy
+        bool closed_for_security_policy{false};
     };
     mutable everest::lib::util::monitor<NetworkProfileCacheState, std::recursive_mutex> m_state;
 
@@ -309,8 +323,16 @@ public:
     bool send_to_websocket(const std::string& message) override;
     void on_network_disconnected(ocpp::v2::OCPPInterfaceEnum ocpp_interface) override;
     void on_charging_station_certificate_changed() override;
+    void on_security_policy_changed() override;
+    void set_security_policy_changed_callback(SecurityPolicyChangedCallback callback) override;
     void confirm_successful_connection() override;
     void record_successful_connection() override;
+
+    /// \brief Ends a pending security policy change after the connection was established or its attempts were exhausted
+    /// \param dialed Policy of the connection attempt. The change stays pending if this is not the requested one
+    /// \param connected True if the connection was established
+    /// \return true if the previous policy was restored
+    bool finish_security_policy_change(SecurityPolicy dialed, bool connected);
 
     /// \brief Removes all connection profiles from the cache that have a security profile lower than the currently
     /// connected security profile
@@ -330,6 +352,9 @@ private:
     ///        Atomic compare-exchange so concurrent disconnect callbacks cannot overwrite the
     ///        first observed disconnect time.
     void mark_disconnected_at_now();
+
+    /// \return true if the security profile of the active slot uses TLS
+    bool is_tls_used() const;
 
     /// \brief Initializes the websocket and tries to connect
     ///

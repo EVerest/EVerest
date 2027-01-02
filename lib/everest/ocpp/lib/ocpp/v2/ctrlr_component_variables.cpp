@@ -979,6 +979,14 @@ const ComponentVariable AdditionalRootCertificateCheck = {
         "AdditionalRootCertificateCheck",
     }),
 };
+const ComponentVariable SecurityPolicy = {
+    ControllerComponents::SecurityCtrlr,
+    std::optional<Variable>({"SecurityPolicy", "CSMSWebSocketConnection"}),
+};
+const ComponentVariable ActiveCSMSSecurityPolicy = {
+    ControllerComponents::SecurityCtrlr,
+    std::optional<Variable>({"ActiveCSMSSecurityPolicy", "CSMSWebSocketConnection"}),
+};
 const ComponentVariable BasicAuthPassword = {
     ControllerComponents::SecurityCtrlr,
     std::optional<Variable>({

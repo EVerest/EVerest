@@ -81,6 +81,9 @@ private:
     /// \brief Called when a TLS websocket connection fails to be established
     void on_conn_fail(ConnectionData* conn_data);
 
+    /// \brief Calls the connection failed callback with \p reason from the deferred callback thread
+    void report_connection_failed_reason(ConnectionFailedReason reason);
+
     /// \brief Logs why a connection attempt failed, as an error unless the same failure was reported recently
     void report_connection_failure(const std::string& failure);
 

@@ -130,6 +130,16 @@ std::optional<int32_t> ChargePointConfigurationConnectivity::get_active_network_
     return std::nullopt;
 }
 
+SecurityPolicyState ChargePointConfigurationConnectivity::get_security_policy() {
+    // OCA defines security policies only for the device model of OCPP 2.0.1 and 2.1
+    return {};
+}
+
+void ChargePointConfigurationConnectivity::set_security_policy(SecurityPolicy policy, const std::string& /*source*/) {
+    EVLOG_warning << "OCPP 1.6 does not support security policies, ignoring "
+                  << ocpp::conversions::security_policy_to_string(policy);
+}
+
 void ChargePointConfigurationConnectivity::set_per_slot_ocpp_version(int32_t /*slot*/, const std::string& /*version*/,
                                                                      const std::string& /*source*/) {
     EVLOG_warning

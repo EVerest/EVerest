@@ -6,5 +6,6 @@ target_sources(ocpp
         websocket_uri.cpp
         websocket.cpp
         tls_curves.cpp
+        tls_policy.cpp
         websocket_libwebsockets.cpp
 )

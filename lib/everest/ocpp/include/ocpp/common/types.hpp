@@ -856,6 +856,8 @@ inline const std::string INVALIDCHARGINGSTATIONCERTIFICATE = "InvalidChargingSta
 inline const std::string INVALIDCHARGEPOINTCERTIFICATE = "InvalidChargePointCertificate"; // for OCPP1.6
 inline const std::string INVALIDTLSVERSION = "InvalidTLSVersion";
 inline const std::string INVALIDTLSCIPHERSUITE = "InvalidTLSCipherSuite";
+inline const std::string SECURITYPOLICYUPDATED = "SecurityPolicyUpdated";
+inline const std::string SECURITYPOLICYUPDATEFAILED = "SecurityPolicyUpdateFailed";
 inline const std::string MAINTENANCELOGINACCEPTED = "MaintenanceLoginAccepted";
 inline const std::string MAINTENANCELOGINFAILED = "MaintenanceLoginFailed";
 } // namespace security_events
@@ -867,7 +869,9 @@ enum class MessageDirection {
 
 enum class ConnectionFailedReason {
     InvalidCSMSCertificate = 0,
-    FailedToAuthenticateAtCsms
+    FailedToAuthenticateAtCsms,
+    InvalidTLSVersion,
+    InvalidTLSCipherSuite
 };
 
 ///

@@ -2,6 +2,7 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 #include <evse_security/crypto/openssl/openssl_provider.hpp>
 #include <ocpp/common/websocket/tls_curves.hpp>
+#include <ocpp/common/websocket/tls_policy.hpp>
 #include <ocpp/common/websocket/websocket_libwebsockets.hpp>
 
 #include <everest/logging.hpp>
@@ -264,6 +265,8 @@ public:
     }
 
 private:
+    // Used by callbacks of the Openssl context, must outlive it
+    tls::ClientState tls_state;
     // Openssl context, must be destroyed in this order
     std::unique_ptr<SSL_CTX> sec_context;
     // libwebsockets state
@@ -508,6 +511,30 @@ bool exceeds_max_size(std::size_t buffered, std::size_t chunk, std::size_t remai
 }
 } // namespace
 
+/// \brief Lets the next connection to \p host resume the serialized TLS \p session
+void resume_tls_session(lws_context& context, const std::string& host, std::uint16_t port,
+                        std::vector<unsigned char>& session) {
+#if defined(LWS_WITH_TLS_SESSIONS)
+    if (session.empty()) {
+        return;
+    }
+    const auto load = [](lws_context* /*context*/, lws_tls_session_dump* dump) {
+        const auto& serialized = *static_cast<const std::vector<unsigned char>*>(dump->opaque);
+        dump->blob = std::malloc(serialized.size()); // NOLINT(cppcoreguidelines-no-malloc): freed by libwebsockets
+        if (dump->blob == nullptr) {
+            return 1;
+        }
+        std::memcpy(dump->blob, serialized.data(), serialized.size());
+        dump->blob_len = serialized.size();
+        return 0;
+    };
+    if (lws_tls_session_dump_load(lws_get_vhost_by_name(&context, "default"), host.c_str(), port, load, &session) !=
+        0) {
+        EVLOG_debug << "Could not load the TLS session, making a full handshake";
+    }
+#endif
+}
+
 constexpr auto local_protocol_name = "lws-everest-client";
 static const std::array<struct lws_protocols, 2> protocols = {
     {{local_protocol_name, callback_minimal, 0, 0, 0, nullptr, 0}, LWS_PROTOCOL_LIST_TERM}};
@@ -527,9 +554,10 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
         EVLOG_debug << "SSL_CTX_set_cipher_list return value: " << rc;
     }
 
-    if (!this->evse_security->is_p256_preferred_for_csms() and !tls::prefer_p384(*ctx)) {
-        report_connection_failure("Could not set the preferred TLS groups and signature algorithms: " +
-                                  openssl_failure_reason());
+    const auto policy = this->connection_options.security_policy;
+    if (!tls::apply_policy(*ctx, policy, this->evse_security->is_p256_preferred_for_csms())) {
+        report_connection_failure("Could not apply the security policy " +
+                                  conversions::security_policy_to_string(policy) + ": " + openssl_failure_reason());
 
         return false;
     }
@@ -740,6 +768,8 @@ bool WebsocketLibwebsockets::initialize_connection_options(std::shared_ptr<Conne
             EVLOG_debug << "Unable to init tls security options for websocket";
             return false;
         }
+        new_connection_data->tls_state.negotiation_failure.reset();
+        tls::track_handshakes(*ssl_ctx, this->connection_options.security_policy, new_connection_data->tls_state);
 
         // Setup our context
         info.provided_client_ssl_ctx = ssl_ctx.get();
@@ -807,6 +837,7 @@ void WebsocketLibwebsockets::thread_websocket_client_loop(std::shared_ptr<Connec
 
             // memory allocated by strdup will be freed at the end of this block
             i.context = local_data->lws_ctx.get();
+            resume_tls_session(*i.context, uri.get_hostname(), uri.get_port(), local_data->tls_state.session);
             i.port = uri.get_port();
             i.address = strdup(uri.get_hostname().c_str()); // Base address, as resolved by getnameinfo
             i.path = strdup((uri.get_path() + uri.get_chargepoint_id()).c_str()); // Path of resource
@@ -1293,13 +1324,7 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
                     this->connection_options.csms_uri.get_hostname(), (len == 1),
                     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed for appropriate type
                     reinterpret_cast<X509_STORE_CTX*>(user), this->connection_options.verify_csms_allow_wildcards)) {
-                this->push_deferred_callback([this]() {
-                    if (this->connection_failed_callback) {
-                        this->connection_failed_callback(ConnectionFailedReason::InvalidCSMSCertificate);
-                    } else {
-                        EVLOG_error << "Connection failed callback not registered!";
-                    }
-                });
+                report_connection_failed_reason(ConnectionFailedReason::InvalidCSMSCertificate);
                 // Return 1 to fail the cert
                 return 1;
             }
@@ -1310,6 +1335,19 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
         break;
 
     case LWS_CALLBACK_CLIENT_APPEND_HANDSHAKE_HEADER: {
+        // Checked before the HTTP request, which can contain the basic authentication password
+        if (const auto* ssl = lws_get_ssl(wsi); ssl != nullptr) {
+            const auto policy = this->connection_options.security_policy;
+            if (const auto violation = tls::find_policy_violation(*ssl, policy); violation.has_value()) {
+                report_connection_failure("Security policy " + conversions::security_policy_to_string(policy) +
+                                          " violated: " + violation->description);
+                if (violation->reason.has_value()) {
+                    report_connection_failed_reason(violation->reason.value());
+                }
+                return -1;
+            }
+        }
+
         EVLOG_debug << "Handshake with security profile: " << this->connection_options.security_profile;
 
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed for appropriate type
@@ -1382,13 +1420,10 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
                                   (openssl_errors.empty() ? "" : ", OpenSSL errors: [" + openssl_errors + "]"));
 
         if (error_message.find("HS: ws upgrade unauthorized") != std::string::npos) {
-            this->push_deferred_callback([this]() {
-                if (this->connection_failed_callback) {
-                    this->connection_failed_callback(ConnectionFailedReason::FailedToAuthenticateAtCsms);
-                } else {
-                    EVLOG_error << "Connection failed callback not registered!";
-                }
-            });
+            report_connection_failed_reason(ConnectionFailedReason::FailedToAuthenticateAtCsms);
+        }
+        if (data->tls_state.negotiation_failure.has_value()) {
+            report_connection_failed_reason(data->tls_state.negotiation_failure.value());
         }
 
         data->update_state(EConnectionState::ERROR);
@@ -1729,6 +1764,16 @@ void WebsocketLibwebsockets::log_connection_progress(const std::string& message)
     } else {
         EVLOG_info << message;
     }
+}
+
+void WebsocketLibwebsockets::report_connection_failed_reason(ConnectionFailedReason reason) {
+    this->push_deferred_callback([this, reason]() {
+        if (this->connection_failed_callback) {
+            this->connection_failed_callback(reason);
+        } else {
+            EVLOG_error << "Connection failed callback not registered!";
+        }
+    });
 }
 
 void WebsocketLibwebsockets::on_conn_fail(ConnectionData* conn_data) {

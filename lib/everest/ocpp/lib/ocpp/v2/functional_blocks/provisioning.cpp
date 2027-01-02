@@ -674,6 +674,13 @@ void Provisioning::handle_variable_changed(const SetVariableData& set_variable_d
         // slot so reads fall back to the new SecurityCtrlr global per B09.FR.16.
         this->clear_active_slot_variable(NetworkConfigurationComponentVariables::BasicAuthPassword, "B09.FR.27");
     }
+    if (component_variable == ControllerComponentVariables::SecurityPolicy and
+        this->context.device_model.get_security_policy().change_pending()) {
+        this->message_queue.run_when_idle([this]() {
+            this->context.connectivity_manager.on_security_policy_changed();
+            return this->context.connectivity_manager.is_websocket_connected();
+        });
+    }
     if (component_variable == ControllerComponentVariables::SecurityCtrlrIdentity) {
         // B09.FR.26: Clear the per-slot Identity override on the active NetworkConfiguration slot so
         // reads fall back to the new SecurityCtrlr global per B09.FR.16.

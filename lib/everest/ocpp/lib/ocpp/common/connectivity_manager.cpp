@@ -5,6 +5,7 @@
 
 #include <fstream>
 #include <mutex>
+#include <utility>
 
 #include <everest/logging.hpp>
 
@@ -358,6 +359,8 @@ void ConnectivityManager::try_connect_websocket() {
         auto state = this->m_state.handle();
         state->pending_configuration_slot.reset();
         state->active_priority = priority_to_set.value();
+        state->dialed_security_policy = connection_options->security_policy;
+        state->closed_for_security_policy = false;
     }
 
     if (connection_options->security_profile ==
@@ -462,6 +465,46 @@ void ConnectivityManager::on_charging_station_certificate_changed() {
     }
 }
 
+bool ConnectivityManager::is_tls_used() const {
+    const auto slot = this->get_active_network_configuration_slot();
+    const auto profile = slot.has_value() ? this->get_network_connection_profile(slot.value()) : std::nullopt;
+    return profile.has_value() and profile->securityProfile >= security::SecurityProfile::TLS_WITH_BASIC_AUTHENTICATION;
+}
+
+void ConnectivityManager::on_security_policy_changed() {
+    if (this->websocket != nullptr and this->is_tls_used()) {
+        this->m_state.handle()->closed_for_security_policy = true;
+        // After the websocket gets closed a reconnect will be triggered
+        this->websocket->disconnect(WebsocketCloseReason::ServiceRestart);
+    }
+}
+
+void ConnectivityManager::set_security_policy_changed_callback(SecurityPolicyChangedCallback callback) {
+    this->security_policy_changed_callback = std::move(callback);
+}
+
+bool ConnectivityManager::finish_security_policy_change(SecurityPolicy dialed, bool connected) {
+    const auto policy = this->configuration.get_security_policy();
+    if (!policy.change_pending() or dialed != policy.requested or !this->is_tls_used()) {
+        return false;
+    }
+    if (connected) {
+        EVLOG_info << "Connected with security policy " << conversions::security_policy_to_string(policy.requested);
+    } else {
+        EVLOG_warning << "Could not connect with security policy "
+                      << conversions::security_policy_to_string(policy.requested) << ", falling back to "
+                      << conversions::security_policy_to_string(policy.active);
+    }
+    this->configuration.set_security_policy(connected ? policy.requested : policy.active,
+                                            VARIABLE_ATTRIBUTE_VALUE_SOURCE_INTERNAL);
+
+    std::lock_guard<std::mutex> lock(this->connection_callbacks_mutex);
+    if (!this->connection_callbacks_disarmed and this->security_policy_changed_callback.has_value()) {
+        this->security_policy_changed_callback.value()(policy.requested, connected);
+    }
+    return !connected;
+}
+
 std::optional<std::string> ConnectivityManager::read_everest_version() const {
     const fs::path version_file_path = this->share_path.parent_path().parent_path() / "version_information.txt";
     if (!fs::exists(version_file_path)) {
@@ -535,6 +578,7 @@ void ConnectivityManager::on_websocket_connected(OcppProtocolVersion protocol) {
                 actual_configuration_slot.value(), network_connection_profile.value(), this->connected_ocpp_version);
         }
     }
+    this->finish_security_policy_change(this->m_state.handle()->dialed_security_policy, true);
     this->time_disconnected = std::chrono::time_point<std::chrono::steady_clock>();
 
     // A successful websocket connection ends the reconnection sequence: reset the OCPP part 4 section 5.3
@@ -581,6 +625,17 @@ void ConnectivityManager::on_websocket_stopped_connecting(ocpp::WebsocketCloseRe
     }
 
     if (this->wants_to_be_connected) {
+        const auto [dialed_security_policy, closed_for_security_policy] = [this] {
+            auto state = this->m_state.handle();
+            return std::pair{state->dialed_security_policy, std::exchange(state->closed_for_security_policy, false)};
+        }();
+        // The websocket reports every close as Normal
+        if (closed_for_security_policy or (reason == WebsocketCloseReason::Normal and
+                                           this->finish_security_policy_change(dialed_security_policy, false))) {
+            // Dial the same slot again with the changed policy
+            reason = WebsocketCloseReason::ServiceRestart;
+        }
+
         // A stopped-connecting event means the active slot exhausted its per-profile attempts, so
         // the OCPP part 4 section 5.3 backoff between re-dials applies here. A ServiceRestart is an
         // intentional close, not a failed reconnect, so it does not grow the backoff.

@@ -11,6 +11,7 @@
 #include <everest/timer.hpp>
 
 #include <ocpp/common/constants.hpp>
+#include <ocpp/common/security_policy.hpp>
 #include <ocpp/common/types.hpp>
 #include <ocpp/common/websocket/websocket_uri.hpp>
 
@@ -42,6 +43,7 @@ struct WebsocketConnectionOptions {
     std::optional<std::filesystem::path> keylog_file; ///< Optional path to a keylog file
     std::optional<std::string> everest_version;
     std::size_t max_incoming_message_size = DEFAULT_MAX_INCOMING_MESSAGE_SIZE; ///< in bytes, across all fragments
+    SecurityPolicy security_policy{SecurityPolicy::Tls12_2020};
 };
 
 /// \brief Decide whether another connection attempt should be made after a failure.

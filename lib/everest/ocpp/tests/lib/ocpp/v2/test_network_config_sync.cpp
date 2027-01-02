@@ -932,6 +932,83 @@ TEST_F(ConnectivityManagerCacheTest, InitialCacheReflectsDeviceModel) {
     EXPECT_EQ(profile->ocppCsmsUrl.get(), "wss://ocpp.example.com");
 }
 
+class SecurityPolicyChangeTest : public ConnectivityManagerCacheTest {
+protected:
+    std::vector<std::pair<SecurityPolicy, bool>> outcomes;
+
+    SecurityPolicyChangeTest() {
+        cm->set_security_policy_changed_callback(
+            [this](SecurityPolicy policy, bool successful) { outcomes.emplace_back(policy, successful); });
+    }
+
+    void use_security_profile(int security_profile) {
+        const auto profile = make_basic_profile(security_profile, "wss://ocpp.example.com");
+        ASSERT_TRUE(cm->set_network_profile(1, profile, "test"));
+    }
+
+    void request(const std::string& policy) {
+        const auto& requested = ControllerComponentVariables::SecurityPolicy;
+        ASSERT_EQ(dm->set_value(requested.component, requested.variable.value(), AttributeEnum::Actual, policy, "test"),
+                  SetVariableStatusEnum::Accepted);
+    }
+};
+
+TEST_F(SecurityPolicyChangeTest, BecomesActiveOnceConnected) {
+    use_security_profile(2);
+    request("OCPP-TLS13-2025");
+    EXPECT_EQ(dm->get_websocket_connection_options(1)->security_policy, SecurityPolicy::Tls13_2025);
+
+    EXPECT_FALSE(cm->finish_security_policy_change(SecurityPolicy::Tls13_2025, true));
+    EXPECT_EQ(dm->get_security_policy().active, SecurityPolicy::Tls13_2025);
+
+    // A later connection failure does not fall back any more
+    EXPECT_FALSE(cm->finish_security_policy_change(SecurityPolicy::Tls13_2025, false));
+    EXPECT_EQ(dm->get_security_policy().requested, SecurityPolicy::Tls13_2025);
+    EXPECT_EQ(outcomes, (std::vector{std::pair{SecurityPolicy::Tls13_2025, true}}));
+}
+
+TEST_F(SecurityPolicyChangeTest, IsRevertedWhenTheConnectionFails) {
+    use_security_profile(2);
+    request("OCPP-TLS12-2025");
+
+    EXPECT_TRUE(cm->finish_security_policy_change(SecurityPolicy::Tls12_2025, false));
+    EXPECT_FALSE(dm->get_security_policy().change_pending());
+    EXPECT_EQ(dm->get_websocket_connection_options(1)->security_policy, SecurityPolicy::Tls12_2020);
+    EXPECT_EQ(outcomes, (std::vector{std::pair{SecurityPolicy::Tls12_2025, false}}));
+}
+
+TEST_F(SecurityPolicyChangeTest, StaysPendingUntilTheRequestedPolicyIsTried) {
+    use_security_profile(2);
+    request("OCPP-TLS12-2025");
+
+    for (const bool connected : {true, false}) {
+        EXPECT_FALSE(cm->finish_security_policy_change(SecurityPolicy::Tls12_2020, connected));
+    }
+    EXPECT_TRUE(dm->get_security_policy().change_pending());
+    EXPECT_TRUE(outcomes.empty());
+}
+
+TEST_F(SecurityPolicyChangeTest, StaysPendingWithoutTls) {
+    use_security_profile(1);
+    request("OCPP-TLS12-2025");
+
+    EXPECT_FALSE(cm->finish_security_policy_change(SecurityPolicy::Tls12_2025, true));
+    EXPECT_FALSE(cm->finish_security_policy_change(SecurityPolicy::Tls12_2025, false));
+    EXPECT_TRUE(dm->get_security_policy().change_pending());
+    EXPECT_TRUE(outcomes.empty());
+}
+
+TEST_F(SecurityPolicyChangeTest, LimitsUnlimitedAttemptsWhilePending) {
+    use_security_profile(2);
+    const auto& attempts = ControllerComponentVariables::NetworkProfileConnectionAttempts;
+    ASSERT_EQ(dm->set_value(attempts.component, attempts.variable.value(), AttributeEnum::Actual, "-1", "test"),
+              SetVariableStatusEnum::Accepted);
+    EXPECT_EQ(dm->get_websocket_connection_options(1)->max_connection_attempts, -1);
+
+    request("OCPP-TLS12-2025");
+    EXPECT_GT(dm->get_websocket_connection_options(1)->max_connection_attempts, 0);
+}
+
 // Modifying a profile in the DM + reload_network_profiles() updates the cache
 TEST_F(ConnectivityManagerCacheTest, ReloadAfterDmUpdateRefreshesCache) {
     // Directly write a new profile to the DM (bypassing ConnectivityManager)

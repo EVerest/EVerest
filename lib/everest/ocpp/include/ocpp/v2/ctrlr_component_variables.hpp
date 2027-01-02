@@ -271,6 +271,8 @@ extern const RequiredComponentVariable SampledDataTxStartedMeasurands;
 extern const RequiredComponentVariable SampledDataTxUpdatedInterval;
 extern const RequiredComponentVariable SampledDataTxUpdatedMeasurands;
 extern const ComponentVariable AdditionalRootCertificateCheck;
+extern const ComponentVariable SecurityPolicy;
+extern const ComponentVariable ActiveCSMSSecurityPolicy;
 extern const ComponentVariable BasicAuthPassword;
 extern const RequiredComponentVariable CertificateEntries;
 extern const ComponentVariable CertSigningRepeatTimes;

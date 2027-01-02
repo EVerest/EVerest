@@ -177,6 +177,44 @@
       "maximum": 3,
       "default": "1",
       "type": "integer"
+    },
+    "SecurityPolicyCSMSWebSocketConnection": {
+      "variable_name": "SecurityPolicy",
+      "characteristics": {
+        "valuesList": "OCPP-TLS12-2020,OCPP-TLS12-2025,OCPP-TLS13-2025",
+        "supportsMonitoring": true,
+        "dataType": "OptionList"
+      },
+      "attributes": [
+        {
+          "type": "Actual",
+          "mutability": "ReadWrite",
+          "value": "OCPP-TLS12-2020"
+        }
+      ],
+      "instance": "CSMSWebSocketConnection",
+      "description": "The OCA security policy the Charging Station must use for TLS connections to the CSMS. The Charging Station reconnects when it changes and falls back to the active policy if that fails. Experimental.",
+      "default": "OCPP-TLS12-2020",
+      "type": "string"
+    },
+    "ActiveCSMSSecurityPolicyCSMSWebSocketConnection": {
+      "variable_name": "ActiveCSMSSecurityPolicy",
+      "characteristics": {
+        "valuesList": "OCPP-TLS12-2020,OCPP-TLS12-2025,OCPP-TLS13-2025",
+        "supportsMonitoring": true,
+        "dataType": "OptionList"
+      },
+      "attributes": [
+        {
+          "type": "Actual",
+          "mutability": "ReadOnly",
+          "value": "OCPP-TLS12-2020"
+        }
+      ],
+      "instance": "CSMSWebSocketConnection",
+      "description": "The OCA security policy of the last successful TLS connection to the CSMS. Experimental.",
+      "default": "OCPP-TLS12-2020",
+      "type": "string"
     }
   },
   "required": [

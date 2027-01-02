@@ -26,6 +26,7 @@ struct Ocpp2ChargePointMock : public ocpp::v2::ChargePointInterface {
                 (const int configuration_slot, const ocpp::v2::NetworkConnectionProfile& network_connection_profile),
                 (override));
     MOCK_METHOD(void, on_websocket_connection_failed, (ocpp::ConnectionFailedReason reason), (override));
+    MOCK_METHOD(void, on_security_policy_changed, (ocpp::SecurityPolicy policy, bool successful), (override));
     MOCK_METHOD(void, on_network_disconnected, (ocpp::v2::OCPPInterfaceEnum ocpp_interface), (override));
     MOCK_METHOD(void, on_firmware_update_status_notification,
                 (std::int32_t request_id, const ocpp::v2::FirmwareStatusEnum& firmware_update_status,

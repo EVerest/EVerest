@@ -35,6 +35,7 @@ set(LIBOCPP_3RDPARTY_PATH ${PROJECT_SOURCE_DIR}/3rd_party)
 set(LIBOCPP_TEST_INCLUDE_COMMON_SOURCES ${LIBOCPP_LIB_PATH}/ocpp/common/types.cpp
                                         ${LIBOCPP_LIB_PATH}/ocpp/common/json_number.cpp
                                         ${LIBOCPP_LIB_PATH}/ocpp/common/ocpp_logging.cpp
+                                        ${LIBOCPP_LIB_PATH}/ocpp/common/security_policy.cpp
                                         ${LIBOCPP_LIB_PATH}/ocpp/common/utils.cpp
                                         ${LIBOCPP_LIB_PATH}/ocpp/common/call_types.cpp
                                         ${LIBOCPP_LIB_PATH}/ocpp/common/evse_security.cpp

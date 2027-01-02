@@ -156,6 +156,12 @@ struct Connection {
     Ptr<SSL> server;
     bool established{false};
 
+    /// \brief Delivers what follows the handshake, such as the session tickets of TLS 1.3
+    void process_post_handshake_messages() {
+        char byte{};
+        SSL_read(client.get(), &byte, 1);
+    }
+
     Connection(SSL_CTX& client_ctx, SSL_CTX& server_ctx) : client(SSL_new(&client_ctx)), server(SSL_new(&server_ctx)) {
         BIO* client_bio = nullptr;
         BIO* server_bio = nullptr;

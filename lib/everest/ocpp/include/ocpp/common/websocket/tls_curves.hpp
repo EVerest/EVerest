@@ -20,6 +20,13 @@ struct WeakCurves {
     std::string to_string() const;
 };
 
+/// \brief Lets \p ctx offer the key exchange \p groups in this order, leaving out those OpenSSL does not support
+/// \return false if none is supported
+bool set_groups(SSL_CTX& ctx, const std::vector<std::string>& groups);
+
+/// \brief Same as set_groups() for \p signature_algorithms
+bool set_signature_algorithms(SSL_CTX& ctx, const std::vector<std::string>& signature_algorithms);
+
 /// \brief Makes \p ctx offer P-384 and SHA-384 ahead of weaker curves and hashes, and hybrid post-quantum key exchange
 /// ahead of both if OpenSSL supports it. Nothing that OpenSSL offers by default is removed
 /// \return false if OpenSSL rejects the preferences

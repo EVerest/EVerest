@@ -124,6 +124,12 @@ public:
     /// \param reason The reason why the connection failed.
     virtual void on_websocket_connection_failed(ConnectionFailedReason reason) = 0;
 
+    /// \brief Shall be called when a security policy change ended in case the connectivity_handler is provided
+    /// externally.
+    /// \param policy The requested policy.
+    /// \param successful False if the connection failed and the previous policy was restored.
+    virtual void on_security_policy_changed(SecurityPolicy policy, bool successful) = 0;
+
     ///
     /// \brief Can be called when a network is disconnected, for example when an ethernet cable is removed.
     ///
@@ -451,6 +457,7 @@ private:
     /// does not: an owner may be between unregistering and registering again then.
     bool absent_variables_removed{false};
     bool skip_invalid_csms_certificate_notifications{false};
+    bool skip_tls_negotiation_notifications{false};
 
     /// \brief Component responsible for maintaining and persisting the operational status of CS, EVSEs, and connectors.
     std::shared_ptr<ComponentStateManagerInterface> component_state_manager;
@@ -629,6 +636,7 @@ public:
     void on_websocket_disconnected(const int configuration_slot,
                                    const NetworkConnectionProfile& network_connection_profile) override;
     void on_websocket_connection_failed(ConnectionFailedReason reason) override;
+    void on_security_policy_changed(SecurityPolicy policy, bool successful) override;
     void on_network_disconnected(OCPPInterfaceEnum ocpp_interface) override;
 
     void on_firmware_update_status_notification(

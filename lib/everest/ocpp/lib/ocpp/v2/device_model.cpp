@@ -20,6 +20,7 @@ namespace ocpp {
 namespace v2 {
 
 namespace {
+constexpr int DEFAULT_SECURITY_POLICY_CONNECTION_ATTEMPTS = 3;
 /// \brief For AlignedDataInterval, SampledDataTxUpdatedInterval, SampledDataTxEndedInterval and SecurityProfile, zero
 /// is allowed. SecurityProfile had a minLimit of 1 in earlier component schemas, which persists in existing databases
 /// and component configs.
@@ -1625,6 +1626,12 @@ std::optional<WebsocketConnectionOptions> DeviceModel::get_websocket_connection_
         opts.max_incoming_message_size =
             static_cast<std::size_t>(get_optional_value<int>(ControllerComponentVariables::MaxIncomingMessageSize)
                                          .value_or(static_cast<int>(DEFAULT_MAX_INCOMING_MESSAGE_SIZE)));
+        const auto security_policy = this->get_security_policy();
+        opts.security_policy = security_policy.requested;
+        if (security_policy.change_pending() and opts.max_connection_attempts < 1) {
+            // Without a limit the station would never fall back to the active policy
+            opts.max_connection_attempts = DEFAULT_SECURITY_POLICY_CONNECTION_ATTEMPTS;
+        }
         return opts;
     } catch (const std::invalid_argument& e) {
         EVLOG_error << "Could not configure the connection options for slot " << slot << ": " << e.what();
@@ -1649,6 +1656,35 @@ void DeviceModel::set_active_message_timeout(std::int32_t message_timeout_s, con
     if (cv.variable.has_value()) {
         set_read_only_value(cv.component, cv.variable.value(), AttributeEnum::Actual, std::to_string(message_timeout_s),
                             source);
+    }
+}
+
+SecurityPolicyState DeviceModel::get_security_policy() {
+    const auto read = [this](const ComponentVariable& component_variable) {
+        const auto name = this->get_optional_value<std::string>(component_variable);
+        if (!name.has_value()) {
+            return SecurityPolicy::Tls12_2020;
+        }
+        const auto policy = ocpp::conversions::string_to_security_policy(name.value());
+        if (!policy.has_value()) {
+            EVLOG_error << "Unknown security policy " << name.value() << ", using "
+                        << ocpp::conversions::security_policy_to_string(SecurityPolicy::Tls12_2020);
+        }
+        return policy.value_or(SecurityPolicy::Tls12_2020);
+    };
+    return {read(ControllerComponentVariables::SecurityPolicy),
+            read(ControllerComponentVariables::ActiveCSMSSecurityPolicy)};
+}
+
+void DeviceModel::set_security_policy(SecurityPolicy policy, const std::string& source) {
+    const auto name = ocpp::conversions::security_policy_to_string(policy);
+    const auto& requested = ControllerComponentVariables::SecurityPolicy;
+    const auto& active = ControllerComponentVariables::ActiveCSMSSecurityPolicy;
+    if (this->set_value(requested.component, requested.variable.value(), AttributeEnum::Actual, name, source) !=
+            SetVariableStatusEnum::Accepted or
+        this->set_read_only_value(active.component, active.variable.value(), AttributeEnum::Actual, name, source) !=
+            SetVariableStatusEnum::Accepted) {
+        EVLOG_error << "Could not store the security policy " << name;
     }
 }
 

@@ -79,6 +79,12 @@ public:
     /// \brief Persist the identity on the SecurityCtrlr component after a successful connect.
     virtual void set_security_ctrl_identity(const std::string& identity, const std::string& source) = 0;
 
+    /// \brief Return the requested and the active security policy of TLS connections to the CSMS.
+    virtual SecurityPolicyState get_security_policy() = 0;
+
+    /// \brief Persist both the requested and the active security policy.
+    virtual void set_security_policy(SecurityPolicy policy, const std::string& source) = 0;
+
     /// \brief Persist the message timeout of the active network-profile slot.
     virtual void set_active_message_timeout(std::int32_t message_timeout_s, const std::string& source) = 0;
 };

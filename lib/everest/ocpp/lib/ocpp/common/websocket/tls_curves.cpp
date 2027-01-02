@@ -24,38 +24,38 @@ constexpr int P384_SECURITY_BITS = 192;
 // Set by SSL_get_negotiated_group() for groups without a NID, which includes all hybrid groups
 constexpr int UNKNOWN_GROUP_FLAG = 0x01000000;
 
-constexpr std::array GROUPS = {
+const std::vector<std::string> GROUPS = {
     "X25519MLKEM768", "SecP384r1MLKEM1024", "SecP256r1MLKEM768", "P-384", "P-521", "X448", "X25519",
     "P-256",          "ffdhe3072",          "ffdhe2048"};
 
-constexpr std::array SIGNATURE_ALGORITHMS = {"mldsa65",
-                                             "mldsa87",
-                                             "mldsa44",
-                                             "ecdsa_secp384r1_sha384",
-                                             "ecdsa_secp521r1_sha512",
-                                             "ed448",
-                                             "rsa_pss_pss_sha384",
-                                             "rsa_pss_rsae_sha384",
-                                             "rsa_pss_pss_sha512",
-                                             "rsa_pss_rsae_sha512",
-                                             "RSA+SHA384",
-                                             "RSA+SHA512",
-                                             "ecdsa_secp256r1_sha256",
-                                             "ed25519",
-                                             "rsa_pss_pss_sha256",
-                                             "rsa_pss_rsae_sha256",
-                                             "RSA+SHA256",
-                                             "ecdsa_brainpoolP384r1tls13_sha384",
-                                             "ecdsa_brainpoolP512r1tls13_sha512",
-                                             "ecdsa_brainpoolP256r1tls13_sha256",
-                                             "ECDSA+SHA224",
-                                             "RSA+SHA224"};
+const std::vector<std::string> SIGNATURE_ALGORITHMS = {"mldsa65",
+                                                       "mldsa87",
+                                                       "mldsa44",
+                                                       "ecdsa_secp384r1_sha384",
+                                                       "ecdsa_secp521r1_sha512",
+                                                       "ed448",
+                                                       "rsa_pss_pss_sha384",
+                                                       "rsa_pss_rsae_sha384",
+                                                       "rsa_pss_pss_sha512",
+                                                       "rsa_pss_rsae_sha512",
+                                                       "RSA+SHA384",
+                                                       "RSA+SHA512",
+                                                       "ecdsa_secp256r1_sha256",
+                                                       "ed25519",
+                                                       "rsa_pss_pss_sha256",
+                                                       "rsa_pss_rsae_sha256",
+                                                       "RSA+SHA256",
+                                                       "ecdsa_brainpoolP384r1tls13_sha384",
+                                                       "ecdsa_brainpoolP512r1tls13_sha512",
+                                                       "ecdsa_brainpoolP256r1tls13_sha256",
+                                                       "ECDSA+SHA224",
+                                                       "RSA+SHA224"};
 
 /// \brief Joins the \p names that \p is_supported, since OpenSSL rejects a list with an unknown name as a whole
-template <typename Names, typename Predicate>
-std::string join_supported(const Names& names, const Predicate& is_supported) {
+template <typename Predicate>
+std::string join_supported(const std::vector<std::string>& names, const Predicate& is_supported) {
     std::string list;
-    for (const std::string name : names) {
+    for (const auto& name : names) {
         if (!is_supported(name)) {
             continue;
         }
@@ -126,22 +126,31 @@ std::string WeakCurves::to_string() const {
     return result;
 }
 
-bool prefer_p384(SSL_CTX& ctx) {
-    auto groups = join_supported(
-        GROUPS, [&ctx](const std::string& name) { return SSL_CTX_set1_groups_list(&ctx, name.c_str()) == 1; });
+bool set_groups(SSL_CTX& ctx, const std::vector<std::string>& groups) {
+    auto list = join_supported(
+        groups, [&ctx](const std::string& name) { return SSL_CTX_set1_groups_list(&ctx, name.c_str()) == 1; });
     // From OpenSSL 3.5 on, '*' selects the groups a TLS 1.3 key share is sent for. Otherwise only the first group gets
     // one, which costs an additional round trip with a CSMS that does not support it
-    if (const auto with_key_shares = std::regex_replace(groups, std::regex("X25519MLKEM768|\\bP-384"), "*$&");
-        SSL_CTX_set1_groups_list(&ctx, with_key_shares.c_str()) == 1) {
-        groups = with_key_shares;
+    auto with_key_shares = std::regex_replace(list, std::regex("X25519MLKEM768"), "*$&");
+    with_key_shares =
+        std::regex_replace(with_key_shares, std::regex("\\bP-\\d+"), "*$&", std::regex_constants::format_first_only);
+    if (SSL_CTX_set1_groups_list(&ctx, with_key_shares.c_str()) == 1) {
+        list = with_key_shares;
     }
-    const auto signature_algorithms = join_supported(SIGNATURE_ALGORITHMS, [&ctx](const std::string& name) {
+    ERR_clear_error(); // left by the names OpenSSL does not know
+    return SSL_CTX_set1_groups_list(&ctx, list.c_str()) == 1;
+}
+
+bool set_signature_algorithms(SSL_CTX& ctx, const std::vector<std::string>& signature_algorithms) {
+    const auto list = join_supported(signature_algorithms, [&ctx](const std::string& name) {
         return SSL_CTX_set1_sigalgs_list(&ctx, name.c_str()) == 1;
     });
-    ERR_clear_error(); // left by the names OpenSSL does not know
+    ERR_clear_error();
+    return SSL_CTX_set1_sigalgs_list(&ctx, list.c_str()) == 1;
+}
 
-    return SSL_CTX_set1_groups_list(&ctx, groups.c_str()) == 1 and
-           SSL_CTX_set1_sigalgs_list(&ctx, signature_algorithms.c_str()) == 1;
+bool prefer_p384(SSL_CTX& ctx) {
+    return set_groups(ctx, GROUPS) and set_signature_algorithms(ctx, SIGNATURE_ALGORITHMS);
 }
 
 WeakCurves find_weak_curves(const SSL& ssl) {

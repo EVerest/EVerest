@@ -977,6 +977,51 @@ requested schedules starting now; it shall be greater than ``CompositeScheduleIn
 could be missed. ``RequestCompositeScheduleUnit`` selects the unit (Amps or Watts) in which schedules are requested
 and shared.
 
+.. _handwritten_ocppmulti_security-policies:
+
+Security policies
+=================
+
+.. note::
+
+   Security policies are experimental. OCA announced the variables in its
+   `Security Operations Guide <https://openchargealliance.org/wp-content/uploads/2026/01/ocpp_security_operations_guide-v2.pdf>`_
+   as an upcoming change of the specification, so their names and behavior may change.
+
+In OCPP 2.0.1 and 2.1 the CSMS can select the TLS settings of its connection to the charging station with
+**SecurityCtrlr.SecurityPolicy**, instance ``CSMSWebSocketConnection``:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Policy
+     - TLS settings
+   * - ``OCPP-TLS12-2020`` (default)
+     - TLS 1.2 or newer with the cipher suites of **InternalCtrlr.SupportedCiphers12** and **SupportedCiphers13**
+   * - ``OCPP-TLS12-2025``
+     - TLS 1.2 or newer. Only ECDHE with AES-GCM and the curves P-256, P-384 and P-521, or hybrid post-quantum key
+       exchange with one of the first two
+   * - ``OCPP-TLS13-2025``
+     - TLS 1.3 only. Otherwise like ``OCPP-TLS12-2025``, and also ``ffdhe3072``
+
+The policies of 2025 ignore **SupportedCiphers12** and **SupportedCiphers13**. They require at least RSA-2048 or 224 bit
+elliptic curves, refuse a CSMS certificate without the extended key usage ``serverAuth``, and resume TLS sessions when
+the station reconnects after a lost connection. With TLS 1.2, they also require the Extended Master Secret extension
+and secure renegotiation. All policies accept P-256. Whether it is preferred depends on ``csms_prefer_p256`` of the
+:ref:`EvseSecurity module <everest_modules_EvseSecurity>`.
+
+When the CSMS changes **SecurityPolicy**, the station reconnects with the requested policy right away:
+
+* If it connects, **SecurityCtrlr.ActiveCSMSSecurityPolicy** changes to the policy and the station sends the security
+  event ``SecurityPolicyUpdated``. It does not return to the previous policy by itself any more.
+* If it does not connect within **OCPPCommCtrlr.NetworkProfileConnectionAttempts** attempts (3 if they are unlimited),
+  it restores the previous policy, reconnects and sends ``SecurityPolicyUpdateFailed``.
+
+A change that was interrupted by a restart is continued afterwards. Without TLS, which means with security profile 1,
+the requested policy is used from the next TLS connection on.
+
+The policies do not apply to ISO 15118, to file transfers or to OCPP 1.6.
+
 Certificate management
 ======================
 
