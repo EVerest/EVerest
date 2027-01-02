@@ -4,9 +4,10 @@
 #ifndef _CONNECTOR_HPP_
 #define _CONNECTOR_HPP_
 
+#include <atomic>
 #include <optional>
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 
 #include <utils/types.hpp>
 
@@ -59,17 +60,25 @@ struct EVSEContext {
 
     EVSEContext(
         int evse_id, int evse_index, int connector_id,
-        const types::evse_manager::ConnectorTypeEnum connector_type = types::evse_manager::ConnectorTypeEnum::Unknown) :
-        evse_id(evse_id), evse_index(evse_index), transaction_active(false), plugged_in(false) {
+        const types::evse_manager::ConnectorTypeEnum connector_type = types::evse_manager::ConnectorTypeEnum::Unknown,
+        everest::lib::timer::TimerThread* timer_thread = nullptr) :
+        evse_id(evse_id),
+        evse_index(evse_index),
+        transaction_active(false),
+        timeout_timer(timer_thread),
+        plugged_in(false) {
         Connector c(connector_id, connector_type);
         connectors.push_back(c);
     }
 
-    EVSEContext(int evse_id, int evse_index, const std::vector<Connector>& connectors) :
+    /// \param timer_thread runs the timeout timer; when null, the timer has a thread of its own
+    EVSEContext(int evse_id, int evse_index, const std::vector<Connector>& connectors,
+                everest::lib::timer::TimerThread* timer_thread = nullptr) :
         evse_id(evse_id),
         evse_index(evse_index),
         transaction_active(false),
         connectors(connectors),
+        timeout_timer(timer_thread),
         plugged_in(false),
         plug_in_timeout(false) {
     }
@@ -81,7 +90,7 @@ struct EVSEContext {
     // identifier is set when transaction is running and none if not
     std::optional<Identifier> identifier = std::nullopt;
     std::vector<Connector> connectors;
-    Everest::SteadyTimer timeout_timer;
+    everest::lib::timer::Timer timeout_timer;
     std::atomic<bool> timeout_in_progress{false};
     bool plugged_in;
     bool plug_in_timeout; // indicates no authorization received within connection_timeout. Replug is required for this

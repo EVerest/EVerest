@@ -44,7 +44,7 @@ protected:
     void add_connector(int id, bool start_transaction) {
         auto connector = std::make_shared<Connector>(id);
 
-        auto timer = std::unique_ptr<Everest::SteadyTimer>();
+        auto timer = std::unique_ptr<everest::lib::timer::Timer>();
 
         if (start_transaction) {
             connector->transaction = std::make_shared<Transaction>(-1, id, "test", "test", 1, std::nullopt,
@@ -900,7 +900,7 @@ TEST_F(CompositeScheduleTestFixture, TxDefaultConnector0) {
 
     const DateTime tx_start_time = ocpp::DateTime("2024-01-02T08:00:00");
     const DateTime request_time = ocpp::DateTime("2024-01-02T08:03:00");
-    auto timer = std::unique_ptr<Everest::SteadyTimer>();
+    auto timer = std::unique_ptr<everest::lib::timer::Timer>();
     connectors.at(DEFAULT_EVSE_ID)->transaction = std::make_shared<Transaction>(
         -1, DEFAULT_EVSE_ID, "test", "test", 1, std::nullopt, tx_start_time, std::move(timer));
 

@@ -2,7 +2,6 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 
 #include <everest/logging.hpp>
-#include <everest/timer.hpp>
 #include <ocpp/v2/average_meter_values.hpp>
 
 namespace ocpp {

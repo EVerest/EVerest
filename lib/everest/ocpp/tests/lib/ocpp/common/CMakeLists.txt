@@ -1,4 +1,5 @@
 target_sources(libocpp_unit_tests PRIVATE
+    test_aligned_timer.cpp
     test_charging_station_base.cpp
     test_connection_failure_log.cpp
     test_connectivity_manager.cpp

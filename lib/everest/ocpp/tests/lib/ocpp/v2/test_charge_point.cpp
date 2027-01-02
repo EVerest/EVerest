@@ -1315,6 +1315,48 @@ TEST_F(ChargePointConstructorTestFixtureV2, DestructionDisarmsConnectionCallback
     }
 }
 
+// Timer callbacks use members of the charge point, so the destructor waits for one that is running.
+TEST_F(ChargePointConstructorTestFixtureV2, DestructionWaitsForRunningTimerCallback) {
+    configure_callbacks_with_mocks();
+    const auto& interval_cv = ControllerComponentVariables::SampledDataTxUpdatedInterval;
+    ASSERT_EQ(device_model->set_value(interval_cv.component, interval_cv.variable.value(), AttributeEnum::Actual, "1",
+                                      "TEST", true),
+              SetVariableStatusEnum::Accepted);
+    auto connectivity_manager = std::make_shared<::testing::NiceMock<ConnectivityManagerMock>>();
+    auto charge_point =
+        std::make_unique<ocpp::v2::ChargePoint>(evse_connector_structure, device_model, database_handler, evse_security,
+                                                connectivity_manager, "/tmp", callbacks);
+    const auto users = connectivity_manager.use_count();
+    const auto test_thread = std::this_thread::get_id();
+    std::promise<void> callback_started;
+    std::atomic<bool> called{false};
+    std::atomic<bool> members_exist{false};
+    // Sending the sampled meter value asks for the connection state
+    ON_CALL(*connectivity_manager, is_websocket_connected()).WillByDefault([&]() {
+        if (std::this_thread::get_id() != test_thread and not called.exchange(true)) {
+            callback_started.set_value();
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            members_exist = connectivity_manager.use_count() == users;
+        }
+        return false;
+    });
+    SampledValue energy;
+    energy.value = 1000.0F;
+    energy.measurand = MeasurandEnum::Energy_Active_Import_Register;
+    energy.context = ReadingContextEnum::Sample_Periodic;
+    MeterValue meter_value;
+    meter_value.sampledValue.push_back(energy);
+    charge_point->start(BootReasonEnum::PowerUp, /*start_connecting=*/false);
+    charge_point->on_transaction_started(1, 1, "session", ocpp::DateTime(), TriggerReasonEnum::Authorized, meter_value,
+                                         {}, {}, {}, {}, ChargingStateEnum::EVConnected);
+    charge_point->on_meter_value(1, meter_value);
+    ASSERT_EQ(callback_started.get_future().wait_for(std::chrono::seconds(10)), std::future_status::ready);
+
+    charge_point.reset();
+
+    EXPECT_TRUE(members_exist);
+}
+
 // A connect and a disconnect requested while a CALL is in flight both wait for its answer, then apply in the order they
 // were requested.
 TEST_F(ChargePointConstructorTestFixtureV2, ConnectThenDisconnectAwaitCallInFlightInOrder) {

@@ -46,7 +46,7 @@ private:
     std::mutex tx_default_profiles_map_mutex;
     std::mutex tx_profiles_map_mutex;
 
-    std::unique_ptr<Everest::SteadyTimer> clear_profiles_timer;
+    std::unique_ptr<everest::lib::timer::Timer> clear_profiles_timer;
 
     bool clear_profiles(std::map<std::int32_t, ChargingProfile>& stack_level_profiles_map,
                         std::optional<int> profile_id_opt, std::optional<int> connector_id_opt, const int connector_id,
@@ -60,9 +60,11 @@ protected:
     void clear_expired_profiles(const date::utc_clock::time_point& now);
 
 public:
+    /// \param timer_thread runs the timer that clears expired profiles; when null, the timer has a thread of its own
     SmartChargingHandler(std::map<std::int32_t, std::shared_ptr<Connector>>& connectors,
                          std::shared_ptr<DatabaseHandler> database_handler,
-                         ChargePointConfigurationInterface& configuration);
+                         ChargePointConfigurationInterface& configuration,
+                         everest::lib::timer::TimerThread* timer_thread = nullptr);
 
     ///
     /// \brief validates the given \p profile according to the specification

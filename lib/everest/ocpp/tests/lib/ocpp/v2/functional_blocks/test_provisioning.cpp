@@ -8,7 +8,7 @@
 #include <future>
 #include <optional>
 
-#include <boost/asio/io_context.hpp>
+#include <everest/timer/timer.hpp>
 
 #include <component_state_manager_mock.hpp>
 #include <connectivity_manager_mock.hpp>
@@ -144,7 +144,7 @@ protected:
     ::testing::NiceMock<FirmwareUpdateMock> firmware_update;
     std::atomic<RegistrationStatusEnum> registration_status{RegistrationStatusEnum::Accepted};
 
-    boost::asio::io_context io_context;
+    everest::lib::timer::TimerThread timer_thread;
     std::optional<TariffMessageCallback> tariff_message_cb;
     std::optional<SetRunningCostCallback> set_running_cost_cb;
     std::optional<DefaultPriceCallback> default_price_cb;
@@ -183,7 +183,7 @@ protected:
             [this](json message) { return this->send_callback(message); }, mq_config, nullptr);
 
         tariff_and_cost = std::make_unique<TariffAndCost>(*fb_context, meter_values, tariff_message_cb,
-                                                          set_running_cost_cb, default_price_cb, io_context);
+                                                          set_running_cost_cb, default_price_cb, timer_thread);
 
         provisioning = std::make_unique<Provisioning>(
             *fb_context, *message_queue, ocsp_updater, availability, meter_values, security, diagnostics, transaction,

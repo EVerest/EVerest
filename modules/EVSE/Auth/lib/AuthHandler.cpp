@@ -67,10 +67,14 @@ AuthHandler::AuthHandler(const SelectionAlgorithm& selection_algorithm, const in
     ignore_faults(ignore_faults),
     stop_transaction_on_reswipe(stop_transaction_on_reswipe),
     deauthorize_on_reswipe(deauthorize_on_reswipe),
-    reservation_handler(evses, id, store) {
+    reservation_handler(evses, id, store, &timer_thread) {
 }
 
 AuthHandler::~AuthHandler() {
+    // The timer callbacks look up their EVSE in the map.
+    for (auto& [evse_id, evse] : this->evses) {
+        evse->timeout_timer.stop_and_wait();
+    }
 }
 
 void AuthHandler::init_evse(const int evse_id, const int evse_index, const std::vector<Connector>& connectors) {
@@ -82,7 +86,7 @@ void AuthHandler::init_evse(const int evse_id, const int evse_index, const std::
         return;
     }
 
-    this->evses[evse_id] = std::make_unique<EVSEContext>(evse_id, evse_index, connectors);
+    this->evses[evse_id] = std::make_unique<EVSEContext>(evse_id, evse_index, connectors, &this->timer_thread);
 }
 
 int32_t AuthHandler::get_evse_id_by_index(const int evse_index) {

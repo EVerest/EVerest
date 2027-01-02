@@ -4,7 +4,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-#include <boost/asio/io_context.hpp>
+#include <everest/timer/timer.hpp>
 
 #include <ocpp/v2/ctrlr_component_variables.hpp>
 #include <ocpp/v2/device_model.hpp>
@@ -49,7 +49,7 @@ protected:
     std::atomic<ocpp::OcppProtocolVersion> ocpp_version;
     FunctionalBlockContext functional_block_context;
     NiceMock<MeterValuesMock> meter_values_mock;
-    boost::asio::io_context io_context;
+    everest::lib::timer::TimerThread timer_thread;
 
     std::optional<TariffMessageCallback> tariff_message_callback_opt;
     std::optional<SetRunningCostCallback> set_running_cost_callback_opt;
@@ -68,7 +68,7 @@ protected:
 
     std::unique_ptr<TariffAndCost> make_tariff_and_cost() {
         return std::make_unique<TariffAndCost>(functional_block_context, meter_values_mock, tariff_message_callback_opt,
-                                               set_running_cost_callback_opt, default_price_callback_opt, io_context);
+                                               set_running_cost_callback_opt, default_price_callback_opt, timer_thread);
     }
 
     void set_tariff_enabled(bool available = true, bool enabled = true) {

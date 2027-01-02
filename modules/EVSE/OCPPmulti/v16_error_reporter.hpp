@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <everest/util/async/monitor.hpp>
 #include <ocpp/v16/charge_point_state_machine.hpp>
 #include <utils/error.hpp>
@@ -120,7 +120,7 @@ private:
     convert_t m_convert_cause;
     everest::lib::util::monitor<State> m_state;
     // destroyed first: its callback uses the members above
-    Everest::Timer<std::chrono::steady_clock> m_timer;
+    everest::lib::timer::Timer m_timer;
 };
 
 } // namespace ocpp_multi

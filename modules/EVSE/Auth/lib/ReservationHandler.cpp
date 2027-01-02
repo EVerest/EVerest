@@ -17,20 +17,12 @@ static types::reservation::ReservationResult
 connector_state_to_reservation_result(const ConnectorState connector_state);
 
 ReservationHandler::ReservationHandler(std::map<int, std::unique_ptr<module::EVSEContext>>& evses,
-                                       const std::string& id, kvsIntf* store) :
-    evses(evses), kvs_store_key_id("reservation_" + id), store(store) {
-    // Create this worker thread and io service etc here for the timer.
-    this->work = boost::make_shared<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>>(
-        boost::asio::make_work_guard(this->io_context));
-    this->io_context_thread = std::thread([this]() { this->io_context.run(); });
-}
-
-ReservationHandler::~ReservationHandler() {
-    this->reservation_id_to_reservation_timeout_timer_map.clear();
-    work->get_executor().context().stop();
-    (*work).reset(); // explicitly call underlying reset method, not the smart pointer reset
-    io_context.stop();
-    io_context_thread.join();
+                                       const std::string& id, kvsIntf* store,
+                                       everest::lib::timer::TimerThread* timer_thread) :
+    evses(evses),
+    kvs_store_key_id("reservation_" + id),
+    store(store),
+    expiry_timer(timer_thread, [this]() { this->cancel_expired_reservations(); }) {
 }
 
 void ReservationHandler::load_reservations() {
@@ -133,7 +125,7 @@ ReservationHandler::make_reservation(const std::optional<uint32_t> evse_id,
         } else {
             // Everything fine, continue.
             if (global_reservations.empty()) {
-                set_reservation_timer(reservation, evse_id);
+                set_reservation_expiry(reservation);
                 this->evse_reservations[evse_id.value()] = reservation;
                 EVLOG_info << "Created reservation for evse id " << evse_id.value() << ", connector type "
                            << types::evse_manager::connector_type_enum_to_string(
@@ -181,7 +173,7 @@ ReservationHandler::make_reservation(const std::optional<uint32_t> evse_id,
         store_reservations();
     }
 
-    set_reservation_timer(reservation, evse_id);
+    set_reservation_expiry(reservation);
 
     return types::reservation::ReservationResult::Accepted;
 }
@@ -304,20 +296,11 @@ ReservationHandler::cancel_reservation(const int reservation_id, const bool exec
     std::lock_guard<std::recursive_mutex> lk(this->event_mutex);
     std::pair<bool, std::optional<uint32_t>> result;
 
-    bool reservation_cancelled = false;
-
-    auto reservation_id_timer_it = this->reservation_id_to_reservation_timeout_timer_map.find(reservation_id);
-    if (reservation_id_timer_it != this->reservation_id_to_reservation_timeout_timer_map.end()) {
-        reservation_id_timer_it->second->stop();
-        this->reservation_id_to_reservation_timeout_timer_map.erase(reservation_id_timer_it);
-        reservation_cancelled = true;
-        result.first = true;
-    }
-
-    if (!reservation_cancelled) {
-        result.first = false;
+    result.first = this->reservation_expiries.erase(reservation_id) > 0;
+    if (!result.first) {
         return result;
     }
+    this->arm_expiry_timer();
 
     EVLOG_info << "Cancel reservation with reservation id " << reservation_id;
 
@@ -360,6 +343,7 @@ ReservationHandler::cancel_reservation(const int reservation_id, const bool exec
 }
 
 bool ReservationHandler::cancel_reservation(const uint32_t evse_id, const bool execute_callback) {
+    std::lock_guard<std::recursive_mutex> lk(this->event_mutex);
     auto it = this->evse_reservations.find(evse_id);
     if (it != this->evse_reservations.end()) {
         int reservation_id = it->second.reservation_id;
@@ -679,25 +663,45 @@ bool ReservationHandler::is_reservation_possible(
     return true;
 }
 
-void ReservationHandler::set_reservation_timer(const types::reservation::Reservation& reservation,
-                                               const std::optional<uint32_t> evse_id) {
+void ReservationHandler::set_reservation_expiry(const types::reservation::Reservation& reservation) {
     std::lock_guard<std::recursive_mutex> lk(this->event_mutex);
-    this->reservation_id_to_reservation_timeout_timer_map[reservation.reservation_id] =
-        std::make_unique<Everest::SteadyTimer>(&this->io_context);
+    this->reservation_expiries[reservation.reservation_id] =
+        date::utc_clock::to_sys(Everest::Date::from_rfc3339(reservation.expiry_time));
+    this->arm_expiry_timer();
+}
 
-    this->reservation_id_to_reservation_timeout_timer_map[reservation.reservation_id]->at(
-        [this, reservation, evse_id]() {
-            if (evse_id.has_value()) {
-                EVLOG_info << "Reservation expired for evse #" << evse_id.value()
-                           << " (reservation id: " << reservation.reservation_id << ")";
-            } else {
-                EVLOG_info << "Reservation expired for reservation id " << reservation.reservation_id;
-            }
+void ReservationHandler::arm_expiry_timer() {
+    const auto next = std::min_element(this->reservation_expiries.begin(), this->reservation_expiries.end(),
+                                       [](const auto& a, const auto& b) { return a.second < b.second; });
+    if (next == this->reservation_expiries.end()) {
+        this->expiry_timer.stop();
+    } else {
+        this->expiry_timer.at(next->second);
+    }
+}
 
-            this->cancel_reservation(reservation.reservation_id, true,
-                                     types::reservation::ReservationEndReason::Expired);
-        },
-        Everest::Date::from_rfc3339(reservation.expiry_time));
+void ReservationHandler::cancel_expired_reservations() {
+    std::lock_guard<std::recursive_mutex> lk(this->event_mutex);
+    const auto now = std::chrono::system_clock::now();
+    std::vector<int> expired;
+    for (const auto& [reservation_id, expiry] : this->reservation_expiries) {
+        if (expiry <= now) {
+            expired.push_back(reservation_id);
+        }
+    }
+
+    for (const auto reservation_id : expired) {
+        if (const auto evse_id = this->get_evse_id_of_reservation(reservation_id)) {
+            EVLOG_info << "Reservation expired for evse #" << evse_id.value() << " (reservation id: " << reservation_id
+                       << ")";
+        } else {
+            EVLOG_info << "Reservation expired for reservation id " << reservation_id;
+        }
+        this->cancel_reservation(reservation_id, true, types::reservation::ReservationEndReason::Expired);
+    }
+
+    // The system time may have been set back since the timer expired.
+    this->arm_expiry_timer();
 }
 
 std::vector<EVSEContext*> ReservationHandler::get_all_evses_with_connector_type(

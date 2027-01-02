@@ -49,8 +49,11 @@ Security::Security(const FunctionalBlockContext& functional_block_context, Messa
     security_event_callback(security_event_callback),
     csr_attempt(1),
     next_sign_certificate_request_id(0),
-    client_certificate_expiration_check_timer([this]() { this->scheduled_check_client_certificate_expiration(); }),
-    v2g_certificate_expiration_check_timer([this]() { this->scheduled_check_v2g_certificate_expiration(); }) {
+    certificate_signed_timer(&timer_thread),
+    client_certificate_expiration_check_timer(&timer_thread,
+                                              [this]() { this->scheduled_check_client_certificate_expiration(); }),
+    v2g_certificate_expiration_check_timer(&timer_thread,
+                                           [this]() { this->scheduled_check_v2g_certificate_expiration(); }) {
 }
 
 Security::~Security() {

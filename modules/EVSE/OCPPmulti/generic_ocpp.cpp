@@ -2553,14 +2553,19 @@ void GenericOcpp::grid_support_heartbeat_timer_callback() {
 
 void GenericOcpp::grid_support_heartbeat_timer_start() {
     if (mv_config.getGridSupportHeartbeatS() > 0) {
+        if (m_grid_support_heartbeat_timer == nullptr) {
+            m_grid_support_heartbeat_timer = std::make_unique<everest::lib::timer::Timer>();
+        }
         const auto grid_support_heartbeat_callback = [this]() { grid_support_heartbeat_timer_callback(); };
-        m_grid_support_heartbeat_timer.interval(grid_support_heartbeat_callback,
-                                                std::chrono::seconds(mv_config.getGridSupportHeartbeatS()));
+        m_grid_support_heartbeat_timer->interval(grid_support_heartbeat_callback,
+                                                 std::chrono::seconds(mv_config.getGridSupportHeartbeatS()));
     }
 }
 
 void GenericOcpp::grid_support_heartbeat_timer_stop() {
-    m_grid_support_heartbeat_timer.stop();
+    if (m_grid_support_heartbeat_timer != nullptr) {
+        m_grid_support_heartbeat_timer->stop();
+    }
 }
 
 void GenericOcpp::on_grid_support_capability(const types::grid_support::EVSECapability& evse_capability) {

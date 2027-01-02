@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <everest/timer/timer.hpp>
+
 #include <ocpp/v2/message_handler.hpp>
 
 namespace ocpp::v2 {
@@ -111,7 +113,7 @@ private:
 
     std::atomic<RegistrationStatusEnum>& registration_status;
 
-    Everest::SteadyTimer boot_notification_timer;
+    everest::lib::timer::Timer boot_notification_timer;
     /// \brief Reason of the last BootNotification.req not requested by TriggerMessage, repeated when it is retried
     std::atomic<BootReasonEnum> m_last_boot_reason{BootReasonEnum::PowerUp};
     /// \brief Retry interval of the last BootNotificationResponse that was not Accepted, used again when a

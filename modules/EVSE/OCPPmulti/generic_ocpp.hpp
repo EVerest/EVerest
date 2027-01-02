@@ -23,6 +23,7 @@
 #include <generated/interfaces/ocpp_data_transfer/Interface.hpp>
 #include <generated/interfaces/ocpp_device_model/Interface.hpp>
 
+#include <everest/timer/timer.hpp>
 #include <everest/util/async/monitor.hpp>
 #include <generated/interfaces/reservation/Interface.hpp>
 #include <generated/interfaces/session_cost/Implementation.hpp>
@@ -236,9 +237,6 @@ private:
     std::map<std::int32_t, std::vector<types::iso15118::EnergyTransferMode>> m_evse_supported_energy_transfer_modes;
     std::map<std::int32_t, bool> m_evse_service_renegotiation_supported;
 
-    Everest::SteadyTimer m_charging_schedules_timer;
-    Everest::SteadyTimer m_grid_support_heartbeat_timer;
-
     everest::lib::util::monitor<GridSupportState> m_grid_support_state;
 
     /// \brief evse_id -> grid_support connection serving it, from each connection's framework mapping.
@@ -281,6 +279,11 @@ private:
 
     // Queue the event if OCPP hasn't started yet; returns true when it was queued.
     bool enqueue_if_not_started(std::int32_t evse_id, const Event& event);
+
+    // Destroyed before the members their callbacks use. Each has a thread of its own, since both callbacks wait on
+    // command calls to other modules. The heartbeat timer exists only while grid support is active.
+    everest::lib::timer::Timer m_charging_schedules_timer;
+    std::unique_ptr<everest::lib::timer::Timer> m_grid_support_heartbeat_timer;
 
 public:
     using ConfigServiceClient = std::shared_ptr<Everest::config::ConfigServiceClient>;

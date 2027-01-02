@@ -72,7 +72,7 @@ protected:
         return ChargePointTestBase::response_payload_for_locked(action);
     }
 
-    std::unique_ptr<ChargePointImpl> start_registered_on(const int slot) {
+    ChargePointPtr start_registered_on(const int slot) {
         auto charge_point = make_charge_point();
         charge_point->start({}, BootReasonEnum::PowerUp, {});
         charge_point->on_websocket_connected(slot, slot_profile(slot), ocpp::OcppProtocolVersion::v16);

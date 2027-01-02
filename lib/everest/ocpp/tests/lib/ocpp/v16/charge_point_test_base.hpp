@@ -52,8 +52,10 @@ protected:
 
         ON_CALL(*this->connectivity_manager, is_websocket_connected()).WillByDefault(::testing::Return(true));
         ON_CALL(*this->connectivity_manager, set_message_callback(::testing::_))
-            .WillByDefault(
-                [this](const std::function<void(const std::string&)>& callback) { this->to_charge_point = callback; });
+            .WillByDefault([this](const std::function<void(const std::string&)>& callback) {
+                const std::lock_guard<std::mutex> lock(this->mtx);
+                this->to_charge_point = callback;
+            });
         ON_CALL(*this->connectivity_manager, send_to_websocket(::testing::_))
             .WillByDefault([this](const std::string& message) { return this->record_and_answer(message); });
 
@@ -73,12 +75,32 @@ protected:
         fs::remove_all(this->tmp_dir, ec);
     }
 
-    std::unique_ptr<ChargePointImpl> make_charge_point() {
-        return std::make_unique<ChargePointImpl>(
-            *this->configuration, /*share_path=*/fs::path(CONFIG_DIR_V16), /*database_path=*/this->tmp_dir,
-            /*sql_init_path=*/fs::path(MIGRATION_FILES_LOCATION_V16), /*message_log_path=*/this->tmp_dir,
-            this->evse_security, this->connectivity_manager, /*security_configuration=*/std::nullopt,
-            /*message_callback=*/nullptr);
+    /// \brief Stops the responder from delivering into the charge point before destroying it
+    struct ChargePointDeleter {
+        ChargePointTestBase* fixture;
+        void operator()(ChargePointImpl* charge_point) const {
+            this->fixture->stop_delivering();
+            delete charge_point;
+        }
+    };
+    using ChargePointPtr = std::unique_ptr<ChargePointImpl, ChargePointDeleter>;
+
+    ChargePointPtr make_charge_point() {
+        return ChargePointPtr(
+            new ChargePointImpl(*this->configuration, /*share_path=*/fs::path(CONFIG_DIR_V16),
+                                /*database_path=*/this->tmp_dir,
+                                /*sql_init_path=*/fs::path(MIGRATION_FILES_LOCATION_V16),
+                                /*message_log_path=*/this->tmp_dir, this->evse_security, this->connectivity_manager,
+                                /*security_configuration=*/std::nullopt, /*message_callback=*/nullptr),
+            ChargePointDeleter{this});
+    }
+
+    /// \brief Waits for a delivery in progress and drops the queued ones
+    void stop_delivering() {
+        const std::lock_guard<std::mutex> delivery_lock(this->delivery_mtx);
+        const std::lock_guard<std::mutex> lock(this->mtx);
+        this->to_charge_point = nullptr;
+        this->pending_responses.clear();
     }
 
     /// \brief Capture an outgoing call and queue a CallResult for the responder thread. CallResults and CallErrors the
@@ -137,20 +159,29 @@ protected:
     /// Exceptions are recorded instead of terminating the test binary.
     void run_responder() {
         while (true) {
+            std::unique_lock<std::mutex> delivery_lock(this->delivery_mtx, std::defer_lock);
             nlohmann::json response;
+            std::function<void(const std::string&)> deliver;
             {
                 std::unique_lock<std::mutex> lock(this->mtx);
                 this->cv.wait(lock, [this]() { return this->stop_responder or not this->pending_responses.empty(); });
                 if (this->stop_responder) {
                     return;
                 }
+                lock.unlock();
+                delivery_lock.lock();
+                lock.lock();
+                if (this->pending_responses.empty()) {
+                    continue;
+                }
                 response = this->pending_responses.front();
                 this->pending_responses.pop_front();
+                deliver = this->to_charge_point;
             }
-            if (this->to_charge_point) {
+            if (deliver) {
                 std::optional<std::string> failure;
                 try {
-                    this->to_charge_point(response.dump());
+                    deliver(response.dump());
                 } catch (const std::exception& e) {
                     failure = e.what();
                 } catch (...) {
@@ -223,6 +254,8 @@ protected:
     std::unique_ptr<ChargePointConfiguration> configuration;
     fs::path tmp_dir;
 
+    /// \brief Held by the responder while it delivers into the charge point, locked before \ref mtx
+    std::mutex delivery_mtx;
     std::mutex mtx;
     std::condition_variable cv;
     std::vector<nlohmann::json> sent;

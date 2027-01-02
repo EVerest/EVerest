@@ -168,11 +168,12 @@ EventData create_notify_event(std::int32_t unique_id, const std::string& reporte
 } // namespace
 
 MonitoringUpdater::MonitoringUpdater(DeviceModelMonitoringInterface& device_model, notify_events notify_csms_events,
-                                     is_offline is_chargepoint_offline) :
+                                     is_offline is_chargepoint_offline,
+                                     everest::lib::timer::TimerThread* timer_thread) :
     device_model(device_model),
     notify_csms_events(std::move(notify_csms_events)),
     is_chargepoint_offline(std::move(is_chargepoint_offline)),
-    monitors_timer([this]() { this->process_monitors_internal(true, true); }) {
+    monitors_timer(timer_thread, [this]() { this->process_monitors_internal(true, true); }) {
 }
 
 MonitoringUpdater::~MonitoringUpdater() {

@@ -19,7 +19,8 @@ Availability::Availability(const FunctionalBlockContext& functional_block_contex
                            std::optional<AllConnectorsUnavailableCallback> all_connectors_unavailable_callback) :
     context(functional_block_context),
     time_sync_callback(time_sync_callback),
-    all_connectors_unavailable_callback(all_connectors_unavailable_callback) {
+    all_connectors_unavailable_callback(all_connectors_unavailable_callback),
+    heartbeat_timer(functional_block_context.timer_thread) {
 }
 
 Availability::~Availability() {

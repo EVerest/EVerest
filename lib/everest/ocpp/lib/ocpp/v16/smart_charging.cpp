@@ -112,9 +112,10 @@ bool validate_schedule(const ChargingSchedule& schedule, const int charging_sche
 
 SmartChargingHandler::SmartChargingHandler(std::map<std::int32_t, std::shared_ptr<Connector>>& connectors,
                                            std::shared_ptr<DatabaseHandler> database_handler,
-                                           ChargePointConfigurationInterface& configuration) :
+                                           ChargePointConfigurationInterface& configuration,
+                                           everest::lib::timer::TimerThread* timer_thread) :
     connectors(connectors), database_handler(database_handler), configuration(configuration) {
-    this->clear_profiles_timer = std::make_unique<Everest::SteadyTimer>();
+    this->clear_profiles_timer = std::make_unique<everest::lib::timer::Timer>(timer_thread);
     this->clear_profiles_timer->interval([this]() { this->clear_expired_profiles(date::utc_clock::now()); },
                                          hours(HOURS_PER_DAY));
 }

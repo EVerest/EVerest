@@ -16,6 +16,7 @@ target_sources(libocpp_unit_tests PRIVATE
         test_component_state_manager.cpp
         test_database_handler.cpp
         test_device_model.cpp
+        test_evse.cpp
         test_device_model_composition.cpp
         test_device_model_concurrency.cpp
         test_device_model_in_memory.cpp

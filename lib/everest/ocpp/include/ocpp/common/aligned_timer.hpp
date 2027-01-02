@@ -3,92 +3,86 @@
 
 #pragma once
 
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+
 #include <everest/logging.hpp>
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <ocpp/common/types.hpp>
 
 namespace ocpp {
 
-class ClockAlignedTimer : private Everest::Timer<std::chrono::system_clock> {
+/// \brief Runs a callback at every multiple of an interval, counted from a start point in calendar time. The destructor
+/// waits for a running callback.
+class ClockAlignedTimer {
 public:
     using system_time_point = std::chrono::time_point<std::chrono::system_clock>;
 
-private:
-    system_time_point start_point;
-    std::chrono::seconds call_interval = std::chrono::seconds(0);
+    /// \param timer_thread runs the callback; when null, the timer has a thread of its own
+    explicit ClockAlignedTimer(everest::lib::timer::TimerThread* timer_thread = nullptr) : timer(timer_thread) {
+    }
 
-    std::function<void()> callback;
-
-    system_time_point get_next_timepoint() {
-        using namespace std::chrono_literals;
-
-        auto now = std::chrono::system_clock::now();
-        auto diff = now - this->start_point;
-        auto time_to_next = 0s;
-        // Only calculate next time if it is positive. Otherwise we would end up before the start point
-        if (diff > 0s) {
-            time_to_next = ((std::chrono::duration_cast<std::chrono::seconds>(diff) / this->call_interval) + 1) *
-                           this->call_interval;
+    /// \brief Runs \p callback every \p interval from \p start_point on, instead of what ran before. Runs that a slow
+    /// callback misses are skipped. An \p interval that is not positive stops the timer.
+    /// \returns the time of the first run
+    system_time_point interval_starting_from(const std::function<void()>& callback, const std::chrono::seconds interval,
+                                             const system_time_point start_point) {
+        const std::lock_guard<std::mutex> lock(this->mutex);
+        const auto expected_schedule = ++this->schedule;
+        if (callback == nullptr or interval <= std::chrono::seconds::zero()) {
+            this->timer.stop();
+            return {};
         }
-        auto next_time = this->start_point + time_to_next;
-        EVLOG_debug << "Clock aligned interval every " << this->call_interval.count() << " seconds, starting at "
-                    << ocpp::DateTime(date::utc_clock::from_sys(this->start_point))
+
+        const auto first_run = get_next_timepoint(interval, start_point);
+        this->timer.at(
+            [this, callback, interval, start_point, expected_schedule]() {
+                callback();
+                const std::lock_guard<std::mutex> lock(this->mutex);
+                if (this->schedule == expected_schedule) {
+                    this->timer.at(get_next_timepoint(interval, start_point));
+                }
+            },
+            first_run);
+        return first_run;
+    }
+
+    /// \brief Stops the timer, also when called during a run, which finishes
+    void stop() {
+        const std::lock_guard<std::mutex> lock(this->mutex);
+        ++this->schedule;
+        this->timer.stop();
+    }
+
+    /// \brief Stops the timer and waits for a callback running on another thread. Do not call this while holding a lock
+    /// the callback takes.
+    void stop_and_wait() {
+        this->stop();
+        this->timer.stop_and_wait();
+    }
+
+private:
+    static system_time_point get_next_timepoint(const std::chrono::seconds interval,
+                                                const system_time_point start_point) {
+        const auto elapsed = std::chrono::system_clock::now() - start_point;
+        // The first run is not before the start point
+        const auto next_time =
+            elapsed > elapsed.zero() ? start_point + (elapsed / interval + 1) * interval : start_point;
+        EVLOG_debug << "Clock aligned interval every " << interval.count() << " seconds, starting at "
+                    << ocpp::DateTime(date::utc_clock::from_sys(start_point))
                     << ". Next one at: " << ocpp::DateTime(date::utc_clock::from_sys(next_time));
-        EVLOG_debug << "This amounts to "
-                    << std::chrono::duration_cast<std::chrono::seconds>(std::chrono::hours(24)) / this->call_interval
+        EVLOG_debug << "This amounts to " << std::chrono::seconds(std::chrono::hours(24)) / interval
                     << " samples per day";
         return next_time;
     }
 
-    system_time_point call_next() {
-        if (this->callback == nullptr or this->call_interval.count() == 0) {
-            return system_time_point{};
-        }
+    std::mutex mutex;          // not held while the callback runs
+    std::uint64_t schedule{0}; // counts starts and stops, so that a run arms the timer only if none came in between
 
-        auto wrapper = [this]() {
-            this->callback();
-            this->at(this->get_next_timepoint());
-        };
-
-        auto next_timepoint = this->get_next_timepoint();
-        this->at(wrapper, next_timepoint);
-        return next_timepoint;
-    }
-
-public:
-    ClockAlignedTimer() = default;
-
-    explicit ClockAlignedTimer(boost::asio::io_context* io_context) : Timer(io_context) {
-    }
-
-    explicit ClockAlignedTimer(boost::asio::io_context* io_context, const std::function<void()>& callback) :
-        Timer(io_context), callback(callback) {
-    }
-
-    template <class Rep, class Period>
-    system_time_point interval_starting_from(const std::function<void()>& callback,
-                                             const std::chrono::duration<Rep, Period> interval,
-                                             system_time_point start_point) {
-        this->callback = callback;
-        return this->interval_starting_from(interval, start_point);
-    }
-
-    template <class Rep, class Period>
-    system_time_point interval_starting_from(const std::chrono::duration<Rep, Period> interval,
-                                             system_time_point start_point) {
-        this->start_point = start_point;
-        this->call_interval = interval;
-
-        return this->call_next();
-    }
-
-    template <class Rep, class Period>
-    system_time_point set_interval(const std::chrono::duration<Rep, Period>& interval) {
-        this->call_interval = interval;
-        return this->call_next();
-    }
-
-    using Everest::Timer<std::chrono::system_clock>::stop;
+    // Declared last so it is destroyed first, waiting for a running callback while the members it uses still exist
+    everest::lib::timer::Timer timer;
 };
 
 } // namespace ocpp

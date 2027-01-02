@@ -26,7 +26,6 @@ target_include_directories(${TEST_TARGET_NAME} PRIVATE
 target_link_libraries(${TEST_TARGET_NAME} PRIVATE
         GTest::gmock
         GTest::gtest_main
-        everest::timer
         everest::framework
         nlohmann_json::nlohmann_json
 )

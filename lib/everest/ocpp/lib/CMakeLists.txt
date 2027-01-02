@@ -229,6 +229,7 @@ target_link_libraries(ocpp
         everest::evse_security
         websockets_shared
         everest::sqlite
+        date::date-tz
     PRIVATE
         OpenSSL::SSL
         OpenSSL::Crypto
@@ -236,7 +237,6 @@ target_link_libraries(ocpp
         Threads::Threads
         nlohmann_json::nlohmann_json
         ryml::ryml
-        date::date-tz
         everest::date
 )
 

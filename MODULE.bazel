@@ -12,7 +12,6 @@ bazel_dep(name = "bazel_skylib", version = "1.7.1")
 
 BOOST_VERSION = "1.87.0"
 
-bazel_dep(name = "boost.asio", version = BOOST_VERSION)
 bazel_dep(name = "boost.process", version = BOOST_VERSION)
 bazel_dep(name = "boost.uuid", version = BOOST_VERSION)
 bazel_dep(name = "boost.exception", version = BOOST_VERSION)

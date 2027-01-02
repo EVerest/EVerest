@@ -35,7 +35,7 @@ Diagnostics::Diagnostics(const FunctionalBlockContext& context, AuthorizationInt
     authorization(authorization),
     monitoring_updater(
         context.device_model, [this](const std::vector<EventData>& events) { this->notify_event_req(events); },
-        [this]() { return !this->context.connectivity_manager.is_websocket_connected(); }),
+        [this]() { return !this->context.connectivity_manager.is_websocket_connected(); }, context.timer_thread),
     get_log_request_callback(get_log_request_callback),
     get_customer_information_callback(get_customer_information_callback),
     clear_customer_information_callback(clear_customer_information_callback),

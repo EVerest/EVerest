@@ -43,7 +43,8 @@ public:
 private: // Members
     const FunctionalBlockContext& context;
 
-    ClockAlignedTimer aligned_meter_values_timer;
     AverageMeterValues aligned_data_evse0; // represents evseId = 0 meter value
+    // Declared last so it is destroyed first, waiting for a running callback while the members it uses still exist
+    ClockAlignedTimer aligned_meter_values_timer;
 };
 } // namespace ocpp::v2

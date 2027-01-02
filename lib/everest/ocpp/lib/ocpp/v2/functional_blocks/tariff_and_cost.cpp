@@ -18,13 +18,13 @@ TariffAndCost::TariffAndCost(const FunctionalBlockContext& functional_block_cont
                              std::optional<TariffMessageCallback>& tariff_message_callback,
                              std::optional<SetRunningCostCallback>& set_running_cost_callback,
                              std::optional<DefaultPriceCallback>& default_price_callback,
-                             boost::asio::io_context& io_context) :
+                             everest::lib::timer::TimerThread& timer_thread) :
     context(functional_block_context),
     meter_values(meter_values),
     tariff_message_callback(tariff_message_callback),
     set_running_cost_callback(set_running_cost_callback),
     default_price_callback(default_price_callback),
-    io_context(io_context) {
+    timer_thread(timer_thread) {
 }
 
 void TariffAndCost::handle_message(const ocpp::EnhancedMessage<MessageType>& message) {
@@ -256,7 +256,7 @@ void TariffAndCost::handle_costupdated_req(const Call<CostUpdatedRequest> call) 
         [this, evse_id](const std::vector<MeterValue>& meter_values) {
             this->meter_values.meter_values_req(evse_id, meter_values, false);
         },
-        this->io_context);
+        this->timer_thread);
 }
 
 std::vector<DisplayMessageContent>

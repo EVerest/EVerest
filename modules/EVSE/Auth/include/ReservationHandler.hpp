@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <mutex>
@@ -7,10 +8,8 @@
 #include <set>
 #include <vector>
 
-#include <boost/shared_ptr.hpp>
-
 #include <Connector.hpp>
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <generated/types/evse_manager.hpp>
 #include <generated/types/reservation.hpp>
 
@@ -38,14 +37,10 @@ private: // Members
     /// \brief EVSE specific reservations loaded from the store, not yet applied to their EvseManager: EVSE id to
     ///        reservation id.
     std::map<uint32_t, int32_t> restored_reservations;
-    /// \brief event mutex, for all timer bound locks (for `reservation_id_to_reservation_timeout_timer_map`)
+    /// \brief event mutex, for all timer bound locks (for `reservation_expiries`)
     mutable std::recursive_mutex event_mutex;
-    /// \brief Map with reservations and their timer.
-    ///
-    /// Every reservation has a specific end time, which is stored in this map. Key is the reservation id. When the
-    /// timer expires, it is removed from the map and the reservation is removed from the `evse_reservations` or
-    /// `global_reservations`.
-    std::map<int, std::unique_ptr<Everest::SteadyTimer>> reservation_id_to_reservation_timeout_timer_map;
+    /// \brief The time each reservation expires, with the reservation id as key.
+    std::map<int, std::chrono::system_clock::time_point> reservation_expiries;
 
     /// \brief The callback that is called when a reservation is cancelled.
     std::function<void(const std::optional<uint32_t>& evse_id, const int32_t reservation_id,
@@ -54,24 +49,17 @@ private: // Members
 
     std::set<int32_t> last_reserved_status;
 
-    /// \brief worker for the timers.
-    boost::shared_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work;
-    /// \brief io_context for the worker for the timers.
-    boost::asio::io_context io_context;
-    /// \brief io context thread for the timers.
-    std::thread io_context_thread;
+    /// \brief Armed for the earliest of the `reservation_expiries`. Destroyed before the members its callback uses.
+    everest::lib::timer::Timer expiry_timer;
 
 public:
     ///
     /// \brief Constructor.
+    /// \param timer_thread Runs the expiry timer and must outlive the handler; when null, the timer has a thread of
+    ///                     its own.
     ///
     ReservationHandler(std::map<int, std::unique_ptr<module::EVSEContext>>& evses, const std::string& id,
-                       kvsIntf* store);
-
-    ///
-    /// \brief Destructor.
-    ///
-    ~ReservationHandler();
+                       kvsIntf* store, everest::lib::timer::TimerThread* timer_thread = nullptr);
 
     ///
     /// \brief Load reservations from key value store.
@@ -315,12 +303,20 @@ private: // Functions
                                  const std::map<uint32_t, types::reservation::Reservation>& evse_specific_reservations);
 
     ///
-    /// \brief If a reservation is made, add the reservation to the `reservation_id_to_reservation_timeout_timer_map`.
+    /// \brief Cancel the reservation when it expires.
     /// \param reservation  The reservation.
-    /// \param evse_id      The evse id.
     ///
-    void set_reservation_timer(const types::reservation::Reservation& reservation,
-                               const std::optional<uint32_t> evse_id);
+    void set_reservation_expiry(const types::reservation::Reservation& reservation);
+
+    ///
+    /// \brief Arm the timer for the earliest expiry, or stop it when there is none. Requires the event mutex.
+    ///
+    void arm_expiry_timer();
+
+    ///
+    /// \brief Cancel every reservation whose expiry time has passed.
+    ///
+    void cancel_expired_reservations();
 
     ///
     /// \brief Get all evses that have a specific connector type.

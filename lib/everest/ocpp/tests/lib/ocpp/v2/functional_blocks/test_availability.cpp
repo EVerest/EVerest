@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 
+#include <future>
+#include <thread>
+
+#include <everest/timer/timer.hpp>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -549,4 +553,30 @@ TEST_F(AvailabilityTest, set_heartbeat_timer_interval) {
     // std::chrono::milliseconds ms(100);
     this->availability->set_heartbeat_timer_interval(std::chrono::seconds(1));
     usleep(1200000);
+}
+
+TEST_F(AvailabilityTest, heartbeat_timer_runs_on_the_timer_thread_of_the_functional_blocks) {
+    everest::lib::timer::TimerThread timer_thread;
+    const FunctionalBlockContext context_with_timers{this->mock_dispatcher,
+                                                     *this->device_model,
+                                                     this->connectivity_manager,
+                                                     this->evse_manager,
+                                                     this->database_handler_mock,
+                                                     this->evse_security,
+                                                     this->component_state_manager,
+                                                     this->ocpp_version,
+                                                     &timer_thread};
+    Availability availability_with_timers(context_with_timers, std::nullopt, std::nullopt);
+
+    std::promise<std::thread::id> shared_thread;
+    everest::lib::timer::Timer probe(&timer_thread, [&]() { shared_thread.set_value(std::this_thread::get_id()); });
+    probe.timeout(std::chrono::seconds(0));
+    std::promise<std::thread::id> heartbeat_thread;
+    EXPECT_CALL(mock_dispatcher, dispatch_call(_, _)).WillOnce([&](const json& /*call*/, bool /*triggered*/) {
+        heartbeat_thread.set_value(std::this_thread::get_id());
+    });
+
+    availability_with_timers.set_heartbeat_timer_interval(std::chrono::seconds(1));
+    EXPECT_EQ(heartbeat_thread.get_future().get(), shared_thread.get_future().get());
+    availability_with_timers.stop_heartbeat_timer();
 }

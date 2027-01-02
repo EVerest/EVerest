@@ -2,7 +2,7 @@
 // Copyright Pionix GmbH and Contributors to EVerest
 #pragma once
 
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 
 #include <evse_security/crypto/evse_crypto.hpp>
 #include <evse_security/evse_types.hpp>
@@ -369,12 +369,12 @@ private:
     // Default time to garbage collect
     std::chrono::seconds garbage_collect_time;
 
-    // GC timer
-    Everest::SteadyTimer garbage_collect_timer;
-
     // FIXME(piet): map passwords to encrypted private key files
     // is there only one password for all private keys?
     std::optional<std::string> private_key_password; // used to decrypt encrypted private keys
+
+    // GC timer, declared last so that it is destroyed before the members the garbage collection uses
+    everest::lib::timer::Timer garbage_collect_timer;
 
 // Define here all tests that require internal function usage
 #ifdef BUILD_TESTING_EVSE_SECURITY

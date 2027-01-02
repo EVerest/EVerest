@@ -65,8 +65,10 @@ protected:
 
         ON_CALL(*this->connectivity_manager, is_websocket_connected()).WillByDefault(Return(true));
         ON_CALL(*this->connectivity_manager, set_message_callback(_))
-            .WillByDefault(
-                [this](const std::function<void(const std::string&)>& callback) { this->to_charge_point = callback; });
+            .WillByDefault([this](const std::function<void(const std::string&)>& callback) {
+                const std::lock_guard<std::mutex> lock(this->mtx);
+                this->to_charge_point = callback;
+            });
         ON_CALL(*this->connectivity_manager, send_to_websocket(_)).WillByDefault([this](const std::string& message) {
             return this->record_and_answer(message);
         });
@@ -75,6 +77,7 @@ protected:
     }
 
     void TearDown() override {
+        // The responder delivers into the charge point, so it stops first.
         {
             const std::lock_guard<std::mutex> lock(this->mtx);
             this->stop_responder = true;
@@ -83,16 +86,23 @@ protected:
         if (this->responder.joinable()) {
             this->responder.join();
         }
+        this->owned_charge_point.reset();
         std::error_code ec;
         fs::remove_all(this->tmp_dir, ec);
     }
 
-    std::unique_ptr<ChargePointImpl> make_charge_point() {
-        return std::make_unique<ChargePointImpl>(
+    ChargePointImpl* make_charge_point() {
+        this->owned_charge_point = std::make_unique<ChargePointImpl>(
             *this->configuration, /*share_path=*/fs::path(CONFIG_DIR_V16), /*database_path=*/this->tmp_dir,
             /*sql_init_path=*/fs::path(MIGRATION_FILES_LOCATION_V16), /*message_log_path=*/this->tmp_dir,
             this->evse_security, this->connectivity_manager, /*security_configuration=*/std::nullopt,
             /*message_callback=*/nullptr);
+        return this->owned_charge_point.get();
+    }
+
+    std::function<void(const std::string&)> message_callback() {
+        const std::lock_guard<std::mutex> lock(this->mtx);
+        return this->to_charge_point;
     }
 
     /// \brief Capture an outgoing call and queue a CallResult for the responder thread.
@@ -127,6 +137,7 @@ protected:
     void run_responder() {
         while (true) {
             nlohmann::json response;
+            std::function<void(const std::string&)> deliver;
             {
                 std::unique_lock<std::mutex> lock(this->mtx);
                 this->cv.wait(lock, [this]() { return this->stop_responder or not this->pending_responses.empty(); });
@@ -135,9 +146,10 @@ protected:
                 }
                 response = this->pending_responses.front();
                 this->pending_responses.pop_front();
+                deliver = this->to_charge_point;
             }
-            if (this->to_charge_point) {
-                this->to_charge_point(response.dump());
+            if (deliver) {
+                deliver(response.dump());
             }
         }
     }
@@ -179,7 +191,7 @@ protected:
             payload["connectorId"] = connector_id.value();
         }
         const auto unique_id = "trigger-" + std::to_string(++this->trigger_counter);
-        this->to_charge_point(nlohmann::json::array({2, unique_id, "TriggerMessage", payload}).dump());
+        message_callback()(nlohmann::json::array({2, unique_id, "TriggerMessage", payload}).dump());
     }
 
     /// \brief Wait for the first StatusNotification.req for \p CONNECTOR recorded at or after index \p from .
@@ -207,8 +219,8 @@ protected:
     }
 
     /// \brief Bring a charge point up to an accepted BootNotification with \p CONNECTOR available.
-    std::unique_ptr<ChargePointImpl> make_booted_charge_point() {
-        auto charge_point = make_charge_point();
+    ChargePointImpl* make_booted_charge_point() {
+        auto* charge_point = make_charge_point();
         charge_point->start({{0, ChargePointStatus::Available}, {CONNECTOR, ChargePointStatus::Available}},
                             BootReasonEnum::PowerUp, {});
         charge_point->on_websocket_connected(0, ocpp::v2::NetworkConnectionProfile{}, ocpp::OcppProtocolVersion::v16);
@@ -239,6 +251,8 @@ protected:
     std::thread responder;
     bool stop_responder{false};
     std::int32_t trigger_counter{0};
+
+    std::unique_ptr<ChargePointImpl> owned_charge_point;
 };
 
 // ChargePointV16 decides whether to encode a pause reason by reading the variable back over GetConfiguration, so the

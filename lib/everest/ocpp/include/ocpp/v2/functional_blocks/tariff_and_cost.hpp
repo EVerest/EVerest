@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <everest/timer/timer.hpp>
 #include <ocpp/v2/message_handler.hpp>
 #include <ocpp/v2/ocpp_types.hpp>
 
@@ -68,7 +69,8 @@ public:
     TariffAndCost(const FunctionalBlockContext& functional_block_context, MeterValuesInterface& meter_values,
                   std::optional<TariffMessageCallback>& tariff_message_callback,
                   std::optional<SetRunningCostCallback>& set_running_cost_callback,
-                  std::optional<DefaultPriceCallback>& default_price_callback, boost::asio::io_context& io_context);
+                  std::optional<DefaultPriceCallback>& default_price_callback,
+                  everest::lib::timer::TimerThread& timer_thread);
     void handle_message(const ocpp::EnhancedMessage<MessageType>& message) override;
 
     void handle_cost_and_tariff(const TransactionEventResponse& response,
@@ -86,7 +88,7 @@ private:
     std::optional<TariffMessageCallback> tariff_message_callback;
     std::optional<SetRunningCostCallback> set_running_cost_callback;
     std::optional<DefaultPriceCallback> default_price_callback;
-    boost::asio::io_context& io_context;
+    everest::lib::timer::TimerThread& timer_thread;
 
     // Functions
     // Functional Block I: TariffAndCost

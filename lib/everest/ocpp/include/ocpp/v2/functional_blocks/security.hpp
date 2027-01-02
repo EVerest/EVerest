@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <everest/timer/timer.hpp>
+
 #include <optional>
 #include <variant>
 
@@ -121,9 +123,11 @@ private:
     /// \brief No new SignCertificate.req is sent while the CertificateSigned.req for the last one is awaited
     bool awaiting_certificate_signed{false};
     std::int32_t next_sign_certificate_request_id;
-    Everest::SteadyTimer certificate_signed_timer;
-    Everest::SteadyTimer client_certificate_expiration_check_timer;
-    Everest::SteadyTimer v2g_certificate_expiration_check_timer;
+    /// \brief Not the one of the charge point, because the certificate checks may take long
+    everest::lib::timer::TimerThread timer_thread;
+    everest::lib::timer::Timer certificate_signed_timer;
+    everest::lib::timer::Timer client_certificate_expiration_check_timer;
+    everest::lib::timer::Timer v2g_certificate_expiration_check_timer;
 
     // Functions
     /* OCPP message handlers */

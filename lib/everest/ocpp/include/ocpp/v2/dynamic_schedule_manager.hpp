@@ -14,7 +14,7 @@
 #include <vector>
 
 #include <date/date.h>
-#include <everest/timer.hpp>
+#include <everest/timer/timer.hpp>
 #include <everest/util/async/monitor.hpp>
 
 #include <ocpp/common/cistring.hpp>
@@ -44,7 +44,7 @@ struct ProfileDeadlines {
 /// \ref SmartCharging.
 ///
 /// Public methods are safe to call from the smart-charging message-handler threads; the internal
-/// timer fires on its own io_context thread and all state is guarded by monitors.
+/// timer fires on its own thread and all state is guarded by monitors.
 class DynamicScheduleManager {
 public:
     /// \param context                         Functional-block context (device model, database,
@@ -91,7 +91,7 @@ private:
     /// together. \c shutting_down lets a concurrent \ref reschedule_timer bail instead of re-arming
     /// a timer the destructor is tearing down.
     struct TimerState {
-        std::unique_ptr<Everest::SteadyTimer> timer;
+        std::unique_ptr<everest::lib::timer::Timer> timer;
         bool shutting_down{false};
     };
 
@@ -119,20 +119,20 @@ private:
     ApplyResult apply_update(ChargingProfile& profile, const ChargingScheduleUpdate& update, std::int32_t evse_id,
                              const CiString<20>& charging_limit_source);
 
-    /// \brief Adaptive timer fire callback (timer io_context thread): run the pull and expiry passes,
+    /// \brief Adaptive timer fire callback (timer thread): run the pull and expiry passes,
     /// then rearm. See \ref dispatch_due_pulls and \ref commit_due_expiries.
     void on_deadline();
 
     /// \brief Pull pass of \ref on_deadline: snapshot the ids whose pull deadline is due as of
     /// \p now, then for each re-read the profile, drop tracking for ones that are gone / no longer
     /// Dynamic / have no positive interval, dispatch a \c PullDynamicScheduleUpdateRequest, and
-    /// advance (or back off) the pull deadline. Runs on the timer's io_context thread.
+    /// advance (or back off) the pull deadline. Runs on the timer thread.
     void dispatch_due_pulls(date::utc_clock::time_point now);
 
     /// \brief Expiry pass of \ref on_deadline: snapshot the ids whose expiry deadline is due as of
     /// \p now, fire a single composite recompute, and clear the expire field only after the
     /// callback succeeds (rethrowing on failure so the entries are kept for the next tick). Runs on
-    /// the timer's io_context thread.
+    /// the timer thread.
     void commit_due_expiries(date::utc_clock::time_point now);
 
     /// \brief Result of \ref lookup_dynamic_profile, separating a confirmed-absent profile from a
@@ -166,8 +166,8 @@ private:
     /// Single-flight: if a pull for this id is already in flight (present in \ref pending_pulls),
     /// the dispatch is skipped without emitting a wire request and \c true is returned, so the
     /// timer advances the deadline normally. Otherwise the response future is stored in
-    /// \ref pending_pulls and consumed by the single \ref reaper_loop thread (not the timer's
-    /// io_context) so a slow CSMS cannot block the timer or deadlock by re-entering
+    /// \ref pending_pulls and consumed by the single \ref reaper_loop thread (not the timer
+    /// thread) so a slow CSMS cannot block the timer or deadlock by re-entering
     /// \ref update_tracking on the timer thread.
     ///
     /// \return \c true on successful dispatch (or single-flight skip); \c false when

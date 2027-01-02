@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 
+#include <ocpp/common/aligned_timer.hpp>
 #include <ocpp/v2/average_meter_values.hpp>
 #include <ocpp/v2/component_state_manager.hpp>
 #include <ocpp/v2/connector.hpp>
@@ -156,13 +157,13 @@ public:
     /// \param trigger_metervalue_on_energy_kwh Send metervalues when this kwh is reached.
     /// \param trigger_metervalue_at_time       Send metervalues at a specific time.
     /// \param send_metervalue_function         Function used to send the metervalues.
-    /// \param io_context                       io context for the timers.
+    /// \param timer_thread                     runs the timer
     ///
     virtual void set_meter_value_pricing_triggers(
         std::optional<double> trigger_metervalue_on_power_kw, std::optional<double> trigger_metervalue_on_energy_kwh,
         std::optional<DateTime> trigger_metervalue_at_time,
         std::function<void(const std::vector<MeterValue>& meter_values)> send_metervalue_function,
-        boost::asio::io_context& io_context) = 0;
+        everest::lib::timer::TimerThread& timer_thread) = 0;
 };
 
 /// \brief Represents an EVSE. An EVSE can contain multiple Connector objects, but can only supply energy to one of
@@ -178,15 +179,13 @@ private:
     std::unique_ptr<EnhancedTransaction> transaction; // pointer to active transaction (can be nullptr)
     MeterValue meter_value;                           // represents current meter value
     std::recursive_mutex meter_value_mutex;
-    Everest::SteadyTimer sampled_meter_values_timer;
     std::shared_ptr<DatabaseHandler> database_handler;
 
     std::optional<double> trigger_metervalue_on_power_kw;
     std::optional<double> trigger_metervalue_on_energy_kwh;
-    std::unique_ptr<Everest::SystemTimer> trigger_metervalue_at_time_timer;
+    std::unique_ptr<everest::lib::timer::Timer> trigger_metervalue_at_time_timer;
     std::optional<double> last_triggered_metervalue_power_kw;
     std::function<void(const std::vector<MeterValue>& meter_values)> send_metervalue_function;
-    boost::asio::io_context io_context;
 
     /// \brief gets the active import energy meter value from meter_value, normalized to Wh.
     std::optional<float> get_active_import_register_meter_value();
@@ -197,6 +196,9 @@ private:
     /// \brief Start all metering timers referenced to \p timestamp
     /// \param timestamp
     void start_metering_timers(const DateTime& timestamp);
+
+    /// \brief Stop all metering timers and wait for a callback of theirs running on another thread
+    void stop_metering_timers();
 
     ///
     /// \brief Send metervalue to CSMS after a pricing trigger occured.
@@ -230,6 +232,13 @@ private:
     ///
     std::optional<CiString<20>> get_evse_connector_type(const std::uint32_t connector_id) const;
 
+    // Metering timers of the active transaction. Declared last so they are destroyed first, waiting for a running
+    // callback while the members it uses still exist.
+    ClockAlignedTimer sampled_tx_updated_meter_values_timer;
+    ClockAlignedTimer sampled_tx_ended_meter_values_timer;
+    ClockAlignedTimer aligned_tx_updated_meter_values_timer;
+    ClockAlignedTimer aligned_tx_ended_meter_values_timer;
+
 public:
     /// \brief Construct a new Evse object
     /// \param evse_id id of the evse
@@ -240,12 +249,14 @@ public:
     /// \param transaction_meter_value_req that is called to transmit a meter value request related to a transaction
     /// \param pause_charging_callback that is called when the charging should be paused due to max energy on
     /// invalid id being exceeded
+    /// \param timer_thread runs the metering timers; when null, each of them has a thread of its own
     Evse(const std::int32_t evse_id, const std::int32_t number_of_connectors, DeviceModelAbstract& device_model,
          std::shared_ptr<DatabaseHandler> database_handler,
          std::shared_ptr<ComponentStateManagerInterface> component_state_manager,
          const std::function<void(const MeterValue& meter_value, EnhancedTransaction& transaction)>&
              transaction_meter_value_req,
-         const std::function<void(std::int32_t evse_id)>& pause_charging_callback);
+         const std::function<void(std::int32_t evse_id)>& pause_charging_callback,
+         everest::lib::timer::TimerThread* timer_thread = nullptr);
 
     ~Evse() override;
 
@@ -296,13 +307,13 @@ public:
     /// \param trigger_metervalue_on_energy_kwh Trigger when amount of kwh is reached
     /// \param trigger_metervalue_at_time       Trigger for a specific time
     /// \param send_metervalue_function         Function to send metervalues when trigger 'fires'
-    /// \param io_context                       Io service needed for the timer
+    /// \param timer_thread                     runs the timer
     ///
     void set_meter_value_pricing_triggers(
         std::optional<double> trigger_metervalue_on_power_kw, std::optional<double> trigger_metervalue_on_energy_kwh,
         std::optional<DateTime> trigger_metervalue_at_time,
         std::function<void(const std::vector<MeterValue>& meter_values)> send_metervalue_function,
-        boost::asio::io_context& io_context) override;
+        everest::lib::timer::TimerThread& timer_thread) override;
 };
 
 } // namespace v2

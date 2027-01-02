@@ -107,10 +107,14 @@ private:
     /// \brief Clears all messages and message queues both incoming and outgoing
     void clear_all_queues(ConnectionData* data);
 
+    /// \brief Stops a pending reconnect started by reconnect()
+    void stop_reconnect_timer();
+
     std::shared_ptr<EvseSecurity> evse_security;
 
-    // Connection related data
-    Everest::SteadyTimer reconnect_timer_tpm;
+    // Connection related data. Created by the first reconnect(), so that a websocket that is never reconnected
+    // externally has no timer thread for it. Guarded by reconnect_mutex.
+    std::unique_ptr<everest::lib::timer::Timer> reconnect_timer_tpm;
     std::unique_ptr<std::thread> websocket_thread;
     std::shared_ptr<ConnectionData> conn_data;
 

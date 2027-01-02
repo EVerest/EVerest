@@ -8,7 +8,6 @@
 #include <generic_ocpp.hpp>
 #include <optional>
 
-#include "everest/logging.hpp"
 #include "ocpp/v2/component_state_manager.hpp"
 #include "ocpp/v2/ocpp_types.hpp"
 #include "stubs/generic_ocpp_stub.hpp"
@@ -20,50 +19,10 @@ using ::testing::InSequence;
 using ::testing::Return;
 using ::testing::Throw;
 
-TEST(SteadyTimer, StartStop) {
-    GTEST_SKIP() << "Unreliable - consider using a different timer";
-
-    // currently unreliable
-    Everest::SteadyTimer timer;
-    EXPECT_FALSE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.stop();
-    EXPECT_FALSE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.stop();
-    EXPECT_FALSE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-    timer.interval([]() { EVLOG_error << "timer expired"; }, std::chrono::seconds(500));
-    EXPECT_TRUE(timer.is_running());
-}
-
 // ----------------------------------------------------------------------------
 // Calls
 
 TEST_F(GenericOcppProvidesTester, stopRestart) {
-    GTEST_SKIP() << "Unreliable - consider using a different timer";
-
-    // currently unreliable (see SteadyTimer.StartStop)
-
     InSequence seq;
     EXPECT_TRUE(ocpp->charging_schedules_timer_running());
     EXPECT_CALL(chargepoint, stop());

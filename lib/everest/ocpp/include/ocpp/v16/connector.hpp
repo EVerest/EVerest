@@ -22,7 +22,7 @@ struct Connector {
     std::optional<std::vector<ChargePointStatus>> trigger_metervalue_on_status;
     std::optional<double> trigger_metervalue_on_power_kw;
     std::optional<double> trigger_metervalue_on_energy_kwh;
-    std::unique_ptr<Everest::SystemTimer> trigger_metervalue_at_time_timer;
+    std::unique_ptr<everest::lib::timer::Timer> trigger_metervalue_at_time_timer;
     std::optional<ChargePointStatus> previous_status;
     std::optional<double> last_triggered_metervalue_power_kw;
 

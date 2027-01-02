@@ -56,14 +56,19 @@ Evse::Evse(const std::int32_t evse_id, const std::int32_t number_of_connectors, 
            std::shared_ptr<ComponentStateManagerInterface> component_state_manager,
            const std::function<void(const MeterValue& meter_value, EnhancedTransaction& transaction)>&
                transaction_meter_value_req,
-           const std::function<void(std::int32_t evse_id)>& pause_charging_callback) :
+           const std::function<void(std::int32_t evse_id)>& pause_charging_callback,
+           everest::lib::timer::TimerThread* timer_thread) :
     evse_id(evse_id),
     device_model(device_model),
     transaction_meter_value_req(transaction_meter_value_req),
     pause_charging_callback(pause_charging_callback),
     database_handler(database_handler),
     component_state_manager(component_state_manager),
-    transaction(nullptr) {
+    transaction(nullptr),
+    sampled_tx_updated_meter_values_timer(timer_thread),
+    sampled_tx_ended_meter_values_timer(timer_thread),
+    aligned_tx_updated_meter_values_timer(timer_thread),
+    aligned_tx_ended_meter_values_timer(timer_thread) {
     for (int connector_id = 1; connector_id <= number_of_connectors; connector_id++) {
         this->id_connector_map.insert(
             std::make_pair(connector_id, std::make_unique<Connector>(evse_id, connector_id, component_state_manager)));
@@ -78,15 +83,8 @@ Evse::Evse(const std::int32_t evse_id, const std::int32_t number_of_connectors, 
 }
 
 Evse::~Evse() {
-    try {
-        if (this->trigger_metervalue_at_time_timer != nullptr) {
-            this->trigger_metervalue_at_time_timer->stop();
-            this->trigger_metervalue_at_time_timer = nullptr;
-        }
-    } catch (...) {
-        EVLOG_error << "Exception during dtor call trigger metervalue at time timer stop";
-        return;
-    }
+    // Its callback uses members that are destroyed before the timer.
+    this->trigger_metervalue_at_time_timer.reset();
 }
 
 std::int32_t Evse::get_id() const {
@@ -298,10 +296,7 @@ void Evse::close_transaction(const DateTime& /*timestamp*/, const MeterValue& me
     this->transaction->stoppedReason.emplace(reason);
 
     // First stop all the timers to make sure the meter_stop is the last one in the database
-    this->transaction->sampled_tx_updated_meter_values_timer.stop();
-    this->transaction->sampled_tx_ended_meter_values_timer.stop();
-    this->transaction->aligned_tx_updated_meter_values_timer.stop();
-    this->transaction->aligned_tx_ended_meter_values_timer.stop();
+    this->stop_metering_timers();
 
     try {
         this->database_handler->transaction_metervalues_insert(this->transaction->transactionId.get(), meter_stop);
@@ -416,7 +411,15 @@ void Evse::check_max_energy_on_invalid_id() {
     }
 }
 
+void Evse::stop_metering_timers() {
+    this->sampled_tx_updated_meter_values_timer.stop_and_wait();
+    this->sampled_tx_ended_meter_values_timer.stop_and_wait();
+    this->aligned_tx_updated_meter_values_timer.stop_and_wait();
+    this->aligned_tx_ended_meter_values_timer.stop_and_wait();
+}
+
 void Evse::start_metering_timers(const DateTime& timestamp) {
+    this->stop_metering_timers();
 
     this->aligned_data_updated.clear_values();
     this->aligned_data_tx_end.clear_values();
@@ -431,13 +434,13 @@ void Evse::start_metering_timers(const DateTime& timestamp) {
         this->device_model.get_value<int>(ControllerComponentVariables::AlignedDataTxEndedInterval));
 
     if (sampled_data_tx_updated_interval > 0s) {
-        this->transaction->sampled_tx_updated_meter_values_timer.interval_starting_from(
+        this->sampled_tx_updated_meter_values_timer.interval_starting_from(
             [this] { this->transaction_meter_value_req(this->get_meter_value(), *this->transaction); },
             sampled_data_tx_updated_interval, date::utc_clock::to_sys(timestamp.to_time_point()));
     }
 
     if (sampled_data_tx_ended_interval > 0s) {
-        this->transaction->sampled_tx_ended_meter_values_timer.interval_starting_from(
+        this->sampled_tx_ended_meter_values_timer.interval_starting_from(
             [this] {
                 try {
                     this->database_handler->transaction_metervalues_insert(this->transaction->transactionId.get(),
@@ -454,7 +457,7 @@ void Evse::start_metering_timers(const DateTime& timestamp) {
     }
 
     if (aligned_data_tx_updated_interval > 0s) {
-        this->transaction->aligned_tx_updated_meter_values_timer.interval_starting_from(
+        this->aligned_tx_updated_meter_values_timer.interval_starting_from(
             [this, aligned_data_tx_updated_interval] {
                 if (this->device_model.get_optional_value<bool>(ControllerComponentVariables::AlignedDataSendDuringIdle)
                         .value_or(false)) {
@@ -511,7 +514,7 @@ void Evse::start_metering_timers(const DateTime& timestamp) {
             this->aligned_data_tx_end.clear_values();
         };
 
-        auto next_interval = transaction->aligned_tx_ended_meter_values_timer.interval_starting_from(
+        auto next_interval = this->aligned_tx_ended_meter_values_timer.interval_starting_from(
             store_aligned_metervalue, aligned_data_tx_ended_interval,
             std::chrono::floor<date::days>(date::utc_clock::to_sys(date::utc_clock::now())));
 
@@ -529,7 +532,7 @@ void Evse::set_meter_value_pricing_triggers(
     std::optional<double> trigger_metervalue_on_power_kw, std::optional<double> trigger_metervalue_on_energy_kwh,
     std::optional<DateTime> trigger_metervalue_at_time,
     std::function<void(const std::vector<MeterValue>& meter_values)> send_metervalue_function,
-    boost::asio::io_context& io_context) {
+    everest::lib::timer::TimerThread& timer_thread) {
 
     EVLOG_debug << "Set metervalue pricing triggers: "
                 << (trigger_metervalue_at_time.has_value()
@@ -545,14 +548,10 @@ void Evse::set_meter_value_pricing_triggers(
     this->send_metervalue_function = send_metervalue_function;
     this->trigger_metervalue_on_power_kw = trigger_metervalue_on_power_kw;
     this->trigger_metervalue_on_energy_kwh = trigger_metervalue_on_energy_kwh;
-    if (this->trigger_metervalue_at_time_timer != nullptr and trigger_metervalue_at_time.has_value()) {
-        this->trigger_metervalue_at_time_timer->stop();
-        this->trigger_metervalue_at_time_timer = nullptr;
-    }
-
     if (not trigger_metervalue_at_time.has_value()) {
         return;
     }
+    this->trigger_metervalue_at_time_timer.reset();
 
     std::chrono::time_point<date::utc_clock> trigger_timepoint = trigger_metervalue_at_time.value().to_time_point();
     const std::chrono::time_point<date::utc_clock> now = date::utc_clock::now();
@@ -563,21 +562,22 @@ void Evse::set_meter_value_pricing_triggers(
     }
 
     // Start a timer for the trigger 'atTime'.
-    this->trigger_metervalue_at_time_timer = std::make_unique<Everest::SystemTimer>(&io_context, [this]() {
-        EVLOG_error << "Sending metervalue in timer";
+    this->trigger_metervalue_at_time_timer =
+        std::make_unique<everest::lib::timer::Timer>(&timer_thread, [this, send_metervalue_function]() {
+            EVLOG_error << "Sending metervalue in timer";
 
-        const MeterValue meter_value = utils::get_meter_value_with_measurands_applied(
-            this->get_meter_value(), {MeasurandEnum::Energy_Active_Import_Register});
-        if (meter_value.sampledValue.empty()) {
-            EVLOG_error << "Send latest meter value because of chargepoint time trigger failed";
-        } else {
-            const MeterValue mv = utils::set_meter_value_reading_context(meter_value, ReadingContextEnum::Other);
-            this->send_metervalue_function({mv});
-        }
-    });
+            const MeterValue meter_value = utils::get_meter_value_with_measurands_applied(
+                this->get_meter_value(), {MeasurandEnum::Energy_Active_Import_Register});
+            if (meter_value.sampledValue.empty()) {
+                EVLOG_error << "Send latest meter value because of chargepoint time trigger failed";
+            } else {
+                const MeterValue mv = utils::set_meter_value_reading_context(meter_value, ReadingContextEnum::Other);
+                send_metervalue_function({mv});
+            }
+        });
     EVLOG_error << "Set trigger metervalue at time " << trigger_timepoint;
 
-    this->trigger_metervalue_at_time_timer->at(trigger_timepoint);
+    this->trigger_metervalue_at_time_timer->at(date::utc_clock::to_sys(trigger_timepoint));
 }
 
 void Evse::reset_pricing_triggers() {
@@ -585,11 +585,7 @@ void Evse::reset_pricing_triggers() {
     this->trigger_metervalue_on_power_kw = std::nullopt;
     this->trigger_metervalue_on_energy_kwh = std::nullopt;
     this->send_metervalue_function = nullptr;
-
-    if (this->trigger_metervalue_at_time_timer != nullptr) {
-        this->trigger_metervalue_at_time_timer->stop();
-        this->trigger_metervalue_at_time_timer = nullptr;
-    }
+    this->trigger_metervalue_at_time_timer.reset();
 }
 
 void Evse::send_meter_value_on_pricing_trigger(const MeterValue& meter_value) {

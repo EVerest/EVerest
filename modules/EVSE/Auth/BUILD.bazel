@@ -9,7 +9,6 @@ cc_library(
     strip_include_prefix = "include",
     deps = [
         "//lib/everest/timer:libtimer",
-        "@boost.asio",
         "//lib/everest/framework:framework",
         "@com_github_HowardHinnant_date//:date",
         "//types:types_lib",
@@ -62,7 +61,6 @@ cc_test(
         "//lib/everest/timer:libtimer",
         "//lib/everest/util",
         "//types:types_lib",
-        "@boost.asio",
         "@com_github_HowardHinnant_date//:date",
         "@googletest//:gtest_main",
     ],

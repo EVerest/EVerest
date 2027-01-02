@@ -70,7 +70,7 @@ protected:
     void addConnector(int id) {
         auto connector = std::make_shared<Connector>(id);
 
-        auto timer = std::unique_ptr<Everest::SteadyTimer>();
+        auto timer = std::unique_ptr<everest::lib::timer::Timer>();
 
         connector->transaction =
             std::make_shared<Transaction>(-1, id, "test", "test", 1, std::nullopt, ocpp::DateTime(), std::move(timer));

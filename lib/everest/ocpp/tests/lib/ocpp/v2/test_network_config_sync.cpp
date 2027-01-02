@@ -6,7 +6,7 @@
 
 #include <filesystem>
 
-#include <boost/asio/io_context.hpp>
+#include <everest/timer/timer.hpp>
 
 #include <component_state_manager_mock.hpp>
 #include <connectivity_manager_mock.hpp>
@@ -1302,7 +1302,7 @@ protected:
     std::atomic<RegistrationStatusEnum> registration_status{RegistrationStatusEnum::Accepted};
 
     // TariffAndCost dependencies — callbacks are taken by non-const reference, must outlive tariff_and_cost
-    boost::asio::io_context io_context;
+    everest::lib::timer::TimerThread timer_thread;
     std::optional<TariffMessageCallback> tariff_message_cb;
     std::optional<SetRunningCostCallback> set_running_cost_cb;
     std::optional<DefaultPriceCallback> default_price_cb;
@@ -1340,7 +1340,7 @@ protected:
         message_queue = std::make_unique<MessageQueue<MessageType>>([](json) { return false; }, mq_config, nullptr);
 
         tariff_and_cost = std::make_unique<TariffAndCost>(*fb_context, meter_values, tariff_message_cb,
-                                                          set_running_cost_cb, default_price_cb, io_context);
+                                                          set_running_cost_cb, default_price_cb, timer_thread);
 
         provisioning = std::make_unique<Provisioning>(
             *fb_context, *message_queue, ocsp_updater, availability, meter_values, security, diagnostics, transaction,
@@ -2034,7 +2034,7 @@ protected:
     ::testing::NiceMock<FirmwareUpdateMock> firmware_update;
     std::atomic<RegistrationStatusEnum> registration_status{RegistrationStatusEnum::Accepted};
 
-    boost::asio::io_context io_context;
+    everest::lib::timer::TimerThread timer_thread;
     std::optional<TariffMessageCallback> tariff_message_cb;
     std::optional<SetRunningCostCallback> set_running_cost_cb;
     std::optional<DefaultPriceCallback> default_price_cb;
@@ -2053,7 +2053,7 @@ protected:
         MessageQueueConfig<MessageType> mq_config;
         message_queue = std::make_unique<MessageQueue<MessageType>>([](json) { return false; }, mq_config, nullptr);
         tariff_and_cost = std::make_unique<TariffAndCost>(*fb_context, meter_values, tariff_message_cb,
-                                                          set_running_cost_cb, default_price_cb, io_context);
+                                                          set_running_cost_cb, default_price_cb, timer_thread);
     }
 
     // Build the Provisioning block with the given validate_network_profile_callback. Pass std::nullopt
