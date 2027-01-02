@@ -70,6 +70,14 @@ config:
     type: integer
     minimum: 1
     default: 1200
+  csms_prefer_p256:
+    description: >-
+      Prefer P-256 over P-384 for the connection to the CSMS. By default, new keys for the CSMS client certificate use
+      P-384 and TLS connections to the CSMS prefer P-384 and SHA-384, as recommended by the Open Charge Alliance in
+      OCA-SecAdv-2026-001. If true, new keys use P-256 and TLS connections use the preferences of OpenSSL. Both curves
+      are accepted either way. ISO 15118 certificates and connections are not affected.
+    type: boolean
+    default: false
 provides:
   main:
     description: Implementation of the evse_security interface

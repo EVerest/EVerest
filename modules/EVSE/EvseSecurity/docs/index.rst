@@ -92,6 +92,51 @@ New CSMS client certificates can be installed using the
 new client certificates are installed by using the ``CertificateSigned.req``
 message.
 
+Elliptic curves for OCPP
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+The Open Charge Alliance recommends phasing out P-256 and other curves with a
+comparable strength, such as X25519, in the security advisory
+`OCA-SecAdv-2026-001 <https://openchargealliance.org/oca-security-advisory-phase-out-of-p-256-in-ocpp-implementations/>`_.
+The ``csms_prefer_p256`` config parameter selects what EVerest prefers:
+
+.. list-table::
+   :header-rows: 1
+
+   * -
+     - ``false`` (default)
+     - ``true``
+   * - New keys for the CSMS client certificate
+     - P-384, CSR signed with SHA-384
+     - P-256, CSR signed with SHA-256
+   * - TLS connection to the CSMS
+     - Hybrid post-quantum key exchange if OpenSSL supports it (3.5 or newer),
+       then P-384. Signatures with SHA-384 first
+     - Preferences of OpenSSL
+
+The parameter does not disable anything: P-256 is accepted in both cases. An
+installed client certificate stays in use until the next CSR. To migrate a
+charging station, make sure that the CSMS and its CA support P-384, then let
+the CSMS trigger a CSR with a ``TriggerMessage.req`` for
+``SignChargingStationCertificate``. If a P-384 key cannot be generated on the
+TPM, a P-256 key is generated instead.
+
+A warning that refers to the advisory is logged when one of these curves is
+used:
+
+* by the connection to the CSMS: for the key exchange, the client certificate
+  or any certificate in the chain of the CSMS including its root. It is logged
+  again only if other curves are used.
+* for a new key of the CSMS client certificate, once.
+* by a firmware signing certificate, once per certificate.
+
+Each of these is logged again after a restart. RSA keys are not reported.
+Firmware signatures are accepted with SHA-256 and with SHA-384.
+
+The parameter does not affect ISO 15118. ISO 15118-2 requires P-256 for its
+certificates, so CSRs for V2G certificates use P-256 and no warning is logged
+for them.
+
 Configuration for ISO 15118
 ---------------------------
 

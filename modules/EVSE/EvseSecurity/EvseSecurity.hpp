@@ -5,7 +5,7 @@
 
 //
 // AUTO GENERATED - MARKED REGIONS WILL BE KEPT
-// template version 3
+// template version 7
 //
 
 #include "ld-ev.hpp"
@@ -33,6 +33,7 @@ struct Conf {
     int max_fs_certificate_store_entries;
     int csr_expiry_s;
     int garbage_collect_time_s;
+    bool csms_prefer_p256;
 };
 
 class EvseSecurity : public Everest::ModuleBase {

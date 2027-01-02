@@ -8,13 +8,14 @@ target_sources(libocpp_unit_tests PRIVATE
     test_message_queue.cpp
     test_ocpp_logging.cpp
     test_registration_endpoints.cpp
+    test_tls_curves.cpp
     test_websocket_authorization_header.cpp
     test_websocket_receive.cpp
     test_websocket_teardown.cpp
     test_websocket_uri.cpp
 )
 
-target_link_libraries(libocpp_unit_tests PRIVATE OpenSSL::Crypto)
+target_link_libraries(libocpp_unit_tests PRIVATE OpenSSL::Crypto OpenSSL::SSL)
 
 
 set(TEST_UTILS_SOURCES ${LIBOCPP_LIB_PATH}/ocpp/common/utils.cpp)

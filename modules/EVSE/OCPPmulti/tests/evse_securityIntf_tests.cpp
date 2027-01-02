@@ -17,6 +17,7 @@
 //   get_verify_file:
 //   get_verify_location:
 //   get_leaf_expiry_days_count:
+//   is_p256_preferred_for_csms:
 //   verify_file_signature:
 //
 // vars:

@@ -75,6 +75,10 @@ bool AbstractCryptoSupplier::x509_is_child(X509Handle* /*child*/, X509Handle* /*
     default_crypto_supplier_usage_error() return false;
 }
 
+bool AbstractCryptoSupplier::x509_has_curve_below_p384(X509Handle* /*handle*/) {
+    default_crypto_supplier_usage_error() return false;
+}
+
 bool AbstractCryptoSupplier::x509_is_equal(X509Handle* a, X509Handle* b) {
     default_crypto_supplier_usage_error() return (a == b);
 }
@@ -99,7 +103,8 @@ KeyValidationResult AbstractCryptoSupplier::x509_check_private_key(X509Handle* /
 
 bool AbstractCryptoSupplier::x509_verify_signature(X509Handle* /*handle*/,
                                                    const std::vector<std::uint8_t>& /*signature*/,
-                                                   const std::vector<std::uint8_t>& /*data*/) {
+                                                   const std::vector<std::uint8_t>& /*digest*/,
+                                                   HashAlgorithm /*algorithm*/) {
     default_crypto_supplier_usage_error() return false;
 }
 
@@ -108,7 +113,8 @@ AbstractCryptoSupplier::x509_generate_csr(const CertificateSigningRequestInfo& /
     default_crypto_supplier_usage_error() return CertificateSignRequestResult::Unknown;
 }
 
-bool AbstractCryptoSupplier::digest_file_sha256(const fs::path& /*path*/, std::vector<std::uint8_t>& /*out_digest*/) {
+bool AbstractCryptoSupplier::digest_file(const fs::path& /*path*/, HashAlgorithm /*algorithm*/,
+                                         std::vector<std::uint8_t>& /*out_digest*/) {
     default_crypto_supplier_usage_error() return false;
 }
 

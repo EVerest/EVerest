@@ -215,11 +215,11 @@ TEST_P(Configuration, SupportedCiphers12) {
     ASSERT_NE(get(), nullptr);
     // initial values are from the JSON unit test config files
     EXPECT_EQ(get()->getSupportedCiphers12(),
-              "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:AES128-GCM-SHA256:AES256-GCM-SHA384");
+              "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-GCM-SHA256");
     auto kv = get()->getSupportedCiphers12KeyValue();
     EXPECT_EQ(kv.key, "SupportedCiphers12");
     EXPECT_EQ(kv.value,
-              "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:AES128-GCM-SHA256:AES256-GCM-SHA384");
+              "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-GCM-SHA256");
     EXPECT_TRUE(kv.readonly);
 }
 

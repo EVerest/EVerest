@@ -160,6 +160,10 @@ int EvseSecurityImpl::get_leaf_expiry_days_count(const CertificateSigningUseEnum
     return this->evse_security->get_leaf_expiry_days_count(conversions::from_ocpp(certificate_type));
 }
 
+bool EvseSecurityImpl::is_p256_preferred_for_csms() {
+    return false;
+}
+
 namespace conversions {
 
 GetCertificateSignRequestStatus to_ocpp(evse_security::GetCertificateSignRequestStatus other) {

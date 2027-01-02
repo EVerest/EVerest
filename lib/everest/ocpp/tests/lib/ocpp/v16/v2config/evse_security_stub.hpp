@@ -73,5 +73,8 @@ public:
     int get_leaf_expiry_days_count(const CertificateSigningUseEnum& certificate_type) override {
         return 365;
     }
+    bool is_p256_preferred_for_csms() override {
+        return false;
+    }
 };
 } // namespace ocpp::v16::stubs

@@ -38,6 +38,8 @@ public:
     /// @brief Name of the public key algorithm: the EC curve name for EC keys (e.g. "prime256v1",
     /// "secp521r1"), otherwise the key type name (e.g. "ED448", "RSA"). Empty on error.
     static std::string x509_get_public_key_algorithm(X509Handle* handle);
+    /// @brief Whether the public key is on a curve with less than 192 bits of security, such as P-256 or Ed25519
+    static bool x509_has_curve_below_p384(X509Handle* handle);
     static std::string x509_get_serial_number(X509Handle* handle);
     static std::string x509_get_issuer_name_hash(X509Handle* handle);
     static std::string x509_get_common_name(X509Handle* handle);
@@ -74,16 +76,17 @@ public:
     static KeyValidationResult x509_check_private_key(X509Handle* handle, std::string private_key,
                                                       std::optional<std::string> password);
 
-    /// @brief Verifies the signature with the certificate handle public key against the data
+    /// @brief Verifies the signature with the certificate handle public key against the digest
+    /// @param algorithm hash algorithm the digest was created with
     static bool x509_verify_signature(X509Handle* handle, const std::vector<std::uint8_t>& signature,
-                                      const std::vector<std::uint8_t>& data);
+                                      const std::vector<std::uint8_t>& digest, HashAlgorithm algorithm);
 
     /// @brief Generates a certificate signing request with the provided parameters
     static CertificateSignRequestResult x509_generate_csr(const CertificateSigningRequestInfo& generation_info,
                                                           std::string& out_csr);
 
     // Digesting/decoding utils
-    static bool digest_file_sha256(const fs::path& path, std::vector<std::uint8_t>& out_digest);
+    static bool digest_file(const fs::path& path, HashAlgorithm algorithm, std::vector<std::uint8_t>& out_digest);
 
     static bool base64_decode_to_bytes(const std::string& base64_string, std::vector<std::uint8_t>& out_decoded);
     static bool base64_decode_to_bytes(const char* base64, std::size_t length, std::vector<std::uint8_t>& out_decoded);

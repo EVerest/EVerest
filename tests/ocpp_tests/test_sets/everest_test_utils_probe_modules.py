@@ -140,6 +140,7 @@ def implement_ocpp16_probe_commands(
         _add(evse_manager, "set_der_available", "Accepted")
 
     _add("security", "get_leaf_expiry_days_count", 42)
+    _add("security", "is_p256_preferred_for_csms", False)
     _add("security", "get_v2g_ocsp_request_data", {"ocsp_request_data_list": []})
     _add("security", "get_mo_ocsp_request_data", {"ocsp_request_data_list": []})
     _add("security", "install_ca_certificate", "Accepted")

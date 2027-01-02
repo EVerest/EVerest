@@ -130,6 +130,10 @@ public:
     /// \param certificate_type
     /// \return day count until the leaf certificate expires
     virtual int get_leaf_expiry_days_count(const CertificateSigningUseEnum& certificate_type) = 0;
+
+    /// \brief Whether P-256 is preferred over P-384 for the keys and TLS connections used with the CSMS. Both are
+    /// accepted either way
+    virtual bool is_p256_preferred_for_csms() = 0;
 };
 
 namespace evse_security_conversions {

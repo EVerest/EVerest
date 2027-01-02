@@ -52,6 +52,31 @@ EVP_PKEY* get(KeyHandle* handle) {
     return nullptr;
 }
 
+constexpr int P384_SECURITY_BITS = 192;
+
+const EVP_MD* to_evp_md(HashAlgorithm algorithm) {
+    switch (algorithm) {
+    case HashAlgorithm::SHA256:
+        return EVP_sha256();
+    case HashAlgorithm::SHA384:
+        return EVP_sha384();
+    case HashAlgorithm::SHA512:
+        return EVP_sha512();
+    }
+    return EVP_sha256();
+}
+
+const EVP_MD* csr_digest(CryptoKeyType key_type) {
+    switch (key_type) {
+    case CryptoKeyType::EC_secp521r1: // ecdsa-with-SHA512 per ISO 15118-20
+        return EVP_sha512();
+    case CryptoKeyType::EC_secp384r1:
+        return EVP_sha384();
+    default:
+        return EVP_sha256();
+    }
+}
+
 CertificateValidationResult to_certificate_error(const int ec) {
     switch (ec) {
     case X509_V_ERR_CERT_HAS_EXPIRED:
@@ -486,6 +511,23 @@ std::string OpenSSLSupplier::x509_get_public_key_algorithm(X509Handle* handle) {
     return (type_name != nullptr) ? std::string(type_name) : std::string{};
 }
 
+bool OpenSSLSupplier::x509_has_curve_below_p384(X509Handle* handle) {
+    const X509* x509 = get(handle);
+
+    if (x509 == nullptr) {
+        return false;
+    }
+
+    // Borrowed reference, must not be freed
+    const EVP_PKEY* pkey = X509_get0_pubkey(x509);
+    if (pkey == nullptr) {
+        return false;
+    }
+
+    const bool is_curve = EVP_PKEY_is_a(pkey, "EC") == 1 || EVP_PKEY_is_a(pkey, "ED25519") == 1;
+    return is_curve && EVP_PKEY_get_security_bits(pkey) < P384_SECURITY_BITS;
+}
+
 std::string OpenSSLSupplier::x509_get_responder_url(X509Handle* handle) {
     X509* x509 = get(handle);
 
@@ -705,7 +747,7 @@ KeyValidationResult OpenSSLSupplier::x509_check_private_key(X509Handle* handle, 
 }
 
 bool OpenSSLSupplier::x509_verify_signature(X509Handle* handle, const std::vector<std::uint8_t>& signature,
-                                            const std::vector<std::uint8_t>& data) {
+                                            const std::vector<std::uint8_t>& digest, HashAlgorithm algorithm) {
     {
         const OpenSSLProvider provider; // ensure providers are loaded
                                         // minimise holding the mutex
@@ -738,7 +780,7 @@ bool OpenSSLSupplier::x509_verify_signature(X509Handle* handle, const std::vecto
         return false;
     }
 
-    if (EVP_PKEY_CTX_set_signature_md(public_key_context_ptr.get(), EVP_sha256()) <= 0) {
+    if (EVP_PKEY_CTX_set_signature_md(public_key_context_ptr.get(), to_evp_md(algorithm)) <= 0) {
         EVLOG_error << "Error during EVP_PKEY_CTX_set_signature_md";
         return false;
     };
@@ -748,12 +790,12 @@ bool OpenSSLSupplier::x509_verify_signature(X509Handle* handle, const std::vecto
                         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
                         reinterpret_cast<const unsigned char*>(signature.data()), signature.size(),
                         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
-                        reinterpret_cast<const unsigned char*>(data.data()), data.size());
+                        reinterpret_cast<const unsigned char*>(digest.data()), digest.size());
 
     EVP_cleanup();
 
     if (result != 1) {
-        EVLOG_error << "Failure to verify: " << result;
+        EVLOG_debug << "Failure to verify: " << result;
         return false;
     }
     EVLOG_debug << "Successful verification";
@@ -863,10 +905,8 @@ CertificateSignRequestResult OpenSSLSupplier::x509_generate_csr(const Certificat
         return CertificateSignRequestResult::ExtensionsError;
     }
 
-    // sign the certificate with the private key. ISO 15118-20 pairs secp521r1 with SHA-512
-    // (ecdsa-with-SHA512); everything else keeps SHA-256
-    const EVP_MD* digest = (csr_info.key_info.key_type == CryptoKeyType::EC_secp521r1) ? EVP_sha512() : EVP_sha256();
-    const bool x509_signed = X509_REQ_sign(x509_req_ptr.get(), key, digest) != 0;
+    // sign the certificate with the private key
+    const bool x509_signed = X509_REQ_sign(x509_req_ptr.get(), key, csr_digest(csr_info.key_info.key_type)) != 0;
 
     if (x509_signed == false) {
         EVLOG_error << "Failed to sign csr with error!";
@@ -887,25 +927,24 @@ CertificateSignRequestResult OpenSSLSupplier::x509_generate_csr(const Certificat
     return CertificateSignRequestResult::Valid;
 }
 
-bool OpenSSLSupplier::digest_file_sha256(const fs::path& path, std::vector<std::uint8_t>& out_digest) {
+bool OpenSSLSupplier::digest_file(const fs::path& path, HashAlgorithm algorithm,
+                                  std::vector<std::uint8_t>& out_digest) {
     EVP_MD_CTX_ptr md_context_ptr(EVP_MD_CTX_create());
     if (md_context_ptr.get() == nullptr) {
         EVLOG_error << "Could not create EVP_MD_CTX";
         return false;
     }
 
-    const EVP_MD* md = EVP_get_digestbyname("SHA256");
-    if (EVP_DigestInit_ex(md_context_ptr.get(), md, nullptr) == 0) {
+    if (EVP_DigestInit_ex(md_context_ptr.get(), to_evp_md(algorithm), nullptr) == 0) {
         EVLOG_error << "Error during EVP_DigestInit_ex";
         return false;
     }
 
     bool digest_error = false;
 
-    unsigned int sha256_out_length = 0;
-    std::array<std::uint8_t, EVP_MAX_MD_SIZE> sha256_out;
+    unsigned int digest_length = 0;
+    std::array<std::uint8_t, EVP_MAX_MD_SIZE> digest;
 
-    // calculate sha256 of file
     const bool processed_file = filesystem_utils::process_file(
         path, BUFSIZ, [&](const std::uint8_t* bytes, std::size_t read, bool last_chunk) -> bool {
             if (read > 0) {
@@ -918,8 +957,8 @@ bool OpenSSLSupplier::digest_file_sha256(const fs::path& path, std::vector<std::
 
             if (last_chunk) {
                 // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): needed because of OpenSSL API
-                if (EVP_DigestFinal_ex(md_context_ptr.get(), reinterpret_cast<unsigned char*>(sha256_out.data()),
-                                       &sha256_out_length) == 0) {
+                if (EVP_DigestFinal_ex(md_context_ptr.get(), reinterpret_cast<unsigned char*>(digest.data()),
+                                       &digest_length) == 0) {
                     EVLOG_error << "Error during EVP_DigestFinal_ex";
                     digest_error = true;
                     return true;
@@ -935,7 +974,7 @@ bool OpenSSLSupplier::digest_file_sha256(const fs::path& path, std::vector<std::
     }
 
     out_digest.clear();
-    std::copy_n(sha256_out.begin(), sha256_out_length, std::back_inserter((out_digest)));
+    std::copy_n(digest.begin(), digest_length, std::back_inserter((out_digest)));
 
     return true;
 }

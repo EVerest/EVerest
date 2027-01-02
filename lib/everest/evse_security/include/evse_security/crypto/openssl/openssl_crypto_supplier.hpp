@@ -24,6 +24,7 @@ public:
     static std::string x509_get_responder_url(X509Handle* handle);
     static std::string x509_get_key_hash(X509Handle* handle);
     static std::string x509_get_public_key_algorithm(X509Handle* handle);
+    static bool x509_has_curve_below_p384(X509Handle* handle);
     static std::string x509_get_serial_number(X509Handle* handle);
     static std::string x509_get_issuer_name_hash(X509Handle* handle);
     static std::string x509_get_common_name(X509Handle* handle);
@@ -40,12 +41,12 @@ public:
     static KeyValidationResult x509_check_private_key(X509Handle* handle, std::string private_key,
                                                       std::optional<std::string> password);
     static bool x509_verify_signature(X509Handle* handle, const std::vector<std::uint8_t>& signature,
-                                      const std::vector<std::uint8_t>& data);
+                                      const std::vector<std::uint8_t>& digest, HashAlgorithm algorithm);
 
     static CertificateSignRequestResult x509_generate_csr(const CertificateSigningRequestInfo& csr_info,
                                                           std::string& out_csr);
 
-    static bool digest_file_sha256(const fs::path& path, std::vector<std::uint8_t>& out_digest);
+    static bool digest_file(const fs::path& path, HashAlgorithm algorithm, std::vector<std::uint8_t>& out_digest);
 
     /// Tolerates the whitespace '\t', '\n', '\r' and ' ' anywhere in the input
     static bool base64_decode_to_bytes(const std::string& base64_string, std::vector<std::uint8_t>& out_decoded);

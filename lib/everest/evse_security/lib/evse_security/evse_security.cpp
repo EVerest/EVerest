@@ -101,6 +101,10 @@ bool is_v2g20_key_algorithm(const std::string& public_key_algorithm) {
     return public_key_algorithm == "secp521r1" || public_key_algorithm == "ED448";
 }
 
+constexpr auto P256_ADVISORY =
+    "See OCA-SecAdv-2026-001: "
+    "https://openchargealliance.org/oca-security-advisory-phase-out-of-p-256-in-ocpp-implementations/";
+
 /// @brief whether a leaf in the SECC store belongs to the requested leaf type
 bool leaf_matches_type(LeafCertificateType certificate_type, const X509Wrapper& leaf) {
     switch (certificate_type) {
@@ -389,6 +393,31 @@ EvseSecurity::EvseSecurity(const FilePaths& file_paths, const std::optional<std:
 }
 
 EvseSecurity::~EvseSecurity() = default;
+
+void EvseSecurity::set_csms_key_type(CryptoKeyType key_type) {
+    const std::lock_guard<std::mutex> guard(EvseSecurity::security_mutex);
+    this->csms_key_type = key_type;
+}
+
+void EvseSecurity::warn_about_csms_csr_curve(CryptoKeyType key_type) {
+    if (key_type != CryptoKeyType::EC_prime256v1 || this->csms_csr_curve_warning_logged) {
+        return;
+    }
+    this->csms_csr_curve_warning_logged = true;
+    EVLOG_warning << "Generated a P-256 key for the CSMS client certificate. The Open Charge Alliance recommends "
+                     "phasing out P-256, migrate to P-384. "
+                  << P256_ADVISORY;
+}
+
+void EvseSecurity::warn_about_firmware_certificate_curve(const X509Wrapper& certificate) {
+    if (!CryptoSupplier::x509_has_curve_below_p384(certificate.get()) ||
+        !this->warned_firmware_certificates.insert(certificate.get_key_hash()).second) {
+        return;
+    }
+    EVLOG_warning << "The firmware signing certificate " << certificate.get_common_name() << " uses the curve "
+                  << certificate.get_public_key_algorithm()
+                  << ". The Open Charge Alliance recommends phasing it out, migrate to P-384. " << P256_ADVISORY;
+}
 
 InstallCertificateResult EvseSecurity::install_ca_certificate(const std::string& certificate,
                                                               CaCertificateType certificate_type) {
@@ -1400,10 +1429,18 @@ GetCertificateSignRequestResult EvseSecurity::generate_certificate_signing_reque
     info.ip_address = std::nullopt;
 #endif
 
-    // ISO 15118-20 mandates secp521r1 (or Ed448) for the SECC TLS leaf, ISO 15118-2 and the CSMS
-    // client certificate use prime256v1
-    info.key_info.key_type =
-        (certificate_type == LeafCertificateType::V2G20) ? CryptoKeyType::EC_secp521r1 : CryptoKeyType::EC_prime256v1;
+    // ISO 15118-20 mandates secp521r1 (or Ed448) for the SECC TLS leaf, ISO 15118-2 prime256v1
+    switch (certificate_type) {
+    case LeafCertificateType::CSMS:
+        info.key_info.key_type = this->csms_key_type;
+        break;
+    case LeafCertificateType::V2G20:
+        info.key_info.key_type = CryptoKeyType::EC_secp521r1;
+        break;
+    default:
+        info.key_info.key_type = CryptoKeyType::EC_prime256v1;
+        break;
+    }
     info.key_info.generate_on_custom = use_custom_provider;
     info.key_info.private_key_file = key_path;
 
@@ -1411,7 +1448,23 @@ GetCertificateSignRequestResult EvseSecurity::generate_certificate_signing_reque
         info.key_info.private_key_pass = private_key_password;
     }
 
-    return generate_certificate_signing_request_internal(certificate_type, info);
+    auto result = generate_certificate_signing_request_internal(certificate_type, info);
+
+    if (certificate_type != LeafCertificateType::CSMS) {
+        return result;
+    }
+
+    if (result.status == GetCertificateSignRequestStatus::KeyGenError && use_custom_provider &&
+        info.key_info.key_type == CryptoKeyType::EC_secp384r1) {
+        EVLOG_warning << "The custom key provider could not generate a P-384 key, retrying with P-256";
+        info.key_info.key_type = CryptoKeyType::EC_prime256v1;
+        result = generate_certificate_signing_request_internal(certificate_type, info);
+    }
+
+    if (result.status == GetCertificateSignRequestStatus::Accepted) {
+        warn_about_csms_csr_curve(info.key_info.key_type);
+    }
+    return result;
 }
 
 GetCertificateSignRequestResult EvseSecurity::generate_certificate_signing_request(LeafCertificateType certificate_type,
@@ -1991,13 +2044,6 @@ bool EvseSecurity::verify_file_signature(const fs::path& path, const std::string
 
     EVLOG_info << "Verifying file signature for " << path.string();
 
-    std::vector<std::uint8_t> sha256_digest;
-
-    if (false == CryptoSupplier::digest_file_sha256(path, sha256_digest)) {
-        EVLOG_error << "Error during digesting file: " << path;
-        return false;
-    }
-
     std::vector<std::uint8_t> signature_decoded;
 
     if (false == CryptoSupplier::base64_decode_to_bytes(signature, signature_decoded)) {
@@ -2008,9 +2054,20 @@ bool EvseSecurity::verify_file_signature(const fs::path& path, const std::string
     try {
         const X509Wrapper x509_signing_cerificate(signing_certificate, EncodingFormat::PEM);
 
-        if (CryptoSupplier::x509_verify_signature(x509_signing_cerificate.get(), signature_decoded, sha256_digest)) {
-            EVLOG_debug << "Signature successful verification";
-            return true;
+        // OCPP does not transmit the hash algorithm of the signature
+        for (const auto algorithm : {HashAlgorithm::SHA256, HashAlgorithm::SHA384}) {
+            std::vector<std::uint8_t> digest;
+
+            if (!CryptoSupplier::digest_file(path, algorithm, digest)) {
+                EVLOG_error << "Error during digesting file: " << path;
+                return false;
+            }
+
+            if (CryptoSupplier::x509_verify_signature(x509_signing_cerificate.get(), signature_decoded, digest,
+                                                      algorithm)) {
+                EVLOG_debug << "Signature successful verification";
+                return true;
+            }
         }
         EVLOG_error << "Failure to verify signature";
         return false;
@@ -2185,9 +2242,15 @@ EvseSecurity::verify_certificate_internal(const std::string& certificate_chain,
             return CertificateValidationResult::IssuerNotFound;
         }
 
-        return CryptoSupplier::x509_verify_certificate_chain(leaf_certificate.get(), trusted_parent_certificates,
-                                                             untrusted_subcas, allow_future_leaf, std::nullopt,
-                                                             std::nullopt);
+        const auto result = CryptoSupplier::x509_verify_certificate_chain(
+            leaf_certificate.get(), trusted_parent_certificates, untrusted_subcas, allow_future_leaf, std::nullopt,
+            std::nullopt);
+
+        if (result == CertificateValidationResult::Valid && ca_certificate_types.count(CaCertificateType::MF) > 0) {
+            warn_about_firmware_certificate_curve(leaf_certificate);
+        }
+
+        return result;
 
     } catch (const CertificateLoadException& e) {
         EVLOG_warning << "Could not validate certificate chain because of invalid format";

@@ -225,6 +225,10 @@ int EvseSecurity::get_leaf_expiry_days_count(const ocpp::CertificateSigningUseEn
     }
 }
 
+bool EvseSecurity::is_p256_preferred_for_csms() {
+    return this->r_security.call_is_p256_preferred_for_csms();
+}
+
 namespace conversions {
 
 ocpp::CaCertificateType to_ocpp(types::evse_security::CaCertificateType other) {

@@ -34,6 +34,9 @@ void evse_securityImpl::init() {
     this->evse_security = std::make_unique<evse_security::EvseSecurity>(
         file_paths, private_key_password, max_fs_usage_bytes, max_fs_certificate_store_entries, csr_expiry,
         garbage_collect_time);
+    if (this->mod->config.csms_prefer_p256) {
+        this->evse_security->set_csms_key_type(evse_security::CryptoKeyType::EC_prime256v1);
+    }
 }
 
 void evse_securityImpl::ready() {
@@ -289,6 +292,10 @@ int evse_securityImpl::handle_get_leaf_expiry_days_count(types::evse_security::L
         EVLOG_warning << e.what();
         return 0;
     }
+}
+
+bool evse_securityImpl::handle_is_p256_preferred_for_csms() {
+    return this->mod->config.csms_prefer_p256;
 }
 
 bool evse_securityImpl::handle_verify_file_signature(std::string& file_path, std::string& signing_certificate,

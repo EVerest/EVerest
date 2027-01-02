@@ -1859,6 +1859,139 @@ TEST_F(EvseSecurityTestsMulti, verify_with_invalid_cert_fails) {
     ASSERT_EQ(result, CertificateValidationResult::Unknown);
 }
 
+// Key and certificate that sign a firmware file the way OCPP describes it, created in memory
+struct FirmwareSigner {
+    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key;
+    std::unique_ptr<X509, decltype(&X509_free)> certificate{X509_new(), &X509_free};
+
+    FirmwareSigner(const char* curve, const char* common_name) :
+        key(EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", curve), &EVP_PKEY_free) {
+        X509_set_version(certificate.get(), X509_VERSION_3);
+        ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), 1);
+        X509_gmtime_adj(X509_getm_notBefore(certificate.get()), -3600);
+        X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 3600);
+        X509_set_pubkey(certificate.get(), key.get());
+        auto* subject = X509_get_subject_name(certificate.get());
+        X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(common_name), -1,
+                                   -1, 0);
+        X509_set_issuer_name(certificate.get(), subject);
+        auto* constraints = X509V3_EXT_conf_nid(nullptr, nullptr, NID_basic_constraints, "critical,CA:TRUE");
+        X509_add_ext(certificate.get(), constraints, -1);
+        X509_EXTENSION_free(constraints);
+        X509_sign(certificate.get(), key.get(), EVP_sha384());
+    }
+
+    std::string pem() const {
+        const std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new(BIO_s_mem()), &BIO_free);
+        PEM_write_bio_X509(bio.get(), certificate.get());
+        char* data = nullptr;
+        const auto length = BIO_get_mem_data(bio.get(), &data);
+        return std::string(data, length);
+    }
+
+    std::string sign(const std::string& content, const EVP_MD* digest) const {
+        const std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), &EVP_MD_CTX_free);
+        const auto* data = reinterpret_cast<const unsigned char*>(content.data());
+        EVP_DigestSignInit(ctx.get(), nullptr, digest, nullptr, key.get());
+        std::size_t length = 0;
+        EVP_DigestSign(ctx.get(), nullptr, &length, data, content.size());
+        std::vector<std::uint8_t> signature(length);
+        EVP_DigestSign(ctx.get(), signature.data(), &length, data, content.size());
+        signature.resize(length);
+        return EvseSecurity::base64_encode_from_bytes(signature, Base64LineBreaks::None);
+    }
+};
+
+struct CsrProfile {
+    std::string curve;
+    int signature_nid;
+};
+
+CsrProfile get_csr_profile(const GetCertificateSignRequestResult& csr) {
+    EXPECT_EQ(csr.status, GetCertificateSignRequestStatus::Accepted);
+    const auto pem = csr.csr.value_or("");
+    const std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size())),
+                                                        &BIO_free);
+    const std::unique_ptr<X509_REQ, decltype(&X509_REQ_free)> req(
+        PEM_read_bio_X509_REQ(bio.get(), nullptr, nullptr, nullptr), &X509_REQ_free);
+    std::array<char, 64> group{};
+    std::size_t length = 0;
+    EVP_PKEY_get_group_name(X509_REQ_get0_pubkey(req.get()), group.data(), group.size(), &length);
+    return {std::string(group.data(), length), X509_REQ_get_signature_nid(req.get())};
+}
+
+TEST_F(EvseSecurityTests, csms_key_is_p384_unless_configured) {
+    const auto generate = [this](LeafCertificateType type) {
+        return get_csr_profile(
+            this->evse_security->generate_certificate_signing_request(type, "DE", "Pionix", "station"));
+    };
+
+    const auto p384 = generate(LeafCertificateType::CSMS);
+    EXPECT_EQ(p384.curve, "secp384r1");
+    EXPECT_EQ(p384.signature_nid, NID_ecdsa_with_SHA384);
+
+    this->evse_security->set_csms_key_type(CryptoKeyType::EC_prime256v1);
+    const auto p256 = generate(LeafCertificateType::CSMS);
+    EXPECT_EQ(p256.curve, "prime256v1");
+    EXPECT_EQ(p256.signature_nid, NID_ecdsa_with_SHA256);
+    EXPECT_TRUE(this->evse_security->csms_csr_curve_warning_logged);
+}
+
+TEST_F(EvseSecurityTests, iso15118_keys_ignore_the_csms_key_type) {
+    for (const auto key_type : {CryptoKeyType::EC_secp384r1, CryptoKeyType::EC_prime256v1}) {
+        this->evse_security->set_csms_key_type(key_type);
+        const auto iso2 = get_csr_profile(this->evse_security->generate_certificate_signing_request(
+            LeafCertificateType::V2G, "DE", "Pionix", "SECC"));
+        EXPECT_EQ(iso2.curve, "prime256v1");
+        EXPECT_EQ(iso2.signature_nid, NID_ecdsa_with_SHA256);
+        const auto iso20 = get_csr_profile(this->evse_security->generate_certificate_signing_request(
+            LeafCertificateType::V2G20, "DE", "Pionix", "SECC"));
+        EXPECT_EQ(iso20.curve, "secp521r1");
+    }
+    EXPECT_FALSE(this->evse_security->csms_csr_curve_warning_logged);
+}
+
+TEST_F(EvseSecurityTests, firmware_signature_with_sha256_and_sha384) {
+    const std::string content = "firmware image";
+    const fs::path file = "certs/firmware.bin";
+    fsstd::ofstream(file) << content;
+
+    for (const auto* curve : {"P-256", "P-384"}) {
+        const FirmwareSigner signer(curve, "Firmware Signer");
+        for (const auto* digest : {EVP_sha256(), EVP_sha384()}) {
+            EXPECT_TRUE(EvseSecurity::verify_file_signature(file, signer.pem(), signer.sign(content, digest)));
+            EXPECT_FALSE(EvseSecurity::verify_file_signature(file, signer.pem(), signer.sign("other", digest)));
+        }
+        const FirmwareSigner other(curve, "Other Signer");
+        EXPECT_FALSE(EvseSecurity::verify_file_signature(file, other.pem(), signer.sign(content, EVP_sha384())));
+    }
+}
+
+TEST_F(EvseSecurityTests, firmware_certificate_curve_warning_is_logged_once_per_certificate) {
+    const FirmwareSigner p256("P-256", "P-256 Signer");
+    const FirmwareSigner p384("P-384", "P-384 Signer");
+    const FirmwareSigner untrusted("P-256", "Untrusted Signer");
+    const fs::path bundle = "certs/firmware_ca.pem";
+    fsstd::ofstream(bundle) << p256.pem() << p384.pem();
+    this->evse_security->ca_bundle_path_map[CaCertificateType::MF] = bundle;
+    this->evse_security->ca_bundle_path_map[CaCertificateType::V2G] = bundle;
+
+    const auto verify = [this](const FirmwareSigner& signer, LeafCertificateType type) {
+        return this->evse_security->verify_certificate(signer.pem(), type);
+    };
+    const auto& warned = this->evse_security->warned_firmware_certificates;
+
+    EXPECT_EQ(verify(p384, LeafCertificateType::MF), CertificateValidationResult::Valid);
+    EXPECT_EQ(verify(p256, LeafCertificateType::V2G), CertificateValidationResult::Valid);
+    EXPECT_NE(verify(untrusted, LeafCertificateType::MF), CertificateValidationResult::Valid);
+    EXPECT_TRUE(warned.empty());
+
+    EXPECT_EQ(verify(p256, LeafCertificateType::MF), CertificateValidationResult::Valid);
+    EXPECT_EQ(warned.size(), 1);
+    EXPECT_EQ(verify(p256, LeafCertificateType::MF), CertificateValidationResult::Valid);
+    EXPECT_EQ(warned.size(), 1);
+}
+
 } // namespace evse_security
 
 // FIXME(piet): Add more tests for getRootCertificateHashData (incl. V2GCertificateChain etc.)

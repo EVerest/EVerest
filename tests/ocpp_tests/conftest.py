@@ -521,6 +521,13 @@ def probe_module(
         module,
         skip_implementation,
         "ProbeModuleSecurity",
+        "is_p256_preferred_for_csms",
+        lambda arg: False,
+    )
+    implement_command(
+        module,
+        skip_implementation,
+        "ProbeModuleSecurity",
         "get_all_valid_certificates_info",
         lambda arg: {"status": "NotFound", "info": []},
     )

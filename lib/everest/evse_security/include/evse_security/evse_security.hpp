@@ -77,6 +77,8 @@ static constexpr std::chrono::seconds DEFAULT_CSR_EXPIRY(3600);
 // Garbage collect default time, 20 minutes
 static constexpr std::chrono::seconds DEFAULT_GARBAGE_COLLECT_TIME(20 * 60);
 
+class X509Wrapper;
+
 /// @brief This class holds filesystem paths to CA bundle file locations and directories for leaf certificates
 class EvseSecurity {
 
@@ -102,6 +104,10 @@ public:
 
     /// @brief Destructor
     ~EvseSecurity();
+
+    /// @brief Sets the key type of newly generated CSMS client keys, \p EC_secp384r1 unless set. SECC leaf keys are not
+    /// affected, their key types are prescribed by ISO 15118
+    void set_csms_key_type(CryptoKeyType key_type);
 
     /// @brief Installs the given \p certificate within the specified CA bundle file or directory if directories are
     /// used. If the certificate already exists it will only be updated. Certificates that are not CA certificates
@@ -369,6 +375,14 @@ private:
     // Default time to garbage collect
     std::chrono::seconds garbage_collect_time;
 
+    CryptoKeyType csms_key_type{CryptoKeyType::EC_secp384r1};
+    bool csms_csr_curve_warning_logged{false};
+    // Key hashes of the firmware signing certificates a curve warning was logged for
+    std::set<std::string> warned_firmware_certificates;
+
+    void warn_about_csms_csr_curve(CryptoKeyType key_type);
+    void warn_about_firmware_certificate_curve(const X509Wrapper& certificate);
+
     // GC timer
     Everest::SteadyTimer garbage_collect_timer;
 
@@ -384,6 +398,9 @@ private:
     FRIEND_TEST(EvseSecurityTests, verify_expired_csr_deletion);
     FRIEND_TEST(EvseSecurityTests, verify_secc_csr_profiles);
     FRIEND_TEST(EvseSecurityTests, verify_ocsp_garbage_collect);
+    FRIEND_TEST(EvseSecurityTests, csms_key_is_p384_unless_configured);
+    FRIEND_TEST(EvseSecurityTests, iso15118_keys_ignore_the_csms_key_type);
+    FRIEND_TEST(EvseSecurityTests, firmware_certificate_curve_warning_is_logged_once_per_certificate);
     FRIEND_TEST(EvseSecurityTestsExpired, verify_expired_leaf_deletion);
 #endif
 };

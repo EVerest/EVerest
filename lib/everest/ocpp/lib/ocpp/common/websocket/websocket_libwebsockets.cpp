@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Pionix GmbH and Contributors to EVerest
 #include <evse_security/crypto/openssl/openssl_provider.hpp>
+#include <ocpp/common/websocket/tls_curves.hpp>
 #include <ocpp/common/websocket/websocket_libwebsockets.hpp>
 
 #include <everest/logging.hpp>
@@ -526,7 +527,12 @@ bool WebsocketLibwebsockets::tls_init(SSL_CTX* ctx, const std::string& path_chai
         EVLOG_debug << "SSL_CTX_set_cipher_list return value: " << rc;
     }
 
-    SSL_CTX_set_ecdh_auto(ctx, 1);
+    if (!this->evse_security->is_p256_preferred_for_csms() and !tls::prefer_p384(*ctx)) {
+        report_connection_failure("Could not set the preferred TLS groups and signature algorithms: " +
+                                  openssl_failure_reason());
+
+        return false;
+    }
 
     if (this->connection_options.security_profile == 3) {
         if ((path_chain.empty()) || (path_key.empty())) {
@@ -1407,6 +1413,9 @@ int WebsocketLibwebsockets::process_callback(void* wsi_ptr, int callback_reason,
         break;
 
     case LWS_CALLBACK_CLIENT_ESTABLISHED:
+        if (const auto* ssl = lws_get_ssl(wsi); ssl != nullptr) {
+            tls::warn_about_weak_curves(*ssl);
+        }
         data->update_state(EConnectionState::CONNECTED);
         on_conn_connected(data);
 

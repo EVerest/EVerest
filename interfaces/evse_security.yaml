@@ -209,6 +209,13 @@ cmds:
     result:
       description: days count until given leaf certificate expires
       type: integer
+  is_p256_preferred_for_csms:
+    description: >-
+      Command to get whether P-256 is preferred over P-384 for the keys and the TLS connections used with the CSMS.
+      Both curves are accepted either way
+    result:
+      description: True if P-256 is preferred, false if P-384 is preferred
+      type: boolean
   verify_file_signature:
     description: >-
       Verify the file at the given path using the provided certificate and signature
