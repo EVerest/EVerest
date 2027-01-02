@@ -83,6 +83,21 @@ bool is_option_like(const std::string& location) {
 }
 } // namespace
 
+bool systemImpl::handle_weak_curves(const std::string& output_line) {
+    const std::string prefix = "WeakCurves:"; // printed by curl_tls.sh
+    if (output_line.compare(0, prefix.size(), prefix) != 0) {
+        return false;
+    }
+    if (!this->weak_curves_logged.exchange(true)) {
+        EVLOG_warning << "A file transfer uses elliptic curves that the Open Charge Alliance recommends phasing out ("
+                      << output_line.substr(prefix.size())
+                      << "). Migrate the server to P-384, see OCA-SecAdv-2026-001: "
+                         "https://openchargealliance.org/"
+                         "oca-security-advisory-phase-out-of-p-256-in-ocpp-implementations/";
+    }
+    return true;
+}
+
 void systemImpl::init() {
     this->scripts_path = mod->info.paths.libexec;
     this->firmware_installation_running = false;
@@ -160,6 +175,9 @@ void systemImpl::standard_firmware_update(const types::system::FirmwareUpdateReq
                retries < total_retries) {
             retries += 1;
             run_application(firmware_updater.string(), args, [this, &firmware_status](const std::string& output_line) {
+                if (this->handle_weak_curves(output_line)) {
+                    return CmdControl::Continue;
+                }
                 firmware_status.firmware_update_status =
                     types::system::string_to_firmware_update_status_enum(output_line);
                 this->publish_firmware_update_status(firmware_status);
@@ -325,6 +343,9 @@ void systemImpl::download_signed_firmware(const types::system::FirmwareUpdateReq
                         &verdict_published](const std::string& output_line) {
         if (this->interrupt_firmware_download->load()) {
             return CmdControl::Terminate;
+        }
+        if (this->handle_weak_curves(output_line)) {
+            return CmdControl::Continue;
         }
         firmware_status.firmware_update_status = types::system::string_to_firmware_update_status_enum(output_line);
         // Defer sending the SignatureVerified message because it needs to have the metadata attached to it
@@ -581,6 +602,9 @@ systemImpl::handle_upload_logs(types::system::UploadLogsRequest& upload_logs_req
         options.callback = [this, &log_status](const std::string& output_line) {
             if (this->interrupt_log_upload->load()) {
                 return CmdControl::Terminate;
+            }
+            if (this->handle_weak_curves(output_line)) {
+                return CmdControl::Continue;
             }
             if (output_line == "Uploaded") {
                 log_status.log_status = types::system::string_to_log_status_enum(output_line);

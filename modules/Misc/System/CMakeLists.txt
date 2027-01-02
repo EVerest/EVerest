@@ -31,6 +31,7 @@ target_compile_features(${MODULE_NAME} PRIVATE cxx_std_17)
 install(
     PROGRAMS
         constants.env
+        curl_tls.sh
         diagnostics_uploader.sh
         firmware_updater.sh
         signed_firmware_downloader.sh

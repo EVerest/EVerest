@@ -72,6 +72,11 @@ private:
     std::shared_ptr<std::atomic_bool> interrupt_firmware_download = std::make_shared<std::atomic_bool>(false);
     std::shared_ptr<std::atomic_bool> interrupt_log_upload = std::make_shared<std::atomic_bool>(false);
 
+    /// @brief Logs the weak curves a transfer script reports in \p output_line , once per module
+    /// @return false if the line is a status instead
+    bool handle_weak_curves(const std::string& output_line);
+    std::atomic_bool weak_curves_logged{false};
+
     enum class LogUploadState {
         Idle,
         Uploading

@@ -20,6 +20,7 @@ genrule(
     name = "system_scripts",
     srcs = [
         "constants.env",
+        "curl_tls.sh",
         "diagnostics_uploader.sh",
         "firmware_updater.sh",
         "signed_firmware_downloader.sh",
@@ -27,6 +28,7 @@ genrule(
     ],
     outs = [
         "System/constants.env",
+        "System/curl_tls.sh",
         "System/diagnostics_uploader.sh",
         "System/firmware_updater.sh",
         "System/signed_firmware_downloader.sh",

@@ -34,6 +34,7 @@ target_sources(${MODULE_NAME}
 install(
     PROGRAMS
         constants.env
+        ../System/curl_tls.sh
         diagnostics_uploader.sh
         diagnostics_collector.sh
     DESTINATION "${EVEREST_MODULE_INSTALL_PREFIX}/${MODULE_NAME}"

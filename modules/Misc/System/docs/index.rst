@@ -54,3 +54,15 @@ System reports ``InstallScheduled`` only for a signed update whose ``installDate
 without the flag, and it does not wait for ``allow_firmware_installation``: its installer scripts are
 placeholders for a real update mechanism, so the module is meant for software-in-the-loop setups rather than
 production.
+
+Elliptic curves of file transfers
+=================================
+
+The firmware and log transfers prefer P-384 for the TLS key exchange, as recommended by the Open Charge Alliance in
+`OCA-SecAdv-2026-001 <https://openchargealliance.org/oca-security-advisory-phase-out-of-p-256-in-ocpp-implementations/>`_.
+Weaker curves such as P-256 and X25519 are still accepted. The first transfer that uses one of them, for the key
+exchange or in the certificate chain of the server, logs a warning. The detection needs curl 8.5 or newer with OpenSSL
+and does not cover SFTP. The ``csms_prefer_p256`` option of :ref:`EvseSecurity <everest_modules_handwritten_EvseSecurity>`
+has no effect on file transfers.
+
+Signatures of signed firmware updates are accepted with SHA-256 and with SHA-384.
