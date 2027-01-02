@@ -267,31 +267,10 @@ bool validate_yunit(DERControlEnum control_type, const DERCurve& curve) {
 DERControl::DERControl(const v2::FunctionalBlockContext& context,
                        std::optional<DERActiveDirectivesCallback> active_directives_callback) :
     context(context), active_directives_callback(std::move(active_directives_callback)) {
-    // Lambda holds a stopping handle for callback duration so destructor can wait for in-flight runs.
-    this->scheduled_control_timer.interval(
-        [this]() {
-            auto handle = this->stopping.handle();
-            if (*handle) {
-                return;
-            }
-            this->check_scheduled_controls();
-        },
-        SCHEDULED_CONTROL_CHECK_INTERVAL);
+    this->scheduled_control_timer.interval([this]() { this->check_scheduled_controls(); },
+                                           SCHEDULED_CONTROL_CHECK_INTERVAL);
 
     this->emit_active_directives();
-}
-
-DERControl::~DERControl() {
-    // 1. Set stopping flag so any subsequent callback short-circuits.
-    {
-        auto handle = this->stopping.handle();
-        *handle = true;
-    }
-    // 2. Cancel the timer.
-    this->scheduled_control_timer.stop();
-    // 3. Re-acquire the handle to drain any callback already running on the timer thread.
-    //    Required because ChargePoint frees DatabaseHandler before DERControl.
-    (void)this->stopping.handle();
 }
 
 void DERControl::handle_message(const ocpp::EnhancedMessage<v2::MessageType>& message) {

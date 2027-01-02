@@ -4,10 +4,6 @@ cc_library(
     name = "libtimer",
     srcs = ["lib/timer.cpp"],
     hdrs = glob(["include/**/*.hpp"]),
-    deps = [
-        "@boost.asio",
-        "@com_github_HowardHinnant_date//:date",
-    ],
     strip_include_prefix = "include",
     visibility = ["//visibility:public"],
 )

@@ -4,34 +4,11 @@ project(everest-timer
     LANGUAGES CXX C
 )
 
-# options
-option(BUILD_EXAMPLES "Build examples" OFF)
-
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
 
-# dependencies
-find_package(Boost)
-if(Boost_VERSION_STRING VERSION_LESS "1.69.0")
-    find_package(Boost
-        COMPONENTS
-            system
-        REQUIRED
-    )
-endif()
-
-if (DISABLE_EDM)
-    find_package(date REQUIRED)
-endif()
-
-
-# logging library
 add_subdirectory(lib)
-
-if(BUILD_EXAMPLES)
-    add_subdirectory(examples)
-endif()
 
 # packaging
 install(

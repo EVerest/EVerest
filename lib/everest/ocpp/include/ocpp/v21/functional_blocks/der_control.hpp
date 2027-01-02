@@ -8,7 +8,6 @@
 #include <ocpp/v2/ocpp_enums.hpp>
 
 #include <everest/timer/timer.hpp>
-#include <everest/util/async/monitor.hpp>
 
 #include <ocpp/v21/messages/ClearDERControl.hpp>
 #include <ocpp/v21/messages/GetDERControl.hpp>
@@ -47,7 +46,6 @@ class DERControl : public DERControlInterface {
 public:
     explicit DERControl(const v2::FunctionalBlockContext& context,
                         std::optional<DERActiveDirectivesCallback> active_directives_callback = std::nullopt);
-    ~DERControl() override;
 
     void handle_message(const ocpp::EnhancedMessage<v2::MessageType>& message) override;
 
@@ -61,11 +59,7 @@ public:
 private:
     const v2::FunctionalBlockContext& context;
     std::optional<DERActiveDirectivesCallback> active_directives_callback;
-    // Destructor must block until any in-flight timer callback finishes;
-    // the callback holds a handle on `stopping` so the destructor's
-    // re-acquisition forces a wait. Required because the callback touches the
-    // DatabaseHandler which ChargePoint frees before DERControl.
-    everest::lib::util::monitor<bool> stopping{false};
+    // Declared last, so that it is destroyed first and waits for a running check
     everest::lib::timer::Timer scheduled_control_timer;
 
     void handle_set_der_control(ocpp::Call<SetDERControlRequest> call);

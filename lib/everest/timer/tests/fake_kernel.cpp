@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include <gtest/gtest.h>
 #include <unistd.h>
 
 namespace libtimer {
@@ -167,6 +168,9 @@ int fake_close(int fd) {
 int fake_poll(pollfd* fds, nfds_t count, int timeout) {
     if (fds[0].fd < FIRST_FD) {
         return ::poll(fds, count, timeout);
+    }
+    if (timeout >= 0) {
+        ADD_FAILURE() << "the thread wakes up without a deadline";
     }
     FakeKernel::current()->poll(fds, count);
     return 1;

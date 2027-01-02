@@ -344,6 +344,21 @@ TEST_F(TimerTest, the_longest_delays_never_expire) {
     expect_waiting();
 }
 
+TEST_F(TimerTest, delays_and_periods_are_limited_to_100_years) {
+    constexpr nanoseconds LIMIT = std::chrono::hours(100 * 365 * 24);
+    Timer once(&thread, count);
+    Timer periodic(&thread, count);
+    once.timeout(nanoseconds::max());
+    periodic.interval(nanoseconds::max());
+
+    advance(LIMIT - 1ns);
+    EXPECT_EQ(fired, 0);
+    advance(1ns);
+    EXPECT_EQ(fired, 2);
+    EXPECT_FALSE(once.is_running());
+    EXPECT_EQ(kernel.time_until_next(), LIMIT);
+}
+
 TEST_F(TimerTest, times_in_the_past_expire_at_once) {
     Timer timer(&thread, count);
     int expected = 0;

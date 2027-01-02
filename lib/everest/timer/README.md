@@ -31,13 +31,14 @@ private:
 };
 ```
 
-A `Timer` without a `TimerThread` has a thread of its own.
+A `Timer` without a `TimerThread`, or with a null one, starts a thread of its own. Give a timer its own thread only
+when its callback may block for long, and let timers of one class share it.
 
 | Member | Effect |
 |---|---|
 | `timeout(callback, delay)` | run `callback` once after `delay` |
 | `interval(callback, period)` | run `callback` every `period`, the first time after `period`; a zero or negative period stops the timer |
-| `at(callback, time)` | run `callback` once when the system time reaches `time`, also when that is set in the meantime |
+| `at(callback, time)` | run `callback` once when the system time reaches `time`, also when that is set in the meantime; at once when `time` is in the past |
 | `stop()` | cancel the wait; a callback that is already running may arm the timer again |
 | `stop_and_wait()` | cancel the wait and wait for a running callback |
 | `is_running()` | whether a wait is armed; a single run counts as disarmed once its callback has started |
@@ -45,9 +46,13 @@ A `Timer` without a `TimerThread` has a thread of its own.
 Without the callback, `timeout`, `interval` and `at` reuse the one given before or to the
 constructor. A timer without a callback stays stopped. Arming a timer cancels its previous wait.
 
-- Declare a timer after everything its callback uses. It is then destroyed first, and its destructor
-  waits for a running callback.
+- Declare a timer after everything its callback uses, including other timers. It is then destroyed first, and its
+  destructor waits for a running callback. If the callbacks of two timers use each other's timer, no order is safe:
+  keep the `TimerThread` in a `std::unique_ptr` and reset that first in the destructor of the class.
 - `stop_and_wait()` and the destructor deadlock when the caller holds a lock the callback takes.
+- `stop()` and arming do not take back a callback that has already started and waits for the lock the caller
+  holds. When such a late run must have no effect, keep the deadline or a counter next to the timer under that
+  lock, and compare it in the callback.
 - To end a timer whose callback arms it again, use `stop_and_wait()`. After `stop()`, a callback that was
   already running can still arm the timer.
 - `at()` takes a `std::chrono::system_clock` time point. `date::utc_clock::to_sys()` converts what
@@ -62,9 +67,13 @@ constructor. A timer without a callback stays stopped. Arming a timer cancels it
 - Once `stop()` or a re-arm returns, no callback of the earlier wait starts any more.
 - After `stop_and_wait()` or the destructor, no callback runs, and the timer is stopped even if the
   callback tried to arm it. When the callback itself calls them, they do not wait.
+- While `stop_and_wait()` waits for a callback, arming the timer does not start a wait, no matter which
+  thread does it. Arm it after `stop_and_wait()` has returned.
 - A callback may re-arm, stop or destroy its own timer, and destroy the `TimerThread`.
 - The callbacks of one thread run one after the other, the most overdue one first.
 - No timer fires early. Delays and periods are limited to 100 years.
+- While the device is suspended, delays and periods stand still. An `at()` whose time passes meanwhile runs when the
+  device wakes up.
 - An interval keeps its period without drift. When a run starts late by a period or more, the missed
   runs are skipped and the next one is one period after the start of the late run.
 - What a callback captured is released without a lock of the timer held: when another callback
