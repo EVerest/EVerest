@@ -71,6 +71,9 @@ public:
         if (this->timer_thread) {
             this->io_context.stop();
             this->timer_thread->join();
+            // The running callback may have armed the timer again, which makes its destructor access the io_context. So
+            // destroy it while the io_context still exists.
+            this->timer.reset();
         }
     }
 
@@ -139,7 +142,7 @@ public:
         stop_internal();
     }
 
-    /// Indicates if the timer is running
+    /// Indicates if the timer is running. A timer that fires once is no longer running when its callback is executed.
     bool is_running() {
         std::lock_guard<std::mutex> lock(this->mutex);
 
@@ -161,11 +164,13 @@ private:
             this->timer->expires_at(time_point);
             this->timer->async_wait([this, callback](const boost::system::error_code& e) {
                 if (e) {
+                    // A cancelled timer may already be destroyed or armed again, so do not access any members.
                     return;
                 }
 
-                callback();
+                // The callback may destroy this timer or arm it again, so do not access any members afterwards.
                 running = false;
+                callback();
             });
         }
     }
@@ -187,7 +192,7 @@ private:
             const auto callback = this->timer_callback;
             this->callback_wrapper = [this, callback](const boost::system::error_code& error) {
                 if (error) {
-                    running = false;
+                    // A cancelled timer may already be destroyed or armed again, so do not access any members.
                     return;
                 }
 
@@ -220,12 +225,13 @@ private:
             this->timer->expires_after(interval);
             this->timer->async_wait([this, callback](const boost::system::error_code& error) {
                 if (error) {
-                    running = false;
+                    // A cancelled timer may already be destroyed or armed again, so do not access any members.
                     return;
                 }
 
-                callback();
+                // The callback may destroy this timer or arm it again, so do not access any members afterwards.
                 running = false;
+                callback();
             });
         }
     }
